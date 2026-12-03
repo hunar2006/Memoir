@@ -11,7 +11,7 @@ const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
 const lockWait = new Int32Array(new SharedArrayBuffer(4));
 
-const EXPECTED_MEMORIES_COLUMNS = [
+const MEMORY_COLUMNS = [
   "id",
   "project",
   "tags",
@@ -24,6 +24,15 @@ const EXPECTED_MEMORIES_COLUMNS = [
   "hash",
   "body_hash",
 ] as const;
+
+export const INSERT_MEMORY = `
+  INSERT INTO memories (${MEMORY_COLUMNS.join(", ")}, row_digest)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
+
+export function rowDigest(values: readonly unknown[]): string {
+  return sha256Text(JSON.stringify(values));
+}
 
 const EXPECTED_FTS_COLUMNS = ["content", "tags", "memories_fts", "rank"];
 
@@ -105,7 +114,7 @@ export function dropSchema(db: DatabaseSync): void {
 export function createSchema(
   db: DatabaseSync,
   schemaVersion: number,
-  safetyRulesVersion: number,
+  safetyRulesVersion: string,
 ): void {
   db.exec(`
     CREATE TABLE meta (
@@ -124,7 +133,8 @@ export function createSchema(
       path TEXT NOT NULL UNIQUE,
       mtime REAL NOT NULL,
       hash TEXT NOT NULL,
-      body_hash TEXT NOT NULL
+      body_hash TEXT NOT NULL,
+      row_digest TEXT NOT NULL
     );
 
     CREATE VIRTUAL TABLE memories_fts USING fts5(
@@ -149,15 +159,7 @@ export function createSchema(
 
   const insertMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
   insertMeta.run(META_KEY_SCHEMA_VERSION, String(schemaVersion));
-  insertMeta.run(META_KEY_SAFETY_RULES_VERSION, String(safetyRulesVersion));
-}
-
-function parseMetaVersion(value: unknown): number | null {
-  if (typeof value !== "string" || !/^\d+$/.test(value)) {
-    return null;
-  }
-  const num = Number(value);
-  return Number.isSafeInteger(num) ? num : null;
+  insertMeta.run(META_KEY_SAFETY_RULES_VERSION, safetyRulesVersion);
 }
 
 function hasExactColumns(
@@ -175,7 +177,7 @@ function hasExactColumns(
 export function isDatabaseUsable(
   db: DatabaseSync,
   expectedSchemaVersion: number,
-  expectedSafetyRulesVersion: number,
+  expectedSafetyRulesVersion: string,
   readOnly: boolean,
 ): boolean {
   if (db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok") {
@@ -192,7 +194,7 @@ export function isDatabaseUsable(
     tables.get("meta") !== "table" ||
     tables.get("memories") !== "table" ||
     tables.get("memories_fts") !== "virtual" ||
-    !hasExactColumns(db, "memories", EXPECTED_MEMORIES_COLUMNS) ||
+    !hasExactColumns(db, "memories", [...MEMORY_COLUMNS, "row_digest"]) ||
     !hasExactColumns(db, "meta", ["key", "value"])
   ) {
     return false;
@@ -200,9 +202,9 @@ export function isDatabaseUsable(
 
   const versions = db.prepare("SELECT value FROM meta WHERE key = ?");
   if (
-    parseMetaVersion(versions.get(META_KEY_SCHEMA_VERSION)?.value) !==
-      expectedSchemaVersion ||
-    parseMetaVersion(versions.get(META_KEY_SAFETY_RULES_VERSION)?.value) !==
+    versions.get(META_KEY_SCHEMA_VERSION)?.value !==
+      String(expectedSchemaVersion) ||
+    versions.get(META_KEY_SAFETY_RULES_VERSION)?.value !==
       expectedSafetyRulesVersion
   ) {
     return false;
@@ -216,8 +218,8 @@ export function isDatabaseUsable(
     const rows = db
       .prepare(
         `
-      SELECT m.rowid AS memory_rowid, f.rowid AS fts_rowid,
-             m.status, m.body_hash, m.tags AS expected_tags, f.content, f.tags
+      SELECT m.rowid AS memory_rowid, f.rowid AS fts_rowid, m.*,
+             f.content, f.tags AS fts_tags
       FROM memories m FULL OUTER JOIN memories_fts f ON f.rowid = m.rowid
     `,
       )
@@ -229,9 +231,11 @@ export function isDatabaseUsable(
         (row.status !== "active" && row.status !== "flagged") ||
         typeof row.content !== "string" ||
         sha256Text(row.content) !== row.body_hash ||
-        typeof row.expected_tags !== "string" ||
         typeof row.tags !== "string" ||
-        !ftsTagsMatch(row.expected_tags, row.tags)
+        typeof row.fts_tags !== "string" ||
+        !ftsTagsMatch(row.tags, row.fts_tags) ||
+        rowDigest(MEMORY_COLUMNS.map((column) => row[column])) !==
+          row.row_digest
       ) {
         return false;
       }

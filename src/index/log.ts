@@ -2,7 +2,11 @@ import type { MemoryField, MemoryRejectionCode } from "../store/index.js";
 import type { IndexLogger } from "./types.js";
 
 export const INDEX_SKIP_REASON_CODES = {
-  REVIEW_STATUS_EXCLUDED: "REVIEW_STATUS_EXCLUDED",
+  CONTENT_TOO_LARGE: "CONTENT_TOO_LARGE",
+  SECRET_DETECTED: "SECRET_DETECTED",
+  REVIEW_REQUIRED: "REVIEW_REQUIRED",
+  FILE_CHANGED: "FILE_CHANGED",
+  ADOPTION_FAILED: "ADOPTION_FAILED",
   ID_PATH_MISMATCH: "ID_PATH_MISMATCH",
   PROJECT_PATH_MISMATCH: "PROJECT_PATH_MISMATCH",
   DUPLICATE_ID: "DUPLICATE_ID",
@@ -22,6 +26,7 @@ export interface SkipLogDetails {
   readonly field?: MemoryField;
   readonly line?: number;
   readonly column?: number;
+  readonly labels?: readonly string[];
 }
 
 const MAX_LOG_PATH_LENGTH = 256;
@@ -75,6 +80,9 @@ export function formatSkipLogLine(
   }
   if (details.column !== undefined) {
     parts.push(`column=${details.column}`);
+  }
+  if (details.labels?.length) {
+    parts.push(`labels=${details.labels.join(",")}`);
   }
   return parts.join(" ");
 }

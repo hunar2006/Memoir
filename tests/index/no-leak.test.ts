@@ -8,11 +8,9 @@ import {
   IndexError,
   defaultIndexLogger,
   indexFilePath,
-  openIndex,
-  rebuildIndex,
-  startIndex,
   type MemoryIndex,
 } from "../../src/index/index.js";
+import { openIndex, rebuildIndex, startIndex } from "./test-safety.js";
 import {
   generateId,
   projectDir,
@@ -321,7 +319,7 @@ describe("zero-leak guarantees on errors and stderr logs", () => {
         created: "2026-12-03T10:01:00Z",
         status: "review",
         flags: [`flag-${CANARY}`],
-        body: `Held body ${CANARY}`,
+        body: `<|im_start|> Held body ${CANARY}`,
       }),
       "utf8",
     );

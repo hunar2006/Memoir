@@ -36,7 +36,9 @@ import {
   validateWriter,
 } from "./validate.js";
 
-const CLOSING_DELIMITER = /(?:^|\n)---(?:\n|$)/;
+const OPENING_DELIMITER = /^\uFEFF?---(?:\r\n|\r|\n)/;
+const CLOSING_DELIMITER = /(?:^|\r\n|\r|\n)---(?:\r\n|\r|\n|$)/;
+const FILE_TERMINATOR = /(?:\r\n|\r|\n)$/;
 const UPPER_SNAKE_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
 export function normalizeLineEndings(text: string): string {
@@ -46,12 +48,10 @@ export function normalizeLineEndings(text: string): string {
 function splitFrontmatter(
   raw: string,
 ):
-  | { ok: true; yamlText: string; body: string }
+  | { ok: true; yamlText: string; bodyOffset: number }
   | { ok: false; error: MemoryRejection } {
-  const withoutBom = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
-  const normalized = normalizeLineEndings(withoutBom);
-
-  if (!normalized.startsWith("---\n")) {
+  const opening = OPENING_DELIMITER.exec(raw);
+  if (!opening) {
     return {
       ok: false,
       error: createMemoryRejection({
@@ -61,7 +61,7 @@ function splitFrontmatter(
     };
   }
 
-  const rest = normalized.slice(4);
+  const rest = raw.slice(opening[0].length);
   const match = CLOSING_DELIMITER.exec(rest);
   if (!match) {
     return {
@@ -73,11 +73,11 @@ function splitFrontmatter(
     };
   }
 
-  const yamlText = rest.slice(0, match.index);
-  const rawBody = rest.slice(match.index + match[0].length);
-  const body = rawBody.endsWith("\n") ? rawBody.slice(0, -1) : rawBody;
-
-  return { ok: true, yamlText, body };
+  return {
+    ok: true,
+    yamlText: normalizeLineEndings(rest.slice(0, match.index)),
+    bodyOffset: opening[0].length + match.index + match[0].length,
+  };
 }
 
 function normalizeDiagnosticCode(code: unknown): MemoryRejectionCode {
@@ -453,7 +453,10 @@ function getSequenceItemOffset(
   return getNodeOffset(pair.value) ?? getNodeOffset(pair.key);
 }
 
-export function parseMemory(raw: string): ParseMemoryResult {
+export function parseMemory(
+  raw: string,
+  options?: { preserveBodyLineEndings: boolean },
+): ParseMemoryResult {
   const split = splitFrontmatter(raw);
   if (!split.ok) {
     return split;
@@ -645,6 +648,7 @@ export function parseMemory(raw: string): ParseMemoryResult {
     }
   }
 
+  const body = raw.slice(split.bodyOffset).replace(FILE_TERMINATOR, "");
   const memory: MemoryFile = {
     id: parsed.id as string,
     project: parsed.project as string,
@@ -652,7 +656,7 @@ export function parseMemory(raw: string): ParseMemoryResult {
     writer: parsed.writer as string,
     created: parsed.created as string,
     status,
-    body: split.body,
+    body: options?.preserveBodyLineEndings ? body : normalizeLineEndings(body),
   };
 
   if (hasFlags) {
@@ -666,6 +670,34 @@ function createFlowSeq(doc: Document, items: readonly string[]): YAMLSeq {
   const seq = doc.createNode([...items]) as YAMLSeq;
   seq.flow = true;
   return seq;
+}
+
+/** Rewrite validated frontmatter and splice back the original body bytes. */
+export function adoptMemoryFrontmatter(
+  bytes: Buffer,
+  text: string,
+  status: "active" | "flagged",
+  flags: readonly string[],
+): Buffer {
+  const split = splitFrontmatter(text);
+  if (!split.ok) throw new MemoryFormatError(split.error);
+  const doc = parseDocument(split.yamlText, {
+    logLevel: "error",
+    prettyErrors: false,
+  });
+  doc.set("writer", "external");
+  doc.set("status", status);
+  if (status === "flagged") doc.set("flags", createFlowSeq(doc, flags));
+  else doc.delete("flags");
+  const frontmatter = doc.toString({
+    lineWidth: 0,
+    flowCollectionPadding: false,
+  });
+  const offset = Buffer.byteLength(text.slice(0, split.bodyOffset));
+  return Buffer.concat([
+    Buffer.from(`---\n${frontmatter}---\n`),
+    bytes.subarray(offset),
+  ]);
 }
 
 export function serializeMemory(memory: MemoryFile): string {

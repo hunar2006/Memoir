@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { parseMemory, serializeMemory } from "./format.js";
@@ -20,6 +21,7 @@ export {
 
 export interface WriteAtomicOptions {
   beforeRename?: (tmpPath: string, targetPath: string) => void | Promise<void>;
+  replacing?: boolean;
 }
 
 const OS_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
@@ -99,23 +101,30 @@ function toOpenStagingError(error: unknown): StoreFileError {
 
 export async function writeFileAtomic(
   targetPath: string,
-  content: string,
+  content: string | Buffer,
   options?: WriteAtomicOptions,
 ): Promise<void> {
-  const dir = path.dirname(targetPath);
-  const tmpPath = tempFilePath(targetPath);
+  let tmpPath = tempFilePath(targetPath);
 
-  try {
-    await fs.mkdir(dir, { recursive: true });
-  } catch (error) {
-    throw toWriteError(error);
+  if (!options?.replacing) {
+    try {
+      await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    } catch (error) {
+      throw toWriteError(error);
+    }
   }
 
   let tmpCreated = false;
   try {
     let handle: fs.FileHandle;
     try {
-      handle = await fs.open(tmpPath, "wx");
+      handle = await fs.open(tmpPath, "wx").catch((error: unknown) => {
+        if (!options?.replacing || extractOsCode(error) !== "EEXIST")
+          throw error;
+        // Leave an abandoned stage alone and create a fresh sibling exclusively.
+        tmpPath = `${tmpPath}.${randomUUID()}.tmp`;
+        return fs.open(tmpPath, "wx");
+      });
     } catch (error) {
       throw toOpenStagingError(error);
     }

@@ -17,7 +17,7 @@ try {
     await assertStoreAvailable(store);
     const stats = await withWriteLock(store, async (lock) => {
       await lock.assertHeld();
-      return rebuildIndex(store, { logger: () => {} });
+      return rebuildIndex(store);
     });
     process.stdout.write(
       `Indexed ${stats.indexed} memories. Skipped ${stats.skipped}.\n`,
