@@ -28,13 +28,18 @@ No model reviews its own code. Sol built P2-03 stage 1 and P2-08 stage 1, so Neo
 
 | PR | Task | State | Next step |
 |---|---|---|---|
-| #22 | P2-08 index time check | Hydrogen merging main and switching to `HEURISTIC_LABELS` | Opus line pass, Neon review, merge |
-| #13 | P4-01 git library | Sol approved at 080436e; after updating with main, Windows node 24 git integration tests hit the 5 s vitest timeout | Neon measuring; explicit timeout or perf fix; then merge (not safety) |
+| #22 | P2-08 index time check | main merged and `HEURISTIC_LABELS` used (head e169863); CI red on all four jobs | Hydrogen: marking tests write hostile notes that P2-08 now keeps out of the index (keep both properties); nul-roundtrip timeouts (check reconcile speed first); two other failures. Then Opus line pass, Neon review, merge |
+
+Also merged since the last update: #13 (P4-01), #32 (112 held-out cases by Sol, D-55 met), #33 (eval adapter follows D-54).
+
+## Builder quota (2026-12-03 evening)
+
+Neon and Hydrogen are out on every provider: Antigravity resets about 3.5 h after 21:00 UTC; Cursor Gemini resets 2026-12-13; Devin weekly quota exhausted. Sol is paid and reserved for reviews and held-out cases, so building waits for Antigravity. Pending delegations to restart then: P2-08 CI fix (above) and Neon's briefs for P2-10, P4-03, P4-04, P4-06 (none were pushed).
 
 ## Follow-ups without briefs
 
 1. Scoped bm25 or per-scope ranking in `src/index/**` (FTS5 corpus statistics include unreadable projects), plus HMAC cursors for `get_project`. After #22 merges. Orchestrator decision: fix before phase 2 signoff rather than accept.
-2. `scripts/eval/adapter.ts` still forces review on `dangerous-shell` (`D47_FORCED_REVIEW_LABELS`); align with D-54 before P3-03.
+2. The eval adapter scores with the raw vendored detectors, not `scoreMemory` (no D-34 union, no D-56 placeholders). Switch it to the production scorer before P3-03 reports numbers.
 3. `tests/index/nul-roundtrip.test.ts` timed out once on Windows node 24 (5 s default); give heavy SQLite tests an explicit timeout.
 4. P2-07 safety review: ask Hunar before the full suite.
 
