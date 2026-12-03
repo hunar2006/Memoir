@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { constants as fsConstants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -15,6 +16,7 @@ import {
 } from "./types.js";
 
 const UTF8_STRICT_DECODER = new TextDecoder("utf-8", { fatal: true });
+const READ_CHUNK_BYTES = 64 * 1024;
 const OPEN_READ_FLAGS =
   fsConstants.O_RDONLY |
   (fsConstants.O_NOFOLLOW ?? 0) |
@@ -32,8 +34,16 @@ interface FileStamp {
 
 interface CachedPolicy {
   readonly stamp: FileStamp;
+  readonly contentHash: string;
   readonly policy: PermissionsPolicy;
 }
+
+type PathValidationResult =
+  | {
+      readonly ok: true;
+      readonly realFilePath: string;
+    }
+  | { readonly ok: false; readonly error: PermissionsErrorInfo };
 
 export interface PermissionsLoaderOptions {
   readonly logger?: (line: string) => void;
@@ -64,6 +74,16 @@ function sameFileIdentity(left: BigIntStats, right: BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
+function sameStatMetadata(left: BigIntStats, right: BigIntStats): boolean {
+  return (
+    sameFileIdentity(left, right) &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs &&
+    left.size === right.size &&
+    left.mode === right.mode
+  );
+}
+
 function isDirectChildInside(
   childRealPath: string,
   parentRealPath: string,
@@ -87,6 +107,83 @@ function sameStamp(left: FileStamp, right: FileStamp): boolean {
     left.size === right.size &&
     left.mode === right.mode
   );
+}
+
+async function readBounded(
+  handle: fs.FileHandle,
+  maxBytes: number,
+): Promise<Buffer | null> {
+  const limit = maxBytes + 1;
+  const scratch = Buffer.allocUnsafe(Math.min(limit, READ_CHUNK_BYTES));
+  const chunks: Buffer[] = [];
+  let totalRead = 0;
+
+  while (totalRead < limit) {
+    const toRead = Math.min(scratch.length, limit - totalRead);
+    const { bytesRead } = await handle.read(scratch, 0, toRead, totalRead);
+    if (bytesRead === 0) {
+      break;
+    }
+    totalRead += bytesRead;
+    if (totalRead > maxBytes) {
+      return null;
+    }
+    chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
+  }
+
+  return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, totalRead);
+}
+
+async function validatePathForHandle(
+  filePath: string,
+  storeStat: BigIntStats,
+  realStorePath: string | null,
+  opened: BigIntStats,
+): Promise<PathValidationResult> {
+  const pathStat = await fs.lstat(filePath, { bigint: true });
+  if (pathStat.isSymbolicLink()) {
+    return {
+      ok: false,
+      error: { code: PERMISSIONS_FAILURE_CODES.SYMLINK_NOT_ALLOWED },
+    };
+  }
+  if (!pathStat.isFile()) {
+    return {
+      ok: false,
+      error: { code: PERMISSIONS_FAILURE_CODES.FILE_NOT_REGULAR },
+    };
+  }
+
+  const realFilePath = await fs.realpath(filePath);
+  const realStat = await fs.lstat(realFilePath, { bigint: true });
+  const parentStat = await fs.stat(path.dirname(realFilePath), {
+    bigint: true,
+  });
+  if (
+    (realStorePath !== null &&
+      !isDirectChildInside(realFilePath, realStorePath)) ||
+    !parentStat.isDirectory() ||
+    !sameFileIdentity(storeStat, parentStat) ||
+    path.basename(realFilePath) !== PERMISSIONS_FILE_NAME ||
+    !realStat.isFile()
+  ) {
+    return {
+      ok: false,
+      error: { code: PERMISSIONS_FAILURE_CODES.SYMLINK_NOT_ALLOWED },
+    };
+  }
+
+  if (
+    !sameStatMetadata(opened, pathStat) ||
+    !sameStatMetadata(opened, realStat)
+  ) {
+    return {
+      ok: false,
+      error: { code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE },
+    };
+  }
+
+  return { ok: true, realFilePath };
 }
 
 export function permissionsFilePath(storePath: string): string {
@@ -160,59 +257,67 @@ export class PermissionsLoader {
       if (!opened.isFile()) {
         return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_NOT_REGULAR });
       }
-      if (!sameFileIdentity(before, opened)) {
+      if (!sameStatMetadata(before, opened)) {
         return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
       }
 
-      const realFilePath = await fs.realpath(filePath);
-      const after = await fs.lstat(realFilePath, { bigint: true });
-      const parentStat = await fs.stat(path.dirname(realFilePath), {
-        bigint: true,
-      });
-      if (
-        (realStorePath !== null &&
-          !isDirectChildInside(realFilePath, realStorePath)) ||
-        !parentStat.isDirectory() ||
-        !sameFileIdentity(storeStat, parentStat) ||
-        path.basename(realFilePath) !== PERMISSIONS_FILE_NAME ||
-        !after.isFile() ||
-        !sameFileIdentity(opened, after)
-      ) {
-        return this.fail({
-          code: PERMISSIONS_FAILURE_CODES.SYMLINK_NOT_ALLOWED,
-        });
+      const initialPath = await validatePathForHandle(
+        filePath,
+        storeStat,
+        realStorePath,
+        opened,
+      );
+      if (!initialPath.ok) {
+        return this.fail(initialPath.error);
       }
 
       if (opened.size > BigInt(MAX_PERMISSIONS_FILE_BYTES)) {
         return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_TOO_LARGE });
       }
 
-      const stamp: FileStamp = {
-        realFilePath,
-        dev: opened.dev,
-        ino: opened.ino,
-        mtimeNs: opened.mtimeNs,
-        ctimeNs: opened.ctimeNs,
-        size: opened.size,
-        mode: opened.mode,
-      };
-
-      if (this.cached !== null && sameStamp(this.cached.stamp, stamp)) {
-        return { ok: true, policy: this.cached.policy, fromCache: true };
-      }
-
-      const rawBytes = await handle.readFile();
-      if (rawBytes.byteLength > MAX_PERMISSIONS_FILE_BYTES) {
+      const rawBytes = await readBounded(handle, MAX_PERMISSIONS_FILE_BYTES);
+      if (rawBytes === null) {
         return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_TOO_LARGE });
+      }
+      if (BigInt(rawBytes.byteLength) !== opened.size) {
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
       }
 
       const afterRead = await handle.stat({ bigint: true });
-      if (
-        BigInt(rawBytes.byteLength) !== opened.size ||
-        afterRead.mtimeNs !== opened.mtimeNs ||
-        afterRead.size !== opened.size
-      ) {
+      if (!sameStatMetadata(opened, afterRead)) {
         return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
+      }
+
+      const finalPath = await validatePathForHandle(
+        filePath,
+        storeStat,
+        realStorePath,
+        opened,
+      );
+      if (!finalPath.ok) {
+        return this.fail(finalPath.error);
+      }
+      if (finalPath.realFilePath !== initialPath.realFilePath) {
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
+      }
+
+      const stamp: FileStamp = {
+        realFilePath: finalPath.realFilePath,
+        dev: afterRead.dev,
+        ino: afterRead.ino,
+        mtimeNs: afterRead.mtimeNs,
+        ctimeNs: afterRead.ctimeNs,
+        size: afterRead.size,
+        mode: afterRead.mode,
+      };
+      const contentHash = createHash("sha256").update(rawBytes).digest("hex");
+
+      if (
+        this.cached !== null &&
+        sameStamp(this.cached.stamp, stamp) &&
+        this.cached.contentHash === contentHash
+      ) {
+        return { ok: true, policy: this.cached.policy, fromCache: true };
       }
 
       let rawText: string;
@@ -227,7 +332,7 @@ export class PermissionsLoader {
         return this.fail(parsed.error);
       }
 
-      this.cached = { stamp, policy: parsed.policy };
+      this.cached = { stamp, contentHash, policy: parsed.policy };
       return { ok: true, policy: parsed.policy, fromCache: false };
     } catch (error) {
       return this.fail({ code: classifyFsError(error) });

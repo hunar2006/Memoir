@@ -13,12 +13,15 @@ export async function getProject(
   if (!canReadProject(permission, input.project)) {
     throw new ToolError("NOT_FOUND");
   }
-  const result = await context.read((index) =>
-    index.getProject({
+  const result = await context.read((index) => {
+    if (index.getProjectSummary(input.project, [input.project]) === null) {
+      throw new ToolError("NOT_FOUND");
+    }
+    return index.getProject({
       ...input,
       allowedProjects: [input.project],
-    }),
-  );
+    });
+  });
   if (!result) throw new ToolError("NOT_FOUND");
   const { nextCursor, ...project } = result;
   return toolSuccess(renderMemoryRecords(project.memories), {

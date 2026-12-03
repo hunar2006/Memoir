@@ -2,13 +2,15 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   generateId,
   projectDir,
   writeMemoryFile,
   type MemoryFile,
 } from "../../src/store/index.js";
+import { ToolContext } from "../../src/tools/context.js";
+import { dispatchToolCall } from "../../src/tools/dispatch.js";
 import { writeSyntheticPermissions } from "../tools/helpers.js";
 import { expectError, Rpc, success } from "../tools/wire.js";
 
@@ -525,4 +527,246 @@ describe("MCP tool permissions enforcement", () => {
     });
     expect(emptyList.content[0].text).toBe(`${NOTICE} 0 results.`);
   }, 40_000);
+
+  it("returns byte-identical NOT_FOUND for missing and unreadable projects on get_project and list_memories including cursors", async () => {
+    await seed({
+      id: generateId(100),
+      project: "alpha",
+      created: "2026-10-01T10:00:00Z",
+      body: "maple alpha first",
+    });
+    await seed({
+      id: generateId(200),
+      project: "alpha",
+      created: "2026-10-02T10:00:00Z",
+      body: "maple alpha second",
+    });
+    await seed({
+      id: generateId(300),
+      project: "secret-proj",
+      created: "2026-10-03T10:00:00Z",
+      body: "maple secret note",
+    });
+    await writeSyntheticPermissions(store, {
+      clients: {
+        scoped: { read: true, write: false, projects: ["alpha"] },
+        "no-read": { read: false, write: true, projects: ["*"] },
+        wildcard: { read: true, write: false, projects: ["*"] },
+      },
+    });
+
+    const [scoped, noRead, wildcard] = await Promise.all([
+      server("scoped"),
+      server("no-read"),
+      server("wildcard"),
+    ]);
+
+    const alphaPage = success(
+      await scoped.call("get_project", { project: "alpha", limit: 1 }),
+    );
+    expect(alphaPage.next_cursor).not.toBeNull();
+    const alphaListPage = success(
+      await scoped.call("list_memories", { project: "alpha", limit: 1 }),
+    );
+    expect(alphaListPage.next_cursor).not.toBeNull();
+
+    for (const extra of [
+      {},
+      { cursor: "malformed-cursor" },
+      { cursor: alphaPage.next_cursor! },
+    ]) {
+      const missingGet = await wildcard.call("get_project", {
+        project: "does-not-exist",
+        ...extra,
+      });
+      const deniedGet = await scoped.call("get_project", {
+        project: "secret-proj",
+        ...extra,
+      });
+      const noReadGet = await noRead.call("get_project", {
+        project: "alpha",
+        ...extra,
+      });
+      expectError(missingGet, "NOT_FOUND");
+      expect(JSON.stringify(deniedGet)).toBe(JSON.stringify(missingGet));
+      expect(JSON.stringify(noReadGet)).toBe(JSON.stringify(missingGet));
+    }
+
+    for (const extra of [
+      {},
+      { cursor: "malformed-cursor" },
+      { cursor: alphaListPage.next_cursor! },
+    ]) {
+      const missingList = await wildcard.call("list_memories", {
+        project: "does-not-exist",
+        ...extra,
+      });
+      const deniedList = await scoped.call("list_memories", {
+        project: "secret-proj",
+        ...extra,
+      });
+      const noReadList = await noRead.call("list_memories", {
+        project: "alpha",
+        ...extra,
+      });
+      expectError(missingList, "NOT_FOUND");
+      expect(JSON.stringify(deniedList)).toBe(JSON.stringify(missingList));
+      expect(JSON.stringify(noReadList)).toBe(JSON.stringify(missingList));
+    }
+  }, 40_000);
+
+  it("authenticates list cursors with HMAC without leaking scope and rejects policy changes, restarts, tampering, and cross-client reuse", async () => {
+    const a3 = await seed({
+      id: generateId(300),
+      project: "alpha",
+      created: "2026-10-03T10:00:00Z",
+      body: "maple alpha three",
+    });
+    const a2 = await seed({
+      id: generateId(200),
+      project: "alpha",
+      created: "2026-10-02T10:00:00Z",
+      body: "maple alpha two",
+    });
+    const a1 = await seed({
+      id: generateId(100),
+      project: "alpha",
+      created: "2026-10-01T10:00:00Z",
+      body: "maple alpha one",
+    });
+    await seed({
+      id: generateId(400),
+      project: "secret-proj",
+      created: "2026-10-04T10:00:00Z",
+      body: "maple secret",
+    });
+
+    const permPath = await writeSyntheticPermissions(store, {
+      clients: {
+        scoped: { read: true, write: false, projects: ["alpha"] },
+        peer: { read: true, write: false, projects: ["alpha"] },
+      },
+    });
+
+    const rpc = await server("scoped");
+    const first = success(await rpc.call("list_memories", { limit: 1 }));
+    expect(first.projects).toEqual(["alpha"]);
+    expect(first.items.map(({ id }) => id)).toEqual([a3.id]);
+    expect(first.next_cursor).not.toBeNull();
+    const cursorBeforePolicyChange = first.next_cursor!;
+
+    // Fresh cursor on identical call (random nonce prevents comparing tokens to detect policy edits).
+    const repeat = success(await rpc.call("list_memories", { limit: 1 }));
+    expect(repeat.next_cursor).not.toBeNull();
+    expect(repeat.next_cursor).not.toBe(cursorBeforePolicyChange);
+
+    // Valid paging works under unchanged policy.
+    const page2 = success(
+      await rpc.call("list_memories", {
+        limit: 1,
+        cursor: cursorBeforePolicyChange,
+      }),
+    );
+    expect(page2.items.map(({ id }) => id)).toEqual([a2.id]);
+    const page3 = success(
+      await rpc.call("list_memories", { limit: 1, cursor: page2.next_cursor! }),
+    );
+    expect(page3.items.map(({ id }) => id)).toEqual([a1.id]);
+    expect(page3.next_cursor).toBeNull();
+
+    // Policy change adding an empty project ("beta") must reject the old cursor,
+    // and the new cursor payload must not encode the unindexed grant.
+    await writeSyntheticPermissions(store, {
+      clients: {
+        scoped: { read: true, write: false, projects: ["alpha", "beta"] },
+        peer: { read: true, write: false, projects: ["alpha", "beta"] },
+      },
+    });
+    const t1 = new Date(Date.now() + 5_000);
+    await fs.utimes(permPath, t1, t1);
+
+    expectError(
+      await rpc.call("list_memories", {
+        limit: 1,
+        cursor: cursorBeforePolicyChange,
+      }),
+      "INVALID_INPUT",
+    );
+
+    const afterPolicyChange = success(
+      await rpc.call("list_memories", { limit: 1 }),
+    );
+    expect(afterPolicyChange.projects).toEqual(["alpha"]);
+    expect(afterPolicyChange.next_cursor).not.toBeNull();
+    const cursorAfterPolicyChange = afterPolicyChange.next_cursor!;
+
+    const [payloadBefore] = cursorBeforePolicyChange.split(".");
+    const [payloadAfter] = cursorAfterPolicyChange.split(".");
+    expect(payloadAfter).toBe(payloadBefore);
+
+    // Tampered cursor or stripped inner payload must fail with INVALID_INPUT.
+    expectError(
+      await rpc.call("list_memories", {
+        limit: 1,
+        cursor: payloadAfter,
+      }),
+      "INVALID_INPUT",
+    );
+    const flippedLastChar =
+      cursorAfterPolicyChange.slice(0, -1) +
+      (cursorAfterPolicyChange.endsWith("A") ? "B" : "A");
+    expectError(
+      await rpc.call("list_memories", {
+        limit: 1,
+        cursor: flippedLastChar,
+      }),
+      "INVALID_INPUT",
+    );
+
+    // Filter change must reject the cursor.
+    expectError(
+      await rpc.call("list_memories", {
+        limit: 1,
+        tags: ["note"],
+        cursor: cursorAfterPolicyChange,
+      }),
+      "INVALID_INPUT",
+    );
+
+    // Restarted server (fresh per-process random key) must reject the previous process's cursor.
+    const restarted = await server("scoped");
+    expectError(
+      await restarted.call("list_memories", {
+        limit: 1,
+        cursor: cursorAfterPolicyChange,
+      }),
+      "INVALID_INPUT",
+    );
+
+    // Different client id sharing the same ToolContext and identical scope must reject the cursor.
+    const context = new ToolContext(store);
+    try {
+      vi.stubEnv("MEMOIR_CLIENT", "scoped");
+      const scopedResult = await dispatchToolCall(context, "list_memories", {
+        limit: 1,
+      });
+      const scopedCursor = (
+        scopedResult.structuredContent as { next_cursor: string | null }
+      ).next_cursor;
+      expect(scopedCursor).not.toBeNull();
+
+      vi.stubEnv("MEMOIR_CLIENT", "peer");
+      const peerResult = await dispatchToolCall(context, "list_memories", {
+        limit: 1,
+        cursor: scopedCursor!,
+      });
+      expect(peerResult).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "INVALID_INPUT" } },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await context.close();
+    }
+  }, 45_000);
 });

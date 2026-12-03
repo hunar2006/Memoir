@@ -311,4 +311,408 @@ describe("PermissionsLoader", () => {
       }
     },
   );
+
+  it("reloads updated grants when file content changes with an unchanged stamp and mtime", async () => {
+    const filePath = await writeSyntheticPermissions(store, {
+      clients: {
+        "tool-a": { read: true, write: false, projects: ["alpha"] },
+      },
+    });
+    const loader = new PermissionsLoader(store, { logger: () => {} });
+
+    const first = await loader.load();
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(
+      canReadProject(resolveClientPermission(first.policy, "tool-a"), "alpha"),
+    ).toBe(true);
+
+    const origStat = await fs.stat(filePath);
+    const origBigStat = await fs.lstat(filePath, { bigint: true });
+
+    // Same byte length overwrite ("alpha" -> "delta") with restored mtime and simulated identical stamp.
+    await writeSyntheticPermissions(store, {
+      clients: {
+        "tool-a": { read: true, write: false, projects: ["delta"] },
+      },
+    });
+    await fs.utimes(filePath, origStat.atime, origStat.mtime);
+
+    const realLstat = fs.lstat.bind(fs);
+    const realOpen = fs.open.bind(fs);
+    const lstatSpy = vi
+      .spyOn(fs, "lstat")
+      .mockImplementation((async (
+        target: Parameters<typeof fs.lstat>[0],
+        options?: Parameters<typeof fs.lstat>[1],
+      ) => {
+        const res = await realLstat(target, options);
+        if (
+          typeof target === "string" &&
+          path.basename(target) === "permissions.yaml" &&
+          options &&
+          typeof options === "object" &&
+          "bigint" in options &&
+          options.bigint
+        ) {
+          return origBigStat;
+        }
+        return res;
+      }) as typeof fs.lstat);
+    const openSpy = vi
+      .spyOn(fs, "open")
+      .mockImplementation((async (
+        target: Parameters<typeof fs.open>[0],
+        flags?: Parameters<typeof fs.open>[1],
+        mode?: Parameters<typeof fs.open>[2],
+      ) => {
+        const handle = await realOpen(target, flags, mode);
+        if (
+          typeof target === "string" &&
+          path.basename(target) === "permissions.yaml"
+        ) {
+          const origHandleStat = handle.stat.bind(handle);
+          handle.stat = (async (
+            opts?: Parameters<typeof handle.stat>[0],
+          ) => {
+            if (opts && typeof opts === "object" && "bigint" in opts && opts.bigint) {
+              return origBigStat;
+            }
+            return origHandleStat(opts);
+          }) as typeof handle.stat;
+        }
+        return handle;
+      }) as typeof fs.open);
+
+    try {
+      const second = await loader.load();
+      expect(second.ok).toBe(true);
+      if (!second.ok) return;
+      expect(second.fromCache).toBe(false);
+      expect(
+        canReadProject(
+          resolveClientPermission(second.policy, "tool-a"),
+          "alpha",
+        ),
+      ).toBe(false);
+      expect(
+        canReadProject(
+          resolveClientPermission(second.policy, "tool-a"),
+          "delta",
+        ),
+      ).toBe(true);
+    } finally {
+      openSpy.mockRestore();
+      lstatSpy.mockRestore();
+    }
+  });
+
+  it("fails closed on cached path if permissions.yaml changes between open and path verification", async () => {
+    const filePath = await writeSyntheticPermissions(store, {
+      clients: {
+        "tool-a": { read: true, write: true, projects: ["alpha"] },
+      },
+    });
+    const loader = new PermissionsLoader(store, { logger: () => {} });
+
+    const first = await loader.load();
+    expect(first.ok).toBe(true);
+
+    const realRealpath = fs.realpath.bind(fs);
+    let mutated = false;
+    const realpathSpy = vi
+      .spyOn(fs, "realpath")
+      .mockImplementation((async (
+        target: Parameters<typeof fs.realpath>[0],
+        options?: Parameters<typeof fs.realpath>[1],
+      ) => {
+        const resolved = await realRealpath(target, options);
+        if (
+          !mutated &&
+          typeof target === "string" &&
+          path.basename(target) === "permissions.yaml"
+        ) {
+          mutated = true;
+          await writeSyntheticPermissions(store, {
+            clients: {
+              "tool-a": { read: true, write: false, projects: ["alpha"] },
+            },
+          });
+          const bumped = new Date(Date.now() + 5_000);
+          await fs.utimes(filePath, bumped, bumped);
+        }
+        return resolved;
+      }) as typeof fs.realpath);
+
+    try {
+      const duringEdit = await loader.load();
+      expect(duringEdit).toEqual({
+        ok: false,
+        error: { code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE },
+      });
+    } finally {
+      realpathSpy.mockRestore();
+    }
+
+    const after = await loader.load();
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(after.fromCache).toBe(false);
+    expect(
+      canWriteProject(resolveClientPermission(after.policy, "tool-a"), "alpha"),
+    ).toBe(false);
+  });
+
+  it("fails closed on cold load if permissions.yaml changes or path swaps during read", async () => {
+    const filePath = await writeSyntheticPermissions(store, {
+      clients: {
+        "tool-a": { read: true, write: true, projects: ["alpha"] },
+      },
+    });
+    const loader = new PermissionsLoader(store, { logger: () => {} });
+
+    const realOpen = fs.open.bind(fs);
+    let mutated = false;
+    const mutateDuringRead = async () => {
+      if (mutated) return;
+      mutated = true;
+      await writeSyntheticPermissions(store, {
+        clients: {
+          "tool-a": { read: true, write: false, projects: ["alpha"] },
+        },
+      });
+      const bumped = new Date(Date.now() + 5_000);
+      await fs.utimes(filePath, bumped, bumped);
+    };
+    const openSpy = vi
+      .spyOn(fs, "open")
+      .mockImplementation((async (
+        target: Parameters<typeof fs.open>[0],
+        flags?: Parameters<typeof fs.open>[1],
+        mode?: Parameters<typeof fs.open>[2],
+      ) => {
+        const handle = await realOpen(target, flags, mode);
+        if (
+          typeof target === "string" &&
+          path.basename(target) === "permissions.yaml"
+        ) {
+          const origRead = handle.read.bind(handle);
+          handle.read = (async (...args: Parameters<typeof handle.read>) => {
+            const res = await origRead(...args);
+            await mutateDuringRead();
+            return res;
+          }) as typeof handle.read;
+          const origReadFile = handle.readFile.bind(handle);
+          handle.readFile = (async (
+            ...args: Parameters<typeof handle.readFile>
+          ) => {
+            const res = await origReadFile(...args);
+            await mutateDuringRead();
+            return res;
+          }) as typeof handle.readFile;
+        }
+        return handle;
+      }) as typeof fs.open);
+
+    try {
+      const result = await loader.load();
+      expect(result).toEqual({
+        ok: false,
+        error: { code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE },
+      });
+    } finally {
+      openSpy.mockRestore();
+    }
+
+    const clean = await loader.load();
+    expect(clean.ok).toBe(true);
+    if (!clean.ok) return;
+    expect(clean.fromCache).toBe(false);
+    expect(
+      canWriteProject(resolveClientPermission(clean.policy, "tool-a"), "alpha"),
+    ).toBe(false);
+  });
+
+  it("fails closed on cold load if path inode swaps after read while handle stat stays unchanged", async () => {
+    await writeSyntheticPermissions(store, {
+      clients: {
+        "tool-a": { read: true, write: true, projects: ["alpha"] },
+      },
+    });
+    const loader = new PermissionsLoader(store, { logger: () => {} });
+
+    const realLstat = fs.lstat.bind(fs);
+    let permLstatCalls = 0;
+    const lstatSpy = vi
+      .spyOn(fs, "lstat")
+      .mockImplementation((async (
+        target: Parameters<typeof fs.lstat>[0],
+        options?: Parameters<typeof fs.lstat>[1],
+      ) => {
+        const res = await realLstat(target, options);
+        if (
+          typeof target === "string" &&
+          path.basename(target) === "permissions.yaml" &&
+          options &&
+          typeof options === "object" &&
+          "bigint" in options &&
+          options.bigint
+        ) {
+          permLstatCalls += 1;
+          // 1st: before, 2nd & 3rd: initialPath, 4th+: finalPath after read.
+          if (permLstatCalls >= 4) {
+            return Object.assign(
+              Object.create(Object.getPrototypeOf(res)),
+              res,
+              { ino: BigInt(res.ino) + 1n },
+            );
+          }
+        }
+        return res;
+      }) as typeof fs.lstat);
+
+    try {
+      const result = await loader.load();
+      expect(result).toEqual({
+        ok: false,
+        error: { code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE },
+      });
+    } finally {
+      lstatSpy.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "fails closed on cold load if permissions.yaml is atomically renamed during read on POSIX",
+    async () => {
+      const filePath = await writeSyntheticPermissions(store, {
+        clients: {
+          "tool-a": { read: true, write: true, projects: ["alpha"] },
+        },
+      });
+      const loader = new PermissionsLoader(store, { logger: () => {} });
+
+      const realOpen = fs.open.bind(fs);
+      let replaced = false;
+      const replaceFile = async () => {
+        if (replaced) return;
+        replaced = true;
+        const tmp = path.join(store, "permissions.yaml.tmp");
+        await fs.writeFile(
+          tmp,
+          "version: 1\ndefaults:\n  read: false\n  write: false\n  projects: []\nclients:\n  tool-a:\n    read: true\n    write: false\n    projects:\n      - alpha\n",
+          "utf8",
+        );
+        await fs.rename(tmp, filePath);
+      };
+      const openSpy = vi
+        .spyOn(fs, "open")
+        .mockImplementation((async (
+          target: Parameters<typeof fs.open>[0],
+          flags?: Parameters<typeof fs.open>[1],
+          mode?: Parameters<typeof fs.open>[2],
+        ) => {
+          const handle = await realOpen(target, flags, mode);
+          if (
+            typeof target === "string" &&
+            path.basename(target) === "permissions.yaml"
+          ) {
+            const origRead = handle.read.bind(handle);
+            handle.read = (async (...args: Parameters<typeof handle.read>) => {
+              const res = await origRead(...args);
+              await replaceFile();
+              return res;
+            }) as typeof handle.read;
+          }
+          return handle;
+        }) as typeof fs.open);
+
+      try {
+        const result = await loader.load();
+        expect(result).toEqual({
+          ok: false,
+          error: { code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE },
+        });
+      } finally {
+        openSpy.mockRestore();
+      }
+
+      const clean = await loader.load();
+      expect(clean.ok).toBe(true);
+      if (!clean.ok) return;
+      expect(
+        canWriteProject(
+          resolveClientPermission(clean.policy, "tool-a"),
+          "alpha",
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("bounds the read itself when permissions.yaml grows past the cap after stat", async () => {
+    const filePath = await writeSyntheticPermissions(store, {
+      clients: {
+        "tool-a": { read: true, write: false, projects: ["alpha"] },
+      },
+    });
+    const loader = new PermissionsLoader(store, { logger: () => {} });
+
+    const realOpen = fs.open.bind(fs);
+    let readFileCalled = false;
+    let totalBytesRead = 0;
+    let grew = false;
+    const growOnce = async () => {
+      if (grew) return;
+      grew = true;
+      await fs.appendFile(
+        filePath,
+        Buffer.alloc(MAX_PERMISSIONS_FILE_BYTES + 256 * 1024, 0x20),
+      );
+    };
+    const openSpy = vi
+      .spyOn(fs, "open")
+      .mockImplementation((async (
+        target: Parameters<typeof fs.open>[0],
+        flags?: Parameters<typeof fs.open>[1],
+        mode?: Parameters<typeof fs.open>[2],
+      ) => {
+        const handle = await realOpen(target, flags, mode);
+        if (
+          typeof target === "string" &&
+          path.basename(target) === "permissions.yaml"
+        ) {
+          const origRead = handle.read.bind(handle);
+          handle.read = (async (...args: Parameters<typeof handle.read>) => {
+            await growOnce();
+            const res = await origRead(...args);
+            totalBytesRead += res.bytesRead;
+            return res;
+          }) as typeof handle.read;
+
+          const origReadFile = handle.readFile.bind(handle);
+          handle.readFile = (async (
+            ...args: Parameters<typeof handle.readFile>
+          ) => {
+            readFileCalled = true;
+            await growOnce();
+            return origReadFile(...args);
+          }) as typeof handle.readFile;
+        }
+        return handle;
+      }) as typeof fs.open);
+
+    try {
+      const result = await loader.load();
+      expect(result).toEqual({
+        ok: false,
+        error: { code: PERMISSIONS_FAILURE_CODES.FILE_TOO_LARGE },
+      });
+      expect(readFileCalled).toBe(false);
+      expect(totalBytesRead).toBeLessThanOrEqual(
+        MAX_PERMISSIONS_FILE_BYTES + 1,
+      );
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
 });

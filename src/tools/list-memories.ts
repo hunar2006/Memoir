@@ -1,6 +1,10 @@
 import type { IndexedMemory } from "../index/index.js";
-import { canReadProject, resolveReadScope } from "../permissions/index.js";
-import type { ToolContext } from "./context.js";
+import {
+  canReadProject,
+  resolveReadScope,
+  type ReadScope,
+} from "../permissions/index.js";
+import type { ListCursorBinding, ToolContext } from "./context.js";
 import { ToolError, toolSuccess } from "./errors.js";
 import {
   MEMORY_NOTICE,
@@ -8,6 +12,21 @@ import {
   renderMemoryRecords,
 } from "./render-memory.js";
 import type { ListMemoriesInput } from "./schemas.js";
+
+function buildCursorBinding(
+  client: string,
+  scope: ReadScope,
+  input: ListMemoriesInput,
+): ListCursorBinding {
+  return {
+    client,
+    scope,
+    project: input.project ?? null,
+    tags: input.tags ?? null,
+    writer: input.writer ?? null,
+    status: input.status ?? null,
+  };
+}
 
 function formatListResult(
   projects: string[],
@@ -35,28 +54,37 @@ export async function listMemories(
   input: ListMemoriesInput,
 ) {
   const permission = await context.loadClientPermission(client);
+  const scope = resolveReadScope(permission);
+  const binding = buildCursorBinding(client, scope, input);
+
   if (input.project !== undefined) {
     const project = input.project;
     if (!canReadProject(permission, project)) {
       throw new ToolError("NOT_FOUND");
     }
-    const scope = resolveReadScope(permission);
     const allowed = scope.kind === "projects" ? scope.projects : undefined;
     const { projects, items, nextCursor } = await context.read((index) => {
       if (index.listProjects([project]).length === 0) {
         throw new ToolError("NOT_FOUND");
       }
+      const innerCursor =
+        input.cursor !== undefined
+          ? context.unwrapListCursor(binding, input.cursor)
+          : undefined;
       return {
         projects: index.listProjects(allowed),
-        ...index.list(
-          allowed === undefined ? input : { ...input, projects: allowed },
-        ),
+        ...index.list({
+          ...input,
+          ...(innerCursor === undefined ? {} : { cursor: innerCursor }),
+          projects: [project],
+        }),
       };
     });
-    return formatListResult(projects, items, nextCursor);
+    const signedCursor =
+      nextCursor === null ? null : context.wrapListCursor(binding, nextCursor);
+    return formatListResult(projects, items, signedCursor);
   }
 
-  const scope = resolveReadScope(permission);
   if (scope.kind === "none") {
     if (input.cursor !== undefined) {
       throw new ToolError("INVALID_INPUT");
@@ -64,12 +92,29 @@ export async function listMemories(
     return formatListResult([], [], null);
   }
 
+  const innerCursor =
+    input.cursor !== undefined
+      ? context.unwrapListCursor(binding, input.cursor)
+      : undefined;
   const allowed = scope.kind === "projects" ? scope.projects : undefined;
-  const { projects, items, nextCursor } = await context.read((index) => ({
-    projects: index.listProjects(allowed),
-    ...index.list(
-      allowed === undefined ? input : { ...input, projects: allowed },
-    ),
-  }));
-  return formatListResult(projects, items, nextCursor);
+  const { projects, items, nextCursor } = await context.read((index) => {
+    const visibleProjects = index.listProjects(allowed);
+    if (visibleProjects.length === 0) {
+      if (innerCursor !== undefined) {
+        throw new ToolError("INVALID_INPUT");
+      }
+      return { projects: [], items: [], nextCursor: null };
+    }
+    return {
+      projects: visibleProjects,
+      ...index.list({
+        ...input,
+        ...(innerCursor === undefined ? {} : { cursor: innerCursor }),
+        projects: visibleProjects,
+      }),
+    };
+  });
+  const signedCursor =
+    nextCursor === null ? null : context.wrapListCursor(binding, nextCursor);
+  return formatListResult(projects, items, signedCursor);
 }
