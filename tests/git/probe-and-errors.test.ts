@@ -1,3 +1,4 @@
+import type * as ChildProcessModule from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -18,7 +19,9 @@ import {
   GIT_UNAVAILABLE_STDERR_LINE,
   GIT_UNAVAILABLE_WARNING,
   GitError,
+  createGitProcessState,
   createStoreGit,
+  resetProcessGitState,
 } from "../../src/git/index.js";
 import { runHermeticGit } from "../../src/git/runner.js";
 
@@ -62,9 +65,11 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
 
   beforeEach(() => {
     execFileMock.mockReset();
+    resetProcessGitState();
   });
 
   afterEach(async () => {
+    resetProcessGitState();
     for (const dir of tempDirs.splice(0)) {
       await fs.rm(dir, {
         recursive: true,
@@ -75,16 +80,17 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     }
   });
 
-  it("probes git --version once per instance via execFile without shell and caches concurrent calls", async () => {
+  it("probes git --version once per process via execFile without shell and caches concurrent calls across clients", async () => {
     mockExecFileCallback(() => ({ stdout: "git version 2.50.0\n" }));
 
-    const git = createStoreGit();
+    const clientA = createStoreGit();
+    const clientB = createStoreGit();
     const [r1, r2, r3] = await Promise.all([
-      git.probe(),
-      git.probe(),
-      git.probe(),
+      clientA.probe(),
+      clientB.probe(),
+      clientA.probe(),
     ]);
-    const r4 = await git.probe();
+    const r4 = await clientB.probe();
 
     expect(r1).toEqual({ available: true });
     expect(r2).toEqual({ available: true });
@@ -103,7 +109,7 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     expect(options.windowsHide).toBe(true);
   });
 
-  it("does not consume GIT_UNAVAILABLE warning on startup probe and emits it once across save/hold calls", async () => {
+  it("shares GIT_UNAVAILABLE probe and once-per-process warning across two clients after startup probe, while supporting isolated test state", async () => {
     const store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-git-miss-"));
     tempDirs.push(store);
     const notePath = path.join(store, "projects", "alpha", `${VALID_ID}.md`);
@@ -116,14 +122,21 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     mockExecFileCallback(() => ({ error: enoent }));
 
     const stderrLines: string[] = [];
-    const git = createStoreGit({ stderr: (line) => stderrLines.push(line) });
+    const clientA = createStoreGit({
+      stderr: (line) => stderrLines.push(line),
+    });
+    const clientB = createStoreGit({
+      stderr: (line) => stderrLines.push(line),
+    });
 
-    expect(await git.probe()).toEqual({ available: false });
-    expect(await git.probe()).toEqual({ available: false });
+    // Startup probes on both clients share a single git --version invocation and do not consume the warning.
+    expect(await clientA.probe()).toEqual({ available: false });
+    expect(await clientB.probe()).toEqual({ available: false });
     expect(stderrLines).toEqual([]);
     expect(execFileMock).toHaveBeenCalledTimes(1);
 
-    const first = await git.commitSave(store, {
+    // First save on clientA emits the single process-wide warning and stderr line.
+    const first = await clientA.commitSave(store, {
       filePath: notePath,
       writer: "claude-code",
       id: VALID_ID,
@@ -137,51 +150,53 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     expect("commit" in first).toBe(false);
     expect(stderrLines).toEqual([GIT_UNAVAILABLE_STDERR_LINE]);
 
-    const second = await git.commitSave(store, {
+    // Second client in the same process gets neither warning nor second stderr line nor second probe.
+    const secondClientSave = await clientB.commitSave(store, {
       filePath: notePath,
       writer: "claude-code",
       id: VALID_ID,
       project: "alpha",
       status: "active",
     });
-    expect(second).toEqual({ status: "unavailable" });
-    expect("warning" in second).toBe(false);
+    expect(secondClientSave).toEqual({ status: "unavailable" });
+    expect("warning" in secondClientSave).toBe(false);
     expect(stderrLines).toEqual([GIT_UNAVAILABLE_STDERR_LINE]);
 
-    const third = await git.commitHold(store, {
+    const thirdHold = await clientA.commitHold(store, {
       filePath: notePath,
       writer: "cursor",
       id: VALID_ID,
       project: "alpha",
       flags: ["approval-bypass"],
     });
-    expect(third).toEqual({ status: "unavailable" });
+    expect(thirdHold).toEqual({ status: "unavailable" });
     expect(stderrLines).toEqual([GIT_UNAVAILABLE_STDERR_LINE]);
 
-    // Still only a single git --version probe for the whole instance lifetime.
+    // Still only a single git --version probe across both process-default clients.
     expect(execFileMock).toHaveBeenCalledTimes(1);
 
-    // A fresh instance has independent state without process restarts.
-    const freshStderr: string[] = [];
-    const freshGit = createStoreGit({
-      stderr: (line) => freshStderr.push(line),
+    // Explicit isolated state lets tests run independent lifecycles without process restarts.
+    const isolatedStderr: string[] = [];
+    const isolatedGit = createStoreGit({
+      processState: createGitProcessState(),
+      stderr: (line) => isolatedStderr.push(line),
     });
-    const freshFirst = await freshGit.commitSave(store, {
+    const isolatedFirst = await isolatedGit.commitSave(store, {
       filePath: notePath,
       writer: "claude-code",
       id: VALID_ID,
       project: "alpha",
       status: "active",
     });
-    expect(freshFirst).toEqual({
+    expect(isolatedFirst).toEqual({
       status: "unavailable",
       warning: GIT_UNAVAILABLE_WARNING,
     });
-    expect(freshStderr).toEqual([GIT_UNAVAILABLE_STDERR_LINE]);
+    expect(isolatedStderr).toEqual([GIT_UNAVAILABLE_STDERR_LINE]);
     expect(execFileMock).toHaveBeenCalledTimes(2);
   });
 
-  it("treats non-ENOENT probe errors as GIT_FAILED rather than unavailable", async () => {
+  it("treats non-ENOENT probe errors as GIT_FAILED and caches the failed probe without retrying", async () => {
     const store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-git-fail-"));
     tempDirs.push(store);
     const notePath = path.join(store, "projects", "alpha", `${VALID_ID}.md`);
@@ -197,9 +212,21 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     mockExecFileCallback(() => ({ error: broken }));
 
     const stderrLines: string[] = [];
-    const git = createStoreGit({ stderr: (line) => stderrLines.push(line) });
+    const clientA = createStoreGit({
+      stderr: (line) => stderrLines.push(line),
+    });
+    const clientB = createStoreGit({
+      stderr: (line) => stderrLines.push(line),
+    });
 
-    const result = await git.commitSave(store, {
+    const result1 = await clientA.commitSave(store, {
+      filePath: notePath,
+      writer: "claude-code",
+      id: VALID_ID,
+      project: "alpha",
+      status: "active",
+    });
+    const result2 = await clientB.commitSave(store, {
       filePath: notePath,
       writer: "claude-code",
       id: VALID_ID,
@@ -207,19 +234,21 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       status: "active",
     });
 
-    expect(result.status).toBe("failed");
+    expect(execFileMock).toHaveBeenCalledTimes(1);
+    expect(result1.status).toBe("failed");
+    expect(result2.status).toBe("failed");
     expect(stderrLines).toEqual([]);
-    if (result.status === "failed") {
-      expect(result.error).toBeInstanceOf(GitError);
-      expect(result.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
-      expect(result.error.exitCode).toBe(128);
-      expect(result.error.message).not.toContain(marker);
-      expect(String(result.error)).not.toContain(marker);
-      expect(JSON.stringify(result.error)).not.toContain(marker);
+    if (result1.status === "failed") {
+      expect(result1.error).toBeInstanceOf(GitError);
+      expect(result1.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+      expect(result1.error.exitCode).toBe(128);
+      expect(result1.error.message).not.toContain(marker);
+      expect(String(result1.error)).not.toContain(marker);
+      expect(JSON.stringify(result1.error)).not.toContain(marker);
       expect(
-        util.inspect(result.error, { showHidden: true, depth: null }),
+        util.inspect(result1.error, { showHidden: true, depth: null }),
       ).not.toContain(marker);
-      expect("cause" in result.error).toBe(false);
+      expect("cause" in result1.error).toBe(false);
     }
   });
 
@@ -269,6 +298,148 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       expect(
         util.inspect(maxBufResult.error, { showHidden: true, depth: null }),
       ).not.toContain(marker);
+    }
+  });
+
+  it("verifies real HEAD state when update-ref errors after committing, and reports OUTCOME_INDETERMINATE if HEAD cannot be verified", async () => {
+    const actualChildProcess =
+      await vi.importActual<typeof ChildProcessModule>("node:child_process");
+
+    const store = await fs.mkdtemp(
+      path.join(os.tmpdir(), "memoir-git-post-commit-"),
+    );
+    tempDirs.push(store);
+    const note1 = path.join(store, "projects", "alpha", `${VALID_ID}.md`);
+    await fs.mkdir(path.dirname(note1), { recursive: true });
+    await fs.writeFile(
+      note1,
+      "Committed despite update-ref timeout.\n",
+      "utf8",
+    );
+
+    // Case 1: update-ref actually commits to real HEAD, then returns a synthetic TIMEOUT error.
+    let interceptedUpdateRef = false;
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        options: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        const isUpdateRef = args.includes("update-ref");
+        return actualChildProcess.execFile(
+          file,
+          args,
+          options,
+          (err, stdout, stderr) => {
+            if (isUpdateRef && err === null) {
+              interceptedUpdateRef = true;
+              const timeoutErr = Object.assign(new Error("simulated timeout"), {
+                killed: true,
+                signal: "SIGTERM",
+              });
+              callback(timeoutErr, stdout, stderr);
+              return;
+            }
+            callback(err, stdout, stderr);
+          },
+        );
+      },
+    );
+
+    const git = createStoreGit({ processState: createGitProcessState() });
+    const save1 = await git.commitSave(store, {
+      filePath: note1,
+      writer: "claude-code",
+      id: VALID_ID,
+      project: "alpha",
+      status: "active",
+    });
+
+    expect(interceptedUpdateRef).toBe(true);
+    expect(save1.status).toBe("committed");
+    if (save1.status !== "committed") return;
+
+    // Verify real HEAD matches returned OID and index is clean.
+    execFileMock.mockImplementation(
+      actualChildProcess.execFile as unknown as typeof execFileMock,
+    );
+    const realHead = await runHermeticGit({
+      cwd: store,
+      args: ["rev-parse", "HEAD"],
+    });
+    expect(realHead.ok).toBe(true);
+    if (realHead.ok) {
+      expect(realHead.stdout.trim()).toBe(save1.commit);
+    }
+    const realStatus = await runHermeticGit({
+      cwd: store,
+      args: ["status", "--porcelain=v1"],
+    });
+    expect(realStatus.ok).toBe(true);
+    if (realStatus.ok) {
+      expect(realStatus.stdout.trim()).toBe("");
+    }
+
+    // Case 2: update-ref errors AND the post-update-ref HEAD check also fails -> OUTCOME_INDETERMINATE.
+    const id2 = "01JF8ZQ3M4N5P6R7S8T9V0W1X3";
+    const note2 = path.join(store, "projects", "alpha", `${id2}.md`);
+    await fs.writeFile(note2, "Indeterminate outcome note.\n", "utf8");
+
+    let updateRefSeen = false;
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        options: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        if (args.includes("update-ref")) {
+          updateRefSeen = true;
+          return actualChildProcess.execFile(
+            file,
+            args,
+            options,
+            (_err, stdout, stderr) => {
+              const timeoutErr = Object.assign(new Error("simulated timeout"), {
+                killed: true,
+                signal: "SIGTERM",
+              });
+              callback(timeoutErr, stdout, stderr);
+            },
+          );
+        }
+        if (
+          updateRefSeen &&
+          args.includes("rev-parse") &&
+          args.includes("HEAD")
+        ) {
+          queueMicrotask(() => {
+            const readErr = Object.assign(new Error("HEAD read failed"), {
+              code: 128,
+            });
+            callback(readErr, "", "");
+          });
+          return {} as never;
+        }
+        return actualChildProcess.execFile(file, args, options, callback);
+      },
+    );
+
+    const save2 = await git.commitSave(store, {
+      filePath: note2,
+      writer: "claude-code",
+      id: id2,
+      project: "alpha",
+      status: "active",
+    });
+
+    expect(save2.status).toBe("failed");
+    if (save2.status === "failed") {
+      expect(save2.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+      expect(save2.error.reason).toBe(
+        GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE,
+      );
     }
   });
 });

@@ -46,6 +46,15 @@ export const GIT_FAILURE_REASONS = {
   INVALID_FLAG: "INVALID_FLAG",
   INVALID_COUNT: "INVALID_COUNT",
   UNAVAILABLE: "UNAVAILABLE",
+  UNSAFE_REPO_CONFIG: "UNSAFE_REPO_CONFIG",
+  REPO_STATE_IN_PROGRESS: "REPO_STATE_IN_PROGRESS",
+  INDEX_UNMERGED: "INDEX_UNMERGED",
+  INDEX_LOCKED: "INDEX_LOCKED",
+  INDEX_CONFLICTING_STAGED: "INDEX_CONFLICTING_STAGED",
+  TARGET_CHANGED: "TARGET_CHANGED",
+  CONCURRENT_HEAD_CHANGE: "CONCURRENT_HEAD_CHANGE",
+  OUTCOME_INDETERMINATE: "OUTCOME_INDETERMINATE",
+  TEMP_DIR_FAILED: "TEMP_DIR_FAILED",
 } as const;
 
 export type GitFailureReason =
@@ -91,12 +100,17 @@ export interface GitAuthorIdentity {
   readonly email: string;
 }
 
+export interface GitProcessState {
+  readonly _brand: "GitProcessState";
+}
+
 export interface StoreGitOptions {
   readonly gitExecutable?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly timeoutMs?: number;
   readonly maxBufferBytes?: number;
   readonly stderr?: (line: string) => void;
+  readonly processState?: GitProcessState;
 }
 
 export type GitProbeResult =

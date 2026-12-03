@@ -1,4 +1,9 @@
-export { StoreGit, createStoreGit } from "./client.js";
+export {
+  StoreGit,
+  createGitProcessState,
+  createStoreGit,
+  resetProcessGitState,
+} from "./client.js";
 export {
   formatAdoptCommitMessage,
   formatApproveCommitMessage,
@@ -41,6 +46,7 @@ export {
   type GitErrorInfo,
   type GitFailureReason,
   type GitProbeResult,
+  type GitProcessState,
   type GitReconciliationFacts,
   type GitReconciliationResult,
   type HoldCommitInput,

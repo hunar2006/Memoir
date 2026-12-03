@@ -432,7 +432,7 @@ describe("git path resolution and containment", () => {
 });
 
 describe("hermetic git env and args", () => {
-  it("strips inherited git redirects and sets isolated environment variables", () => {
+  it("strips all inherited GIT_* variables (including tracing and ssh) and sets isolated environment variables", () => {
     const env = buildHermeticGitEnv(
       {
         PATH: "/usr/bin",
@@ -449,7 +449,19 @@ describe("hermetic git env and args", () => {
         GIT_AUTHOR_EMAIL: "evil@example.com",
         GIT_COMMITTER_NAME: "Evil",
         GIT_COMMITTER_EMAIL: "evil@example.com",
+        GIT_TRACE: "/evil/trace.log",
+        GIT_TRACE2: "/evil/trace2.log",
+        GIT_TRACE2_EVENT: "/evil/trace2-event.log",
+        GIT_TRACE2_PERF: "/evil/trace2-perf.log",
+        GIT_TRACE_SETUP: "/evil/trace-setup.log",
+        GIT_SSH: "/evil/ssh",
+        GIT_SSH_COMMAND: "/evil/ssh-cmd",
+        GIT_EXTERNAL_DIFF: "/evil/diff",
+        GIT_CUSTOM_FUTURE_VAR: "stripped",
         EMAIL: "evil@example.com",
+        VISUAL: "/evil/visual",
+        EDITOR: "/evil/editor",
+        PAGER: "/evil/pager",
         CUSTOM_KEEP: "kept",
       },
       { name: "claude-code", email: "claude-code@memoir.invalid" },
@@ -465,13 +477,29 @@ describe("hermetic git env and args", () => {
     expect(env.GIT_CONFIG_KEY_0).toBeUndefined();
     expect(env.GIT_CONFIG_VALUE_0).toBeUndefined();
     expect(env.GIT_TEMPLATE_DIR).toBeUndefined();
+    expect(env.GIT_TRACE).toBeUndefined();
+    expect(env.GIT_TRACE2).toBeUndefined();
+    expect(env.GIT_TRACE2_EVENT).toBeUndefined();
+    expect(env.GIT_TRACE2_PERF).toBeUndefined();
+    expect(env.GIT_TRACE_SETUP).toBeUndefined();
+    expect(env.GIT_SSH).toBeUndefined();
+    expect(env.GIT_SSH_COMMAND).toBeUndefined();
+    expect(env.GIT_EXTERNAL_DIFF).toBeUndefined();
+    expect(env.GIT_CUSTOM_FUTURE_VAR).toBeUndefined();
     expect(env.EMAIL).toBeUndefined();
+    expect(env.VISUAL).toBeUndefined();
+    expect(env.EDITOR).toBeUndefined();
+    expect(env.PAGER).toBeUndefined();
 
     expect(env.GIT_TERMINAL_PROMPT).toBe("0");
     expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
     expect(env.GIT_CONFIG_GLOBAL).toBe(
       process.platform === "win32" ? "NUL" : "/dev/null",
     );
+    expect(env.GIT_ATTR_NOSYSTEM).toBe("1");
+    expect(env.GIT_NO_REPLACE_OBJECTS).toBe("1");
+    expect(env.GIT_EDITOR).toBe("false");
+    expect(env.GIT_PAGER).toBe("cat");
     expect(env.LC_ALL).toBe("C");
     expect(env.LANG).toBe("C");
     expect(env.GIT_AUTHOR_NAME).toBe("claude-code");
@@ -480,20 +508,31 @@ describe("hermetic git env and args", () => {
     expect(env.GIT_COMMITTER_EMAIL).toBe("claude-code@memoir.invalid");
   });
 
-  it("builds per-command hermetic -c overrides including Windows longpaths", () => {
+  it("builds per-command hermetic -c overrides including Windows longpaths and program isolation", () => {
     const winArgs = buildHermeticGitArgs(
       "C:\\empty-hooks",
       ["status"],
       "win32",
     );
     expect(winArgs[0]).toBe("--literal-pathspecs");
+    expect(winArgs).toContain("--no-pager");
     expect(winArgs).toContain("core.hooksPath=C:\\empty-hooks");
     expect(winArgs).toContain("commit.gpgsign=false");
     expect(winArgs).toContain("tag.gpgsign=false");
+    expect(winArgs).toContain("gpg.program=");
     expect(winArgs).toContain("core.autocrlf=false");
     expect(winArgs).toContain("core.safecrlf=false");
+    expect(winArgs).toContain("core.eol=lf");
     expect(winArgs).toContain("core.quotepath=false");
     expect(winArgs).toContain("core.fsmonitor=false");
+    expect(winArgs).toContain("core.untrackedCache=false");
+    expect(winArgs).toContain("core.editor=false");
+    expect(winArgs).toContain("sequence.editor=false");
+    expect(winArgs).toContain("core.pager=cat");
+    expect(winArgs).toContain("core.sshCommand=false");
+    expect(winArgs).toContain("core.askPass=");
+    expect(winArgs).toContain("credential.helper=");
+    expect(winArgs).toContain("diff.external=");
     expect(winArgs).toContain("init.templateDir=");
     expect(winArgs).toContain("commit.template=");
     expect(winArgs).toContain("user.useConfigOnly=false");

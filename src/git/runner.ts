@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import {
   GIT_ERROR_CODES,
   GIT_FAILURE_REASONS,
@@ -12,69 +11,50 @@ import {
 } from "./types.js";
 import { hasControlCharacters } from "./validate.js";
 
-const execFileAsync = promisify(execFile);
-
 export const DEFAULT_GIT_EXECUTABLE = "git";
 export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
 export const DEFAULT_GIT_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 
 const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 
-const STRIPPED_ENV_KEYS: ReadonlySet<string> = new Set([
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_NAMESPACE",
-  "GIT_SUPER_PREFIX",
-  "GIT_PREFIX",
-  "GIT_CEILING_DIRECTORIES",
-  "GIT_CONFIG",
-  "GIT_CONFIG_SYSTEM",
-  "GIT_CONFIG_GLOBAL",
-  "GIT_CONFIG_NOSYSTEM",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_COUNT",
-  "GIT_TEMPLATE_DIR",
-  "GIT_AUTHOR_NAME",
-  "GIT_AUTHOR_EMAIL",
-  "GIT_AUTHOR_DATE",
-  "GIT_COMMITTER_NAME",
-  "GIT_COMMITTER_EMAIL",
-  "GIT_COMMITTER_DATE",
+const STRIPPED_NON_GIT_ENV_KEYS: ReadonlySet<string> = new Set([
   "EMAIL",
-  "GIT_LITERAL_PATHSPECS",
-  "GIT_GLOB_PATHSPECS",
-  "GIT_NOGLOB_PATHSPECS",
-  "GIT_ICASE_PATHSPECS",
-  "GIT_EDITOR",
-  "GIT_SEQUENCE_EDITOR",
-  "GIT_PAGER",
-  "GIT_ASKPASS",
   "SSH_ASKPASS",
-  "GIT_TERMINAL_PROMPT",
-  "GIT_NO_REPLACE_OBJECTS",
-  "GIT_REPLACE_REF_BASE",
-  "GIT_GRAFT_FILE",
-  "GIT_COMMIT_GRAPH",
+  "VISUAL",
+  "EDITOR",
+  "PAGER",
   "LC_ALL",
   "LANG",
 ]);
 
-const GIT_CONFIG_ENTRY_PATTERN = /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/;
-
 const NOTHING_TO_COMMIT_PATTERN =
   /nothing to commit|nothing added to commit|no changes added to commit/i;
+
+export interface TempGitWorkspace {
+  readonly rootDir: string;
+  readonly hooksDir: string;
+  readonly emptyExcludesFile: string;
+  readonly emptyAttributesFile: string;
+  readonly tempIndexFile: string;
+}
+
+export interface HermeticGitArgsOptions {
+  readonly excludesFile?: string;
+  readonly attributesFile?: string;
+  readonly extraConfigOverrides?: readonly string[];
+}
 
 export interface HermeticGitRunOptions {
   readonly gitExecutable?: string;
   readonly cwd?: string;
   readonly args: readonly string[];
+  readonly stdin?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly identity?: GitAuthorIdentity;
+  readonly indexFile?: string;
+  readonly workspace?: TempGitWorkspace;
   readonly hooksPath?: string;
+  readonly extraConfigOverrides?: readonly string[];
   readonly includeRepoOverrides?: boolean;
   readonly timeoutMs?: number;
   readonly maxBufferBytes?: number;
@@ -130,6 +110,7 @@ export function validatePositiveLimit(value: number, message: string): number {
 export function buildHermeticGitEnv(
   baseEnv: Readonly<Record<string, string | undefined>> = process.env,
   identity?: GitAuthorIdentity,
+  indexFile?: string,
 ): NodeJS.ProcessEnv {
   const sanitized: NodeJS.ProcessEnv = {};
 
@@ -138,7 +119,7 @@ export function buildHermeticGitEnv(
       continue;
     }
     const upper = key.toUpperCase();
-    if (STRIPPED_ENV_KEYS.has(upper) || GIT_CONFIG_ENTRY_PATTERN.test(upper)) {
+    if (upper.startsWith("GIT_") || STRIPPED_NON_GIT_ENV_KEYS.has(upper)) {
       continue;
     }
     sanitized[key] = value;
@@ -147,9 +128,16 @@ export function buildHermeticGitEnv(
   sanitized.GIT_TERMINAL_PROMPT = "0";
   sanitized.GIT_CONFIG_NOSYSTEM = "1";
   sanitized.GIT_CONFIG_GLOBAL = NULL_DEVICE;
+  sanitized.GIT_ATTR_NOSYSTEM = "1";
   sanitized.GIT_NO_REPLACE_OBJECTS = "1";
+  sanitized.GIT_EDITOR = "false";
+  sanitized.GIT_PAGER = "cat";
   sanitized.LC_ALL = "C";
   sanitized.LANG = "C";
+
+  if (indexFile !== undefined) {
+    sanitized.GIT_INDEX_FILE = indexFile;
+  }
 
   if (identity !== undefined) {
     sanitized.GIT_AUTHOR_NAME = identity.name;
@@ -165,26 +153,54 @@ export function buildHermeticGitArgs(
   hooksPath: string,
   subcommandArgs: readonly string[],
   platform: NodeJS.Platform = process.platform,
+  options: HermeticGitArgsOptions = {},
 ): string[] {
-  const excludesFile = path.join(hooksPath, "empty-excludes");
+  const excludesFile =
+    options.excludesFile ?? path.join(hooksPath, "empty-excludes");
+  const attributesFile =
+    options.attributesFile ?? path.join(hooksPath, "empty-attributes");
+
   const args: string[] = [
     "--literal-pathspecs",
+    "--no-pager",
     "-c",
     `core.hooksPath=${hooksPath}`,
     "-c",
     `core.excludesFile=${excludesFile}`,
     "-c",
+    `core.attributesFile=${attributesFile}`,
+    "-c",
     "commit.gpgsign=false",
     "-c",
     "tag.gpgsign=false",
+    "-c",
+    "gpg.program=",
     "-c",
     "core.autocrlf=false",
     "-c",
     "core.safecrlf=false",
     "-c",
+    "core.eol=lf",
+    "-c",
     "core.quotepath=false",
     "-c",
     "core.fsmonitor=false",
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "core.editor=false",
+    "-c",
+    "sequence.editor=false",
+    "-c",
+    "core.pager=cat",
+    "-c",
+    "core.sshCommand=false",
+    "-c",
+    "core.askPass=",
+    "-c",
+    "credential.helper=",
+    "-c",
+    "diff.external=",
     "-c",
     "init.templateDir=",
     "-c",
@@ -197,21 +213,75 @@ export function buildHermeticGitArgs(
     args.push("-c", "core.longpaths=true");
   }
 
+  if (options.extraConfigOverrides !== undefined) {
+    for (const override of options.extraConfigOverrides) {
+      args.push("-c", override);
+    }
+  }
+
   args.push(...subcommandArgs);
   return args;
+}
+
+export async function withTempWorkspace<T>(
+  action: (workspace: TempGitWorkspace) => Promise<T>,
+): Promise<T> {
+  let rootDir: string | undefined;
+  let workspace: TempGitWorkspace;
+  try {
+    rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-git-"));
+    const hooksDir = path.join(rootDir, "hooks");
+    const emptyExcludesFile = path.join(rootDir, "empty-excludes");
+    const emptyAttributesFile = path.join(rootDir, "empty-attributes");
+    const tempIndexFile = path.join(rootDir, "index");
+
+    await fs.mkdir(hooksDir);
+    await fs.writeFile(emptyExcludesFile, "", "utf8");
+    await fs.writeFile(emptyAttributesFile, "", "utf8");
+
+    workspace = {
+      rootDir,
+      hooksDir,
+      emptyExcludesFile,
+      emptyAttributesFile,
+      tempIndexFile,
+    };
+  } catch {
+    if (rootDir !== undefined) {
+      await fs
+        .rm(rootDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 50,
+        })
+        .catch(() => {});
+    }
+    throw new GitError({
+      code: GIT_ERROR_CODES.GIT_FAILED,
+      reason: GIT_FAILURE_REASONS.TEMP_DIR_FAILED,
+      message: "Failed to prepare temporary workspace for git operation",
+    });
+  }
+
+  try {
+    return await action(workspace);
+  } finally {
+    await fs
+      .rm(rootDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      })
+      .catch(() => {});
+  }
 }
 
 export async function withEmptyHooksDir<T>(
   action: (hooksDir: string) => Promise<T>,
 ): Promise<T> {
-  const hooksDir = await fs.mkdtemp(
-    path.join(os.tmpdir(), "memoir-git-hooks-"),
-  );
-  try {
-    return await action(hooksDir);
-  } finally {
-    await fs.rm(hooksDir, { recursive: true, force: true }).catch(() => {});
-  }
+  return withTempWorkspace((workspace) => action(workspace.hooksDir));
 }
 
 interface ExecFileErrorShape {
@@ -318,38 +388,110 @@ export async function runHermeticGit(
   );
 
   const includeRepoOverrides = options.includeRepoOverrides ?? true;
-  const env = buildHermeticGitEnv(options.env, options.identity);
+  const env = buildHermeticGitEnv(
+    options.env,
+    options.identity,
+    options.indexFile,
+  );
   const failureReason =
     options.failureReason ?? GIT_FAILURE_REASONS.EXEC_FAILED;
   const failureMessage = options.failureMessage ?? "Git command failed";
 
-  const execute = async (
+  const execute = (
     fullArgs: readonly string[],
-  ): Promise<HermeticGitRunResult> => {
-    try {
-      const result = await execFileAsync(gitExecutable, [...fullArgs], {
-        cwd: options.cwd,
-        env,
-        timeout: timeoutMs,
-        maxBuffer: maxBufferBytes,
-        windowsHide: true,
-        encoding: "utf8",
-      });
-      return { ok: true, stdout: result.stdout };
-    } catch (error) {
-      return classifyExecError(error, failureReason, failureMessage);
-    }
-  };
+  ): Promise<HermeticGitRunResult> =>
+    new Promise((resolve) => {
+      try {
+        const child = execFile(
+          gitExecutable,
+          [...fullArgs],
+          {
+            cwd: options.cwd,
+            env,
+            timeout: timeoutMs,
+            maxBuffer: maxBufferBytes,
+            windowsHide: true,
+            encoding: "utf8",
+          },
+          (error, stdout) => {
+            if (error !== null) {
+              resolve(classifyExecError(error, failureReason, failureMessage));
+              return;
+            }
+            resolve({ ok: true, stdout });
+          },
+        );
+
+        const stdinStream = child?.stdin;
+        if (stdinStream !== undefined && stdinStream !== null) {
+          stdinStream.on("error", () => {
+            // Child may exit before reading all stdin; execFile callback reports the exit.
+          });
+          if (options.stdin !== undefined) {
+            stdinStream.end(options.stdin, "utf8");
+          } else {
+            stdinStream.end();
+          }
+        }
+      } catch (error) {
+        resolve(classifyExecError(error, failureReason, failureMessage));
+      }
+    });
 
   if (!includeRepoOverrides) {
     return execute(options.args);
   }
 
-  if (options.hooksPath !== undefined) {
-    return execute(buildHermeticGitArgs(options.hooksPath, options.args));
+  if (options.workspace !== undefined) {
+    return execute(
+      buildHermeticGitArgs(
+        options.workspace.hooksDir,
+        options.args,
+        process.platform,
+        {
+          excludesFile: options.workspace.emptyExcludesFile,
+          attributesFile: options.workspace.emptyAttributesFile,
+          extraConfigOverrides: options.extraConfigOverrides,
+        },
+      ),
+    );
   }
 
-  return withEmptyHooksDir((hooksDir) =>
-    execute(buildHermeticGitArgs(hooksDir, options.args)),
-  );
+  if (options.hooksPath !== undefined) {
+    return execute(
+      buildHermeticGitArgs(options.hooksPath, options.args, process.platform, {
+        extraConfigOverrides: options.extraConfigOverrides,
+      }),
+    );
+  }
+
+  try {
+    return await withTempWorkspace((workspace) =>
+      execute(
+        buildHermeticGitArgs(
+          workspace.hooksDir,
+          options.args,
+          process.platform,
+          {
+            excludesFile: workspace.emptyExcludesFile,
+            attributesFile: workspace.emptyAttributesFile,
+            extraConfigOverrides: options.extraConfigOverrides,
+          },
+        ),
+      ),
+    );
+  } catch (error) {
+    if (error instanceof GitError) {
+      return { ok: false, missing: false, error };
+    }
+    return {
+      ok: false,
+      missing: false,
+      error: new GitError({
+        code: GIT_ERROR_CODES.GIT_FAILED,
+        reason: GIT_FAILURE_REASONS.TEMP_DIR_FAILED,
+        message: "Failed to prepare temporary workspace for git operation",
+      }),
+    };
+  }
 }

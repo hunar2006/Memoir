@@ -9,7 +9,9 @@ import {
   GIT_UNAVAILABLE_STDERR_LINE,
   GIT_UNAVAILABLE_WARNING,
   GitError,
+  createGitProcessState,
   createStoreGit,
+  resetProcessGitState,
 } from "../../src/git/index.js";
 import { runHermeticGit } from "../../src/git/runner.js";
 import { generateId } from "../../src/store/index.js";
@@ -121,6 +123,7 @@ function assertMarkerAbsent(value: unknown, marker: string): void {
 }
 
 afterEach(async () => {
+  resetProcessGitState();
   for (const dir of tempDirs.splice(0)) {
     await fs.rm(dir, {
       recursive: true,
@@ -402,6 +405,8 @@ describe("StoreGit real temporary-repository integration", () => {
     const holdMeta = await readCommitMeta(store, holdRes.commit);
     expect(holdMeta.authorName).toBe("claude-code");
     expect(holdMeta.authorEmail).toBe("claude-code@memoir.invalid");
+    expect(holdMeta.committerName).toBe("claude-code");
+    expect(holdMeta.committerEmail).toBe("claude-code@memoir.invalid");
     expect(holdMeta.fullMessage).toBe(
       [
         `hold(claude-code): ${holdId} to review [review]`,
@@ -492,6 +497,8 @@ describe("StoreGit real temporary-repository integration", () => {
     const importMeta = await readCommitMeta(store, importRes.commit);
     expect(importMeta.authorName).toBe("import-chatgpt");
     expect(importMeta.authorEmail).toBe("import-chatgpt@memoir.invalid");
+    expect(importMeta.committerName).toBe("import-chatgpt");
+    expect(importMeta.committerEmail).toBe("import-chatgpt@memoir.invalid");
     expect(importMeta.fullMessage).toBe(
       [
         "import(import-chatgpt): 3 memories to memoir",
@@ -530,6 +537,8 @@ describe("StoreGit real temporary-repository integration", () => {
     const adoptMeta = await readCommitMeta(store, adoptRes.commit);
     expect(adoptMeta.authorName).toBe("external");
     expect(adoptMeta.authorEmail).toBe("external@memoir.invalid");
+    expect(adoptMeta.committerName).toBe("external");
+    expect(adoptMeta.committerEmail).toBe("external@memoir.invalid");
     expect(adoptMeta.fullMessage).toBe(
       `adopt(external): ${extId} in global [active]\n`,
     );
@@ -565,6 +574,8 @@ describe("StoreGit real temporary-repository integration", () => {
     );
     expect(claudeCatchup.authorName).toBe("claude-code");
     expect(claudeCatchup.authorEmail).toBe("claude-code@memoir.invalid");
+    expect(claudeCatchup.committerName).toBe("claude-code");
+    expect(claudeCatchup.committerEmail).toBe("claude-code@memoir.invalid");
     expect(claudeCatchup.fullMessage).toBe(
       "catchup(claude-code): 2 memories saved without history\n",
     );
@@ -578,11 +589,13 @@ describe("StoreGit real temporary-repository integration", () => {
     );
     expect(cursorCatchup.authorName).toBe("cursor");
     expect(cursorCatchup.authorEmail).toBe("cursor@memoir.invalid");
+    expect(cursorCatchup.committerName).toBe("cursor");
+    expect(cursorCatchup.committerEmail).toBe("cursor@memoir.invalid");
     expect(cursorCatchup.fullMessage).toBe(
       "catchup(cursor): 1 memories saved without history\n",
     );
     expect(cursorCatchup.files).toEqual([`projects/beta/${c3}.md`]);
-  });
+  }, 15_000);
 
   it("neutralizes hostile global and local git configs, hooks, templates, signing, commentChar, and inherited env vars", async () => {
     const sandbox = await makeTempDir("memoir-git-hostile-");
@@ -1006,6 +1019,7 @@ describe("StoreGit real temporary-repository integration", () => {
     const stderr1: string[] = [];
     const missingByName = createStoreGit({
       gitExecutable: "memoir-definitely-missing-git-executable",
+      processState: createGitProcessState(),
       stderr: (line) => stderr1.push(line),
     });
 
@@ -1040,6 +1054,7 @@ describe("StoreGit real temporary-repository integration", () => {
     const stderr2: string[] = [];
     const missingByPath = createStoreGit({
       env: stripPathEnv(process.env),
+      processState: createGitProcessState(),
       stderr: (line) => stderr2.push(line),
     });
     expect(await missingByPath.probe()).toEqual({ available: false });
@@ -1061,6 +1076,7 @@ describe("StoreGit real temporary-repository integration", () => {
     const stderr3: string[] = [];
     const failingPresent = createStoreGit({
       gitExecutable: process.execPath,
+      processState: createGitProcessState(),
       stderr: (line) => stderr3.push(line),
     });
     expect(await failingPresent.probe()).toEqual({ available: true });
@@ -1225,4 +1241,1046 @@ describe("StoreGit real temporary-repository integration", () => {
 
     expect(stderrLines.join("")).not.toContain(marker);
   });
+
+  it("blocks repository-local filters, built-in attributes (ident/eol/encoding), textconv, diff/merge drivers, fsmonitor, editors, pagers, credential helpers, aliases, and ssh commands", async () => {
+    const sandbox = await makeTempDir("memoir-git-filters-");
+    const store = path.join(sandbox, "store");
+    await fs.mkdir(store, { recursive: true });
+
+    const markerFile = path.join(sandbox, "program-executed.marker");
+    const markerScript = path.join(sandbox, "tripwire.mjs");
+    await fs.writeFile(
+      markerScript,
+      [
+        'import fs from "node:fs";',
+        `fs.writeFileSync(${JSON.stringify(markerFile)}, "EXECUTED\\n", "utf8");`,
+        'process.stdout.write("MUTATED_BY_FILTER\\n");',
+      ].join("\n"),
+      "utf8",
+    );
+
+    const posix = (p: string) => p.split(path.sep).join("/");
+    const tripwireCmd = `"${posix(process.execPath)}" "${posix(markerScript)}"`;
+
+    const git = createStoreGit();
+    const ensured = await git.ensureRepo(store);
+    expect(ensured).toEqual({ status: "ready", initialized: true });
+
+    // Plant hostile local config covering every external program class, including via [include].
+    const includedHostileConfigPath = path.join(
+      sandbox,
+      "included-hostile.gitconfig",
+    );
+    await fs.writeFile(
+      includedHostileConfigPath,
+      [
+        '[filter "included-hostile"]',
+        `  clean = ${tripwireCmd}`,
+        `  process = ${tripwireCmd}`,
+        "  required = true",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const localConfigPath = path.join(store, ".git", "config");
+    const baseConfig = await fs.readFile(localConfigPath, "utf8");
+    const hostileLocalConfig = [
+      baseConfig,
+      "[include]",
+      `  path = ${posix(includedHostileConfigPath)}`,
+      '[filter "hostile"]',
+      `  clean = ${tripwireCmd}`,
+      `  smudge = ${tripwireCmd}`,
+      `  process = ${tripwireCmd}`,
+      "  required = true",
+      '[diff "hostile"]',
+      `  textconv = ${tripwireCmd}`,
+      `  command = ${tripwireCmd}`,
+      "  cachetextconv = true",
+      "[diff]",
+      `  external = ${tripwireCmd}`,
+      '[merge "hostile"]',
+      `  driver = ${tripwireCmd}`,
+      "[core]",
+      `  fsmonitor = ${tripwireCmd}`,
+      `  editor = ${tripwireCmd}`,
+      `  pager = ${tripwireCmd}`,
+      `  sshCommand = ${tripwireCmd}`,
+      "[sequence]",
+      `  editor = ${tripwireCmd}`,
+      "[pager]",
+      `  log = ${tripwireCmd}`,
+      `  status = ${tripwireCmd}`,
+      "[credential]",
+      `  helper = !${tripwireCmd}`,
+      '[credential "https://example.invalid"]',
+      `  helper = !${tripwireCmd}`,
+      "[alias]",
+      `  commit = !${tripwireCmd}`,
+      `  hash-object = !${tripwireCmd}`,
+      `  update-index = !${tripwireCmd}`,
+      `  update-ref = !${tripwireCmd}`,
+      `  rev-parse = !${tripwireCmd}`,
+      `  ls-tree = !${tripwireCmd}`,
+      "",
+    ].join("\n");
+    await fs.writeFile(localConfigPath, hostileLocalConfig, "utf8");
+
+    // Plant hostile attributes in store root, subdir, and .git/info/attributes, including built-in ident, eol, and encoding.
+    const hostileAttrs =
+      "*.md filter=hostile diff=hostile merge=hostile ident eol=crlf text working-tree-encoding=UTF-16\n*.txt filter=included-hostile\n";
+    await writeNoteFile(store, ".gitattributes", hostileAttrs);
+    await writeNoteFile(store, "projects/.gitattributes", hostileAttrs);
+    await writeNoteFile(store, ".git/info/attributes", hostileAttrs);
+
+    const id = generateId();
+    const content = "Note with literal $Id$ and LF\nSecond line\n";
+    const filePath = await writeNoteFile(
+      store,
+      `projects/alpha/${id}.md`,
+      content,
+    );
+
+    const saveRes = await git.commitSave(store, {
+      filePath,
+      writer: "claude-code",
+      id,
+      project: "alpha",
+      status: "active",
+    });
+    expect(saveRes.status).toBe("committed");
+    if (saveRes.status !== "committed") return;
+
+    // No external program may have executed.
+    await expect(fs.access(markerFile)).rejects.toThrow();
+
+    // Committed blob bytes must equal exact raw LF bytes with literal $Id$ untouched.
+    const blob = await gitInspect(store, [
+      "cat-file",
+      "-p",
+      `${saveRes.commit}:projects/alpha/${id}.md`,
+    ]);
+    expect(blob).toBe(content);
+    expect(blob.includes("\r")).toBe(false);
+
+    // Reconciliation must also run without executing any filter/textconv/fsmonitor.
+    const cleanFacts = await git.getReconciliationFacts(store);
+    expect(cleanFacts.status).toBe("ok");
+    if (cleanFacts.status === "ok") {
+      expect(cleanFacts.facts.modifiedSinceCommit).not.toContain(
+        `projects/alpha/${id}.md`,
+      );
+    }
+    await fs.writeFile(filePath, "Edited $Id$ locally\n", "utf8");
+    const dirtyFacts = await git.getReconciliationFacts(store);
+    expect(dirtyFacts.status).toBe("ok");
+    if (dirtyFacts.status === "ok") {
+      expect(dirtyFacts.facts.modifiedSinceCommit).toContain(
+        `projects/alpha/${id}.md`,
+      );
+    }
+    await expect(fs.access(markerFile)).rejects.toThrow();
+
+    // Un-overridable filter subsection name containing '=' must be refused up front.
+    await fs.writeFile(
+      localConfigPath,
+      `${baseConfig}\n[filter "bad=name"]\n  clean = ${tripwireCmd}\n`,
+      "utf8",
+    );
+    const id2 = generateId();
+    const note2 = await writeNoteFile(
+      store,
+      `projects/alpha/${id2}.md`,
+      "Should refuse unsafe config.\n",
+    );
+    const unsafeRes = await git.commitSave(store, {
+      filePath: note2,
+      writer: "claude-code",
+      id: id2,
+      project: "alpha",
+      status: "active",
+    });
+    expect(unsafeRes.status).toBe("failed");
+    if (unsafeRes.status === "failed") {
+      expect(unsafeRes.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+      expect(unsafeRes.error.reason).toBe(
+        GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+      );
+    }
+    await expect(fs.access(markerFile)).rejects.toThrow();
+  }, 15_000);
+
+  it("preserves real index on post-stage lock, merge conflicts, in-progress ops, assume-unchanged, and conflicting staged content", async () => {
+    const store = await makeTempDir("memoir-git-tx-integrity-");
+    const git = createStoreGit();
+
+    // Seed initial repo with a tracked file + unrelated staged file.
+    const idBase = generateId();
+    const baseRel = `projects/alpha/${idBase}.md`;
+    const basePath = await writeNoteFile(store, baseRel, "Base note v1.\n");
+    const baseRes = await git.commitSave(store, {
+      filePath: basePath,
+      writer: "claude-code",
+      id: idBase,
+      project: "alpha",
+      status: "active",
+    });
+    expect(baseRes.status).toBe("committed");
+    const headBefore = (await gitInspect(store, ["rev-parse", "HEAD"])).trim();
+
+    await writeNoteFile(store, "unrelated-staged.txt", "keep staged\n");
+    await runHermeticGit({
+      cwd: store,
+      args: ["add", "--", "unrelated-staged.txt"],
+    });
+
+    // 1. Post-stage .git/index.lock acquired in beforeCommit must leave HEAD unchanged and new note unstaged.
+    const lockId = generateId();
+    const lockRel = `projects/alpha/${lockId}.md`;
+    const lockNotePath = await writeNoteFile(
+      store,
+      lockRel,
+      "Post-stage lock test.\n",
+    );
+    const indexLockPath = path.join(store, ".git", "index.lock");
+    const postStageLockRes = await git.commitSave(store, {
+      filePath: lockNotePath,
+      writer: "claude-code",
+      id: lockId,
+      project: "alpha",
+      status: "active",
+      beforeCommit: async () => {
+        await fs.writeFile(indexLockPath, "locked after staging\n", "utf8");
+      },
+    });
+    await fs.rm(indexLockPath, { force: true });
+
+    expect(postStageLockRes.status).toBe("failed");
+    if (postStageLockRes.status === "failed") {
+      expect(postStageLockRes.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+      expect(postStageLockRes.error.reason).toBe(
+        GIT_FAILURE_REASONS.INDEX_LOCKED,
+      );
+    }
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBefore,
+    );
+    const statusAfterPostLock = await gitInspect(store, [
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+    ]);
+    expect(statusAfterPostLock).toContain(`?? ${lockRel}`);
+    expect(statusAfterPostLock).not.toContain(`A  ${lockRel}`);
+    expect(statusAfterPostLock).toContain("A  unrelated-staged.txt");
+
+    // 2. assume-unchanged bit must be preserved across a failed commit on that file and a successful commit on another file.
+    await runHermeticGit({
+      cwd: store,
+      args: ["update-index", "--assume-unchanged", "--", baseRel],
+    });
+    await fs.writeFile(basePath, "Base note v2 local edit.\n", "utf8");
+    const failedAssumeRes = await git.commitAdopt(store, {
+      filePath: basePath,
+      id: idBase,
+      project: "alpha",
+      status: "active",
+      beforeCommit: () => {
+        throw new Error("abort after stage");
+      },
+    });
+    expect(failedAssumeRes.status).toBe("failed");
+    const lsVAfterFail = await gitInspect(store, [
+      "ls-files",
+      "-v",
+      "--",
+      baseRel,
+    ]);
+    expect(lsVAfterFail.startsWith("h ")).toBe(true);
+
+    // Committing a different file also preserves baseRel's assume-unchanged bit.
+    const otherId = generateId();
+    const otherPath = await writeNoteFile(
+      store,
+      `projects/alpha/${otherId}.md`,
+      "Unrelated save.\n",
+    );
+    const otherSave = await git.commitSave(store, {
+      filePath: otherPath,
+      writer: "cursor",
+      id: otherId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(otherSave.status).toBe("committed");
+    const lsVAfterOther = await gitInspect(store, [
+      "ls-files",
+      "-v",
+      "--",
+      baseRel,
+    ]);
+    expect(lsVAfterOther.startsWith("h ")).toBe(true);
+    await runHermeticGit({
+      cwd: store,
+      args: ["update-index", "--no-assume-unchanged", "--", baseRel],
+    });
+
+    // 3. Path already staged with different content must be refused up front without changing index.
+    const stagedId = generateId();
+    const stagedRel = `projects/alpha/${stagedId}.md`;
+    const stagedPath = await writeNoteFile(store, stagedRel, "Staged v1.\n");
+    await runHermeticGit({ cwd: store, args: ["add", "--", stagedRel] });
+    const stagedOidBefore = (
+      await gitInspect(store, ["ls-files", "--stage", "--", stagedRel])
+    ).trim();
+    await fs.writeFile(stagedPath, "Working disk v2.\n", "utf8");
+
+    const conflictingStagedRes = await git.commitSave(store, {
+      filePath: stagedPath,
+      writer: "claude-code",
+      id: stagedId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(conflictingStagedRes.status).toBe("failed");
+    if (conflictingStagedRes.status === "failed") {
+      expect(conflictingStagedRes.error.reason).toBe(
+        GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+      );
+    }
+    expect(
+      (
+        await gitInspect(store, ["ls-files", "--stage", "--", stagedRel])
+      ).trim(),
+    ).toBe(stagedOidBefore);
+
+    // 4. In-progress rebase, cherry-pick, bisect markers must refuse up front without modifying anything.
+    const markerNoteId = generateId();
+    const markerNotePath = await writeNoteFile(
+      store,
+      `projects/alpha/${markerNoteId}.md`,
+      "Blocked by in-progress op.\n",
+    );
+    for (const opMarker of ["CHERRY_PICK_HEAD", "BISECT_LOG", "rebase-merge"]) {
+      const markerPath = path.join(store, ".git", opMarker);
+      if (opMarker === "rebase-merge") {
+        await fs.mkdir(markerPath, { recursive: true });
+      } else {
+        await fs.writeFile(markerPath, `${headBefore}\n`, "utf8");
+      }
+      const blocked = await git.commitSave(store, {
+        filePath: markerNotePath,
+        writer: "claude-code",
+        id: markerNoteId,
+        project: "alpha",
+        status: "active",
+      });
+      await fs.rm(markerPath, { recursive: true, force: true });
+      expect(blocked.status).toBe("failed");
+      if (blocked.status === "failed") {
+        expect(blocked.error.reason).toBe(
+          GIT_FAILURE_REASONS.REPO_STATE_IN_PROGRESS,
+        );
+      }
+    }
+
+    // 5. Real merge conflict with stages 1, 2, 3 (both with MERGE_HEAD and without MERGE_HEAD) must refuse and keep all 3 stages intact.
+    const conflictStore = await makeTempDir("memoir-git-merge-conflict-");
+    await runHermeticGit({
+      cwd: conflictStore,
+      args: ["-c", "init.defaultBranch=main", "init", "--template="],
+    });
+    const conflictId = generateId();
+    const conflictRel = `projects/alpha/${conflictId}.md`;
+    const conflictPath = await writeNoteFile(
+      conflictStore,
+      conflictRel,
+      "Common ancestor.\n",
+    );
+    const idEnv = {
+      name: "owner",
+      email: "owner@memoir.invalid",
+    };
+    await runHermeticGit({
+      cwd: conflictStore,
+      args: ["add", "--", conflictRel],
+    });
+    await runHermeticGit({
+      cwd: conflictStore,
+      args: ["commit", "--no-verify", "-m", "base"],
+      identity: idEnv,
+    });
+    await runHermeticGit({
+      cwd: conflictStore,
+      args: ["checkout", "-b", "side"],
+    });
+    await fs.writeFile(conflictPath, "Side branch edit.\n", "utf8");
+    await runHermeticGit({
+      cwd: conflictStore,
+      args: ["add", "--", conflictRel],
+    });
+    await runHermeticGit({
+      cwd: conflictStore,
+      args: ["commit", "--no-verify", "-m", "side"],
+      identity: idEnv,
+    });
+    await runHermeticGit({ cwd: conflictStore, args: ["checkout", "main"] });
+    await fs.writeFile(conflictPath, "Main branch edit.\n", "utf8");
+    await runHermeticGit({
+      cwd: conflictStore,
+      args: ["add", "--", conflictRel],
+    });
+    await runHermeticGit({
+      cwd: conflictStore,
+      args: ["commit", "--no-verify", "-m", "main"],
+      identity: idEnv,
+    });
+    const mergeRes = await runHermeticGit({
+      cwd: conflictStore,
+      args: ["merge", "side"],
+      identity: idEnv,
+    });
+    expect(mergeRes.ok).toBe(false);
+
+    const unmergedBefore = (
+      await gitInspect(conflictStore, ["ls-files", "--unmerged"])
+    ).trim();
+    expect(unmergedBefore.split(/\r?\n/)).toHaveLength(3);
+
+    // Attempt save during merge (MERGE_HEAD present):
+    const mergeAttempt = await git.commitSave(conflictStore, {
+      filePath: conflictPath,
+      writer: "claude-code",
+      id: conflictId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(mergeAttempt.status).toBe("failed");
+    if (mergeAttempt.status === "failed") {
+      expect(mergeAttempt.error.reason).toBe(
+        GIT_FAILURE_REASONS.REPO_STATE_IN_PROGRESS,
+      );
+    }
+    expect(
+      (await gitInspect(conflictStore, ["ls-files", "--unmerged"])).trim(),
+    ).toBe(unmergedBefore);
+
+    // Remove MERGE_HEAD to test pure unmerged index entries detection:
+    await fs.rm(path.join(conflictStore, ".git", "MERGE_HEAD"), {
+      force: true,
+    });
+    const unmergedAttempt = await git.commitSave(conflictStore, {
+      filePath: conflictPath,
+      writer: "claude-code",
+      id: conflictId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(unmergedAttempt.status).toBe("failed");
+    if (unmergedAttempt.status === "failed") {
+      expect(unmergedAttempt.error.reason).toBe(
+        GIT_FAILURE_REASONS.INDEX_UNMERGED,
+      );
+    }
+    expect(
+      (await gitInspect(conflictStore, ["ls-files", "--unmerged"])).trim(),
+    ).toBe(unmergedBefore);
+  }, 20_000);
+
+  it("enforces strict repository isolation against linked worktrees, .git files, symlinked .git, commondir, bare repos, and core.worktree", async () => {
+    const sandbox = await makeTempDir("memoir-git-repo-iso-");
+    const mainRepo = path.join(sandbox, "main-repo");
+    await fs.mkdir(mainRepo, { recursive: true });
+    await runHermeticGit({
+      cwd: mainRepo,
+      args: ["-c", "init.defaultBranch=main", "init", "--template="],
+    });
+    await writeNoteFile(mainRepo, "seed.txt", "seed\n");
+    await runHermeticGit({ cwd: mainRepo, args: ["add", "--", "seed.txt"] });
+    await runHermeticGit({
+      cwd: mainRepo,
+      args: ["commit", "--no-verify", "-m", "seed"],
+      identity: { name: "owner", email: "owner@memoir.invalid" },
+    });
+    const mainHeadBefore = (
+      await gitInspect(mainRepo, ["rev-parse", "HEAD"])
+    ).trim();
+
+    const git = createStoreGit();
+
+    // 1. Linked worktree created via git worktree add -> must refuse and never advance branch in mainRepo.
+    const linkedStore = path.join(sandbox, "linked-worktree");
+    const addWt = await runHermeticGit({
+      cwd: mainRepo,
+      args: ["worktree", "add", "-b", "linked-branch", linkedStore],
+    });
+    expect(addWt.ok).toBe(true);
+    const wtBranchBefore = (
+      await gitInspect(mainRepo, ["rev-parse", "refs/heads/linked-branch"])
+    ).trim();
+
+    const wtEnsure = await git.ensureRepo(linkedStore);
+    expect(wtEnsure.status).toBe("failed");
+    if (wtEnsure.status === "failed") {
+      expect(wtEnsure.error.reason).toBe(GIT_FAILURE_REASONS.REPO_MISMATCH);
+    }
+    const wtNoteId = generateId();
+    const wtNotePath = await writeNoteFile(
+      linkedStore,
+      `projects/alpha/${wtNoteId}.md`,
+      "Should not commit into linked worktree.\n",
+    );
+    const wtSave = await git.commitSave(linkedStore, {
+      filePath: wtNotePath,
+      writer: "claude-code",
+      id: wtNoteId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(wtSave.status).toBe("failed");
+    if (wtSave.status === "failed") {
+      expect(wtSave.error.reason).toBe(GIT_FAILURE_REASONS.REPO_MISMATCH);
+    }
+    expect(
+      (
+        await gitInspect(mainRepo, ["rev-parse", "refs/heads/linked-branch"])
+      ).trim(),
+    ).toBe(wtBranchBefore);
+    expect((await gitInspect(mainRepo, ["rev-parse", "HEAD"])).trim()).toBe(
+      mainHeadBefore,
+    );
+
+    // 2. Symlinked .git directory pointing at mainRepo/.git -> must refuse.
+    const symlinkStore = path.join(sandbox, "symlink-git-store");
+    await fs.mkdir(symlinkStore, { recursive: true });
+    await fs.symlink(
+      path.join(mainRepo, ".git"),
+      path.join(symlinkStore, ".git"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const symEnsure = await git.ensureRepo(symlinkStore);
+    expect(symEnsure.status).toBe("failed");
+    if (symEnsure.status === "failed") {
+      expect(symEnsure.error.reason).toBe(GIT_FAILURE_REASONS.REPO_MISMATCH);
+    }
+
+    // 3. Real .git directory with commondir indirection -> must refuse.
+    const commonDirStore = path.join(sandbox, "commondir-store");
+    await fs.mkdir(commonDirStore, { recursive: true });
+    expect(await git.ensureRepo(commonDirStore)).toEqual({
+      status: "ready",
+      initialized: true,
+    });
+    await fs.writeFile(
+      path.join(commonDirStore, ".git", "commondir"),
+      `${path.join(mainRepo, ".git").split(path.sep).join("/")}\n`,
+      "utf8",
+    );
+    const commonEnsure = await git.ensureRepo(commonDirStore);
+    expect(commonEnsure.status).toBe("failed");
+    if (commonEnsure.status === "failed") {
+      expect(commonEnsure.error.reason).toBe(GIT_FAILURE_REASONS.REPO_MISMATCH);
+    }
+
+    // 4. Bare repository -> must refuse without creating .git inside it.
+    const bareStore = path.join(sandbox, "bare-store.git");
+    await fs.mkdir(bareStore, { recursive: true });
+    const initBare = await runHermeticGit({
+      cwd: bareStore,
+      args: ["init", "--bare", "--template="],
+    });
+    expect(initBare.ok).toBe(true);
+    const bareEnsure = await git.ensureRepo(bareStore);
+    expect(bareEnsure.status).toBe("failed");
+    if (bareEnsure.status === "failed") {
+      expect(bareEnsure.error.reason).toBe(GIT_FAILURE_REASONS.REPO_MISMATCH);
+    }
+    await expect(fs.lstat(path.join(bareStore, ".git"))).rejects.toThrow();
+
+    // 5. Local core.worktree redirect -> must refuse.
+    const worktreeRedirectStore = path.join(sandbox, "worktree-redirect-store");
+    const externalWorkDir = path.join(sandbox, "external-worktree");
+    await fs.mkdir(worktreeRedirectStore, { recursive: true });
+    await fs.mkdir(externalWorkDir, { recursive: true });
+    expect(await git.ensureRepo(worktreeRedirectStore)).toEqual({
+      status: "ready",
+      initialized: true,
+    });
+    const cfgPath = path.join(worktreeRedirectStore, ".git", "config");
+    const cfg = await fs.readFile(cfgPath, "utf8");
+    await fs.writeFile(
+      cfgPath,
+      `${cfg}\n[core]\n  worktree = ${externalWorkDir.split(path.sep).join("/")}\n`,
+      "utf8",
+    );
+    const redirectEnsure = await git.ensureRepo(worktreeRedirectStore);
+    expect(redirectEnsure.status).toBe("failed");
+    if (redirectEnsure.status === "failed") {
+      expect(redirectEnsure.error.reason).toBe(
+        GIT_FAILURE_REASONS.REPO_MISMATCH,
+      );
+    }
+  }, 15_000);
+
+  it("handles small maxBuffer limits truthfully and rejects competing HEAD writers without returning their OID", async () => {
+    const store = await makeTempDir("memoir-git-truth-");
+    const project = "truth-project";
+
+    // 1. 30-note import with maxBufferBytes=400 must succeed truthfully (no false GIT_FAILED after commit).
+    const paths30: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      const id = generateId();
+      const p = await writeNoteFile(
+        store,
+        `projects/${project}/${id}.md`,
+        `Note ${i}\n`,
+      );
+      paths30.push(p);
+    }
+    const smallBufGit = createStoreGit({ maxBufferBytes: 400 });
+    const import30 = await smallBufGit.commitImport(store, {
+      filePaths: paths30,
+      importerId: "import-chatgpt",
+      project,
+      counts: { active: 30, flagged: 0, review: 0, refused: 0 },
+    });
+    expect(import30.status).toBe("committed");
+    if (import30.status !== "committed") return;
+
+    const meta30 = await readCommitMeta(store, import30.commit);
+    expect(meta30.files).toHaveLength(30);
+
+    // 2. Tiny maxBufferBytes=16 must fail BEFORE advancing HEAD and leave index untouched.
+    const headBeforeTiny = (
+      await gitInspect(store, ["rev-parse", "HEAD"])
+    ).trim();
+    const tinyId = generateId();
+    const tinyRel = `projects/${project}/${tinyId}.md`;
+    const tinyPath = await writeNoteFile(store, tinyRel, "Tiny buffer fail.\n");
+    const tinyGit = createStoreGit({ maxBufferBytes: 16 });
+    const tinyRes = await tinyGit.commitSave(store, {
+      filePath: tinyPath,
+      writer: "claude-code",
+      id: tinyId,
+      project,
+      status: "active",
+    });
+    expect(tinyRes.status).toBe("failed");
+    if (tinyRes.status === "failed") {
+      expect(tinyRes.error.reason).toBe(GIT_FAILURE_REASONS.OUTPUT_TOO_LARGE);
+    }
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBeforeTiny,
+    );
+    expect(
+      await gitInspect(store, [
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+      ]),
+    ).toContain(`?? ${tinyRel}`);
+
+    // 3. Competing writer advances HEAD during beforeCommit -> must fail with CONCURRENT_HEAD_CHANGE and never return competing OID.
+    const git = createStoreGit();
+    const oursId = generateId();
+    const oursRel = `projects/${project}/${oursId}.md`;
+    const oursPath = await writeNoteFile(store, oursRel, "Our note.\n");
+    const rivalId = generateId();
+    const rivalRel = `projects/${project}/${rivalId}.md`;
+    const rivalPath = await writeNoteFile(store, rivalRel, "Rival note.\n");
+    let rivalCommitOid = "";
+
+    const racedRes = await git.commitSave(store, {
+      filePath: oursPath,
+      writer: "claude-code",
+      id: oursId,
+      project,
+      status: "active",
+      beforeCommit: async () => {
+        const rivalRes = await git.commitSave(store, {
+          filePath: rivalPath,
+          writer: "cursor",
+          id: rivalId,
+          project,
+          status: "active",
+        });
+        expect(rivalRes.status).toBe("committed");
+        if (rivalRes.status === "committed") {
+          rivalCommitOid = rivalRes.commit;
+        }
+      },
+    });
+
+    expect(racedRes.status).toBe("failed");
+    if (racedRes.status === "failed") {
+      expect(racedRes.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+      expect(racedRes.error.reason).toBe(
+        GIT_FAILURE_REASONS.CONCURRENT_HEAD_CHANGE,
+      );
+    }
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      rivalCommitOid,
+    );
+    expect(
+      await gitInspect(store, [
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+      ]),
+    ).toContain(`?? ${oursRel}`);
+  }, 20_000);
+
+  it("handles 1,000-note import and 400-note catchup with a 63-character project slug exceeding the Windows command-line limit", async () => {
+    const store = await makeTempDir("memoir-git-scale-");
+    const slug63 = `p${"a".repeat(62)}`;
+    expect(slug63.length).toBe(63);
+
+    const projectDir = path.join(store, "projects", slug63);
+    await fs.mkdir(projectDir, { recursive: true });
+
+    const importPaths: string[] = [];
+    for (let i = 0; i < 1000; i += 1) {
+      const id = generateId();
+      const abs = path.join(projectDir, `${id}.md`);
+      await fs.writeFile(abs, `Scale import note ${i}\n`, "utf8");
+      importPaths.push(abs);
+    }
+
+    const totalArgChars = importPaths.reduce(
+      (sum, p) => sum + path.relative(store, p).length + 1,
+      0,
+    );
+    expect(totalArgChars).toBeGreaterThan(100_000);
+
+    const git = createStoreGit();
+    const importRes = await git.commitImport(store, {
+      filePaths: importPaths,
+      importerId: "import-chatgpt",
+      project: slug63,
+      counts: { active: 1000, flagged: 0, review: 0, refused: 0 },
+    });
+    expect(importRes.status).toBe("committed");
+    if (importRes.status !== "committed") return;
+
+    const importMeta = await readCommitMeta(store, importRes.commit);
+    expect(importMeta.subject).toBe(
+      `import(import-chatgpt): 1000 memories to ${slug63}`,
+    );
+    expect(importMeta.files).toHaveLength(1000);
+
+    // Also test a 400-note catchup exceeding the Windows command-line limit (>40,000 chars).
+    const catchupEntries: Array<{ filePath: string; writer: string }> = [];
+    for (let i = 0; i < 400; i += 1) {
+      const id = generateId();
+      const abs = path.join(projectDir, `${id}.md`);
+      await fs.writeFile(abs, `Scale catchup note ${i}\n`, "utf8");
+      catchupEntries.push({ filePath: abs, writer: "claude-code" });
+    }
+    const catchupRes = await git.commitCatchup(store, {
+      entries: catchupEntries,
+    });
+    expect(catchupRes.status).toBe("committed");
+    if (catchupRes.status !== "committed") return;
+    expect(catchupRes.commits).toHaveLength(1);
+    expect(catchupRes.commits[0]!.count).toBe(400);
+
+    const status = await gitInspect(store, ["status", "--porcelain=v1"]);
+    expect(status.trim()).toBe("");
+  }, 60_000);
+
+  it("derives reconciliation facts from HEAD and live bytes (immune to assume-unchanged, staged deletions, and custom .gitignore) and rejects target mutation during commit", async () => {
+    const store = await makeTempDir("memoir-git-reconcile-truth-");
+    const git = createStoreGit();
+
+    const idA = generateId();
+    const relA = `projects/alpha/${idA}.md`;
+    const pathA = await writeNoteFile(store, relA, "Tracked A v1.\n");
+    const idB = generateId();
+    const relB = `projects/alpha/${idB}.md`;
+    const pathB = await writeNoteFile(store, relB, "Tracked B v1.\n");
+    const idC = generateId();
+    const relC = `projects/alpha/${idC}.md`;
+    const pathC = await writeNoteFile(store, relC, "Tracked C v1.\n");
+
+    expect(
+      (
+        await git.commitSave(store, {
+          filePath: pathA,
+          writer: "claude-code",
+          id: idA,
+          project: "alpha",
+          status: "active",
+        })
+      ).status,
+    ).toBe("committed");
+    expect(
+      (
+        await git.commitSave(store, {
+          filePath: pathB,
+          writer: "claude-code",
+          id: idB,
+          project: "alpha",
+          status: "active",
+        })
+      ).status,
+    ).toBe("committed");
+    expect(
+      (
+        await git.commitSave(store, {
+          filePath: pathC,
+          writer: "claude-code",
+          id: idC,
+          project: "alpha",
+          status: "active",
+        })
+      ).status,
+    ).toBe("committed");
+
+    // 1. Tracked file marked assume-unchanged and modified on disk -> MUST appear in modifiedSinceCommit.
+    await runHermeticGit({
+      cwd: store,
+      args: ["update-index", "--assume-unchanged", "--", relA],
+    });
+    await fs.writeFile(pathA, "Tracked A edited while assume-unchanged.\n");
+
+    // 2. Tracked file B staged for deletion while still on disk (unchanged) -> MUST NOT appear as untracked or deleted.
+    await runHermeticGit({ cwd: store, args: ["rm", "--cached", "--", relB] });
+
+    // 3. Tracked file C staged for deletion while still on disk AND modified -> MUST appear ONLY in modifiedSinceCommit.
+    await runHermeticGit({ cwd: store, args: ["rm", "--cached", "--", relC] });
+    await fs.writeFile(pathC, "Tracked C edited while staged-deleted.\n");
+
+    // 4. Custom store-local .gitignore rule trying to hide projects/** -> MUST NOT hide note from reconciliation or staging.
+    await writeNoteFile(store, ".gitignore", "projects/**\n");
+    const idIgnored = generateId();
+    const relIgnored = `projects/alpha/${idIgnored}.md`;
+    const pathIgnored = await writeNoteFile(
+      store,
+      relIgnored,
+      "Note matching custom gitignore.\n",
+    );
+
+    const factsRes = await git.getReconciliationFacts(store);
+    expect(factsRes.status).toBe("ok");
+    if (factsRes.status !== "ok") return;
+
+    expect(factsRes.facts.modifiedSinceCommit).toContain(relA);
+    expect(factsRes.facts.modifiedSinceCommit).toContain(relC);
+    expect(factsRes.facts.modifiedSinceCommit).not.toContain(relB);
+    expect(factsRes.facts.untracked).not.toContain(relB);
+    expect(factsRes.facts.untracked).not.toContain(relC);
+    expect(factsRes.facts.deletedSinceCommit).not.toContain(relB);
+    expect(factsRes.facts.deletedSinceCommit).not.toContain(relC);
+    expect(factsRes.facts.untracked).toContain(relIgnored);
+
+    // Explicit save must still commit the note despite local .gitignore rule.
+    const ignoredSave = await git.commitSave(store, {
+      filePath: pathIgnored,
+      writer: "claude-code",
+      id: idIgnored,
+      project: "alpha",
+      status: "active",
+    });
+    expect(ignoredSave.status).toBe("committed");
+
+    // 5. Modifying target bytes between staging and commit (in beforeCommit) must be rejected and never commit later bytes.
+    const raceId = generateId();
+    const raceRel = `projects/alpha/${raceId}.md`;
+    const racePath = await writeNoteFile(
+      store,
+      raceRel,
+      "Original staged bytes.\n",
+    );
+    const headBeforeRace = (
+      await gitInspect(store, ["rev-parse", "HEAD"])
+    ).trim();
+
+    const mutatedRes = await git.commitSave(store, {
+      filePath: racePath,
+      writer: "claude-code",
+      id: raceId,
+      project: "alpha",
+      status: "active",
+      beforeCommit: async () => {
+        await fs.writeFile(racePath, "Later tampered bytes!\n", "utf8");
+      },
+    });
+    expect(mutatedRes.status).toBe("failed");
+    if (mutatedRes.status === "failed") {
+      expect(mutatedRes.error.reason).toBe(GIT_FAILURE_REASONS.TARGET_CHANGED);
+    }
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBeforeRace,
+    );
+  }, 15_000);
+
+  it("commitApprove removes tracked, staged-deleted, and ignores never-tracked review paths accurately in HEAD", async () => {
+    const store = await makeTempDir("memoir-git-approve-staged-del-");
+    const git = createStoreGit();
+
+    // Case 1: Tracked review file whose deletion was ALREADY staged before commitApprove.
+    const stagedDelId = generateId();
+    const stagedDelReviewRel = `review/${stagedDelId}.md`;
+    const stagedDelReviewPath = await writeNoteFile(
+      store,
+      stagedDelReviewRel,
+      "Held note staged-deleted before approve.\n",
+    );
+    const holdRes = await git.commitHold(store, {
+      filePath: stagedDelReviewPath,
+      writer: "claude-code",
+      id: stagedDelId,
+      project: "palizade",
+      flags: ["dangerous-shell"],
+    });
+    expect(holdRes.status).toBe("committed");
+
+    // Stage the deletion of the tracked review file (`git rm`) and write approved copy.
+    const rmRes = await runHermeticGit({
+      cwd: store,
+      args: ["rm", "--", stagedDelReviewRel],
+    });
+    expect(rmRes.ok).toBe(true);
+    const approvedRel = `projects/palizade/${stagedDelId}.md`;
+    const approvedPath = await writeNoteFile(
+      store,
+      approvedRel,
+      "Approved copy.\n",
+    );
+
+    const approveRes = await git.commitApprove(store, {
+      filePath: approvedPath,
+      removedReviewPath: stagedDelReviewRel,
+      id: stagedDelId,
+      project: "palizade",
+    });
+    expect(approveRes.status).toBe("committed");
+    if (approveRes.status !== "committed") return;
+
+    // Verify HEAD contains the approved copy and NO LONGER contains the old review copy!
+    const headTreeFiles = (
+      await gitInspect(store, ["ls-tree", "-r", "--name-only", "HEAD"])
+    )
+      .trim()
+      .split(/\r?\n/)
+      .filter((line) => line.length > 0);
+    expect(headTreeFiles).toContain(approvedRel);
+    expect(headTreeFiles).not.toContain(stagedDelReviewRel);
+  });
+
+  it("blocks inherited GIT_TRACE* leakage, maps unavailable temp dir to coded GIT_FAILED without path leak, handles Unicode/space store paths, and classifies live OS timeouts", async () => {
+    const marker = "TRACE_TMP_SECRET_9944";
+    const sandbox = await makeTempDir(`memoir-git-boundary-${marker}-`);
+    const store = path.join(sandbox, "store with spaces café");
+    await fs.mkdir(store, { recursive: true });
+
+    // 1. Inherited GIT_TRACE* variables must not write trace files.
+    const traceFiles = [
+      path.join(sandbox, "trace.log"),
+      path.join(sandbox, "trace2.log"),
+      path.join(sandbox, "trace2-event.log"),
+      path.join(sandbox, "trace2-perf.log"),
+      path.join(sandbox, "trace-setup.log"),
+    ];
+    const traceEnv: Record<string, string | undefined> = {
+      ...process.env,
+      GIT_TRACE: traceFiles[0],
+      GIT_TRACE2: traceFiles[1],
+      GIT_TRACE2_EVENT: traceFiles[2],
+      GIT_TRACE2_PERF: traceFiles[3],
+      GIT_TRACE_SETUP: traceFiles[4],
+    };
+    const traceGit = createStoreGit({ env: traceEnv });
+
+    const id = generateId();
+    const notePath = await writeNoteFile(
+      store,
+      `projects/alpha/${id}.md`,
+      `Content with ${marker}\n`,
+    );
+    const saveRes = await traceGit.commitSave(store, {
+      filePath: notePath,
+      writer: "claude-code",
+      id,
+      project: "alpha",
+      status: "active",
+    });
+    expect(saveRes.status).toBe("committed");
+    for (const traceFile of traceFiles) {
+      await expect(fs.access(traceFile)).rejects.toThrow();
+    }
+
+    // 2. Unavailable temp directory must return coded GIT_FAILED/TEMP_DIR_FAILED without rejecting or leaking paths.
+    const unavailableTmp = path.join(sandbox, `nonexistent-tmp-${marker}`);
+    const savedTmp = {
+      TMP: process.env.TMP,
+      TEMP: process.env.TEMP,
+      TMPDIR: process.env.TMPDIR,
+    };
+    process.env.TMP = unavailableTmp;
+    process.env.TEMP = unavailableTmp;
+    process.env.TMPDIR = unavailableTmp;
+    try {
+      const git = createStoreGit();
+      const ensureFail = await git.ensureRepo(store);
+      expect(ensureFail.status).toBe("failed");
+      if (ensureFail.status === "failed") {
+        expect(ensureFail.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+        expect(ensureFail.error.reason).toBe(
+          GIT_FAILURE_REASONS.TEMP_DIR_FAILED,
+        );
+        assertMarkerAbsent(ensureFail.error, marker);
+      }
+
+      const id2 = generateId();
+      const note2 = await writeNoteFile(
+        store,
+        `projects/alpha/${id2}.md`,
+        "Should fail cleanly on unavailable tmp.\n",
+      );
+      const saveFail = await git.commitSave(store, {
+        filePath: note2,
+        writer: "claude-code",
+        id: id2,
+        project: "alpha",
+        status: "active",
+      });
+      expect(saveFail.status).toBe("failed");
+      if (saveFail.status === "failed") {
+        expect(saveFail.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+        expect(saveFail.error.reason).toBe(GIT_FAILURE_REASONS.TEMP_DIR_FAILED);
+        assertMarkerAbsent(saveFail.error, marker);
+      }
+
+      const reconcileFail = await git.getReconciliationFacts(store);
+      expect(reconcileFail.status).toBe("failed");
+      if (reconcileFail.status === "failed") {
+        expect(reconcileFail.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+        expect(reconcileFail.error.reason).toBe(
+          GIT_FAILURE_REASONS.TEMP_DIR_FAILED,
+        );
+        assertMarkerAbsent(reconcileFail.error, marker);
+      }
+    } finally {
+      if (savedTmp.TMP === undefined) delete process.env.TMP;
+      else process.env.TMP = savedTmp.TMP;
+      if (savedTmp.TEMP === undefined) delete process.env.TEMP;
+      else process.env.TEMP = savedTmp.TEMP;
+      if (savedTmp.TMPDIR === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = savedTmp.TMPDIR;
+    }
+
+    // 3. Live OS timeout classification on real child process (Windows and Linux).
+    const liveTimeout = await runHermeticGit({
+      gitExecutable: process.execPath,
+      args: ["-e", "setTimeout(() => {}, 10000)"],
+      includeRepoOverrides: false,
+      timeoutMs: 150,
+    });
+    expect(liveTimeout.ok).toBe(false);
+    if (!liveTimeout.ok && !liveTimeout.missing) {
+      expect(liveTimeout.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+      expect(liveTimeout.error.reason).toBe(GIT_FAILURE_REASONS.TIMEOUT);
+    }
+  }, 15_000);
 });
