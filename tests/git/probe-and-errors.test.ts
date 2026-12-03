@@ -742,7 +742,7 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       fs.access(path.join(store, ".git", "index.lock")),
     ).rejects.toThrow();
 
-    // 7b. Exhausted EPERM rename retries fall back to releasing lock + `git update-index --add --cacheinfo` on the real index, preserving unrelated staging.
+    // 7b. Exhausted EPERM rename retries fall back to releasing lock + single `git update-index -z --index-info` on the real index, preserving unrelated staging.
     const unrelatedFallback = path.join(store, "fallback-unrelated.txt");
     await fs.writeFile(unrelatedFallback, "staged before fallback\n", "utf8");
     runRealGit(store, ["add", "--", "fallback-unrelated.txt"]);
@@ -760,7 +760,7 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       ) => {
         if (
           args.includes("update-index") &&
-          args.includes("--cacheinfo") &&
+          args.includes("--index-info") &&
           execOpts.env?.GIT_INDEX_FILE === undefined
         ) {
           realIndexFallbackCalls7b += 1;
@@ -1345,7 +1345,7 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       ) => {
         const isRealFallbackUpdate =
           args.includes("update-index") &&
-          args.includes("--cacheinfo") &&
+          args.includes("--index-info") &&
           execOpts.env?.GIT_INDEX_FILE === undefined;
         return actualChildProcess.execFile(
           file,
@@ -1404,5 +1404,300 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       tryRealGit(store, ["ls-files", "--stage", "--", note3Rel]).stdout,
     ).toBe(postRaceStagedLine);
     await expect(fs.access(indexLockPath)).rejects.toThrow();
+  }, 20_000);
+
+  it("applies approval fallback add and removal in one update-index -z --index-info call on sha1 and sha256 repos so a newer staged blob cannot be overwritten between commands", async () => {
+    const actualChildProcess =
+      await vi.importActual<typeof ChildProcessModule>("node:child_process");
+
+    const tryRealGit = (
+      cwd: string,
+      args: readonly string[],
+    ): { readonly ok: boolean; readonly stdout: string; readonly stderr: string } => {
+      try {
+        const stdout = actualChildProcess.execFileSync("git", [...args], {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          env: {
+            ...process.env,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+            GIT_AUTHOR_NAME: "rival",
+            GIT_AUTHOR_EMAIL: "rival@memoir.invalid",
+            GIT_COMMITTER_NAME: "rival",
+            GIT_COMMITTER_EMAIL: "rival@memoir.invalid",
+          },
+        });
+        return { ok: true, stdout: stdout.trim(), stderr: "" };
+      } catch (err) {
+        const e = err as { stdout?: string | Buffer; stderr?: string | Buffer };
+        return {
+          ok: false,
+          stdout: String(e.stdout ?? "").trim(),
+          stderr: String(e.stderr ?? "").trim(),
+        };
+      }
+    };
+
+    const git = createStoreGit({ processState: createGitProcessState() });
+
+    // 1. Clean sha1 approval fallback: add projects/<p>/<id>.md and remove review/<id>.md in ONE update-index -z --index-info call.
+    const store1 = await fs.mkdtemp(
+      path.join(os.tmpdir(), "memoir-git-approve-fallback-sha1-"),
+    );
+    tempDirs.push(store1);
+    expect(
+      tryRealGit(store1, ["-c", "init.defaultBranch=main", "init", "--template="])
+        .ok,
+    ).toBe(true);
+    await fs.mkdir(path.join(store1, "review"), { recursive: true });
+    await fs.mkdir(path.join(store1, "projects", "alpha"), { recursive: true });
+
+    const id1 = "01JF8ZQ3M4N5P6R7S8T9V0W1H1";
+    const review1Rel = `review/${id1}.md`;
+    const review1Path = path.join(store1, "review", `${id1}.md`);
+    const approved1Rel = `projects/alpha/${id1}.md`;
+    const approved1Path = path.join(store1, "projects", "alpha", `${id1}.md`);
+    await fs.writeFile(review1Path, "Held note 1.\n", "utf8");
+    expect(tryRealGit(store1, ["add", "--", review1Rel]).ok).toBe(true);
+    expect(
+      tryRealGit(store1, ["commit", "--no-verify", "-m", "seed held 1"]).ok,
+    ).toBe(true);
+
+    await fs.rm(review1Path, { force: true });
+    await fs.writeFile(approved1Path, "Approved note 1.\n", "utf8");
+
+    const fallbackCommands1: string[][] = [];
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        if (
+          args.includes("update-index") &&
+          execOpts.env?.GIT_INDEX_FILE === undefined
+        ) {
+          fallbackCommands1.push([...args]);
+        }
+        return actualChildProcess.execFile(file, args, execOpts, callback);
+      },
+    );
+    const renameSpy1 = vi
+      .spyOn(fs, "rename")
+      .mockRejectedValueOnce(Object.assign(new Error("EIO"), { code: "EIO" }));
+    let res1: Awaited<ReturnType<typeof git.commitApprove>>;
+    try {
+      res1 = await git.commitApprove(store1, {
+        filePath: approved1Path,
+        removedReviewPath: review1Path,
+        id: id1,
+        project: "alpha",
+      });
+    } finally {
+      renameSpy1.mockRestore();
+    }
+
+    expect(res1.status).toBe("committed");
+    if (res1.status !== "committed") return;
+    expect(res1.indexSyncError).toBeUndefined();
+    expect(fallbackCommands1).toHaveLength(1);
+    expect(fallbackCommands1[0]).toContain("-z");
+    expect(fallbackCommands1[0]).toContain("--index-info");
+    expect(
+      tryRealGit(store1, ["ls-files", "--stage", "--", approved1Rel]).stdout,
+    ).toContain(`\t${approved1Rel}`);
+    expect(
+      tryRealGit(store1, ["ls-files", "--stage", "--", review1Rel]).stdout,
+    ).toBe("");
+
+    // 2. Hook at the exact point between what used to be command 1 (add) and command 2 (remove):
+    // immediately when the first real-index update-index completes, stage newer blobs on BOTH
+    // the review path and the approved project path. Because all changes ran in ONE invocation,
+    // no second command executes to overwrite/remove the newer staged blobs, and post-check
+    // reports INDEX_SYNC_FAILED while keeping both newer staged blobs intact.
+    const id2 = "01JF8ZQ3M4N5P6R7S8T9V0W1H2";
+    const review2Rel = `review/${id2}.md`;
+    const review2Path = path.join(store1, "review", `${id2}.md`);
+    const approved2Rel = `projects/alpha/${id2}.md`;
+    const approved2Path = path.join(store1, "projects", "alpha", `${id2}.md`);
+    await fs.writeFile(review2Path, "Held note 2.\n", "utf8");
+    expect(tryRealGit(store1, ["add", "--", review2Rel]).ok).toBe(true);
+    expect(
+      tryRealGit(store1, ["commit", "--no-verify", "-m", "seed held 2"]).ok,
+    ).toBe(true);
+
+    await fs.rm(review2Path, { force: true });
+    await fs.writeFile(approved2Path, "Approved note 2 v1.\n", "utf8");
+
+    let realIndexUpdateCalls2 = 0;
+    let hookFired = false;
+    let newerReviewStaged = "";
+    let newerApprovedStaged = "";
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        const isRealIndexUpdate =
+          args.includes("update-index") &&
+          execOpts.env?.GIT_INDEX_FILE === undefined;
+        if (isRealIndexUpdate) {
+          realIndexUpdateCalls2 += 1;
+        }
+        return actualChildProcess.execFile(
+          file,
+          args,
+          execOpts,
+          (err, stdout, stderr) => {
+            if (isRealIndexUpdate && err === null && !hookFired) {
+              hookFired = true;
+              void Promise.all([
+                fs.writeFile(review2Path, "Newer review blob staged mid-fallback.\n", "utf8"),
+                fs.writeFile(approved2Path, "Newer approved blob staged mid-fallback.\n", "utf8"),
+              ]).then(() => {
+                expect(
+                  tryRealGit(store1, ["add", "--", review2Rel, approved2Rel]).ok,
+                ).toBe(true);
+                newerReviewStaged = tryRealGit(store1, [
+                  "ls-files",
+                  "--stage",
+                  "--",
+                  review2Rel,
+                ]).stdout;
+                newerApprovedStaged = tryRealGit(store1, [
+                  "ls-files",
+                  "--stage",
+                  "--",
+                  approved2Rel,
+                ]).stdout;
+                callback(err, stdout, stderr);
+              });
+              return;
+            }
+            callback(err, stdout, stderr);
+          },
+        );
+      },
+    );
+
+    const renameSpy2 = vi
+      .spyOn(fs, "rename")
+      .mockRejectedValueOnce(Object.assign(new Error("EIO"), { code: "EIO" }));
+    let res2: Awaited<ReturnType<typeof git.commitApprove>>;
+    try {
+      res2 = await git.commitApprove(store1, {
+        filePath: approved2Path,
+        removedReviewPath: review2Path,
+        id: id2,
+        project: "alpha",
+      });
+    } finally {
+      renameSpy2.mockRestore();
+    }
+
+    expect(hookFired).toBe(true);
+    expect(realIndexUpdateCalls2).toBe(1);
+    expect(res2.status).toBe("committed");
+    if (res2.status !== "committed") return;
+    expect(res2.indexSyncError).toBeInstanceOf(GitError);
+    expect(res2.indexSyncError?.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+    expect(res2.indexSyncError?.reason).toBe(
+      GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+    );
+    expect(
+      tryRealGit(store1, ["ls-files", "--stage", "--", review2Rel]).stdout,
+    ).toBe(newerReviewStaged);
+    expect(
+      tryRealGit(store1, ["show", `:${review2Rel}`]).stdout,
+    ).toBe("Newer review blob staged mid-fallback.");
+    expect(
+      tryRealGit(store1, ["ls-files", "--stage", "--", approved2Rel]).stdout,
+    ).toBe(newerApprovedStaged);
+    expect(
+      tryRealGit(store1, ["show", `:${approved2Rel}`]).stdout,
+    ).toBe("Newer approved blob staged mid-fallback.");
+
+    // 3. SHA-256 repository approval fallback: uses 64-hex-character zero OID in one update-index -z --index-info call.
+    const store256 = await fs.mkdtemp(
+      path.join(os.tmpdir(), "memoir-git-approve-fallback-sha256-"),
+    );
+    tempDirs.push(store256);
+    expect(
+      tryRealGit(store256, [
+        "-c",
+        "init.defaultBranch=main",
+        "init",
+        "--template=",
+        "--object-format=sha256",
+      ]).ok,
+    ).toBe(true);
+    await fs.mkdir(path.join(store256, "review"), { recursive: true });
+    await fs.mkdir(path.join(store256, "projects", "alpha"), { recursive: true });
+
+    const id256 = "01JF8ZQ3M4N5P6R7S8T9V0W1H3";
+    const review256Rel = `review/${id256}.md`;
+    const review256Path = path.join(store256, "review", `${id256}.md`);
+    const approved256Rel = `projects/alpha/${id256}.md`;
+    const approved256Path = path.join(store256, "projects", "alpha", `${id256}.md`);
+    await fs.writeFile(review256Path, "Held sha256 note.\n", "utf8");
+    expect(tryRealGit(store256, ["add", "--", review256Rel]).ok).toBe(true);
+    expect(
+      tryRealGit(store256, ["commit", "--no-verify", "-m", "seed sha256 held"])
+        .ok,
+    ).toBe(true);
+
+    await fs.rm(review256Path, { force: true });
+    await fs.writeFile(approved256Path, "Approved sha256 note.\n", "utf8");
+
+    let realIndexUpdateCalls256 = 0;
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        if (
+          args.includes("update-index") &&
+          args.includes("--index-info") &&
+          execOpts.env?.GIT_INDEX_FILE === undefined
+        ) {
+          realIndexUpdateCalls256 += 1;
+        }
+        return actualChildProcess.execFile(file, args, execOpts, callback);
+      },
+    );
+    const renameSpy256 = vi
+      .spyOn(fs, "rename")
+      .mockRejectedValueOnce(Object.assign(new Error("EIO"), { code: "EIO" }));
+    let res256: Awaited<ReturnType<typeof git.commitApprove>>;
+    try {
+      res256 = await git.commitApprove(store256, {
+        filePath: approved256Path,
+        removedReviewPath: review256Path,
+        id: id256,
+        project: "alpha",
+      });
+    } finally {
+      renameSpy256.mockRestore();
+    }
+
+    expect(res256.status).toBe("committed");
+    if (res256.status !== "committed") return;
+    expect(res256.commit).toMatch(/^[0-9a-f]{64}$/);
+    expect(res256.indexSyncError).toBeUndefined();
+    expect(realIndexUpdateCalls256).toBe(1);
+    expect(
+      tryRealGit(store256, ["ls-files", "--stage", "--", approved256Rel]).stdout,
+    ).toContain(`\t${approved256Rel}`);
+    expect(
+      tryRealGit(store256, ["ls-files", "--stage", "--", review256Rel]).stdout,
+    ).toBe("");
   }, 20_000);
 });

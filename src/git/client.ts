@@ -2054,7 +2054,7 @@ export class StoreGit {
     resolvedStore: string,
     workspace: TempGitWorkspace,
     dynamicConfigOverrides: readonly string[],
-    indexFile: string | undefined,
+    indexFile: string,
     snapshots: readonly TargetFileSnapshot[],
     optionalRemovedPath: ResolvedStorePath | undefined,
     shouldRemoveOptionalPath: boolean,
@@ -2115,6 +2115,50 @@ export class StoreGit {
           "Failed to remove review path from git index",
         );
       }
+    }
+
+    return null;
+  }
+
+  private async applyTargetUpdatesViaIndexInfo(
+    resolvedStore: string,
+    workspace: TempGitWorkspace,
+    dynamicConfigOverrides: readonly string[],
+    indexFile: string | undefined,
+    snapshots: readonly TargetFileSnapshot[],
+    optionalRemovedPath: ResolvedStorePath | undefined,
+    shouldRemoveOptionalPath: boolean,
+    zeroOid: string,
+  ): Promise<GitError | null> {
+    const records: string[] = snapshots.map(
+      (snap) =>
+        `${snap.mode} ${snap.expectedBlobOid}\t${snap.resolved.repoRelativePath}\0`,
+    );
+    if (shouldRemoveOptionalPath && optionalRemovedPath !== undefined) {
+      records.push(`0 ${zeroOid}\t${optionalRemovedPath.repoRelativePath}\0`);
+    }
+    if (records.length === 0) {
+      return null;
+    }
+
+    const res = await this.runRepoGit(
+      resolvedStore,
+      workspace,
+      ["update-index", "-z", "--index-info"],
+      {
+        indexFile,
+        stdin: records.join(""),
+        extraConfigOverrides: dynamicConfigOverrides,
+        failureReason: GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+        failureMessage: "Failed to synchronize real git index after commit",
+      },
+    );
+    if (!res.ok) {
+      return toGitFailure(
+        res,
+        GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+        "Failed to synchronize real git index after commit",
+      );
     }
 
     return null;
@@ -2836,8 +2880,8 @@ export class StoreGit {
             return { status: "committed", commit: newCommitOid };
           } catch {
             // Release .git/index.lock reliably and verify HEAD + pre-transaction target
-            // index entries before falling back to `git update-index --add --cacheinfo`
-            // on the real index.
+            // index entries before falling back to a single `git update-index -z --index-info`
+            // invocation on the real index.
             const removed = await removeFileWithRetry(indexLockPath);
             if (!removed) {
               return {
@@ -2904,11 +2948,12 @@ export class StoreGit {
             }
 
             // Accepted residual window (SPEC 11.1): there is a tiny remaining window
-            // between the pre-check above and `git update-index` taking its own
-            // `.git/index.lock`. Under SPEC 11.1 the store is a dedicated repository
-            // serialized by Memoir's write lock, so this residual window is accepted
-            // and bounded by the post-check immediately below.
-            const fallbackErr = await this.applyTargetUpdatesToIndex(
+            // between the pre-check above and `git update-index -z --index-info`
+            // taking its own `.git/index.lock`. Under SPEC 11.1 the store is a
+            // dedicated repository serialized by Memoir's write lock, so this
+            // residual window is accepted and bounded by the post-check immediately
+            // below; all fallback adds and removals apply under that single git lock.
+            const fallbackErr = await this.applyTargetUpdatesViaIndexInfo(
               resolvedStore,
               workspace,
               dynamicConfigOverrides,
@@ -2916,6 +2961,7 @@ export class StoreGit {
               snapshots,
               options.optionalRemovedPath,
               shouldRemoveOptionalPath,
+              zeroOid,
             );
             if (fallbackErr !== null) {
               return {
