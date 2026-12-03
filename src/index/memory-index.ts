@@ -356,7 +356,7 @@ async function ensureStoreDirectory(storePath: string): Promise<string> {
 async function resolveIndexTarget(
   storePath: string,
   create: boolean,
-): Promise<{ targetPath: string; hasSidecars: boolean }> {
+): Promise<{ targetPath: string; hasMain: boolean; hasSidecars: boolean }> {
   const realStorePath = await ensureStoreDirectory(storePath);
   const dir = indexDir(storePath);
   if (create) {
@@ -380,6 +380,7 @@ async function resolveIndexTarget(
   }
 
   const targetPath = indexFilePath(realStorePath);
+  let hasMain = false;
   let hasSidecars = false;
   for (const filename of [
     targetPath,
@@ -390,12 +391,13 @@ async function resolveIndexTarget(
       // Opening a separate descriptor here could release SQLite's POSIX locks.
       const stat = await fs.lstat(filename);
       if (!stat.isFile()) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-      if (filename !== targetPath) hasSidecars = true;
+      if (filename === targetPath) hasMain = true;
+      else hasSidecars = true;
     } catch (error) {
       if (getOsCode(error) !== "ENOENT") throw error;
     }
   }
-  return { targetPath, hasSidecars };
+  return { targetPath, hasMain, hasSidecars };
 }
 
 function probeWindowsMainDatabase(targetPath: string): void {
@@ -582,7 +584,7 @@ function rebuildInPlace(
   };
 }
 
-async function replaceCorruptDatabase(
+async function recreateIndexFile(
   targetPath: string,
   scan: StoreScanResult,
   config: ResolvedIndexConfig,
@@ -596,7 +598,10 @@ async function replaceCorruptDatabase(
     `${targetPath}-shm`,
   ]) {
     try {
-      await retryFsOp(() => fs.unlink(filename));
+      await retryFsOp(() => {
+        if (filename === targetPath) canOpen();
+        return fs.unlink(filename);
+      });
     } catch (error) {
       if (getOsCode(error) !== "ENOENT") throw error;
     }
@@ -777,7 +782,7 @@ export class MemoryIndex {
       this.requireWritableDb();
       db.close();
       this.db = null;
-      const replacement = await replaceCorruptDatabase(
+      const replacement = await recreateIndexFile(
         targetPath,
         scan,
         this.config,
@@ -1281,17 +1286,18 @@ async function syncIndex(
 ): Promise<StartIndexResult> {
   try {
     const config = resolveIndexConfig(options);
-    const { targetPath, hasSidecars } = await resolveIndexTarget(
+    const { targetPath, hasMain, hasSidecars } = await resolveIndexTarget(
       storePath,
       true,
     );
     let db: DatabaseSync | undefined;
     let usable = false;
     try {
-      if (process.platform === "win32" && hasSidecars)
+      if (process.platform === "win32" && hasMain && hasSidecars)
         probeWindowsMainDatabase(targetPath);
-      db = connectIndex(targetPath, config);
-      if (!forceRebuild) {
+      // A missing main file must start fresh when old WAL sidecars remain.
+      if (hasMain || !hasSidecars) db = connectIndex(targetPath, config);
+      if (db !== undefined && !forceRebuild) {
         const connection = db;
         usable = retrySqliteLocked(config.busyTimeoutMs, () =>
           runWriteTransaction(connection, () =>
@@ -1312,11 +1318,7 @@ async function syncIndex(
 
     if (db === undefined) {
       const scan = await scanStoreForIndex(storePath, new Map(), config.logger);
-      const replacement = await replaceCorruptDatabase(
-        targetPath,
-        scan,
-        config,
-      );
+      const replacement = await recreateIndexFile(targetPath, scan, config);
       return {
         index: new MemoryIndex(storePath, replacement.db, config),
         action: "rebuilt",

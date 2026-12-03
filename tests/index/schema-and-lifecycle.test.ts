@@ -206,6 +206,22 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     expect(fromEmpty.index.list().items).toHaveLength(1);
     fromEmpty.index.close();
 
+    // Case 2b: missing main file with orphaned sidecars
+    const filename = indexFilePath(store);
+    await fs.unlink(filename);
+    await fs.writeFile(`${filename}-wal`, "old WAL");
+    await fs.writeFile(`${filename}-shm`, "old SHM");
+    const fromMissing = await startIndex(store, { logger: () => {} });
+    track(fromMissing.index);
+    expect(fromMissing.action).toBe("rebuilt");
+    expect(fromMissing.index.list().items.map(({ id }) => id)).toEqual([
+      note.id,
+    ]);
+    fromMissing.index.close();
+    expect(await fs.readdir(path.dirname(filename))).toEqual([
+      path.basename(filename),
+    ]);
+
     // Case 3: memories and memories_fts out of sync (empty FTS)
     const db = new DatabaseSync(indexFilePath(store));
     try {
@@ -328,7 +344,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
       }
 
       await expect(
-        openIndex(store, { mode: "readonly" }),
+        openIndex(store, { mode: "readonly" }).then(track),
       ).rejects.toMatchObject({
         code: INDEX_ERROR_CODES.INDEX_FAILED,
       });

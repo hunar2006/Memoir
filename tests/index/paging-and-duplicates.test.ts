@@ -600,7 +600,7 @@ describe("newest-first cursor paging and exact duplicate lookup", () => {
       ]),
     ).toBeNull();
     await expect(
-      openIndex(store, { mode: "readonly", logger: () => {} }),
+      openIndex(store, { mode: "readonly", logger: () => {} }).then(track),
     ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INDEX_FAILED });
   });
 });

@@ -217,7 +217,7 @@ export function isDatabaseUsable(
       .prepare(
         `
       SELECT m.rowid AS memory_rowid, f.rowid AS fts_rowid,
-             m.body_hash, m.tags AS expected_tags, f.content, f.tags
+             m.status, m.body_hash, m.tags AS expected_tags, f.content, f.tags
       FROM memories m FULL OUTER JOIN memories_fts f ON f.rowid = m.rowid
     `,
       )
@@ -226,6 +226,7 @@ export function isDatabaseUsable(
       if (
         row.memory_rowid === null ||
         row.fts_rowid === null ||
+        (row.status !== "active" && row.status !== "flagged") ||
         typeof row.content !== "string" ||
         sha256Text(row.content) !== row.body_hash ||
         typeof row.expected_tags !== "string" ||
