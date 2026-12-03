@@ -7,6 +7,11 @@ import {
   startIndex,
   type MemoryIndex,
 } from "../index/index.js";
+import {
+  PermissionsLoader,
+  resolveClientPermission,
+  type ClientPermission,
+} from "../permissions/index.js";
 import { withWriteLock, type WriteLock } from "../store/lock.js";
 import { errorCode, storeUnavailable, ToolError } from "./errors.js";
 
@@ -60,23 +65,23 @@ async function indexIdentity(storePath: string): Promise<string | null> {
   }
 }
 
-export function readableProjects(
-  _client: string,
-  index: MemoryIndex,
-): string[] {
-  // P2-05 replaces this catalog lookup with the client's readable projects.
-  return index.listProjects();
-}
-
 export class ToolContext {
   private index: MemoryIndex | null = null;
   private identity: string | null = null;
   private pending: Promise<unknown> = Promise.resolve();
   private stopped = false;
   readonly storePath: string;
+  readonly permissions: PermissionsLoader;
 
   constructor(storePath: string) {
     this.storePath = storePath;
+    this.permissions = new PermissionsLoader(storePath);
+  }
+
+  async loadClientPermission(client: string): Promise<ClientPermission> {
+    const loaded = await this.permissions.load();
+    if (!loaded.ok) throw new ToolError("PERMISSION_DENIED");
+    return resolveClientPermission(loaded.policy, client);
   }
 
   async start(): Promise<void> {
