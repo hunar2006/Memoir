@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import {
@@ -7,8 +8,73 @@ import {
   startIndex,
   type MemoryIndex,
 } from "../index/index.js";
+import {
+  PermissionsLoader,
+  resolveClientPermission,
+  type ClientPermission,
+  type ReadScope,
+} from "../permissions/index.js";
 import { withWriteLock, type WriteLock } from "../store/lock.js";
 import { errorCode, storeUnavailable, ToolError } from "./errors.js";
+
+const LIST_CURSOR_MAC_VERSION = 1;
+const LIST_CURSOR_NONCE_BYTES = 16;
+const LIST_CURSOR_MAC_BYTES = 32;
+const MAX_LIST_CURSOR_PAYLOAD_LENGTH = 256;
+const MAX_LIST_CURSOR_LENGTH = 512;
+const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+export interface ListCursorBinding {
+  readonly client: string;
+  readonly scope: ReadScope;
+  readonly project: string | null;
+  readonly tags: readonly string[] | null;
+  readonly writer: string | null;
+  readonly status: "active" | "flagged" | null;
+}
+
+function serializeListCursorBinding(
+  binding: ListCursorBinding,
+  nonce: string,
+  payload: string,
+): string {
+  const scope =
+    binding.scope.kind === "projects"
+      ? { kind: "projects", projects: [...binding.scope.projects].sort() }
+      : { kind: binding.scope.kind };
+  const tags =
+    binding.tags && binding.tags.length > 0
+      ? [...new Set(binding.tags)].sort()
+      : null;
+  return JSON.stringify({
+    v: LIST_CURSOR_MAC_VERSION,
+    nonce,
+    client: binding.client,
+    scope,
+    filters: {
+      project: binding.project,
+      tags,
+      writer: binding.writer,
+      status: binding.status,
+    },
+    payload,
+  });
+}
+
+function decodeCanonicalBase64Url(
+  value: string,
+  expectedBytes: number,
+): Buffer | null {
+  if (!BASE64URL_PATTERN.test(value)) return null;
+  const decoded = Buffer.from(value, "base64url");
+  if (
+    decoded.byteLength !== expectedBytes ||
+    decoded.toString("base64url") !== value
+  ) {
+    return null;
+  }
+  return decoded;
+}
 
 export async function assertStoreAvailable(storePath: string): Promise<void> {
   try {
@@ -60,23 +126,68 @@ async function indexIdentity(storePath: string): Promise<string | null> {
   }
 }
 
-export function readableProjects(
-  _client: string,
-  index: MemoryIndex,
-): string[] {
-  // P2-05 replaces this catalog lookup with the client's readable projects.
-  return index.listProjects();
-}
-
 export class ToolContext {
   private index: MemoryIndex | null = null;
   private identity: string | null = null;
   private pending: Promise<unknown> = Promise.resolve();
   private stopped = false;
+  private readonly cursorKey: Buffer = randomBytes(32);
   readonly storePath: string;
+  readonly permissions: PermissionsLoader;
 
   constructor(storePath: string) {
     this.storePath = storePath;
+    this.permissions = new PermissionsLoader(storePath);
+  }
+
+  async loadClientPermission(client: string): Promise<ClientPermission> {
+    const loaded = await this.permissions.load();
+    if (!loaded.ok) throw new ToolError("PERMISSION_DENIED");
+    return resolveClientPermission(loaded.policy, client);
+  }
+
+  wrapListCursor(binding: ListCursorBinding, payload: string): string {
+    const nonce = randomBytes(LIST_CURSOR_NONCE_BYTES).toString("base64url");
+    const mac = createHmac("sha256", this.cursorKey)
+      .update(serializeListCursorBinding(binding, nonce, payload), "utf8")
+      .digest()
+      .toString("base64url");
+    return `${payload}.${nonce}.${mac}`;
+  }
+
+  unwrapListCursor(binding: ListCursorBinding, cursor: string): string {
+    if (cursor.length === 0 || cursor.length > MAX_LIST_CURSOR_LENGTH) {
+      throw new ToolError("INVALID_INPUT");
+    }
+    const parts = cursor.split(".");
+    if (parts.length !== 3) {
+      throw new ToolError("INVALID_INPUT");
+    }
+    const [payload, nonce, mac] = parts as [string, string, string];
+    if (
+      payload.length === 0 ||
+      payload.length > MAX_LIST_CURSOR_PAYLOAD_LENGTH ||
+      !BASE64URL_PATTERN.test(payload)
+    ) {
+      throw new ToolError("INVALID_INPUT");
+    }
+    if (decodeCanonicalBase64Url(nonce, LIST_CURSOR_NONCE_BYTES) === null) {
+      throw new ToolError("INVALID_INPUT");
+    }
+    const actualMac = decodeCanonicalBase64Url(mac, LIST_CURSOR_MAC_BYTES);
+    if (actualMac === null) {
+      throw new ToolError("INVALID_INPUT");
+    }
+    const expectedMac = createHmac("sha256", this.cursorKey)
+      .update(serializeListCursorBinding(binding, nonce, payload), "utf8")
+      .digest();
+    if (
+      actualMac.byteLength !== expectedMac.byteLength ||
+      !timingSafeEqual(actualMac, expectedMac)
+    ) {
+      throw new ToolError("INVALID_INPUT");
+    }
+    return payload;
   }
 
   async start(): Promise<void> {

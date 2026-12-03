@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import type { MemoryIndex } from "../index/index.js";
+import { canWriteProject } from "../permissions/index.js";
 import {
   formatCreated,
   generateId,
@@ -61,6 +62,10 @@ export async function saveMemory(
   client: string,
   input: SaveMemoryInput,
 ) {
+  const permission = await context.loadClientPermission(client);
+  if (!canWriteProject(permission, input.project)) {
+    throw new ToolError("PERMISSION_DENIED");
+  }
   // P2-03 applies the save safety pipeline here before taking the write lock.
   let written: MemoryFile | undefined;
   let completed: ReturnType<typeof saveResult> | undefined;
