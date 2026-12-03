@@ -1,0 +1,100 @@
+export const INDEX_SCHEMA_VERSION = 1;
+export const DEFAULT_SAFETY_RULES_VERSION = 0;
+export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
+export const DEFAULT_SEARCH_LIMIT = 10;
+export const DEFAULT_LIST_LIMIT = 50;
+
+export type IndexedMemoryStatus = "active" | "flagged";
+
+export interface IndexedMemory {
+  id: string;
+  project: string;
+  tags: string[];
+  writer: string;
+  created: string;
+  status: IndexedMemoryStatus;
+  flags: string[];
+  content: string;
+}
+
+export interface IndexMeta {
+  schemaVersion: number;
+  safetyRulesVersion: number;
+}
+
+export type IndexLogger = (line: string) => void;
+
+export interface IndexOptions {
+  safetyRulesVersion?: number;
+  busyTimeoutMs?: number;
+  logger?: IndexLogger;
+}
+
+export interface OpenIndexOptions extends IndexOptions {
+  /**
+   * "start" (default) checks health/versions and rebuilds or reconciles.
+   * "readonly" opens an existing valid WAL index without modifying it.
+   */
+  mode?: "start" | "readonly";
+}
+
+export interface IndexSyncStats {
+  indexed: number;
+  added: number;
+  updated: number;
+  unchanged: number;
+  removed: number;
+  skipped: number;
+}
+
+export interface MemoryFilter {
+  project?: string;
+  projects?: readonly string[];
+  tags?: readonly string[];
+  writer?: string;
+  status?: IndexedMemoryStatus;
+}
+
+export interface SearchMemoriesOptions extends MemoryFilter {
+  query: string;
+  limit?: number;
+}
+
+export interface SearchMemoriesResult {
+  results: IndexedMemory[];
+  truncated: boolean;
+}
+
+export interface ListMemoriesOptions extends MemoryFilter {
+  limit?: number;
+  cursor?: string;
+}
+
+export interface ListMemoriesResult {
+  items: IndexedMemory[];
+  nextCursor: string | null;
+}
+
+export interface ProjectCounts {
+  active: number;
+  flagged: number;
+}
+
+export interface ProjectSummary {
+  project: string;
+  counts: ProjectCounts;
+  writers: string[];
+  tags: string[];
+}
+
+export interface GetProjectOptions {
+  project: string;
+  allowedProjects?: readonly string[];
+  limit?: number;
+  cursor?: string;
+}
+
+export interface GetProjectResult extends ProjectSummary {
+  memories: IndexedMemory[];
+  nextCursor: string | null;
+}
