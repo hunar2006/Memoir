@@ -28,7 +28,7 @@ Also: never push to `main`; never quote Palizade's detection numbers as applying
 | Builder | Neon, high | code and tests for assigned tasks | edit SPEC.md, DECISIONS.md or `evals/` |
 | Small tasks | Sol 6.2 | boilerplate, docs, config, setup guides | touch `src/safety/` or `evals/` |
 
-The owner (Hunar) approves heavy commands, merges pull requests and makes any public release (see open decision OD-6 in DECISIONS.md).
+The owner (Hunar) approves heavy commands and makes any public release. Merging follows D-44 in DECISIONS.md: the Orchestrator merges after the reviewer approves and CI is green; a PR touching `src/safety/`, `src/permissions/`, the save pipeline or search result marking also needs an Opus review and the owner's OK.
 
 ## 3. Workflow
 
@@ -37,7 +37,7 @@ The owner (Hunar) approves heavy commands, merges pull requests and makes any pu
 3. **Build.** The assigned role works on its own branch, touching only the files the brief allows.
 4. **Open PR.** One task per pull request, title `<TASK-ID>: <summary>`, body links the brief and the handoff note.
 5. **Review.** The Supervisor reviews (section 4). Changes requested go back to the builder on the same branch.
-6. **Merge.** After Supervisor approval, the owner merges.
+6. **Merge.** After reviewer approval and green CI, the Orchestrator merges (D-44). Safety related PRs wait for an Opus review and the owner's OK.
 7. **Handoff.** The handoff note is committed in the same PR as `docs/handoffs/<TASK-ID>.md`.
 8. **Status.** The Orchestrator updates the Status column in TASKS.md.
 9. **Phase signoff.** When every task in a phase is done, the Head checks the phase's "done when" and signs off in DECISIONS.md before the next phase starts.

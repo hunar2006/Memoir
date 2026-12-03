@@ -51,6 +51,7 @@ Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#1
 | D-41 | 2026-12-03 | No file watcher in v1. Hand edits are picked up at the next server start or `memoir reindex` (SPEC 10.1 item 8). Closes OQ-24. Owner decision, Phase 1 start request. |
 | D-42 | 2026-12-03 | `memoir approve <id>` as proposed in the OQ-25 row (SPEC 3, 9.6 item 5). Note: `approvals.yaml`, like the `external` writer rule in D-29, can be faked by any program with file access, so the store must live outside coding agent workspaces (SPEC 3 item 7). Closes OQ-25. Owner decision, Phase 1 start request. |
 | D-43 | 2026-12-03 | Runtime dependencies: `yaml` 2.x for frontmatter (P1-01); `@modelcontextprotocol/sdk` plus `ajv` for the server (P1-04). The server serves the SPEC 7 JSON schemas exactly as written and validates tool inputs against them with Ajv (SPEC 14 item 5). Owner decision, Phase 1 start request. |
+| D-44 | 2026-12-03 | Merging: the Orchestrator merges a PR after Sol approves it and CI is green on Windows and Ubuntu. Exception: a PR touching `src/safety/`, `src/permissions/`, the save pipeline or search result marking still needs an Opus review and the owner's OK before merge. Replaces OD-6 (owner merges). Owner decision, Phase 1 thread. |
 
 ## Open
 
@@ -61,7 +62,7 @@ Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#1
 | OD-3 | Copy or depend on Palizade's detectors | Copy the four files into `src/safety/vendor/palizade/`; depend on `@palizade/detectors` | **Copy.** The package's `package.json` depends on `@huggingface/transformers` and its index reexports the ONNX and PromptGuard modules, which D-13 excludes and which would make installs heavy. The four files have no npm imports. Cost: fixes in Palizade must be ported by hand. |
 | OD-4 | License of copied files | Relicense to MIT; keep Apache 2.0 with LICENSE and NOTICE | See finding below. Owner decides. |
 | OD-5 | Package manager | pnpm; npm | **Decided 2026-12-03: D-22** (pnpm, matching Palizade). |
-| OD-6 | Who clicks merge | Owner merges after Supervisor approval; Supervisor merges | **Owner merges**, since pushes and merges run as `hunar2006`. |
+| OD-6 | Who clicks merge | Owner merges after Supervisor approval; Supervisor merges | **Owner merges**, since pushes and merges run as `hunar2006`. **Superseded 2026-12-03: D-44** (the Orchestrator merges after Sol approves and CI is green, with an exception for safety related PRs). |
 
 ### OD-4 finding (checked 2026-12-03)
 
