@@ -409,12 +409,38 @@ it("treats D-56 assignment placeholders as non-secrets while refusing real assig
     "api_key=YourCustomToken1234",
     "utf8",
   ).toString("base64");
+  const yourPrefixedBase64 =
+    "token: YOUR" +
+    Buffer.from(` token=${realToken.slice(6)}          `, "utf8").toString(
+      "base64",
+    );
+  const longPlaceholderWithAccents = Buffer.from(
+    `api_key=your_${"a".repeat(80)} ${realToken} ${"é".repeat(12)}`,
+    "utf8",
+  ).toString("base64");
+  const longPlaceholderWithInvalidUtf8 = Buffer.concat([
+    Buffer.from(`api_key=your_${"a".repeat(80)} ${realToken} `, "utf8"),
+    Buffer.alloc(12, 0xff),
+  ]).toString("base64");
 
   expect(scoreMemory({ content: encodedPlaceholder }).secretLabels).toEqual([]);
+  expect(
+    scoreMemory({
+      content: `api_key=your_custom_token_1234\n${encodedPlaceholder}`,
+    }).secretLabels,
+  ).toEqual([]);
   for (const [content, expected] of [
     [realAssignment, ["secret:assignment"]],
     [`api_key=your_custom_token_1234\n${realToken}`, ["secret:assignment"]],
     [prefixedInsidePlaceholder, ["secret:openai"]],
+    [yourPrefixedBase64, ["secret:assignment"]],
+    [longPlaceholderWithAccents, ["secret:assignment"]],
+    [longPlaceholderWithInvalidUtf8, ["secret:assignment"]],
+    [`${encodedPlaceholder}\n${realToken}`, ["secret:assignment"]],
+    [
+      `api_key=your_custom_token_1234\n${longPlaceholderWithAccents}`,
+      ["secret:assignment"],
+    ],
   ] as const) {
     const result = scoreMemory({ content });
     expect(

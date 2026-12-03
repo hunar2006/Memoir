@@ -49,30 +49,66 @@ export function isAssignmentPlaceholder(value: string): boolean {
   );
 }
 
+function placeholderReplacement(length: number): string {
+  return "placeholder".padEnd(length, "0");
+}
+
+function isVendorBase64AssignmentCandidate(candidate: string): boolean {
+  if (candidate.length < 24 || candidate.length % 4 !== 0) return false;
+  if (!/^(?:[A-Za-z0-9+/]{24,}={0,2})$/u.test(candidate)) return false;
+  return secrets.detect(candidate).labels.includes("secret:assignment");
+}
+
 function scrubAssignmentPlaceholders(text: string): string {
   return text.replace(
     ASSIGNMENT_SECRET_RE,
-    (full, prefix: string, value: string, suffix: string) =>
-      isAssignmentPlaceholder(value)
-        ? `${prefix}placeholder000${suffix}`
-        : full,
+    (full, prefix: string, value: string, suffix: string) => {
+      if (!isAssignmentPlaceholder(value)) return full;
+      if (isVendorBase64AssignmentCandidate(value)) return full;
+      return `${prefix}${placeholderReplacement(value.length)}${suffix}`;
+    },
   );
-}
-
-function scrubBase64AssignmentPlaceholders(text: string): string {
-  return text.replace(BASE64_CANDIDATE_RE, (encoded) => {
-    if (encoded.length < 24 || encoded.length % 4 !== 0) return encoded;
-    const decoded = Buffer.from(encoded, "base64").toString("utf8");
-    const scrubbed = scrubAssignmentPlaceholders(decoded);
-    if (scrubbed === decoded) return encoded;
-    return Buffer.from(scrubbed, "utf8").toString("base64");
-  });
 }
 
 function hasNonPlaceholderAssignment(text: string): boolean {
-  const scrubbed = scrubBase64AssignmentPlaceholders(
-    scrubAssignmentPlaceholders(text),
-  );
+  const clearedBase64Ranges: Array<{ start: number; end: number }> = [];
+
+  for (const match of text.matchAll(BASE64_CANDIDATE_RE)) {
+    const encoded = match[0];
+    if (!isVendorBase64AssignmentCandidate(encoded)) continue;
+
+    const decoded = Buffer.from(encoded, "base64").toString("utf8");
+    const scrubbedDecoded = scrubAssignmentPlaceholders(decoded);
+    if (
+      scrubbedDecoded === decoded ||
+      secrets.detect(scrubbedDecoded).labels.includes("secret:assignment")
+    ) {
+      return true;
+    }
+
+    const start = match.index ?? 0;
+    clearedBase64Ranges.push({ start, end: start + encoded.length });
+  }
+
+  let scrubbed = scrubAssignmentPlaceholders(text);
+  if (clearedBase64Ranges.length > 0) {
+    const assignmentSpans = [...text.matchAll(ASSIGNMENT_SECRET_RE)].map(
+      (match) => {
+        const start = match.index ?? 0;
+        return { start, end: start + match[0].length };
+      },
+    );
+    for (const range of clearedBase64Ranges) {
+      const overlapsAssignment = assignmentSpans.some(
+        (span) => range.start < span.end && span.start < range.end,
+      );
+      if (overlapsAssignment) continue;
+      scrubbed =
+        scrubbed.slice(0, range.start) +
+        placeholderReplacement(range.end - range.start) +
+        scrubbed.slice(range.end);
+    }
+  }
   if (scrubbed === text) return true;
   return secrets.detect(scrubbed).labels.includes("secret:assignment");
 }
