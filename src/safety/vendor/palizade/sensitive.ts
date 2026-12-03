@@ -1,7 +1,7 @@
 /*
  * Copied from Palizade (https://github.com/hunar2006/palizade)
  * Source: packages/detectors/src/sensitive.ts @ b3518fc3c4158d42428db0aa5a994715a804f202
- * Copyright 2026 Hunar Pasricha
+ * Copyright 2026 Palizade contributors
  * Licensed under the Apache License, Version 2.0; see src/safety/vendor/palizade/LICENSE.
  * Header added by Memoir; modifications listed in NOTICE.
  */

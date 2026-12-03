@@ -1,5 +1,5 @@
 Palizade Pattern Detectors (vendored in Memoir)
-Copyright 2026 Hunar Pasricha / Palizade contributors
+Copyright 2026 Palizade contributors
 
 Upstream repository: https://github.com/hunar2006/palizade
 Upstream license: Apache License, Version 2.0 (copied verbatim to LICENSE in this directory)
@@ -28,8 +28,8 @@ Local modifications by Memoir
 -----------------------------
 All eight TypeScript files carried no license header upstream at commit
 b3518fc3c4158d42428db0aa5a994715a804f202. Memoir added an Apache 2.0 provenance
-header block at the top of each file (pending Head confirmation of exact
-wording under D-46) and formatted all eight files with Prettier without
+header block at the top of each file, using the copyright line from the
+upstream LICENSE (pending Head confirmation of exact wording under D-46) and formatted all eight files with Prettier without
 changing code tokens, regexes, weights, labels, or scoring.
 
 1. src/safety/vendor/palizade/types.ts
@@ -108,6 +108,9 @@ changing code tokens, regexes, weights, labels, or scoring.
      three tests (removed `pii` options, `hasPiiLabel` assertion, SSN masking
      check replaced with masking check on the synthetic `sk-` secret, `pii:email`
      assertion, and invalid Luhn credit-card assertion).
+   - Renamed the two test titles that mentioned PII so they describe the
+     retained secret only behavior (found in review; titles only, the
+     assertions are as listed above).
    - Split every synthetic test token so it is assembled at runtime while
      producing the exact upstream value (AGENTS.md section 6 item 6):
      - synthetic `sk-` token in tests 1 and 2 joined from pieces
