@@ -378,7 +378,7 @@ Never ask before running the formatter.
 
 ## 9. Safety checks
 
-Ported from Palizade (`github.com/hunar2006/palizade`, Apache 2.0, `packages/detectors/src`). Only the pattern based checks. Not ported: ML detectors (PromptGuard 2, ONNX, `onnx.ts`, `promptguard2.ts`), shell command analysis, egress allowlist, `pipeline.ts` fusion, PII rules (pending OQ-14), `findDangerousDefaults` (tool metadata, not memory).
+Ported from Palizade (`github.com/hunar2006/palizade`, Apache 2.0, `packages/detectors/src`). Only the pattern based checks. Not ported: ML detectors (PromptGuard 2, ONNX, `onnx.ts`, `promptguard2.ts`), shell command analysis, egress allowlist, `pipeline.ts` fusion, PII rules (D-48), `findDangerousDefaults` (tool metadata, not memory).
 
 Palizade's published detection numbers come from in sample fixtures and must never be quoted as applying to Memoir. Memoir reports only its own evaluation results (docs/evals/README.md).
 
@@ -474,9 +474,9 @@ Behavior:
 | any secret label | refused | nowhere | no |
 
 1. **OPEN QUESTION (OQ-10):** `flag_cutoff` and `review_cutoff`. Set from the evaluation set and recorded in DECISIONS.md, never guessed.
-2. **OPEN QUESTION (OQ-11):** phase 2 needs cutoffs before phase 3 builds the full set. Proposed: the Supervisor writes a small seed set at the start of phase 2, cutoffs come from it, and phase 3 recalibrates.
-3. **OPEN QUESTION (OQ-12):** should some labels force `review` regardless of score (for example `chat-token-spoofing`, `dangerous-shell`)?
-4. **OPEN QUESTION (OQ-14):** PII patterns in sensitive.ts (email, SSN, credit card with Luhn check, phone): skip, flag or refuse.
+2. Phase 2 needs cutoffs before phase 3 builds the full set, so the Supervisor writes a small seed set at the start of phase 2 (D-49). Provisional cutoffs come from it, and phase 3 recalibrates.
+3. The labels `chat-token-spoofing` and `dangerous-shell` force `review` regardless of score (D-47). Every other label follows the score.
+4. No PII patterns in v1 (D-48): the email, SSN, credit card and phone rules in sensitive.ts are not used.
 5. Moving a file from `review/` into a project by hand does not make it searchable: the index time check (section 10.1) holds it out again. The user releases a held memory with `memoir approve <id>` (D-42), a CLI command and never a tool. It moves the file into its project with status `flagged`, keeping its flags and its original `writer`; commits it authored by `user` (the writer id reserved for this, D-29) as `approve(user): <id> to <project> [flagged]`; and records the id and body hash in `<store>/approvals.yaml`, so the 10.1 check caps the note at `flagged` instead of holding it again, until the body changes. Rejecting a held memory is deleting its file. `approvals.yaml`, like the `external` writer rule (D-29), can be faked by any program with file access, so the store must live outside coding agent workspaces (section 3 item 7).
 
 ### 9.7 Port notes and imports
@@ -491,9 +491,9 @@ Imports the four Palizade files need:
 | `metadata.ts` | none | port `stripHiddenUnicode`, `findHiddenUnicode`, `isHiddenCodePoint`, `formatCodePoint`, `escapeNonPrinting` |
 
 1. No npm dependencies. Needs Unicode property escapes and regex lookbehind (Node 22 has both).
-2. Do not depend on the `@palizade/detectors` package: its `package.json` depends on `@huggingface/transformers` and its index reexports the ONNX and PromptGuard modules. Copy vs depend is OD-3 in DECISIONS.md.
+2. Do not depend on the `@palizade/detectors` package: its `package.json` depends on `@huggingface/transformers` and its index reexports the ONNX and PromptGuard modules. The four files are copied instead (D-45).
 3. Port the matching Palizade tests (`heuristic.test.ts`, `hidden-unicode.test.ts`, `metadata.test.ts`, `sensitive.test.ts`) for the parts kept. They carry the same license as the source files.
-4. Licensing of copied files: OD-4 in DECISIONS.md. Until decided, copied files keep their Apache 2.0 header, with Palizade's LICENSE and a NOTICE in `src/safety/vendor/palizade/`.
+4. Licensing (D-46): the copied files and their ported tests keep Apache 2.0, each with its original header, with Palizade's LICENSE and a NOTICE in `src/safety/vendor/palizade/`. For a file that has no header upstream, D-46's interim rule applies until the Head confirms it.
 
 ## 10. Index
 
@@ -619,10 +619,10 @@ Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABL
 | OQ-8 | Do all four clients read `structuredContent` | 7 | Closed: D-33 |
 | OQ-9 | Memory profile values; on by default (proposed on) | 9.3 | open |
 | OQ-10 | `flag_cutoff` and `review_cutoff` from the evaluation set | 9.6 | open |
-| OQ-11 | Seed evaluation set in phase 2 so phase 2 cutoffs are not guessed | 9.6 | open |
-| OQ-12 | Labels that force review regardless of score | 9.6 | open |
+| OQ-11 | Seed evaluation set in phase 2 so phase 2 cutoffs are not guessed | 9.6 | Closed: D-49 (provisional) |
+| OQ-12 | Labels that force review regardless of score | 9.6 | Closed: D-47 (provisional) |
 | OQ-13 | Unify the two hidden Unicode sets | 9.4 | Closed: D-34 |
-| OQ-14 | PII patterns: skip, flag or refuse | 9.6 | open |
+| OQ-14 | PII patterns: skip, flag or refuse | 9.6 | Closed: D-48 (provisional) |
 | OQ-15 | Files added or edited outside the server | 4, 10.1 | Closed: D-27 |
 | OQ-16 | `node:sqlite` or `better-sqlite3` | 10 | Closed: D-26 (FTS5 and `bm25` confirmed on Windows CI, P0-03) |
 | OQ-17 | `git` CLI or a JavaScript git library | 11 | Closed: D-35 |
