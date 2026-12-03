@@ -323,3 +323,16 @@ it("deduplicates on the stored body and tag set for active and flagged saves", a
     expect(changed.warnings).toBeUndefined();
   }
 });
+
+it("skips the duplicate check for a client that can write but not read the project (D-57)", async () => {
+  await writeSyntheticPermissions(store, {
+    clients: {
+      "safety-fixture": { read: false, write: true, projects: ["garden"] },
+    },
+  });
+  const first = await save("Maple notes for a write only client");
+  const second = await save("Maple notes for a write only client");
+  expect(second.id).not.toBe(first.id);
+  expect(second.warnings).toBeUndefined();
+  expect(await fs.readdir(projectDir(store, "garden"))).toHaveLength(2);
+});

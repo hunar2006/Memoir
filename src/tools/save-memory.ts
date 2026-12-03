@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import type { MemoryIndex } from "../index/index.js";
-import { canWriteProject } from "../permissions/index.js";
+import { canReadProject, canWriteProject } from "../permissions/index.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import {
   formatCreated,
@@ -80,6 +80,8 @@ export async function saveMemory(
   const { body } = scored;
   if (body.length === 0) throw new ToolError("INVALID_INPUT");
   const status = classifyMemory(scored, safety.cutoffs);
+  // D-57: a duplicate hit would reveal notes to a client that cannot read the project.
+  const checkDuplicates = canReadProject(permission, input.project);
 
   let written: MemoryFile | undefined;
   let completed: ReturnType<typeof saveResult> | undefined;
@@ -91,12 +93,14 @@ export async function saveMemory(
         try {
           index = await context.writableIndex(lock);
           try {
-            existing = index.findDuplicate(input.project, body, tags);
+            if (checkDuplicates)
+              existing = index.findDuplicate(input.project, body, tags);
           } catch (error) {
             if (errorCode(error) !== "INDEX_CLOSED") throw error;
             context.invalidateIndex();
             index = await context.writableIndex(lock);
-            existing = index.findDuplicate(input.project, body, tags);
+            if (checkDuplicates)
+              existing = index.findDuplicate(input.project, body, tags);
           }
         } catch (error) {
           context.invalidateIndex();
