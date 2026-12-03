@@ -36,7 +36,7 @@ The owner (Hunar) approves heavy commands and makes any public release. Merging 
 2. **Brief.** The Supervisor writes `docs/briefs/<TASK-ID>.md` in the format below.
 3. **Build.** The assigned role works on its own branch, touching only the files the brief allows.
 4. **Open PR.** One task per pull request, title `<TASK-ID>: <summary>`, body links the brief and the handoff note.
-5. **Review.** The Supervisor reviews (section 4). Changes requested go back to the builder on the same branch.
+5. **Review.** The reviewer checks every PR (section 4): Sol for the standard steps, plus Opus for the extra safety steps on the paths D-44 names. No model reviews its own code. Changes requested go back to the builder on the same branch.
 6. **Merge.** After reviewer approval and green CI, the Orchestrator merges (D-44). Safety related PRs wait for an Opus review and the owner's OK.
 7. **Handoff.** The handoff note is committed in the same PR as `docs/handoffs/<TASK-ID>.md`.
 8. **Status.** The Orchestrator updates the Status column in TASKS.md.
