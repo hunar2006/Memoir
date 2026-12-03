@@ -6,7 +6,7 @@ import { sha256Text } from "./hash.js";
 export type ScanSafety = Extract<SaveSafetyConfig, { calibrated: true }>;
 
 // Bump when a change to the pipeline or stored-text rules affects index decisions.
-const RULES_REVISION = 1;
+const RULES_REVISION = 2;
 
 export function resolveIndexSafety(safety: SaveSafetyConfig) {
   if (!safety.calibrated) {

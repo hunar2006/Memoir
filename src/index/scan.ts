@@ -268,13 +268,16 @@ export function checkMemoryCandidate(
       labels: scored.secretLabels,
     });
   }
-  const status = classifyMemory(scored, safety.cutoffs);
-  if (status === "review") {
+  const computedStatus = classifyMemory(scored, safety.cutoffs);
+  if (computedStatus === "review" || memory.status === "review") {
     return invalidRecord({
       code: INDEX_SKIP_REASON_CODES.REVIEW_REQUIRED,
       labels: scored.labels,
     });
   }
+
+  // Stored metadata preserves evidence stripped by the save pipeline.
+  const status = memory.status === "flagged" ? "flagged" : computedStatus;
   return {
     ok: true,
     text,
@@ -285,7 +288,10 @@ export function checkMemoryCandidate(
       writer: memory.writer,
       created: memory.created,
       status,
-      flags: status === "flagged" ? [...scored.labels] : [],
+      flags:
+        status === "flagged"
+          ? [...new Set([...(memory.flags ?? []), ...scored.labels])]
+          : [],
       content: memory.body,
       path: candidate.relativePath,
       mtime: candidate.mtime,

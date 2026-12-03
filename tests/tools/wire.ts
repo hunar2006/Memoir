@@ -18,6 +18,12 @@ const registerLoader =
   encodeURIComponent(
     `import { register } from "node:module"; register(${JSON.stringify(loader.href)});`,
   );
+const reindexLoader = new URL("../index/reindex-loader.mjs", import.meta.url);
+const registerReindexLoader =
+  "data:text/javascript," +
+  encodeURIComponent(
+    `import { register } from "node:module"; register(${JSON.stringify(reindexLoader.href)}, { data: ${JSON.stringify(TEST_SAVE_SAFETY)} });`,
+  );
 const deadlineMs = 20_000;
 
 export function launchNode(
@@ -35,11 +41,15 @@ export function launchCli(
   args: string[],
   calibrated = false,
 ) {
+  const safetyArgs =
+    args[0] === "reindex"
+      ? ["--import", registerReindexLoader]
+      : testSafetyArgs(sourceProgram);
   return launchNode(store, client, [
     "--experimental-strip-types",
     "--import",
     registerLoader,
-    ...(calibrated ? testSafetyArgs(sourceProgram) : []),
+    ...(calibrated ? safetyArgs : []),
     program,
     ...args,
   ]);

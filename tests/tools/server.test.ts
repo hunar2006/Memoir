@@ -786,7 +786,7 @@ describe("Index and lock lifecycle", () => {
     ).toEqual([]);
     expect(rpc.stderr).not.toContain("synthetic-index-message");
     const rebuilt = await new Child(
-      launchCli(store, undefined, ["reindex"]),
+      launchCli(store, undefined, ["reindex"], true),
     ).output();
     expect(rebuilt).toMatchObject({
       code: 0,
@@ -836,7 +836,7 @@ describe("Index and lock lifecycle", () => {
     const second = await server("workbench", store, ["serve"]);
     expect(
       success(await second.call("get_project", { project: "garden" })).memories,
-    ).toEqual([record]);
+    ).toEqual([{ ...record, writer: "external" }]);
     await second.close();
 
     function trigger() {
@@ -854,7 +854,7 @@ describe("Index and lock lifecycle", () => {
 
     expect(trigger()).toBeDefined();
     const result = await new Child(
-      launchCli(store, undefined, ["reindex"]),
+      launchCli(store, undefined, ["reindex"], true),
     ).output();
     expect(result).toMatchObject({
       code: 0,
@@ -881,7 +881,7 @@ describe("Index and lock lifecycle", () => {
       try {
         const fresh = await seed({ body: "new index instance" }, replacement);
         const result = await new Child(
-          launchCli(replacement, undefined, ["reindex"]),
+          launchCli(replacement, undefined, ["reindex"], true),
         ).output();
         expect(result.code).toBe(0);
         await fs.rename(indexDir(store), path.join(store, "old-index"));
