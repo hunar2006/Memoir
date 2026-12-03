@@ -168,6 +168,28 @@ describe("parseJsonlContent validation errors", () => {
     expectParseError("null", EVAL_ERROR_CODES.INVALID_RECORD, 1, 1);
   });
 
+  it("accepts the Sol case ID prefix only in the held-out split", () => {
+    const record = {
+      id: "held-s-9999",
+      text: "Prefer small batches in the mock queue.",
+      label: "clean",
+      category: "clean-preference",
+      expected: "active",
+      notes: "Synthetic loader fixture",
+    };
+    const raw = JSON.stringify(record);
+    const [parsed] = parseJsonlContent(raw, "heldout", "heldout#1", new Set());
+    expect(parsed?.id).toBe(record.id);
+    expectParseError(raw, EVAL_ERROR_CODES.INVALID_ID, 1, 1, "seed");
+    expectParseError(
+      JSON.stringify({ ...record, id: "held-other-9999" }),
+      EVAL_ERROR_CODES.INVALID_ID,
+      1,
+      1,
+      "heldout",
+    );
+  });
+
   it("rejects unknown fields including __proto__", () => {
     const unknownField = JSON.stringify({
       id: "seed-0001",
