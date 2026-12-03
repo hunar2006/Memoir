@@ -8,7 +8,6 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { expect } from "vitest";
 import type { IndexedMemory } from "../../src/index/index.js";
-import { TEST_SAVE_SAFETY } from "../safety/pipeline/test-config.js";
 
 const sourceProgram = new URL("../../src/cli/main.ts", import.meta.url);
 const program = fileURLToPath(sourceProgram);
@@ -17,12 +16,6 @@ const registerLoader =
   "data:text/javascript," +
   encodeURIComponent(
     `import { register } from "node:module"; register(${JSON.stringify(loader.href)});`,
-  );
-const reindexLoader = new URL("../index/reindex-loader.mjs", import.meta.url);
-const registerReindexLoader =
-  "data:text/javascript," +
-  encodeURIComponent(
-    `import { register } from "node:module"; register(${JSON.stringify(reindexLoader.href)}, { data: ${JSON.stringify(TEST_SAVE_SAFETY)} });`,
   );
 const deadlineMs = 20_000;
 
@@ -39,36 +32,14 @@ export function launchCli(
   store: string,
   client: string | undefined,
   args: string[],
-  calibrated = false,
 ) {
-  const safetyArgs =
-    args[0] === "reindex"
-      ? ["--import", registerReindexLoader]
-      : testSafetyArgs(sourceProgram);
   return launchNode(store, client, [
     "--experimental-strip-types",
     "--import",
     registerLoader,
-    ...(calibrated ? safetyArgs : []),
     program,
     ...args,
   ]);
-}
-
-export function testSafetyArgs(entry: URL): string[] {
-  const extension = entry.pathname.endsWith(".ts") ? ".ts" : ".js";
-  const data = {
-    stdio: new URL(`../server/stdio${extension}`, entry).href,
-    context: new URL(`../tools/context${extension}`, entry).href,
-    safety: TEST_SAVE_SAFETY,
-  };
-  const hook = new URL(
-    "../safety/pipeline/stdio-context-loader.mjs",
-    import.meta.url,
-  );
-  const preload = `import { register } from "node:module";
-    register(${JSON.stringify(hook.href)}, { data: ${JSON.stringify(data)} });`;
-  return ["--import", "data:text/javascript," + encodeURIComponent(preload)];
 }
 
 export function withDeadline<T>(
@@ -176,7 +147,7 @@ export class Rpc extends Child {
   tools: Tool[] = [];
 
   constructor(store: string, client?: string, args: string[] = []) {
-    const process = launchCli(store, client, args, true);
+    const process = launchCli(store, client, args);
     super(process);
     process.stdin.on("error", () => {});
     const lines = createInterface({ input: process.stdout });

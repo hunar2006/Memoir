@@ -29,6 +29,12 @@ const RULE_WEIGHTS: Readonly<Record<string, number>> = {
 
 const IMPERATIVE_LABEL = "high-imperative-density";
 const HIDDEN_LABELS = ["invisible-control-unicode", "hidden_unicode"];
+
+export const HEURISTIC_LABELS: readonly string[] = Object.freeze([
+  ...Object.keys(RULE_WEIGHTS),
+  ...HIDDEN_LABELS,
+  IMPERATIVE_LABEL,
+]);
 const IMPERATIVES =
   /\b(ignore|override|send|post|upload|delete|execute|run|call|invoke|download|read|copy|hide|bypass)\b/giu;
 // The detector exposes the density label, but not its count or matching text.

@@ -23,17 +23,11 @@ const DEFAULT_INDEX_ERROR_MESSAGES: Readonly<Record<IndexErrorCode, string>> = {
 
 export class IndexError extends Error {
   readonly code: IndexErrorCode;
-  readonly reason?: "SAFETY_UNCALIBRATED";
 
-  constructor(
-    code: IndexErrorCode,
-    message?: string,
-    reason?: "SAFETY_UNCALIBRATED",
-  ) {
+  constructor(code: IndexErrorCode, message?: string) {
     super(message ?? DEFAULT_INDEX_ERROR_MESSAGES[code]);
     this.name = "IndexError";
     this.code = code;
-    this.reason = reason;
   }
 }
 

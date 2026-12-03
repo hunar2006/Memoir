@@ -4,10 +4,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildFtsMatchExpressions,
+  openIndex,
   quoteFtsTerm,
   type MemoryIndex,
 } from "../../src/index/index.js";
-import { openIndex } from "./test-safety.js";
 import {
   generateId,
   writeMemoryFile,

@@ -10,10 +10,12 @@ import {
   INDEX_SKIP_REASON_CODES,
   formatSkipLogLine,
   indexFilePath,
+  openIndex,
+  rebuildIndex,
   sanitizeLogPath,
+  startIndex,
   type MemoryIndex,
 } from "../../src/index/index.js";
-import { openIndex, rebuildIndex, startIndex } from "./test-safety.js";
 import {
   generateId,
   memoryFilePath,

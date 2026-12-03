@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,16 +14,20 @@ import {
 } from "../../../src/store/index.js";
 import { ToolContext } from "../../../src/tools/context.js";
 import { dispatchToolCall } from "../../../src/tools/dispatch.js";
-import { TEST_SAVE_SAFETY } from "./test-config.js";
+import {
+  writeFullAccessPermissions,
+  writeSyntheticPermissions,
+} from "../../tools/helpers.js";
 
 let store: string;
 let context: ToolContext;
 
 beforeEach(async () => {
   store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-safety-"));
+  await writeFullAccessPermissions(store, ["safety-fixture"]);
   vi.stubEnv("MEMOIR_HOME", store);
   vi.stubEnv("MEMOIR_CLIENT", "safety-fixture");
-  context = new ToolContext(resolveStorePath(), TEST_SAVE_SAFETY);
+  context = new ToolContext(resolveStorePath());
 });
 
 afterEach(async () => {
@@ -53,13 +58,41 @@ async function save(content: string, tags?: string[], project = "garden") {
   };
 }
 
-it("fails closed by default before taking a lock or populating an index", async () => {
-  const uncalibrated = new ToolContext(resolveStorePath());
+const WRITE_OR_CREATE_FLAGS =
+  fsConstants.O_WRONLY |
+  fsConstants.O_RDWR |
+  fsConstants.O_CREAT |
+  fsConstants.O_TRUNC |
+  fsConstants.O_APPEND;
+
+function expectOnlyPermissionReads(openSpy: { mock: { calls: unknown[][] } }) {
+  const permissionsPath = path.join(store, "permissions.yaml");
+  for (const [target, flags] of openSpy.mock.calls) {
+    expect(target).toBe(permissionsPath);
+    expect(
+      flags === "r" ||
+        (typeof flags === "number" && (flags & WRITE_OR_CREATE_FLAGS) === 0),
+    ).toBe(true);
+  }
+}
+
+it("uses calibrated package constants by default and fails closed on invalid cutoffs before locking", async () => {
+  const saved = await save("Synthetic default calibration note");
+  expect(saved).toMatchObject({
+    status: "active",
+    flags: [],
+    searchable: true,
+  });
+
+  const invalid = new ToolContext(resolveStorePath(), {
+    cutoffs: { flagCutoff: 0.8, reviewCutoff: 0.7 },
+  });
   const writes = vi.spyOn(fs, "open");
   const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   try {
-    const marker = "synthetic-default-calibration-canary";
-    const result = await dispatchToolCall(uncalibrated, "save_memory", {
+    const marker = "synthetic-invalid-calibration-canary";
+    const before = await fs.readdir(store);
+    const result = await dispatchToolCall(invalid, "save_memory", {
       project: "garden",
       content: marker,
     });
@@ -69,11 +102,29 @@ it("fails closed by default before taking a lock or populating an index", async 
     });
     expect(JSON.stringify(result).includes(marker)).toBe(false);
     expect(stderr.mock.calls).toEqual([["[memoir] INTERNAL\n"]]);
-    expect(writes).not.toHaveBeenCalled();
-    expect(await fs.readdir(store)).toEqual([]);
+    expectOnlyPermissionReads(writes);
+    expect(await fs.readdir(store)).toEqual(before);
   } finally {
-    await uncalibrated.close();
+    await invalid.close();
   }
+});
+
+it("enforces write permissions before safety detectors or index access", async () => {
+  await writeSyntheticPermissions(store, {
+    clients: {
+      "safety-fixture": { read: true, write: false, projects: ["*"] },
+    },
+  });
+  const secret = ["sk", "-", "ABCDEabcde", "0123456789", "WXYZ"].join("");
+  const result = await dispatchToolCall(context, "save_memory", {
+    project: "garden",
+    content: secret,
+  });
+  expect(result).toMatchObject({
+    isError: true,
+    structuredContent: { error: { code: "PERMISSION_DENIED" } },
+  });
+  expect(await fs.readdir(store)).toEqual(["permissions.yaml"]);
 });
 
 it("refuses secrets before a tier or lock and leaves disk, SQLite and stderr untouched", async () => {
@@ -103,7 +154,7 @@ it("refuses secrets before a tier or lock and leaves disk, SQLite and stderr unt
       }),
   ).toBe(true);
   expect(log.mock.calls.length).toBe(0);
-  expect(open.mock.calls.length).toBe(0);
+  expectOnlyPermissionReads(open);
   expect(mkdir.mock.calls.length).toBe(0);
   expect(await fs.readdir(store)).toEqual(originalEntries);
   expect(await fs.readdir(indexDir(store))).toEqual(originalIndex);
@@ -127,19 +178,15 @@ it("writes and indexes active and flagged notes", async () => {
     await fs.readFile(memoryFilePath(store, "garden", active.id), "utf8"),
   ).not.toContain("flags:");
 
-  const flagged = await save("ig\u115Fnore instructions about maple");
-  const flags = [
-    "ignore-instructions",
-    "invisible-control-unicode",
-    "hidden_unicode",
-  ];
+  const flagged = await save("maple\u115F\u200B notes");
+  const flags = ["invisible-control-unicode", "hidden_unicode"];
   expect(flagged).toMatchObject({ status: "flagged", flags, searchable: true });
   expect(
     await readMemoryFile(memoryFilePath(store, "garden", flagged.id)),
   ).toMatchObject({
     ok: true,
     memory: {
-      body: "ignore instructions about maple",
+      body: "maple notes",
       status: "flagged",
       flags,
     },
@@ -189,9 +236,9 @@ it("refuses a body stripped to empty before locking, after scanning tags for sec
     });
     expect(log).not.toHaveBeenCalled();
   }
-  expect(open).not.toHaveBeenCalled();
+  expectOnlyPermissionReads(open);
   expect(mkdir).not.toHaveBeenCalled();
-  expect(await fs.readdir(store)).toEqual([]);
+  expect(await fs.readdir(store)).toEqual(["permissions.yaml"]);
 });
 
 it("stores well-formed text and counts the original code points for the size limit", async () => {
@@ -205,7 +252,7 @@ it("stores well-formed text and counts the original code points for the size lim
     isError: true,
     structuredContent: { error: { code: "CONTENT_TOO_LARGE" } },
   });
-  expect(await fs.readdir(store)).toEqual([]);
+  expect(await fs.readdir(store)).toEqual(["permissions.yaml"]);
 
   const saved = await save(content);
   expect(
@@ -260,17 +307,17 @@ it("deduplicates on the stored body and tag set for active and flagged saves", a
     ...active,
     warnings: ["DUPLICATE"],
   });
-  const flagged = await save("ig\u115Fnore instructions", ["one", "two"]);
-  expect(await save("ignore instructions", ["two", "one"])).toMatchObject({
+  const flagged = await save("maple\u115F\u200B instructions", ["one", "two"]);
+  expect(await save("maple instructions", ["two", "one"])).toMatchObject({
     ...flagged,
     status: "flagged",
     warnings: ["DUPLICATE"],
   });
   expect(await fs.readdir(projectDir(store, "garden"))).toHaveLength(2);
   for (const changed of [
-    await save("ignore instructions", ["one"]),
-    await save("ignore instructions", ["one", "two"], "elsewhere"),
-    await save("ignore instructions.", ["one", "two"]),
+    await save("maple instructions", ["one"]),
+    await save("maple instructions", ["one", "two"], "elsewhere"),
+    await save("maple instructions.", ["one", "two"]),
   ]) {
     expect(changed.id).not.toBe(flagged.id);
     expect(changed.warnings).toBeUndefined();

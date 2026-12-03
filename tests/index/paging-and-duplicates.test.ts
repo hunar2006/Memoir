@@ -8,11 +8,11 @@ import {
   INDEX_ERROR_CODES,
   IndexError,
   indexFilePath,
+  openIndex,
   sha256Bytes,
   sha256Text,
   type MemoryIndex,
 } from "../../src/index/index.js";
-import { openIndex } from "./test-safety.js";
 import {
   generateId,
   memoryFilePath,

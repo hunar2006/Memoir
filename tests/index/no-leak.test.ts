@@ -8,9 +8,11 @@ import {
   IndexError,
   defaultIndexLogger,
   indexFilePath,
+  openIndex,
+  rebuildIndex,
+  startIndex,
   type MemoryIndex,
 } from "../../src/index/index.js";
-import { openIndex, rebuildIndex, startIndex } from "./test-safety.js";
 import {
   generateId,
   projectDir,

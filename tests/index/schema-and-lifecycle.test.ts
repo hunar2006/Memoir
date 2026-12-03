@@ -11,14 +11,11 @@ import {
   INDEX_SCHEMA_VERSION,
   IndexError,
   indexFilePath,
-  type MemoryIndex,
-} from "../../src/index/index.js";
-import {
   openIndex,
   rebuildIndex,
   startIndex,
-  TEST_CHANGED_CUTOFFS,
-} from "./test-safety.js";
+  type MemoryIndex,
+} from "../../src/index/index.js";
 import {
   generateId,
   memoryFilePath,
@@ -301,7 +298,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
 
     // Start with different effective cutoffs
     const afterSafetyBump = await startIndex(store, {
-      safety: TEST_CHANGED_CUTOFFS,
+      safety: { cutoffs: { flagCutoff: 0.4, reviewCutoff: 0.44 } },
       logger: () => {},
     });
     expect(afterSafetyBump.action).toBe("rebuilt");
