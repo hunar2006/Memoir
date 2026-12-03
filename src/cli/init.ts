@@ -8,7 +8,18 @@ import {
   validateAndDeduplicateClientIds,
 } from "../permissions/index.js";
 import { projectsDir, resolveStorePath, reviewDir } from "../store/index.js";
-import { errorCode } from "../tools/errors.js";
+
+function errorCode(error: unknown): string | undefined {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof (error as { code?: unknown }).code === "string"
+  ) {
+    return (error as { code: string }).code;
+  }
+  return undefined;
+}
 
 export const GITIGNORE_CONTENT = ".index/\n.write.lock\n";
 export const GITATTRIBUTES_CONTENT = "* text=auto eol=lf\n";

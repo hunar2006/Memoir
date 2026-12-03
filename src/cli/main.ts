@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-import { rebuildIndex } from "../index/index.js";
-import { serve } from "../server/stdio.js";
-import { resolveStorePath } from "../store/index.js";
-import { withWriteLock } from "../store/lock.js";
-import { assertStoreAvailable } from "../tools/context.js";
-import { errorCode, failureCode, storeUnavailable } from "../tools/errors.js";
 import { runInit } from "./init.js";
 
 const args = process.argv.slice(2);
@@ -12,8 +6,23 @@ const command = args[0] ?? "serve";
 
 try {
   if (args.length <= 1 && command === "serve") {
+    const [{ serve }, { resolveStorePath }] = await Promise.all([
+      import("../server/stdio.js"),
+      import("../store/index.js"),
+    ]);
     await serve(resolveStorePath());
   } else if (args.length === 1 && command === "reindex") {
+    const [
+      { rebuildIndex },
+      { resolveStorePath },
+      { withWriteLock },
+      { assertStoreAvailable },
+    ] = await Promise.all([
+      import("../index/index.js"),
+      import("../store/index.js"),
+      import("../store/lock.js"),
+      import("../tools/context.js"),
+    ]);
     const store = resolveStorePath();
     await assertStoreAvailable(store);
     const stats = await withWriteLock(store, async (lock) => {
@@ -30,6 +39,8 @@ try {
     process.exitCode = 1;
   }
 } catch (error) {
+  const { errorCode, failureCode, storeUnavailable } =
+    await import("../tools/errors.js");
   const code =
     errorCode(error) === "LOCK_TIMEOUT"
       ? "LOCK_TIMEOUT"

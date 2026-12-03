@@ -70,10 +70,32 @@ function assertLfOnlyUtf8WithoutBom(rawBytes: Buffer, expectedText: string) {
   expect(rawBytes.toString("utf8")).toBe(expectedText);
 }
 
+function stripNodeExperimentalWarnings(stderr: string): string {
+  const kept = stderr.split("\n").filter((line, index, lines) => {
+    if (index === lines.length - 1 && line === "") {
+      return false;
+    }
+    const normalized = line.replace(/\r$/, "");
+    if (/^\(node:\d+\) ExperimentalWarning/.test(normalized)) {
+      return false;
+    }
+    if (normalized.startsWith("(Use `node --trace-warnings ...`")) {
+      return false;
+    }
+    return true;
+  });
+  return kept.length === 0 ? "" : `${kept.join("\n")}\n`;
+}
+
 async function runCliSubprocess(
   args: readonly string[],
   envOverrides: Readonly<Record<string, string | undefined>>,
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
+): Promise<{
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  rawStderr: string;
+}> {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const [key, value] of Object.entries(envOverrides)) {
     if (value === undefined) {
@@ -105,7 +127,12 @@ async function runCliSubprocess(
     });
     child.on("error", reject);
     child.on("close", (code) => {
-      resolve({ code, stdout, stderr });
+      resolve({
+        code,
+        stdout,
+        stderr: stripNodeExperimentalWarnings(stderr),
+        rawStderr: stderr,
+      });
     });
   });
 }
@@ -574,6 +601,7 @@ describe("memoir init CLI subprocess", () => {
     );
 
     expect(result.code).toBe(0);
+    expect(result.rawStderr).not.toMatch(/sqlite/i);
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain(`Created ${permissionsFilePath(store)}\n`);
     expect(result.stdout).toContain('"MEMOIR_CLIENT": "claude-desktop"');
@@ -625,6 +653,7 @@ describe("memoir init CLI subprocess", () => {
       MEMOIR_HOME: store,
     });
     expect(rerun.code).toBe(1);
+    expect(rerun.rawStderr).not.toMatch(/sqlite/i);
     expect(rerun.stdout).toBe("");
     expect(rerun.stderr).toBe(
       `[memoir] PERMISSIONS_EXISTS: ${permissionsFilePath(store)} was not changed\n`,
@@ -656,6 +685,7 @@ describe("memoir init CLI subprocess", () => {
       const result = await runCliSubprocess(cliArgs, { MEMOIR_HOME: store });
 
       expect(result.code).toBe(1);
+      expect(result.rawStderr).not.toMatch(/sqlite/i);
       expect(result.stdout).toBe("");
       expect(result.stderr.startsWith("[memoir] INVALID_INPUT: ")).toBe(true);
       await expect(fs.stat(store)).rejects.toMatchObject({ code: "ENOENT" });
@@ -676,6 +706,7 @@ describe("memoir init CLI subprocess", () => {
     );
 
     expect(result.code).toBe(0);
+    expect(result.rawStderr).not.toMatch(/sqlite/i);
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain(
       `Created ${permissionsFilePath(expectedStore)}\n`,
