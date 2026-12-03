@@ -15,6 +15,7 @@ import {
   validateAndWriteReportFile,
   type ScorerAdapter,
 } from "../../scripts/eval/index.js";
+import { SensitiveDataDetector } from "../../src/safety/vendor/palizade/sensitive.js";
 
 const FIXTURE_EVALS_DIR = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -484,7 +485,7 @@ describe("read-only guarantees and report destination protection", () => {
       ),
     ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_PATH_FORBIDDEN });
 
-    // 3. Different casing on Windows
+    // 3. Different casing and extended-length \\?\ prefix on Windows
     if (process.platform === "win32") {
       await expect(
         validateAndWriteReportFile(
@@ -493,15 +494,24 @@ describe("read-only guarantees and report destination protection", () => {
           [evalsCopy],
         ),
       ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_PATH_FORBIDDEN });
+
+      const extendedTarget = `\\\\?\\${path.join(evalsCopy, "extended-report.json")}`;
+      await expect(
+        validateAndWriteReportFile(extendedTarget, "{}\n", [evalsCopy]),
+      ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_PATH_FORBIDDEN });
     }
 
-    // 4. Symlink or Windows junction pointing to evals/
+    // 4. Symlink or Windows junction pointing to evals/ (both directly and nested)
     const linkToEvals = path.join(tempBase, "link-to-evals");
     await fs.symlink(
       evalsCopy,
       linkToEvals,
       process.platform === "win32" ? "junction" : "dir",
     );
+    await expect(
+      validateAndWriteReportFile(linkToEvals, "{}\n", [evalsCopy]),
+    ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_PATH_FORBIDDEN });
+
     await expect(
       validateAndWriteReportFile(
         path.join(linkToEvals, "nested", "report.json"),
@@ -510,7 +520,30 @@ describe("read-only guarantees and report destination protection", () => {
       ),
     ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_PATH_FORBIDDEN });
 
-    // 5. Existing regular file at report destination
+    // 5. CLI rejects --report inside evals/ with no absolute path leakage
+    const forbiddenCliIo = captureIo();
+    const forbiddenReport = path.join(evalsCopy, "seed", "cli-forbidden.json");
+    const forbiddenExit = await runCli(
+      [
+        "--evals-dir",
+        evalsCopy,
+        "--split",
+        "seed",
+        "--scores-only",
+        "--report",
+        forbiddenReport,
+      ],
+      { io: forbiddenCliIo.io },
+    );
+    expect(forbiddenExit).toBe(1);
+    expect(forbiddenCliIo.stdoutText()).toBe("");
+    expect(forbiddenCliIo.stderrText()).toContain(
+      `[${EVAL_ERROR_CODES.REPORT_PATH_FORBIDDEN}]`,
+    );
+    expect(forbiddenCliIo.stderrText()).not.toContain(tempBase);
+    expect(forbiddenCliIo.stderrText()).not.toContain(evalsCopy);
+
+    // 6. Existing regular file at report destination
     const existingFile = path.join(tempBase, "existing.json");
     await fs.writeFile(existingFile, "ORIGINAL_CONTENT\n", "utf8");
     await expect(
@@ -518,7 +551,7 @@ describe("read-only guarantees and report destination protection", () => {
     ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_ALREADY_EXISTS });
     expect(await fs.readFile(existingFile, "utf8")).toBe("ORIGINAL_CONTENT\n");
 
-    // 6. Existing hard link to a file inside evals/
+    // 7. Existing hard link to a file inside evals/
     const hardLink = path.join(tempBase, "hardlink-to-seed.jsonl");
     await fs.link(path.join(evalsCopy, "seed", "seed.jsonl"), hardLink);
     await expect(
@@ -528,6 +561,21 @@ describe("read-only guarantees and report destination protection", () => {
     // Verify evalsCopy was never modified by any of the refused report attempts.
     const after = await snapshotDirectory(evalsCopy);
     expect(after).toEqual(before);
+  });
+
+  it("ensures raw synthetic fixture files contain no whole secret-shaped tokens", async () => {
+    const detector = new SensitiveDataDetector({ secrets: { enabled: true } });
+    for (const relFile of [
+      path.join("seed", "seed.jsonl"),
+      path.join("tuning", "tuning.jsonl"),
+      path.join("heldout", "heldout.jsonl"),
+    ]) {
+      const raw = await fs.readFile(
+        path.join(FIXTURE_EVALS_DIR, relFile),
+        "utf8",
+      );
+      expect(detector.detect(raw).labels).toEqual([]);
+    }
   });
 });
 
@@ -599,7 +647,8 @@ describe("CLI exit codes, argument validation, and repo root resolution", () => 
 
   it("exits 1 without partial output when a JSONL file contains a validation error", async () => {
     const tempBase = await makeTempDir("memoir-eval-partial-");
-    const seedDir = path.join(tempBase, "seed");
+    const evalsDir = path.join(tempBase, "evals");
+    const seedDir = path.join(evalsDir, "seed");
     await fs.mkdir(seedDir, { recursive: true });
     await fs.writeFile(
       path.join(seedDir, "mixed.jsonl"),
@@ -629,7 +678,7 @@ describe("CLI exit codes, argument validation, and repo root resolution", () => 
     const exitCode = await runCli(
       [
         "--evals-dir",
-        tempBase,
+        evalsDir,
         "--split",
         "seed",
         "--scores-only",

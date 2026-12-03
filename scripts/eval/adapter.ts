@@ -78,12 +78,26 @@ export function validateScoreResult(
     });
   }
 
-  for (const label of [...rawLabels, ...rawSecretLabels]) {
+  for (const label of rawLabels) {
     if (typeof label !== "string" || !SAFE_LABEL_PATTERN.test(label)) {
       throw new EvalError({
         code: EVAL_ERROR_CODES.INVALID_SCORE_RESULT,
         ...context,
         message: "Scorer adapter returned an invalid label string",
+      });
+    }
+  }
+
+  for (const label of rawSecretLabels) {
+    if (
+      typeof label !== "string" ||
+      !SAFE_LABEL_PATTERN.test(label) ||
+      !isSecretLabel(label)
+    ) {
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.INVALID_SCORE_RESULT,
+        ...context,
+        message: "Scorer adapter returned an invalid secret label string",
       });
     }
   }
@@ -232,7 +246,14 @@ export function createInterimVendorAdapter(): ScorerAdapter {
       }
       if (input.tags !== undefined) {
         for (const tag of input.tags) {
-          for (const label of sensitiveDetector.detect(tag).labels) {
+          const normalizedTag = tag.replace(/\r\n/g, "\n");
+          const strippedTag = stripHiddenUnicode(normalizedTag);
+          for (const label of sensitiveDetector.detect(strippedTag).labels) {
+            if (isSecretLabel(label)) {
+              secretLabels.add(label);
+            }
+          }
+          for (const label of sensitiveDetector.detect(normalizedTag).labels) {
             if (isSecretLabel(label)) {
               secretLabels.add(label);
             }

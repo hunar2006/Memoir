@@ -40,6 +40,7 @@ export {
   type EvaluateSplitsOptions,
 } from "./metrics.js";
 export {
+  assertReportDestinationAllowed,
   defaultEvalsDir,
   isPathInsideOrEqual,
   resolveRepoRoot,
@@ -55,6 +56,7 @@ export {
   EVAL_SPLIT_SELECTIONS,
   EVAL_SPLITS,
   EVAL_TIERS,
+  LABEL_ALLOWED_EXPECTED,
   OUTPUT_FORMATS,
   SPLIT_ID_PREFIX,
   type CaseRecordField,

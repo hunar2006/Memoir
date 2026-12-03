@@ -419,5 +419,7 @@ describe("multi-split separation, interim notice, and scores-only mode", () => {
     const text = formatReportText(report);
     expect(text).toContain("Mode: scores-only");
     expect(text).toContain("Cutoffs: none (scores-only mode)");
+    expect(text).toContain("By category (score distribution):");
+    expect(text).not.toContain("By category (rates):");
   });
 });

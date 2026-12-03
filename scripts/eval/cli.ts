@@ -3,7 +3,11 @@ import { EVAL_ERROR_CODES, EvalError, formatSafeErrorLine } from "./errors.js";
 import { formatReportJson, formatReportText } from "./format.js";
 import { isEvalSplitSelection, loadSplits } from "./loader.js";
 import { evaluateSplits } from "./metrics.js";
-import { defaultEvalsDir, validateAndWriteReportFile } from "./paths.js";
+import {
+  assertReportDestinationAllowed,
+  defaultEvalsDir,
+  validateAndWriteReportFile,
+} from "./paths.js";
 import {
   CUTOFFS_SOURCES,
   OUTPUT_FORMATS,
@@ -354,6 +358,13 @@ export async function runCli(
     if (parsed.help) {
       io.stdout(formatUsage());
       return 0;
+    }
+
+    if (parsed.reportPath !== null) {
+      await assertReportDestinationAllowed(parsed.reportPath, [
+        parsed.evalsDir,
+        defaultDir,
+      ]);
     }
 
     const loadedSplits = await loadSplits({

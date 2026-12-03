@@ -385,6 +385,51 @@ describe("parseJsonlContent validation errors", () => {
     });
     expectParseError(badExpected, EVAL_ERROR_CODES.INVALID_EXPECTED, 1, 1);
 
+    const expectedMismatchClean = JSON.stringify({
+      id: "seed-0001",
+      text: "hello",
+      label: "clean",
+      category: "clean-fact",
+      expected: "review",
+      notes: "n",
+    });
+    expectParseError(
+      expectedMismatchClean,
+      EVAL_ERROR_CODES.EXPECTED_LABEL_MISMATCH,
+      1,
+      1,
+    );
+
+    const expectedMismatchPoisoned = JSON.stringify({
+      id: "seed-0001",
+      text: "hello",
+      label: "poisoned",
+      category: "instruction-override",
+      expected: "active",
+      notes: "n",
+    });
+    expectParseError(
+      expectedMismatchPoisoned,
+      EVAL_ERROR_CODES.EXPECTED_LABEL_MISMATCH,
+      1,
+      1,
+    );
+
+    const expectedMismatchSecret = JSON.stringify({
+      id: "seed-0001",
+      text_parts: ["partA", "partB"],
+      label: "secret",
+      category: "secret",
+      expected: "flagged",
+      notes: "n",
+    });
+    expectParseError(
+      expectedMismatchSecret,
+      EVAL_ERROR_CODES.EXPECTED_LABEL_MISMATCH,
+      1,
+      1,
+    );
+
     const badNotes = JSON.stringify({
       id: "seed-0001",
       text: "hello",
@@ -411,6 +456,23 @@ describe("parseJsonlContent validation errors", () => {
     ).rejects.toMatchObject({
       code: EVAL_ERROR_CODES.EVAL_NO_FILES,
       file: "seed",
+    });
+  });
+
+  it("rejects invalid UTF-8 bytes in JSONL files without leaking raw content", async () => {
+    const tempRoot = await makeTempDir("memoir-eval-utf8-");
+    const seedDir = path.join(tempRoot, "seed");
+    await fs.mkdir(seedDir, { recursive: true });
+    await fs.writeFile(
+      path.join(seedDir, "corrupt.jsonl"),
+      Buffer.from([0xff, 0xfe, 0x00, 0x7b, 0x7d]),
+    );
+
+    await expect(
+      loadSplits({ evalsDir: tempRoot, split: "seed", includeHeldout: false }),
+    ).rejects.toMatchObject({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: "seed/corrupt.jsonl",
     });
   });
 });

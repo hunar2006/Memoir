@@ -9,6 +9,7 @@ import {
   EVAL_LABELS,
   EVAL_SPLIT_SELECTIONS,
   EVAL_TIERS,
+  LABEL_ALLOWED_EXPECTED,
   SPLIT_ID_PREFIX,
   type EvalCase,
   type EvalCategory,
@@ -345,6 +346,17 @@ export function parseJsonlContent(
       });
     }
     const expected = rawExpected as EvalTier;
+    if (!LABEL_ALLOWED_EXPECTED[label].includes(expected)) {
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.EXPECTED_LABEL_MISMATCH,
+        file: safeFile,
+        line: lineNumber,
+        row: rowOrdinal,
+        field: "expected",
+        caseId,
+        message: "Evaluation case expected tier does not match its label",
+      });
+    }
 
     // Validate notes (free text, never stored or printed).
     if (!hasOwn(record, "notes")) {
@@ -412,7 +424,19 @@ async function readFileReadOnlyUtf8(
         message: "Evaluation entry is not a regular file",
       });
     }
-    return await handle.readFile({ encoding: "utf8" });
+    const rawBytes = await handle.readFile();
+    try {
+      return new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true,
+      }).decode(rawBytes);
+    } catch {
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+        file: safeFile,
+        message: "Evaluation file is not valid UTF-8",
+      });
+    }
   } catch (error) {
     if (error instanceof EvalError) {
       throw error;

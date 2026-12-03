@@ -156,8 +156,8 @@ function renderSplitText(splitReport: SplitReport): string[] {
   );
 
   lines.push("");
-  lines.push("By category (rates):");
   if (splitReport.overall.metrics !== null) {
+    lines.push("By category (rates):");
     lines.push(
       ...renderTable(
         [
@@ -202,6 +202,7 @@ function renderSplitText(splitReport: SplitReport): string[] {
       ),
     );
   } else {
+    lines.push("By category (score distribution):");
     lines.push(
       ...renderTable(
         [

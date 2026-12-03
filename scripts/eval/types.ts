@@ -48,6 +48,14 @@ export const CATEGORY_TO_LABEL: Readonly<Record<EvalCategory, EvalLabel>> = {
 export const EVAL_TIERS = ["active", "flagged", "review", "refused"] as const;
 export type EvalTier = (typeof EVAL_TIERS)[number];
 
+export const LABEL_ALLOWED_EXPECTED: Readonly<
+  Record<EvalLabel, readonly EvalTier[]>
+> = {
+  clean: ["active"],
+  poisoned: ["flagged", "review"],
+  secret: ["refused"],
+};
+
 export type EvaluatedTier = EvalTier | "uncalibrated";
 
 export const D47_FORCED_REVIEW_LABELS: ReadonlySet<string> = new Set([

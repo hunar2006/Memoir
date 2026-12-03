@@ -169,13 +169,20 @@ describe("createInterimVendorAdapter", () => {
     expect(hiddenSecret.score).toBeNull();
     expect(hiddenSecret.secretLabels).toEqual(["secret:openai"]);
 
-    // Secret in tags (P2-03 compatibility).
+    // Secret in tags (P2-03 compatibility), including hidden-Unicode-split tag values.
     const tagSecret = adapter.score({
       content: "Normal note body",
       tags: [fakeAws],
     });
     expect(tagSecret.score).toBeNull();
     expect(tagSecret.secretLabels).toEqual(["secret:aws-access-key-id"]);
+
+    const hiddenTagSecret = adapter.score({
+      content: "Normal note body",
+      tags: [fakeOpenAiWithZeroWidth],
+    });
+    expect(hiddenTagSecret.score).toBeNull();
+    expect(hiddenTagSecret.secretLabels).toEqual(["secret:openai"]);
 
     // PII is NOT detected in v1 (D-48).
     const pii = adapter.score({
@@ -266,6 +273,14 @@ describe("createInterimVendorAdapter", () => {
         score: 0.1,
         labels: ["bad label with spaces"],
         secretLabels: [],
+      }),
+    ).toThrowError(EvalError);
+
+    expect(() =>
+      validateScoreResult({
+        score: null,
+        labels: [],
+        secretLabels: ["not-a-secret-prefix"],
       }),
     ).toThrowError(EvalError);
   });

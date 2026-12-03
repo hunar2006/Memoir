@@ -33,9 +33,22 @@ export function defaultEvalsDir(moduleDir: string = MODULE_DIR): string {
   return path.join(resolveRepoRoot(moduleDir), "evals");
 }
 
+function stripWindowsDevicePrefix(targetPath: string): string {
+  if (/^\\\\[?.]\\UNC\\/i.test(targetPath)) {
+    return `\\\\${targetPath.slice(8)}`;
+  }
+  if (/^\\\\[?.]\\[a-zA-Z]:[\\/]/i.test(targetPath)) {
+    return targetPath.slice(4);
+  }
+  return targetPath;
+}
+
 function normalizeForContainment(targetPath: string): string {
-  const resolved = path.resolve(targetPath);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  if (process.platform === "win32") {
+    const stripped = stripWindowsDevicePrefix(targetPath);
+    return stripWindowsDevicePrefix(path.resolve(stripped)).toLowerCase();
+  }
+  return path.resolve(targetPath);
 }
 
 export function isPathInsideOrEqual(
@@ -116,16 +129,18 @@ function assertOutsideForbiddenRoots(
 }
 
 /**
- * Validates that `reportPath` resolves outside `evals/` (including via `..`,
- * case differences on Windows, symlinks, and junctions), does not already exist
- * (including regular files, directories, symlinks, and hard links), and writes
- * the UTF-8 LF report exclusively using `wx` flags.
+ * Performs read-only pre-flight checks verifying that `reportPath` resolves outside
+ * `evals/` (including via `..`, case differences on Windows, device prefixes, symlinks,
+ * and junctions) and does not already exist (including files, directories, symlinks,
+ * and hard links). Creates no files or directories.
  */
-export async function validateAndWriteReportFile(
+export async function assertReportDestinationAllowed(
   reportPath: string,
-  content: string,
   evalsRoots: readonly string[],
-): Promise<void> {
+): Promise<{
+  readonly resolvedTarget: string;
+  readonly forbiddenRoots: readonly string[];
+}> {
   if (
     typeof reportPath !== "string" ||
     reportPath.trim().length === 0 ||
@@ -194,6 +209,23 @@ export async function validateAndWriteReportFile(
   // 3. Resolve symlinks and junctions along all existing ancestors.
   const canonicalTarget = await canonicalizeWithMissingTail(resolvedTarget);
   assertOutsideForbiddenRoots(canonicalTarget, forbiddenRoots);
+
+  return { resolvedTarget, forbiddenRoots };
+}
+
+/**
+ * Validates that `reportPath` resolves outside `evals/` (including via `..`,
+ * case differences on Windows, symlinks, and junctions), does not already exist
+ * (including regular files, directories, symlinks, and hard links), and writes
+ * the UTF-8 LF report exclusively using `wx` flags.
+ */
+export async function validateAndWriteReportFile(
+  reportPath: string,
+  content: string,
+  evalsRoots: readonly string[],
+): Promise<void> {
+  const { resolvedTarget, forbiddenRoots } =
+    await assertReportDestinationAllowed(reportPath, evalsRoots);
 
   // 4. Create parent directory if needed, then re-verify realpath of parent.
   const parentDir = path.dirname(resolvedTarget);
