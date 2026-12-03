@@ -82,6 +82,7 @@ evals/            evaluation set, Supervisor only (docs/evals/README.md)
 4. Tools never read or write `permissions.yaml`, `review/`, `.git/` or `.index/` directly.
 5. Write lock: exclusive create of `.write.lock` holding pid and timestamp; held for write, commit and index update. Proposed defaults: wait up to 5 s, treat a lock older than 30 s as stale. On timeout return `LOCK_TIMEOUT`.
 6. File writes are atomic: write `<id>.md.tmp` in the same folder, then rename.
+7. Keep the store (`MEMOIR_HOME`, or the default folder) outside any folder a coding agent works in, such as a repo opened in Claude Code, Cursor or Codex. An agent with file access there can write memory files directly instead of calling `save_memory`. Those files still go through the section 10.1 checks, but their writer is recorded as `external`, because the server cannot tell who wrote them (D-29). The setup guides repeat this warning.
 
 ## 4. Memory file format
 
@@ -104,7 +105,7 @@ Prefers pnpm over npm in every repo.
 | `id` | string | ULID: 26 characters, Crockford base32, sortable by time. Built with Node's `crypto` (48 bit millisecond time plus 80 random bits from `crypto.getRandomValues`); no dependency (D-24). |
 | `project` | string | Project slug (section 3). Matches the folder it is in. |
 | `tags` | string[] | 0 to 10 tags, each `^[a-z0-9][a-z0-9-]{0,31}$`. |
-| `writer` | string | Client id from `MEMOIR_CLIENT`, an importer id (`import-chatgpt`, `import-claude`), or `user` for a file added or edited outside the server (section 10.1). Never from tool arguments. |
+| `writer` | string | Client id from `MEMOIR_CLIENT`, an importer id (`import-chatgpt`, `import-claude`), or `external` for a file added or edited outside the server (section 10.1, D-29). `user` is reserved for a memory the user releases from review (OQ-25). Never from tool arguments. |
 | `created` | string | UTC ISO 8601, second precision, `Z` suffix. |
 | `status` | enum | `active`, `flagged` or `review`. |
 | `flags` | string[] | Only when status is `flagged` or `review`: safety labels that fired (section 9). Added to the five fields above so the flag is visible in the file. |
@@ -116,13 +117,13 @@ No update or delete in v1: the user edits or deletes files by hand. Files added 
 ## 5. Client identity
 
 1. Each client's MCP config launches the server with `MEMOIR_CLIENT=<client-id>` in `env`. That value is the only source of identity.
-2. Client id: `^[a-z0-9][a-z0-9-]{0,39}$`. Reserved, cannot be used as `MEMOIR_CLIENT`: `import-chatgpt`, `import-claude`, `user`.
+2. Client id: `^[a-z0-9][a-z0-9-]{0,39}$`. Reserved, cannot be used as `MEMOIR_CLIENT`: `import-chatgpt`, `import-claude`, `external`, `user`.
 3. Missing or invalid `MEMOIR_CLIENT`: the server starts, and every tool call returns `CLIENT_UNIDENTIFIED` with a message naming the env var to set. This shows the fix inside the client instead of a silent crash.
 4. Tool input schemas set `additionalProperties: false`, so a `writer`, `client` or similar argument is rejected with `INVALID_INPUT`.
 5. Threat model: this stops a model (or injected text) from claiming to be another tool. It is not authentication against other local programs; any local process can launch the server with any id. Out of scope for v1.
 6. Env vars carry the product prefix (`MEMOIR_CLIENT`, `MEMOIR_HOME`) so they don't clash with other tools (D-20).
 
-Example configs. These are not yet checked against each client's current docs; the phase 5 setup guides verify paths, file locations and Windows `npx` quirks.
+Example configs. Config file locations and Windows `npx` notes for each client are in [docs/setup](docs/setup/README.md), checked against each client's docs; the phase 5 and 6 guides confirm them on a real machine.
 
 ```json
 {
@@ -144,7 +145,7 @@ args = ["-y", "@hunar2006/memoir"]
 env = { MEMOIR_CLIENT = "codex" }
 ```
 
-Add `MEMOIR_HOME` to `env` only to use a store other than the default (section 3).
+Add `MEMOIR_HOME` to `env` only to use a store other than the default (section 3). Wherever the store is, keep it outside any folder a coding agent works in (section 3 item 7).
 
 ## 6. Permissions
 
@@ -472,7 +473,7 @@ Behavior:
 2. **OPEN QUESTION (OQ-11):** phase 2 needs cutoffs before phase 3 builds the full set. Proposed: the Supervisor writes a small seed set at the start of phase 2, cutoffs come from it, and phase 3 recalibrates.
 3. **OPEN QUESTION (OQ-12):** should some labels force `review` regardless of score (for example `chat-token-spoofing`, `dangerous-shell`)?
 4. **OPEN QUESTION (OQ-14):** PII patterns in sensitive.ts (email, SSN, credit card with Luhn check, phone): skip, flag or refuse.
-5. Moving a file from `review/` into a project by hand does not make it searchable: the index time check (section 10.1) holds it out again. How the user releases a held memory is **OPEN QUESTION (OQ-25)**. Proposed: a `memoir approve <id>` CLI command, run by the user, moves the file into its project as `flagged`, commits it as `user` and records its hash, so the 10.1 check skips the review tier for it until the file changes. Like section 5 item 5, this cannot stop a local program that fakes the record.
+5. Moving a file from `review/` into a project by hand does not make it searchable: the index time check (section 10.1) holds it out again. How the user releases a held memory is **OPEN QUESTION (OQ-25)**. Proposed: a `memoir approve <id>` CLI command, run by the user, moves the file into its project as `flagged`, commits it as `user` (the writer id reserved for this, D-29) and records its hash, so the 10.1 check skips the review tier for it until the file changes. Like section 5 item 5, this cannot stop a local program that fakes the record.
 
 ### 9.7 Port notes and imports
 
@@ -492,7 +493,7 @@ Imports the four Palizade files need:
 
 ## 10. Index
 
-1. SQLite with FTS5 through `node:sqlite` (built into Node 22.13+, no native module; D-26), at `<store>/.index/index.sqlite`, WAL mode. FTS5 and `bm25` were checked on Node 22 on Linux; P0-03's CI must confirm them on Windows before P1-02 builds on them. Node 22 prints an `ExperimentalWarning` for `node:sqlite` on stderr, which keeps stdout clean.
+1. SQLite with FTS5 through `node:sqlite` (built into Node 22.13+, no native module; D-26), at `<store>/.index/index.sqlite`, WAL mode. FTS5 and `bm25` work on Windows and Linux: P0-03's CI ran `tests/env/sqlite.test.ts` on `windows-latest` and `ubuntu-latest` with Node 22 and 24 (PR #3). Node 22 prints an `ExperimentalWarning` for `node:sqlite` on stderr, which keeps stdout clean.
 2. Tables: `memories(id PRIMARY KEY, project, tags, writer, created, status, flags, path, mtime, hash)` and an FTS5 table over `content` and `tags`. A `meta` table holds the index schema version and the safety rules version.
 3. Contains `active` and `flagged` memories only.
 4. Rebuild from files: on server start if the index is missing, corrupt, or has a different schema or safety rules version, and with the `reindex` CLI command. On start the server also reconciles files whose `mtime` or hash changed.
@@ -509,7 +510,7 @@ Every file goes through the safety checks when it enters the index (D-27). A sav
 3. Secret found: not indexed and not committed. The file is left exactly as it is (never moved, rewritten or deleted; it is the user's file). Log the path and labels only, never the value.
 4. Tier `review`: not indexed and not committed, left as it is. Log the path and labels.
 5. Tier `active` or `flagged`: indexed with the computed status and flags, whatever the frontmatter says, so a hand edit cannot turn `flagged` into `active`.
-6. External files get writer `user`. For a file that passes item 5 and is external, the server rewrites only the frontmatter fields `writer` (to `user`), `status` and `flags`, keeping the body byte for byte, with an atomic write under the write lock, then commits it as writer `user` (phase 4) and indexes it.
+6. External files get writer `external` (D-29): the server cannot tell whether a person or a coding agent with file access wrote them. For a file that passes item 5 and is external, the server rewrites only the frontmatter fields `writer` (to `external`), `status` and `flags`, keeping the body byte for byte, with an atomic write under the write lock, then commits it as writer `external` (phase 4) and indexes it.
 7. External means: with git, the file is untracked or differs from its last commit; without git, it has no index row or its hash differs from its row. On a full rebuild without git there are no rows, so the server cannot tell and keeps the file's writer (status is still recomputed).
 8. Files added while a server is running are picked up at its next start or `reindex`. **OPEN QUESTION (OQ-24):** whether v1 should also watch the store for changes (proposed: no).
 
@@ -531,7 +532,7 @@ status: <active|flagged|review>
 flags: <comma separated labels or none>
 ```
 
-Saves to review use `hold(<writer>): <id> to review [review]`. Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body. External files (10.1) use `adopt(user): <id> in <project> [<status>]`.
+Saves to review use `hold(<writer>): <id> to review [review]`. Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body. External files (10.1) use `adopt(external): <id> in <project> [<status>]`.
 
 5. Run git with `execFile` and an argument array, never a shell string.
 6. If git is present and the commit fails: delete the just written file, return `GIT_FAILED`. The save is reported as failed, nothing half stored.
@@ -618,7 +619,7 @@ Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABL
 | OQ-13 | Unify the two hidden Unicode sets | 9.4 | open |
 | OQ-14 | PII patterns: skip, flag or refuse | 9.6 | open |
 | OQ-15 | Files added or edited outside the server | 4, 10.1 | Closed: D-27 |
-| OQ-16 | `node:sqlite` or `better-sqlite3` | 10 | Closed: D-26 (Windows FTS5 check in P0-03) |
+| OQ-16 | `node:sqlite` or `better-sqlite3` | 10 | Closed: D-26 (FTS5 and `bm25` confirmed on Windows CI, P0-03) |
 | OQ-17 | `git` CLI or a JavaScript git library | 11 | open |
 | OQ-18 | Import commit granularity (proposed one per run) | 11 | open |
 | OQ-19 | Which parts of a ChatGPT export become memories | 12 | open |
