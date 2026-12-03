@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Ajv } from "ajv";
 import { expect, it } from "vitest";
+import { writeFullAccessPermissions } from "./helpers.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -46,6 +47,7 @@ it("checks built CLI results over SDK stdio", async (test) => {
   const out = await fs.mkdtemp(path.join(dist, "sdk-smoke-"));
   test.onTestFinished(() => fs.rm(out, { recursive: true, force: true }));
   const store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-sdk-"));
+  await writeFullAccessPermissions(store, ["workbench"]);
   test.onTestFinished(() =>
     fs.rm(store, {
       recursive: true,

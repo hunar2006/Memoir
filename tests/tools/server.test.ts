@@ -20,6 +20,7 @@ import { ToolContext } from "../../src/tools/context.js";
 import { dispatchToolCall } from "../../src/tools/dispatch.js";
 import { saveMemory } from "../../src/tools/save-memory.js";
 import { validateToolInput } from "../../src/tools/schemas.js";
+import { writeFullAccessPermissions } from "./helpers.js";
 import {
   Child,
   expectError,
@@ -44,6 +45,12 @@ let clients: Rpc[];
 
 beforeEach(async () => {
   store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-tools-"));
+  await writeFullAccessPermissions(store, [
+    "workbench",
+    "first-client",
+    "second-client",
+    "contender",
+  ]);
   clients = [];
 });
 
@@ -308,6 +315,7 @@ describe("MCP stdio", () => {
   }, 30_000);
 
   it("keeps a missing or non-directory store unavailable without creating it", async () => {
+    await fs.rm(path.join(store, "permissions.yaml"));
     const root = path.join(store, "absent");
     const rpc = await server("workbench", root);
     for (const name of Object.keys(requests) as (keyof typeof requests)[]) {
@@ -340,7 +348,7 @@ describe("MCP stdio", () => {
           await rpc.call("save_memory", requests.save_memory),
           "STORE_UNAVAILABLE",
         );
-        expect(await fs.readdir(store)).toEqual([]);
+        expect(await fs.readdir(store)).toEqual(["permissions.yaml"]);
       } finally {
         await fs.chmod(store, 0o755);
       }
@@ -365,7 +373,7 @@ describe("MCP stdio", () => {
       } finally {
         acl("/remove:d");
       }
-      expect(await fs.readdir(store)).toEqual([]);
+      expect(await fs.readdir(store)).toEqual(["permissions.yaml"]);
       expectError(await rpc.call("list_memories"), "INDEX_FAILED");
       const saved = success(
         await rpc.call("save_memory", requests.save_memory),
@@ -412,6 +420,11 @@ describe("MCP stdio", () => {
   );
 
   it("shares saves between live processes in both directions and excludes review records", async () => {
+    const permissionsPath = path.join(store, "permissions.yaml");
+    const permissionsBefore = await fs.readFile(permissionsPath, "utf8");
+    const permissionsMtimeBefore = (
+      await fs.stat(permissionsPath, { bigint: true })
+    ).mtimeNs;
     // Cover both a review-tier note in review/ and one misplaced under projects/.
     await seed({ status: "review", body: "maple review only" });
     await seed({ body: "maple misplaced review" });
@@ -470,9 +483,10 @@ describe("MCP stdio", () => {
       "plot-saffron",
     ]);
     expect(await fs.readdir(path.join(store, "review"))).toHaveLength(1);
-    await expect(
-      fs.stat(path.join(store, "permissions.yaml")),
-    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await fs.readFile(permissionsPath, "utf8")).toBe(permissionsBefore);
+    expect((await fs.stat(permissionsPath, { bigint: true })).mtimeNs).toBe(
+      permissionsMtimeBefore,
+    );
   }, 30_000);
 
   it("serializes concurrent saves from two live processes", async () => {
