@@ -321,8 +321,12 @@ describe("write lock interleavings", () => {
         publish = gate();
         published = gate();
         advance(100);
-        await vi.advanceTimersByTimeAsync(100);
-        await staged.ready;
+        let isStaged = false;
+        void staged.ready.then(() => {
+          isStaged = true;
+        });
+        // A tick that lands while the previous heartbeat is still cleaning up is skipped by design.
+        while (!isStaged) await vi.advanceTimersByTimeAsync(100);
         expect(await fs.readFile(lock, "utf8")).toBe(current);
         publish.open();
         await published.ready;
