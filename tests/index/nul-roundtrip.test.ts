@@ -186,4 +186,331 @@ describe("SQLite BLOB UTF-8 decoding for embedded U+0000 and leading U+FEFF", ()
       note.body,
     );
   });
+
+  const NUL_SUFFIX_CASES = [
+    { suffixLabel: "NUL + invalid UTF-8 (00FF)", suffixHex: "00FF" },
+    { suffixLabel: "NUL + ASCII suffix (0061)", suffixHex: "0061" },
+  ] as const;
+
+  const INTEGRITY_COLUMNS = [
+    {
+      column: "memories.body_hash",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories SET body_hash = CAST(CAST(body_hash AS BLOB) || X'${suffixHex}' AS TEXT)`,
+        );
+        return db
+          .prepare("SELECT typeof(body_hash) AS t FROM memories")
+          .get() as { t: string };
+      },
+    },
+    {
+      column: "memories.hash",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories SET hash = CAST(CAST(hash AS BLOB) || X'${suffixHex}' AS TEXT)`,
+        );
+        return db.prepare("SELECT typeof(hash) AS t FROM memories").get() as {
+          t: string;
+        };
+      },
+    },
+    {
+      column: "memories.tags",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories SET tags = CAST(X'5B2273796E746865746963225D${suffixHex}' AS TEXT)`,
+        );
+        return db.prepare("SELECT typeof(tags) AS t FROM memories").get() as {
+          t: string;
+        };
+      },
+    },
+    {
+      column: "memories.flags",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories SET flags = CAST(X'5B2273796E746865746963225D${suffixHex}' AS TEXT)`,
+        );
+        return db.prepare("SELECT typeof(flags) AS t FROM memories").get() as {
+          t: string;
+        };
+      },
+    },
+    {
+      column: "memories.id",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories SET id = CAST(CAST(id AS BLOB) || X'${suffixHex}' AS TEXT)`,
+        );
+        return db.prepare("SELECT typeof(id) AS t FROM memories").get() as {
+          t: string;
+        };
+      },
+    },
+    {
+      column: "memories.project",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories SET project = CAST(CAST(project AS BLOB) || X'${suffixHex}' AS TEXT)`,
+        );
+        return db
+          .prepare("SELECT typeof(project) AS t FROM memories")
+          .get() as { t: string };
+      },
+    },
+    {
+      column: "memories.writer",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories SET writer = CAST(CAST(writer AS BLOB) || X'${suffixHex}' AS TEXT)`,
+        );
+        return db.prepare("SELECT typeof(writer) AS t FROM memories").get() as {
+          t: string;
+        };
+      },
+    },
+    {
+      column: "memories.created",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories SET created = CAST(CAST(created AS BLOB) || X'${suffixHex}' AS TEXT)`,
+        );
+        return db
+          .prepare("SELECT typeof(created) AS t FROM memories")
+          .get() as { t: string };
+      },
+    },
+    {
+      column: "memories.status",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `PRAGMA ignore_check_constraints = ON; UPDATE memories SET status = CAST(CAST(status AS BLOB) || X'${suffixHex}' AS TEXT); PRAGMA ignore_check_constraints = OFF;`,
+        );
+        return db.prepare("SELECT typeof(status) AS t FROM memories").get() as {
+          t: string;
+        };
+      },
+    },
+    {
+      column: "memories.path",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories SET path = CAST(CAST(path AS BLOB) || X'${suffixHex}' AS TEXT)`,
+        );
+        return db.prepare("SELECT typeof(path) AS t FROM memories").get() as {
+          t: string;
+        };
+      },
+    },
+    {
+      column: "memories_fts.tags",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE memories_fts SET tags = CAST(CAST(tags AS BLOB) || X'${suffixHex}' AS TEXT)`,
+        );
+        return db
+          .prepare("SELECT typeof(tags) AS t FROM memories_fts")
+          .get() as { t: string };
+      },
+    },
+    {
+      column: "meta.value (schema_version)",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE meta SET value = CAST(CAST(value AS BLOB) || X'${suffixHex}' AS TEXT) WHERE key = 'schema_version'`,
+        );
+        return db
+          .prepare(
+            "SELECT typeof(value) AS t FROM meta WHERE key = 'schema_version'",
+          )
+          .get() as { t: string };
+      },
+    },
+    {
+      column: "meta.value (safety_rules_version)",
+      tamper: (db: DatabaseSync, suffixHex: string) => {
+        db.exec(
+          `UPDATE meta SET value = CAST(CAST(value AS BLOB) || X'${suffixHex}' AS TEXT) WHERE key = 'safety_rules_version'`,
+        );
+        return db
+          .prepare(
+            "SELECT typeof(value) AS t FROM meta WHERE key = 'safety_rules_version'",
+          )
+          .get() as { t: string };
+      },
+    },
+  ] as const;
+
+  it.each(
+    INTEGRITY_COLUMNS.flatMap((col) =>
+      NUL_SUFFIX_CASES.map((suffix) => ({
+        ...col,
+        ...suffix,
+      })),
+    ),
+  )(
+    "integrity check rejects tampered $column with $suffixLabel and triggers rebuild",
+    async ({ tamper, suffixHex }) => {
+      const store = await createTempStore();
+      const note = makeMemory({
+        status: "flagged",
+        flags: ["synthetic"],
+        body: "cedar intact note",
+      });
+      await writeMemoryFile(store, note);
+
+      const started = await startIndex(store, { logger: () => {} });
+      started.index.close();
+
+      const db = new DatabaseSync(indexFilePath(store));
+      try {
+        const stored = tamper(db, suffixHex);
+        expect(stored.t).toBe("text");
+      } finally {
+        db.close();
+      }
+
+      await expect(
+        openIndex(store, { mode: "readonly", logger: () => {} }).then(track),
+      ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INDEX_FAILED });
+
+      const repaired = await startIndex(store, { logger: () => {} });
+      track(repaired.index);
+      expect(repaired.action).toBe("rebuilt");
+      expect(repaired.index.list({ project: "alpha" }).items[0]).toMatchObject({
+        id: note.id,
+        project: "alpha",
+        tags: ["synthetic"],
+        flags: ["synthetic"],
+        content: note.body,
+      });
+    },
+  );
+
+  it.each(NUL_SUFFIX_CASES)(
+    "already-open index rejects tampered metadata, JSON, and hash columns with $suffixLabel instead of returning partial values",
+    async ({ suffixHex }) => {
+      const makeTamperedOpenIndex = async (
+        sql: string,
+        mode: "readonly" | "start" = "readonly",
+      ) => {
+        const store = await createTempStore();
+        const note = makeMemory({
+          status: "flagged",
+          flags: ["synthetic"],
+          body: "cedar open handle note",
+        });
+        await writeMemoryFile(store, note);
+        const started = await startIndex(store, { logger: () => {} });
+        started.index.close();
+
+        const index = track(await openIndex(store, { mode, logger: () => {} }));
+        const db = new DatabaseSync(indexFilePath(store));
+        try {
+          db.exec(sql);
+        } finally {
+          db.close();
+        }
+        return { index, note };
+      };
+
+      const expectIndexFailed = (fn: () => unknown) => {
+        expect(fn).toThrow(
+          expect.objectContaining({ code: INDEX_ERROR_CODES.INDEX_FAILED }),
+        );
+      };
+
+      // 1. memories.tags: ["synthetic"] followed by NUL + suffix
+      {
+        const { index, note } = await makeTamperedOpenIndex(
+          `UPDATE memories SET tags = CAST(X'5B2273796E746865746963225D${suffixHex}' AS TEXT)`,
+        );
+        expectIndexFailed(() => index.list({ project: "alpha" }));
+        expectIndexFailed(() => index.list({ tags: ["synthetic"] }));
+        expectIndexFailed(() => index.search({ query: "cedar" }));
+        expectIndexFailed(() =>
+          index.search({ query: "cedar", tags: ["synthetic"] }),
+        );
+        expectIndexFailed(() => index.getProject({ project: "alpha" }));
+        expectIndexFailed(() => index.getProjectSummary("alpha"));
+        expectIndexFailed(() =>
+          index.findDuplicate("alpha", note.body, ["synthetic"]),
+        );
+      }
+
+      // 2. memories.flags: ["synthetic"] followed by NUL + suffix
+      {
+        const { index, note } = await makeTamperedOpenIndex(
+          `UPDATE memories SET flags = CAST(X'5B2273796E746865746963225D${suffixHex}' AS TEXT)`,
+        );
+        expectIndexFailed(() => index.list({ project: "alpha" }));
+        expectIndexFailed(() => index.search({ query: "cedar" }));
+        expectIndexFailed(() => index.getProject({ project: "alpha" }));
+        expectIndexFailed(() =>
+          index.findDuplicate("alpha", note.body, ["synthetic"]),
+        );
+      }
+
+      // 3. memories.id, writer, created, status
+      for (const { sql, affectsSummary } of [
+        {
+          sql: `UPDATE memories SET id = CAST(CAST(id AS BLOB) || X'${suffixHex}' AS TEXT)`,
+          affectsSummary: false,
+        },
+        {
+          sql: `UPDATE memories SET writer = CAST(CAST(writer AS BLOB) || X'${suffixHex}' AS TEXT)`,
+          affectsSummary: true,
+        },
+        {
+          sql: `UPDATE memories SET created = CAST(CAST(created AS BLOB) || X'${suffixHex}' AS TEXT)`,
+          affectsSummary: false,
+        },
+        {
+          sql: `PRAGMA ignore_check_constraints = ON; UPDATE memories SET status = CAST(CAST(status AS BLOB) || X'${suffixHex}' AS TEXT); PRAGMA ignore_check_constraints = OFF;`,
+          affectsSummary: true,
+        },
+      ]) {
+        const { index, note } = await makeTamperedOpenIndex(sql);
+        expectIndexFailed(() => index.list({ project: "alpha" }));
+        expectIndexFailed(() => index.search({ query: "cedar" }));
+        expectIndexFailed(() => index.getProject({ project: "alpha" }));
+        expectIndexFailed(() =>
+          index.findDuplicate("alpha", note.body, ["synthetic"]),
+        );
+        if (affectsSummary) {
+          expectIndexFailed(() => index.getProjectSummary("alpha"));
+        }
+      }
+
+      // 4. memories.project
+      {
+        const { index } = await makeTamperedOpenIndex(
+          `UPDATE memories SET project = CAST(CAST(project AS BLOB) || X'${suffixHex}' AS TEXT)`,
+        );
+        expectIndexFailed(() => index.listProjects());
+        expectIndexFailed(() => index.list());
+        expectIndexFailed(() => index.search({ query: "cedar" }));
+      }
+
+      // 5. memories.hash and memories.path during reconcile on an open writable handle
+      for (const column of ["hash", "path"] as const) {
+        const { index } = await makeTamperedOpenIndex(
+          `UPDATE memories SET ${column} = CAST(CAST(${column} AS BLOB) || X'${suffixHex}' AS TEXT)`,
+          "start",
+        );
+        await expect(index.reconcile()).rejects.toMatchObject({
+          code: INDEX_ERROR_CODES.INDEX_FAILED,
+        });
+      }
+
+      // 6. meta.value via getMeta()
+      {
+        const { index } = await makeTamperedOpenIndex(
+          `UPDATE meta SET value = CAST(CAST(value AS BLOB) || X'${suffixHex}' AS TEXT) WHERE key = 'schema_version'`,
+        );
+        expectIndexFailed(() => index.getMeta());
+      }
+    },
+  );
 });

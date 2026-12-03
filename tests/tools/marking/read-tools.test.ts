@@ -1,14 +1,16 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { indexFilePath } from "../../../src/index/index.js";
 import {
   generateId,
   writeMemoryFile,
   type MemoryFile,
 } from "../../../src/store/index.js";
 import { MEMORY_NOTICE } from "../../../src/tools/render-memory.js";
-import { Rpc, success } from "../wire.js";
+import { expectError, Rpc, success } from "../wire.js";
 
 let store: string;
 let clients: Rpc[];
@@ -336,4 +338,65 @@ describe("read tools result marking", () => {
 
     expect(success(project).counts).toEqual({ active: 1, flagged: 1 });
   }, 30_000);
+
+  it("returns INDEX_FAILED instead of partial metadata when an already-open index has NUL-tampered tags, flags, writer, or project", async () => {
+    const note = await seed({
+      status: "flagged",
+      flags: ["synthetic"],
+      body: "cypress tamper check note",
+    });
+
+    const cases = [
+      {
+        name: "tags",
+        sql: "UPDATE memories SET tags = CAST(X'5B2273796E746865746963225D00FF' AS TEXT)",
+      },
+      {
+        name: "flags",
+        sql: "UPDATE memories SET flags = CAST(X'5B2273796E746865746963225D00FF' AS TEXT)",
+      },
+      {
+        name: "writer",
+        sql: "UPDATE memories SET writer = CAST(CAST(writer AS BLOB) || X'00FF' AS TEXT)",
+      },
+      {
+        name: "project",
+        sql: "UPDATE memories SET project = CAST(CAST(project AS BLOB) || X'00FF' AS TEXT)",
+      },
+    ] as const;
+
+    const toolCalls = [
+      ["list_memories", { project: "marking" }],
+      ["get_project", { project: "marking" }],
+      ["search_memory", { query: "cypress", project: "marking" }],
+    ] as const;
+
+    for (let i = 0; i < cases.length; i += 1) {
+      const { sql } = cases[i]!;
+      // Start a fresh server so startup repairs the index before opening a live handle.
+      const rpc = await server();
+      const baseline = await rpc.call("list_memories", { project: "marking" });
+      expect(success(baseline).items[0]?.id).toBe(note.id);
+
+      const db = new DatabaseSync(indexFilePath(store));
+      try {
+        db.exec(sql);
+      } finally {
+        db.close();
+      }
+
+      // Rotate which read tool runs first so each tool hits the already-open handle.
+      const rotated = [
+        ...toolCalls.slice(i % toolCalls.length),
+        ...toolCalls.slice(0, i % toolCalls.length),
+      ];
+      for (const [tool, args] of rotated) {
+        const response = await rpc.call(tool, args);
+        expectError(response, "INDEX_FAILED");
+      }
+
+      await rpc.close();
+      clients.pop();
+    }
+  }, 45_000);
 });

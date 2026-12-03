@@ -17,16 +17,40 @@ const STRICT_UTF8_DECODER = new TextDecoder("utf-8", {
 
 // Node 22's node:sqlite truncates TEXT values at the first U+0000 byte.
 // Queries guard with typeof(...) = 'text' and CAST(... AS BLOB), then decode here
-// with ignoreBOM so embedded NUL and leading U+FEFF round-trip intact.
-export function decodeSqliteUtf8Blob(value: unknown): string | null {
+// with ignoreBOM so embedded NUL (when allowed) and leading U+FEFF round-trip intact.
+export function selectSqliteTextAsBlob(expr: string, alias: string): string {
+  return `CASE WHEN typeof(${expr}) = 'text' THEN CAST(${expr} AS BLOB) END AS ${alias}`;
+}
+
+export function decodeSqliteUtf8Blob(
+  value: unknown,
+  options?: { allowNul?: boolean },
+): string | null {
   if (!(value instanceof Uint8Array)) {
     return null;
   }
   try {
-    return STRICT_UTF8_DECODER.decode(value);
+    const decoded = STRICT_UTF8_DECODER.decode(value);
+    if (!options?.allowNul && decoded.includes("\u0000")) {
+      return null;
+    }
+    return decoded;
   } catch {
     return null;
   }
+}
+
+export function parseSqliteJsonStringArray(raw: string): string[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed) || parsed.some((v) => typeof v !== "string")) {
+    return null;
+  }
+  return [...(parsed as string[])];
 }
 
 const EXPECTED_MEMORIES_COLUMNS = [
@@ -171,10 +195,11 @@ export function createSchema(
 }
 
 function parseMetaVersion(value: unknown): number | null {
-  if (typeof value !== "string" || !/^\d+$/.test(value)) {
+  const decoded = decodeSqliteUtf8Blob(value);
+  if (decoded === null || !/^\d+$/.test(decoded)) {
     return null;
   }
-  const num = Number(value);
+  const num = Number(decoded);
   return Number.isSafeInteger(num) ? num : null;
 }
 
@@ -216,7 +241,9 @@ export function isDatabaseUsable(
     return false;
   }
 
-  const versions = db.prepare("SELECT value FROM meta WHERE key = ?");
+  const versions = db.prepare(
+    `SELECT ${selectSqliteTextAsBlob("value", "value")} FROM meta WHERE key = ?`,
+  );
   if (
     parseMetaVersion(versions.get(META_KEY_SCHEMA_VERSION)?.value) !==
       expectedSchemaVersion ||
@@ -235,25 +262,51 @@ export function isDatabaseUsable(
       .prepare(
         `
       SELECT m.rowid AS memory_rowid, f.rowid AS fts_rowid,
-             m.status, m.body_hash,
-             CASE WHEN typeof(m.tags) = 'text' THEN CAST(m.tags AS BLOB) END AS expected_tags,
-             CASE WHEN typeof(f.content) = 'text' THEN CAST(f.content AS BLOB) END AS content,
-             CASE WHEN typeof(f.tags) = 'text' THEN CAST(f.tags AS BLOB) END AS tags
+             ${selectSqliteTextAsBlob("m.id", "id")},
+             ${selectSqliteTextAsBlob("m.project", "project")},
+             ${selectSqliteTextAsBlob("m.tags", "expected_tags")},
+             ${selectSqliteTextAsBlob("m.writer", "writer")},
+             ${selectSqliteTextAsBlob("m.created", "created")},
+             ${selectSqliteTextAsBlob("m.status", "status")},
+             ${selectSqliteTextAsBlob("m.flags", "flags")},
+             ${selectSqliteTextAsBlob("m.path", "path")},
+             ${selectSqliteTextAsBlob("m.hash", "hash")},
+             ${selectSqliteTextAsBlob("m.body_hash", "body_hash")},
+             ${selectSqliteTextAsBlob("f.content", "content")},
+             ${selectSqliteTextAsBlob("f.tags", "tags")}
       FROM memories m FULL OUTER JOIN memories_fts f ON f.rowid = m.rowid
     `,
       )
       .iterate();
     for (const row of rows) {
-      const content = decodeSqliteUtf8Blob(row.content);
+      const id = decodeSqliteUtf8Blob(row.id);
+      const project = decodeSqliteUtf8Blob(row.project);
       const expectedTags = decodeSqliteUtf8Blob(row.expected_tags);
+      const writer = decodeSqliteUtf8Blob(row.writer);
+      const created = decodeSqliteUtf8Blob(row.created);
+      const status = decodeSqliteUtf8Blob(row.status);
+      const flags = decodeSqliteUtf8Blob(row.flags);
+      const filePath = decodeSqliteUtf8Blob(row.path);
+      const hash = decodeSqliteUtf8Blob(row.hash);
+      const bodyHash = decodeSqliteUtf8Blob(row.body_hash);
+      const content = decodeSqliteUtf8Blob(row.content, { allowNul: true });
       const tags = decodeSqliteUtf8Blob(row.tags);
       if (
         row.memory_rowid === null ||
         row.fts_rowid === null ||
-        (row.status !== "active" && row.status !== "flagged") ||
-        content === null ||
-        sha256Text(content) !== row.body_hash ||
+        id === null ||
+        project === null ||
         expectedTags === null ||
+        writer === null ||
+        created === null ||
+        (status !== "active" && status !== "flagged") ||
+        flags === null ||
+        parseSqliteJsonStringArray(flags) === null ||
+        filePath === null ||
+        hash === null ||
+        bodyHash === null ||
+        content === null ||
+        sha256Text(content) !== bodyHash ||
         tags === null ||
         !ftsTagsMatch(expectedTags, tags)
       ) {
@@ -278,14 +331,6 @@ export function isDatabaseUsable(
 }
 
 function ftsTagsMatch(expected: string, actual: string): boolean {
-  try {
-    const tags: unknown = JSON.parse(expected);
-    return (
-      Array.isArray(tags) &&
-      tags.every((tag) => typeof tag === "string") &&
-      tags.join(" ") === actual
-    );
-  } catch {
-    return false;
-  }
+  const tags = parseSqliteJsonStringArray(expected);
+  return tags !== null && tags.join(" ") === actual;
 }
