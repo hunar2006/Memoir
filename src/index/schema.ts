@@ -10,6 +10,24 @@ const SQLITE_LOCKED = 6;
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
 const lockWait = new Int32Array(new SharedArrayBuffer(4));
+const STRICT_UTF8_DECODER = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: true,
+});
+
+// Node 22's node:sqlite truncates TEXT values at the first U+0000 byte.
+// Queries guard with typeof(...) = 'text' and CAST(... AS BLOB), then decode here
+// with ignoreBOM so embedded NUL and leading U+FEFF round-trip intact.
+export function decodeSqliteUtf8Blob(value: unknown): string | null {
+  if (!(value instanceof Uint8Array)) {
+    return null;
+  }
+  try {
+    return STRICT_UTF8_DECODER.decode(value);
+  } catch {
+    return null;
+  }
+}
 
 const EXPECTED_MEMORIES_COLUMNS = [
   "id",
@@ -217,21 +235,27 @@ export function isDatabaseUsable(
       .prepare(
         `
       SELECT m.rowid AS memory_rowid, f.rowid AS fts_rowid,
-             m.status, m.body_hash, m.tags AS expected_tags, f.content, f.tags
+             m.status, m.body_hash,
+             CASE WHEN typeof(m.tags) = 'text' THEN CAST(m.tags AS BLOB) END AS expected_tags,
+             CASE WHEN typeof(f.content) = 'text' THEN CAST(f.content AS BLOB) END AS content,
+             CASE WHEN typeof(f.tags) = 'text' THEN CAST(f.tags AS BLOB) END AS tags
       FROM memories m FULL OUTER JOIN memories_fts f ON f.rowid = m.rowid
     `,
       )
       .iterate();
     for (const row of rows) {
+      const content = decodeSqliteUtf8Blob(row.content);
+      const expectedTags = decodeSqliteUtf8Blob(row.expected_tags);
+      const tags = decodeSqliteUtf8Blob(row.tags);
       if (
         row.memory_rowid === null ||
         row.fts_rowid === null ||
         (row.status !== "active" && row.status !== "flagged") ||
-        typeof row.content !== "string" ||
-        sha256Text(row.content) !== row.body_hash ||
-        typeof row.expected_tags !== "string" ||
-        typeof row.tags !== "string" ||
-        !ftsTagsMatch(row.expected_tags, row.tags)
+        content === null ||
+        sha256Text(content) !== row.body_hash ||
+        expectedTags === null ||
+        tags === null ||
+        !ftsTagsMatch(expectedTags, tags)
       ) {
         return false;
       }

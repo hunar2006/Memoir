@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   displayHiddenCodePoints,
   MEMORY_NOTICE,
+  memoryDisplayPreview,
   memoryPreview,
   renderMemoryRecords,
 } from "../../../src/tools/render-memory.js";
@@ -149,20 +150,33 @@ describe("renderMemoryRecords", () => {
   });
 });
 
-describe("memoryPreview", () => {
-  it("keeps SPEC 9.4 union whitespace-like controls (U+000B, U+000C, U+FEFF) intact while collapsing line breaks", () => {
-    const preview = memoryPreview(
-      "line1\n\tline2\u000Bvt\u000Cff\uFEFFbom  spaces",
-    );
-    expect(preview).toBe("line1 line2\u000Bvt\u000Cff\uFEFFbom spaces");
-    expect(displayHiddenCodePoints(preview)).toBe(
+describe("memoryPreview and memoryDisplayPreview", () => {
+  it("collapses U+000B and U+000C to spaces in structured preview while keeping them for display escaping", () => {
+    const body = "line1\n\tline2\u000Bvt\u000Cff\uFEFFbom  spaces";
+
+    const structured = memoryPreview(body);
+    expect(structured).toBe("line1 line2 vt ff\uFEFFbom spaces");
+    expect(structured).not.toMatch(/[\n\r\u000B\u000C\u0085\u2028\u2029]/);
+
+    const display = memoryDisplayPreview(body);
+    expect(display).toBe("line1 line2\u000Bvt\u000Cff\uFEFFbom spaces");
+    expect(displayHiddenCodePoints(display)).toBe(
       "line1 line2\\u{000B}vt\\u{000C}ff\\u{FEFF}bom spaces",
+    );
+    expect(displayHiddenCodePoints(display)).not.toMatch(
+      /[\n\r\u000B\u000C\u0085\u2028\u2029]/,
     );
   });
 
-  it("truncates to 120 Unicode code points without splitting surrogate pairs", () => {
-    const preview = memoryPreview("a\n" + "\u{E0041}".repeat(130));
-    expect(Array.from(preview)).toHaveLength(120);
-    expect(preview).toBe("a " + "\u{E0041}".repeat(118));
+  it("truncates both preview forms to 120 Unicode code points without splitting surrogate pairs", () => {
+    const body = "a\n\u000B" + "\u{E0041}".repeat(130);
+
+    const structured = memoryPreview(body);
+    expect(Array.from(structured).length).toBeLessThanOrEqual(120);
+    expect(structured).toBe("a " + "\u{E0041}".repeat(117));
+
+    const display = memoryDisplayPreview(body);
+    expect(Array.from(display)).toHaveLength(120);
+    expect(display).toBe("a \u000B" + "\u{E0041}".repeat(117));
   });
 });

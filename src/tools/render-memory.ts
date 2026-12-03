@@ -71,14 +71,24 @@ export function renderMemoryRecords(
   return [header, ...records.map(renderMemory)].join("\n\n");
 }
 
+// Collapse all line breaks and whitespace (including U+000B and U+000C) to a single
+// space for structuredContent.items[].preview while keeping raw U+FEFF intact.
+const STRUCTURED_PREVIEW_WHITESPACE =
+  /[ \t\n\v\f\r\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g;
+
 // Collapse line breaks and non-hidden whitespace to a single space while keeping
 // SPEC 9.4 union members (U+000B, U+000C, U+FEFF) intact so the renderer displays them.
-const PREVIEW_WHITESPACE =
+const DISPLAY_PREVIEW_WHITESPACE =
   /[ \t\n\r\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g;
 
+function previewSlice(body: string): string {
+  return Array.from(body).slice(0, 120).join("");
+}
+
 export function memoryPreview(body: string): string {
-  return Array.from(body)
-    .slice(0, 120)
-    .join("")
-    .replace(PREVIEW_WHITESPACE, " ");
+  return previewSlice(body).replace(STRUCTURED_PREVIEW_WHITESPACE, " ");
+}
+
+export function memoryDisplayPreview(body: string): string {
+  return previewSlice(body).replace(DISPLAY_PREVIEW_WHITESPACE, " ");
 }

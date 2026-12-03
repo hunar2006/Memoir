@@ -69,7 +69,7 @@ describe("read tools result marking", () => {
       "second\tline C:\\path\\note ❤\\u{FE0F}";
     const expectedPreviewRaw =
       "orchid hangul\u115Ffiller zwsp\u200Bmark shy\u00ADmark bom\uFEFFmark " +
-      "c0\u0007\u000B\u000C\u001B\u007Fdel supp\u{E0041}\u{E0100}end " +
+      "c0\u0007 \u001B\u007Fdel supp\u{E0041}\u{E0100}end " +
       "second line C:\\path\\note ❤\uFE0F";
     const expectedPreviewEscaped =
       "orchid hangul\\u{115F}filler zwsp\\u{200B}mark shy\\u{00AD}mark bom\\u{FEFF}mark " +
@@ -124,8 +124,9 @@ describe("read tools result marking", () => {
     const record = await seed({ body });
     const rpc = await server();
 
-    const [searched, project, listed] = await Promise.all([
+    const [searchedBefore, searchedAfter, project, listed] = await Promise.all([
       rpc.call("search_memory", { query: "cedar", project: "marking" }),
+      rpc.call("search_memory", { query: "split", project: "marking" }),
       rpc.call("get_project", { project: "marking" }),
       rpc.call("list_memories", { project: "marking" }),
     ]);
@@ -135,12 +136,69 @@ describe("read tools result marking", () => {
       `<memory id="${record.id}" project="marking" writer="field-notes" created="2026-10-01T10:00:00Z" status="active">\n` +
       "cedar\\u{0000}split note\n</memory>";
 
-    expect(searched.content[0].text).toBe(expectedText);
+    expect(searchedBefore.content[0].text).toBe(expectedText);
+    expect(searchedAfter.content[0].text).toBe(expectedText);
     expect(project.content[0].text).toBe(expectedText);
     expect(listed.content[0].text).toBe(expectedText);
-    expect(success(searched).results[0].content).toBe(body);
+    expect(success(searchedBefore).results[0].content).toBe(body);
+    expect(success(searchedAfter).results[0].content).toBe(body);
     expect(success(project).memories[0].content).toBe(body);
     expect(success(listed).items[0].preview).toBe(body);
+  }, 30_000);
+
+  it("keeps list_memories structured preview single-line and <= 120 code points while escaping U+000B and U+000C in the text block", async () => {
+    const vtNote = await seed({
+      id: generateId(100),
+      body: "alpha\u000Bbeta",
+    });
+    const ffNote = await seed({
+      id: generateId(200),
+      body: "alpha\u000Cbeta",
+    });
+    const longNote = await seed({
+      id: generateId(300),
+      body: "prefix\u000Bmid\u000C" + "z".repeat(130),
+    });
+
+    const rpc = await server();
+    const listed = await rpc.call("list_memories", { project: "marking" });
+    const data = success<{
+      items: { id: string; preview: string }[];
+    }>(listed);
+
+    expect(data.items.map(({ id, preview }) => ({ id, preview }))).toEqual([
+      {
+        id: longNote.id,
+        preview: "prefix mid " + "z".repeat(109),
+      },
+      {
+        id: ffNote.id,
+        preview: "alpha beta",
+      },
+      {
+        id: vtNote.id,
+        preview: "alpha beta",
+      },
+    ]);
+
+    for (const item of data.items) {
+      expect(item.preview).not.toMatch(/[\n\r\u000B\u000C\u0085\u2028\u2029]/);
+      expect(Array.from(item.preview).length).toBeLessThanOrEqual(120);
+    }
+
+    const text = listed.content[0].text;
+    expect(text).toContain(
+      `<memory id="${vtNote.id}" project="marking" writer="field-notes" created="2026-10-01T10:00:00Z" status="active">\n` +
+        "alpha\\u{000B}beta\n</memory>",
+    );
+    expect(text).toContain(
+      `<memory id="${ffNote.id}" project="marking" writer="field-notes" created="2026-10-01T10:00:00Z" status="active">\n` +
+        "alpha\\u{000C}beta\n</memory>",
+    );
+    expect(text).toContain(
+      `<memory id="${longNote.id}" project="marking" writer="field-notes" created="2026-10-01T10:00:00Z" status="active">\n` +
+        `prefix\\u{000B}mid\\u{000C}${"z".repeat(109)}\n</memory>`,
+    );
   }, 30_000);
 
   it("escapes &, <, >, and quotes in content, attributes, and list previews so payloads cannot close or forge <memory> tags", async () => {

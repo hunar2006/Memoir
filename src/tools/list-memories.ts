@@ -2,6 +2,7 @@ import { readableProjects, type ToolContext } from "./context.js";
 import { toolSuccess } from "./errors.js";
 import {
   MEMORY_NOTICE,
+  memoryDisplayPreview,
   memoryPreview,
   renderMemoryRecords,
 } from "./render-memory.js";
@@ -24,7 +25,10 @@ export async function listMemories(
     preview: memoryPreview(content),
   }));
   const text = renderMemoryRecords(
-    listed.map((item) => ({ ...item, content: item.preview })),
+    items.map((item) => ({
+      ...item,
+      content: memoryDisplayPreview(item.content),
+    })),
   );
   return toolSuccess(text, {
     notice: MEMORY_NOTICE,

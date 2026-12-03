@@ -32,6 +32,7 @@ import {
   META_KEY_SCHEMA_VERSION,
   applyConnectionPragmas,
   createSchema,
+  decodeSqliteUtf8Blob,
   dropSchema,
   isDatabaseUsable,
   isSqliteBusyOrLockedError,
@@ -81,7 +82,7 @@ interface RawMemoryRow {
   created: string;
   status: IndexedMemoryStatus;
   flags: string;
-  content: string;
+  content: unknown;
 }
 
 interface NormalizedFilter {
@@ -294,6 +295,10 @@ function mapRawRow(row: RawMemoryRow): IndexedMemory {
   if (row.status !== "active" && row.status !== "flagged") {
     throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
   }
+  const content = decodeSqliteUtf8Blob(row.content);
+  if (content === null) {
+    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  }
   return {
     id: row.id,
     project: row.project,
@@ -302,7 +307,7 @@ function mapRawRow(row: RawMemoryRow): IndexedMemory {
     created: row.created,
     status: row.status,
     flags: parseJsonStringArray(row.flags),
-    content: row.content,
+    content,
   };
 }
 
@@ -928,7 +933,7 @@ export class MemoryIndex {
           m.created,
           m.status,
           m.flags,
-          memories_fts.content AS content
+          CASE WHEN typeof(memories_fts.content) = 'text' THEN CAST(memories_fts.content AS BLOB) END AS content
         FROM memories_fts
         JOIN memories m ON m.rowid = memories_fts.rowid
         WHERE ${clauses.join(" AND ")}
@@ -1017,7 +1022,7 @@ export class MemoryIndex {
         m.created,
         m.status,
         m.flags,
-        f.content AS content
+        CASE WHEN typeof(f.content) = 'text' THEN CAST(f.content AS BLOB) END AS content
       FROM memories m
       JOIN memories_fts f ON f.rowid = m.rowid
       ${whereClause}
@@ -1157,7 +1162,7 @@ export class MemoryIndex {
             m.created,
             m.status,
             m.flags,
-            f.content AS content
+            CASE WHEN typeof(f.content) = 'text' THEN CAST(f.content AS BLOB) END AS content
           FROM memories m
           JOIN memories_fts f ON f.rowid = m.rowid
           WHERE ${clauses.join(" AND ")}
@@ -1211,7 +1216,7 @@ export class MemoryIndex {
             m.created,
             m.status,
             m.flags,
-            f.content AS content
+            CASE WHEN typeof(f.content) = 'text' THEN CAST(f.content AS BLOB) END AS content
           FROM memories m
           JOIN memories_fts f ON f.rowid = m.rowid
           WHERE m.project = ? AND m.body_hash = ?
@@ -1221,10 +1226,10 @@ export class MemoryIndex {
         .all(project, bodyHash) as unknown as RawMemoryRow[];
 
       for (const row of rows) {
-        if (row.content !== body) {
+        const parsed = mapRawRow(row);
+        if (parsed.content !== body) {
           continue;
         }
-        const parsed = mapRawRow(row);
         if (haveSameTagSet(parsed.tags, requestedTags)) {
           return parsed;
         }
