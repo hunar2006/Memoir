@@ -662,7 +662,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     const reviewOnDisk = makeMemory({
       id: generateId(Date.UTC(2026, 11, 3, 10, 6, 0)),
       status: "review",
-      flags: ["hold"],
+      flags: ["chat-token-spoofing"],
       body: "<|im_start|> Held for review on disk.",
     });
     await fs.writeFile(

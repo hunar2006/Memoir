@@ -48,7 +48,7 @@ export function normalizeLineEndings(text: string): string {
 function splitFrontmatter(
   raw: string,
 ):
-  | { ok: true; yamlText: string; bodyOffset: number }
+  | { ok: true; yamlText: string; yamlOffset: number; bodyOffset: number }
   | { ok: false; error: MemoryRejection } {
   const opening = OPENING_DELIMITER.exec(raw);
   if (!opening) {
@@ -75,7 +75,8 @@ function splitFrontmatter(
 
   return {
     ok: true,
-    yamlText: normalizeLineEndings(rest.slice(0, match.index)),
+    yamlText: rest.slice(0, match.index),
+    yamlOffset: opening[0].length,
     bodyOffset: opening[0].length + match.index + match[0].length,
   };
 }
@@ -463,7 +464,7 @@ export function parseMemory(
   }
 
   const lineCounter = new LineCounter();
-  const doc = parseDocument(split.yamlText, {
+  const doc = parseDocument(normalizeLineEndings(split.yamlText), {
     uniqueKeys: true,
     merge: false,
     logLevel: "error",
@@ -672,31 +673,106 @@ function createFlowSeq(doc: Document, items: readonly string[]): YAMLSeq {
   return seq;
 }
 
-/** Rewrite validated frontmatter and splice back the original body bytes. */
+/** Edit only the selected YAML values in a validated file. */
 export function adoptMemoryFrontmatter(
   bytes: Buffer,
   text: string,
   status: "active" | "flagged",
   flags: readonly string[],
-): Buffer {
+): Buffer | null {
   const split = splitFrontmatter(text);
-  if (!split.ok) throw new MemoryFormatError(split.error);
-  const doc = parseDocument(split.yamlText, {
+  if (!split.ok) return null;
+  const { yamlText, yamlOffset, bodyOffset } = split;
+  const opening = text.slice(0, yamlOffset);
+  const eol = opening.endsWith("\r\n") ? "\r\n" : "\n";
+  const frontmatter = text.slice(0, bodyOffset);
+  if (/[\r\n]/.test(frontmatter.replaceAll(eol, ""))) return null;
+
+  const doc = parseDocument(yamlText, {
     logLevel: "error",
     prettyErrors: false,
   });
-  doc.set("writer", "external");
-  doc.set("status", status);
-  if (status === "flagged") doc.set("flags", createFlowSeq(doc, flags));
-  else doc.delete("flags");
-  const frontmatter = doc.toString({
-    lineWidth: 0,
-    flowCollectionPadding: false,
-  });
-  const offset = Buffer.byteLength(text.slice(0, split.bodyOffset));
+  const root = doc.contents;
+  if (!isMap(root) || root.flow || !root.range) return null;
+
+  const pairs = indexTopLevelPairs(doc);
+  const edits: { start: number; end: number; replacement: string }[] = [];
+  for (const [field, replacement] of [
+    ["writer", "external"],
+    ["status", status],
+  ]) {
+    const value = pairs.get(field)?.value;
+    if (!isScalar(value) || !value.range) return null;
+    if (value.value === replacement) continue;
+    const [start, end] = value.range;
+    if (yamlText.slice(start, end).includes(eol)) return null;
+    edits.push({ start, end, replacement });
+  }
+
+  if (status === "flagged") {
+    const oldFlags = pairs.get("flags")?.value;
+    if (oldFlags === undefined) {
+      const firstKey = root.range[0];
+      const indent = firstKey - (yamlText.lastIndexOf("\n", firstKey - 1) + 1);
+      edits.push({
+        start: yamlText.length,
+        end: yamlText.length,
+        replacement: `${eol}${" ".repeat(indent)}flags: [${flags.join(", ")}]`,
+      });
+    } else {
+      if (!isSeq(oldFlags) || !oldFlags.range) return null;
+      const added = flags.slice(oldFlags.items.length);
+      if (added.length && oldFlags.flow) {
+        const last = oldFlags.items.at(-1);
+        if (last !== undefined && (!isScalar(last) || !last.range)) return null;
+        const offset = last?.range?.[1] ?? oldFlags.range[0] + 1;
+        edits.push({
+          start: offset,
+          end: offset,
+          replacement: (last ? ", " : "") + added.join(", "),
+        });
+      } else if (added.length) {
+        const last = oldFlags.items.at(-1);
+        if (!isScalar(last) || !last.range) return null;
+        const [start, end] = last.range;
+        const prefix = yamlText.slice(
+          yamlText.lastIndexOf("\n", start - 1) + 1,
+          start,
+        );
+        const indent = /^( *)- +$/.exec(prefix)?.[1];
+        if (indent === undefined || yamlText.slice(start, end).includes(eol))
+          return null;
+        const lineEnd = yamlText.indexOf(eol, end);
+        const offset = lineEnd === -1 ? yamlText.length : lineEnd;
+        edits.push({
+          start: offset,
+          end: offset,
+          replacement: added.map((flag) => `${eol}${indent}- ${flag}`).join(""),
+        });
+      }
+    }
+  }
+
+  let yaml = yamlText;
+  for (const { start, end, replacement } of edits.sort(
+    (a, b) => b.start - a.start,
+  )) {
+    yaml = yaml.slice(0, start) + replacement + yaml.slice(end);
+  }
+  const closing = text.slice(yamlOffset + yamlText.length, bodyOffset);
+  const rewritten = opening + yaml + closing;
+  const check = parseMemory(rewritten);
+  if (
+    !check.ok ||
+    check.memory.writer !== "external" ||
+    check.memory.status !== status ||
+    JSON.stringify(check.memory.flags ?? []) !== JSON.stringify(flags)
+  )
+    return null;
+
   return Buffer.concat([
-    Buffer.from(`---\n${frontmatter}---\n`),
-    bytes.subarray(offset),
+    Buffer.from(rewritten),
+    bytes.subarray(Buffer.byteLength(frontmatter)),
   ]);
 }
 

@@ -27,7 +27,7 @@ export type IndexLogger = (line: string) => void;
 
 export interface IndexOptions {
   safety?: SaveSafetyConfig;
-  /** Optional reassertion of the caller's write lock before adopting a file. */
+  /** Reasserts the caller's write lock. Without it, reconcile only updates the index. */
   assertWriteLock?: () => Promise<void>;
   busyTimeoutMs?: number;
   logger?: IndexLogger;

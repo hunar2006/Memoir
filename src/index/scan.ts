@@ -5,6 +5,7 @@ import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import { adoptMemoryFrontmatter } from "../store/format.js";
 import {
   MAX_BODY_CODE_POINTS,
+  MEMORY_REJECTION_CODES,
   countCodePoints,
   parseMemory,
   projectsDir,
@@ -20,7 +21,7 @@ import {
   type SkipLogDetails,
 } from "./log.js";
 import { memoryRelativePath } from "./paths.js";
-import type { ScanSafety } from "./safety.js";
+import { areKnownFlags, type ScanSafety } from "./safety.js";
 import type { IndexLogger, IndexedMemoryStatus } from "./types.js";
 
 const UTF8_STRICT_DECODER = new TextDecoder("utf-8", {
@@ -237,10 +238,19 @@ export function checkMemoryCandidate(
 
   const parsed = parseMemory(text, { preserveBodyLineEndings: true });
   if (!parsed.ok) {
+    if (
+      parsed.error.code === MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED ||
+      parsed.error.code === MEMORY_REJECTION_CODES.INVALID_FLAGS
+    ) {
+      return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
+    }
     return invalidRecord(parsed.error);
   }
 
   const memory = parsed.memory;
+  if (!areKnownFlags(memory.flags ?? [])) {
+    return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
+  }
   if (memory.id !== candidate.id) {
     return invalidRecord({
       code: INDEX_SKIP_REASON_CODES.ID_PATH_MISMATCH,
@@ -267,6 +277,9 @@ export function checkMemoryCandidate(
       code: INDEX_SKIP_REASON_CODES.SECRET_DETECTED,
       labels: scored.secretLabels,
     });
+  }
+  if (!areKnownFlags(scored.labels)) {
+    return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
   }
   const computedStatus = classifyMemory(scored, safety.cutoffs);
   if (computedStatus === "review" || memory.status === "review") {
@@ -416,17 +429,18 @@ async function adoptCandidate(
   candidate: MemoryCandidate,
   text: string,
   record: ScannedMemoryRecord,
-  assertWriteLock?: () => Promise<void>,
-): Promise<ScannedMemoryRecord | MemorySkip> {
+  assertWriteLock: () => Promise<void>,
+): Promise<ScannedMemoryRecord | MemorySkip | null> {
   const bytes = adoptMemoryFrontmatter(
     candidate.rawBytes,
     text,
     record.status,
     record.flags,
   );
+  if (bytes === null) return null;
   const changed = new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
   try {
-    await assertWriteLock?.();
+    await assertWriteLock();
     const dir = await verifyDirectChildDirectory(
       candidate.realProjectPath,
       candidate.projectsPath,
@@ -435,7 +449,7 @@ async function adoptCandidate(
     await writeFileAtomic(candidate.filename, bytes, {
       replacing: true,
       beforeRename: async () => {
-        await assertWriteLock?.();
+        await assertWriteLock();
         const current = await readVerifiedFileInProject(
           candidate.filename,
           candidate.realProjectPath,
@@ -466,7 +480,6 @@ async function adoptCandidate(
   }
   return {
     ...record,
-    writer: "external",
     mtime: bigIntStatMtimeMs(written.stat),
     hash: sha256Bytes(written.rawBytes),
   };
@@ -549,15 +562,24 @@ export async function scanStoreForIndex(
       if (!checked) {
         keptPaths.add(candidate.relativePath);
       } else {
-        const record =
-          existingByPath && existing?.hash !== candidate.hash
-            ? await adoptCandidate(
-                candidate,
-                checked.text,
-                checked.record,
-                assertWriteLock,
-              )
-            : checked.record;
+        const external = existingByPath && existing?.hash !== candidate.hash;
+        let record: ScannedMemoryRecord | MemorySkip = checked.record;
+        if (external) {
+          record = { ...record, writer: "external" };
+          if (assertWriteLock) {
+            const adopted = await adoptCandidate(
+              candidate,
+              checked.text,
+              record,
+              assertWriteLock,
+            );
+            if (adopted) record = adopted;
+            else
+              emitSkipLog(logger, candidate.relativePath, {
+                code: INDEX_SKIP_REASON_CODES.ADOPTION_UNSUPPORTED,
+              });
+          }
+        }
         if ("skip" in record) {
           skip(candidate.relativePath, record.skip);
           continue;
