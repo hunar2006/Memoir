@@ -2816,6 +2816,18 @@ export class StoreGit {
         },
       );
 
+      const expectedHeadAfter: HeadState =
+        startHead.kind === "symbolic"
+          ? {
+              kind: "symbolic",
+              refName: startHead.refName,
+              headOid: newCommitOid,
+            }
+          : {
+              kind: "detached",
+              headOid: newCommitOid,
+            };
+
       const publishIndexAndReturnCommitted =
         async (): Promise<GitCommitResult> => {
           try {
@@ -2823,9 +2835,9 @@ export class StoreGit {
             lockHeld = false;
             return { status: "committed", commit: newCommitOid };
           } catch {
-            // Release .git/index.lock reliably and fall back to updating the real index
-            // via `git update-index --add --cacheinfo` so we never silently discard
-            // the prepared index on transient Windows rename contention.
+            // Release .git/index.lock reliably and verify HEAD + pre-transaction target
+            // index entries before falling back to `git update-index --add --cacheinfo`
+            // on the real index.
             const removed = await removeFileWithRetry(indexLockPath);
             if (!removed) {
               return {
@@ -2835,6 +2847,67 @@ export class StoreGit {
               };
             }
             lockHeld = false;
+
+            const [preFallbackHead, preFallbackIdxExists] = await Promise.all([
+              this.readHeadState(
+                resolvedStore,
+                workspace,
+                dynamicConfigOverrides,
+              ),
+              pathExistsOnDisk(indexPath),
+            ]);
+            if (
+              !preFallbackHead.ok ||
+              !headStatesEqual(preFallbackHead.head, expectedHeadAfter) ||
+              preFallbackIdxExists.error ||
+              (hadRealIndex && !preFallbackIdxExists.exists)
+            ) {
+              return {
+                status: "committed",
+                commit: newCommitOid,
+                indexSyncError: makeIndexSyncError(),
+              };
+            }
+
+            const preFallbackIndex = preFallbackIdxExists.exists
+              ? await this.inspectIndexForTargetConflicts(
+                  resolvedStore,
+                  workspace,
+                  dynamicConfigOverrides,
+                  inspectPaths,
+                  ignoreCase,
+                )
+              : {
+                  ok: true as const,
+                  entries: new Map<string, TreeOrIndexEntry>(),
+                };
+            if (!preFallbackIndex.ok) {
+              return {
+                status: "committed",
+                commit: newCommitOid,
+                indexSyncError: makeIndexSyncError(),
+              };
+            }
+            for (const relPath of inspectPaths) {
+              if (
+                !entriesEqual(
+                  preFallbackIndex.entries.get(relPath),
+                  realIndexInfo.entries.get(relPath),
+                )
+              ) {
+                return {
+                  status: "committed",
+                  commit: newCommitOid,
+                  indexSyncError: makeIndexSyncError(),
+                };
+              }
+            }
+
+            // Accepted residual window (SPEC 11.1): there is a tiny remaining window
+            // between the pre-check above and `git update-index` taking its own
+            // `.git/index.lock`. Under SPEC 11.1 the store is a dedicated repository
+            // serialized by Memoir's write lock, so this residual window is accepted
+            // and bounded by the post-check immediately below.
             const fallbackErr = await this.applyTargetUpdatesToIndex(
               resolvedStore,
               workspace,
@@ -2851,6 +2924,63 @@ export class StoreGit {
                 indexSyncError: makeIndexSyncError(),
               };
             }
+
+            const [postFallbackHead, postFallbackIndex] = await Promise.all([
+              this.readHeadState(
+                resolvedStore,
+                workspace,
+                dynamicConfigOverrides,
+              ),
+              this.inspectIndexForTargetConflicts(
+                resolvedStore,
+                workspace,
+                dynamicConfigOverrides,
+                inspectPaths,
+                ignoreCase,
+              ),
+            ]);
+            if (
+              !postFallbackHead.ok ||
+              !headStatesEqual(postFallbackHead.head, expectedHeadAfter) ||
+              !postFallbackIndex.ok
+            ) {
+              return {
+                status: "committed",
+                commit: newCommitOid,
+                indexSyncError: makeIndexSyncError(),
+              };
+            }
+            for (const snap of snapshots) {
+              const actual = postFallbackIndex.entries.get(
+                snap.resolved.repoRelativePath,
+              );
+              if (
+                !entriesEqual(actual, {
+                  mode: snap.mode,
+                  oid: snap.expectedBlobOid,
+                })
+              ) {
+                return {
+                  status: "committed",
+                  commit: newCommitOid,
+                  indexSyncError: makeIndexSyncError(),
+                };
+              }
+            }
+            if (
+              shouldRemoveOptionalPath &&
+              options.optionalRemovedPath !== undefined &&
+              postFallbackIndex.entries.has(
+                options.optionalRemovedPath.repoRelativePath,
+              )
+            ) {
+              return {
+                status: "committed",
+                commit: newCommitOid,
+                indexSyncError: makeIndexSyncError(),
+              };
+            }
+
             return { status: "committed", commit: newCommitOid };
           }
         };

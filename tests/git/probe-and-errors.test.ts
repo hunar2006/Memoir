@@ -1119,4 +1119,290 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       tryRealGit(store, ["ls-tree", "-r", "--name-only", "HEAD"]).stdout,
     ).toContain(noteRel);
   }, 15_000);
+
+  it("verifies HEAD and target index entries in the rename-failure fallback gap against concurrent git commit and newer git add", async () => {
+    const actualChildProcess =
+      await vi.importActual<typeof ChildProcessModule>("node:child_process");
+
+    const tryRealGit = (
+      cwd: string,
+      args: readonly string[],
+    ): { readonly ok: boolean; readonly stdout: string; readonly stderr: string } => {
+      try {
+        const stdout = actualChildProcess.execFileSync("git", [...args], {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          env: {
+            ...process.env,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+            GIT_AUTHOR_NAME: "rival",
+            GIT_AUTHOR_EMAIL: "rival@memoir.invalid",
+            GIT_COMMITTER_NAME: "rival",
+            GIT_COMMITTER_EMAIL: "rival@memoir.invalid",
+          },
+        });
+        return { ok: true, stdout: stdout.trim(), stderr: "" };
+      } catch (err) {
+        const e = err as { stdout?: string | Buffer; stderr?: string | Buffer };
+        return {
+          ok: false,
+          stdout: String(e.stdout ?? "").trim(),
+          stderr: String(e.stderr ?? "").trim(),
+        };
+      }
+    };
+
+    const store = await fs.mkdtemp(
+      path.join(os.tmpdir(), "memoir-git-fallback-gap-"),
+    );
+    tempDirs.push(store);
+
+    expect(
+      tryRealGit(store, ["-c", "init.defaultBranch=main", "init", "--template="])
+        .ok,
+    ).toBe(true);
+    await fs.mkdir(path.join(store, "projects", "alpha"), { recursive: true });
+    await fs.writeFile(path.join(store, "seed.txt"), "seed\n", "utf8");
+    expect(tryRealGit(store, ["add", "--", "seed.txt"]).ok).toBe(true);
+    expect(
+      tryRealGit(store, ["commit", "--no-verify", "-m", "seed"]).ok,
+    ).toBe(true);
+
+    const indexLockPath = path.resolve(store, ".git", "index.lock");
+    const origRm = fs.rm.bind(fs);
+    const git = createStoreGit({ processState: createGitProcessState() });
+
+    // Scenario 1: Concurrent `git commit` lands in the gap right after .git/index.lock is released.
+    await fs.writeFile(path.join(store, "unrelated.txt"), "unrelated\n", "utf8");
+    expect(tryRealGit(store, ["add", "--", "unrelated.txt"]).ok).toBe(true);
+
+    const id1 = "01JF8ZQ3M4N5P6R7S8T9V0W1G1";
+    const note1Path = path.join(store, "projects", "alpha", `${id1}.md`);
+    await fs.writeFile(note1Path, "Note committed before gap commit.\n", "utf8");
+
+    let realIndexUpdateCalls1 = 0;
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        if (
+          args.includes("update-index") &&
+          execOpts.env?.GIT_INDEX_FILE === undefined
+        ) {
+          realIndexUpdateCalls1 += 1;
+        }
+        return actualChildProcess.execFile(file, args, execOpts, callback);
+      },
+    );
+
+    let gapCommitResult:
+      | { readonly ok: boolean; readonly stdout: string; readonly stderr: string }
+      | undefined;
+    const renameSpy1 = vi
+      .spyOn(fs, "rename")
+      .mockRejectedValueOnce(Object.assign(new Error("EIO"), { code: "EIO" }));
+    const rmSpy1 = vi.spyOn(fs, "rm").mockImplementation(async (target, opts) => {
+      await origRm(target, opts);
+      if (
+        gapCommitResult === undefined &&
+        path.resolve(String(target)) === indexLockPath
+      ) {
+        gapCommitResult = tryRealGit(store, [
+          "commit",
+          "--no-verify",
+          "-m",
+          "concurrent commit in fallback gap",
+        ]);
+      }
+    });
+
+    let res1: Awaited<ReturnType<typeof git.commitSave>>;
+    try {
+      res1 = await git.commitSave(store, {
+        filePath: note1Path,
+        writer: "claude-code",
+        id: id1,
+        project: "alpha",
+        status: "active",
+      });
+    } finally {
+      rmSpy1.mockRestore();
+      renameSpy1.mockRestore();
+    }
+
+    expect(gapCommitResult?.ok).toBe(true);
+    expect(res1.status).toBe("committed");
+    if (res1.status !== "committed") return;
+    expect(realIndexUpdateCalls1).toBe(0);
+    expect(res1.indexSyncError).toBeInstanceOf(GitError);
+    expect(res1.indexSyncError?.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+    expect(res1.indexSyncError?.reason).toBe(
+      GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+    );
+    expect(tryRealGit(store, ["rev-parse", "refs/heads/main"]).stdout).not.toBe(
+      res1.commit,
+    );
+    await expect(fs.access(indexLockPath)).rejects.toThrow();
+
+    // Scenario 2: Newer `git add` stages updated content for the target path in the gap right after .git/index.lock is released.
+    const id2 = "01JF8ZQ3M4N5P6R7S8T9V0W1G2";
+    const note2Rel = `projects/alpha/${id2}.md`;
+    const note2Path = path.join(store, "projects", "alpha", `${id2}.md`);
+    await fs.writeFile(note2Path, "Older v1 body.\n", "utf8");
+
+    let realIndexUpdateCalls2 = 0;
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        if (
+          args.includes("update-index") &&
+          execOpts.env?.GIT_INDEX_FILE === undefined
+        ) {
+          realIndexUpdateCalls2 += 1;
+        }
+        return actualChildProcess.execFile(file, args, execOpts, callback);
+      },
+    );
+
+    let gapAddFired = false;
+    let newerStagedLine = "";
+    const renameSpy2 = vi
+      .spyOn(fs, "rename")
+      .mockRejectedValueOnce(Object.assign(new Error("EIO"), { code: "EIO" }));
+    const rmSpy2 = vi.spyOn(fs, "rm").mockImplementation(async (target, opts) => {
+      await origRm(target, opts);
+      if (!gapAddFired && path.resolve(String(target)) === indexLockPath) {
+        gapAddFired = true;
+        await fs.writeFile(note2Path, "Newer v2 staged in gap.\n", "utf8");
+        expect(tryRealGit(store, ["add", "--", note2Rel]).ok).toBe(true);
+        newerStagedLine = tryRealGit(store, [
+          "ls-files",
+          "--stage",
+          "--",
+          note2Rel,
+        ]).stdout;
+      }
+    });
+
+    let res2: Awaited<ReturnType<typeof git.commitSave>>;
+    try {
+      res2 = await git.commitSave(store, {
+        filePath: note2Path,
+        writer: "claude-code",
+        id: id2,
+        project: "alpha",
+        status: "active",
+      });
+    } finally {
+      rmSpy2.mockRestore();
+      renameSpy2.mockRestore();
+    }
+
+    expect(gapAddFired).toBe(true);
+    expect(newerStagedLine).toContain(`\t${note2Rel}`);
+    expect(res2.status).toBe("committed");
+    if (res2.status !== "committed") return;
+    expect(realIndexUpdateCalls2).toBe(0);
+    expect(res2.indexSyncError).toBeInstanceOf(GitError);
+    expect(res2.indexSyncError?.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+    expect(res2.indexSyncError?.reason).toBe(
+      GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+    );
+    // The newer v2 staged blob MUST NOT have been overwritten by the fallback.
+    expect(
+      tryRealGit(store, ["ls-files", "--stage", "--", note2Rel]).stdout,
+    ).toBe(newerStagedLine);
+    expect(
+      tryRealGit(store, ["show", `:${note2Rel}`]).stdout,
+    ).toBe("Newer v2 staged in gap.");
+    await expect(fs.access(indexLockPath)).rejects.toThrow();
+
+    // Scenario 3: Post-check catches a newer `git add` that arrives immediately after fallback `update-index` finishes.
+    expect(tryRealGit(store, ["reset", "--mixed", "HEAD"]).ok).toBe(true);
+    const id3 = "01JF8ZQ3M4N5P6R7S8T9V0W1G3";
+    const note3Rel = `projects/alpha/${id3}.md`;
+    const note3Path = path.join(store, "projects", "alpha", `${id3}.md`);
+    await fs.writeFile(note3Path, "Committed v1 before post-check race.\n", "utf8");
+
+    let postRaceFired = false;
+    let postRaceStagedLine = "";
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        const isRealFallbackUpdate =
+          args.includes("update-index") &&
+          args.includes("--cacheinfo") &&
+          execOpts.env?.GIT_INDEX_FILE === undefined;
+        return actualChildProcess.execFile(
+          file,
+          args,
+          execOpts,
+          (err, stdout, stderr) => {
+            if (isRealFallbackUpdate && err === null && !postRaceFired) {
+              postRaceFired = true;
+              void fs
+                .writeFile(note3Path, "Newer v3 after update-index.\n", "utf8")
+                .then(() => {
+                  expect(tryRealGit(store, ["add", "--", note3Rel]).ok).toBe(
+                    true,
+                  );
+                  postRaceStagedLine = tryRealGit(store, [
+                    "ls-files",
+                    "--stage",
+                    "--",
+                    note3Rel,
+                  ]).stdout;
+                  callback(err, stdout, stderr);
+                });
+              return;
+            }
+            callback(err, stdout, stderr);
+          },
+        );
+      },
+    );
+
+    const renameSpy3 = vi
+      .spyOn(fs, "rename")
+      .mockRejectedValueOnce(Object.assign(new Error("EIO"), { code: "EIO" }));
+    let res3: Awaited<ReturnType<typeof git.commitSave>>;
+    try {
+      res3 = await git.commitSave(store, {
+        filePath: note3Path,
+        writer: "claude-code",
+        id: id3,
+        project: "alpha",
+        status: "active",
+      });
+    } finally {
+      renameSpy3.mockRestore();
+    }
+
+    expect(postRaceFired).toBe(true);
+    expect(res3.status).toBe("committed");
+    if (res3.status !== "committed") return;
+    expect(res3.indexSyncError).toBeInstanceOf(GitError);
+    expect(res3.indexSyncError?.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+    expect(res3.indexSyncError?.reason).toBe(
+      GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+    );
+    expect(
+      tryRealGit(store, ["ls-files", "--stage", "--", note3Rel]).stdout,
+    ).toBe(postRaceStagedLine);
+    await expect(fs.access(indexLockPath)).rejects.toThrow();
+  }, 20_000);
 });
