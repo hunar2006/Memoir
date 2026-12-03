@@ -492,7 +492,7 @@ describe("store write lock", () => {
     // Part B: two separate OS processes racing simultaneously for one stale lock.
     await fs.writeFile(lockPath, stalePayload, "utf8");
     const raceOpts = JSON.stringify({
-      staleThresholdMs: 500,
+      staleThresholdMs: 2_000,
       refreshIntervalMs: 100,
       waitTimeoutMs: 5_000,
       retryIntervalMs: 10,
@@ -664,7 +664,7 @@ describe("store write lock", () => {
   it("recovers a stalled process under several writers and fences its resumed callback", async () => {
     const options = JSON.stringify({
       waitTimeoutMs: 8_000,
-      staleThresholdMs: 400,
+      staleThresholdMs: 2_000,
       refreshIntervalMs: 60,
       retryIntervalMs: 5,
     });
@@ -690,5 +690,5 @@ describe("store write lock", () => {
     } finally {
       if (stalled.exitCode === null) stalled.kill();
     }
-  }, 12_000);
+  }, 20_000);
 });

@@ -28,10 +28,14 @@ function gate() {
 function controlledClock() {
   const started = Date.now();
   let elapsed = 0;
-  vi.spyOn(Date, "now").mockImplementation(() => started + elapsed);
+  let wallOffset = 0;
+  vi.spyOn(Date, "now").mockImplementation(
+    () => started + elapsed + wallOffset,
+  );
   vi.spyOn(performance, "now").mockImplementation(() => elapsed);
-  return (ms: number) => {
+  return (ms: number, clockStep = 0) => {
     elapsed += ms;
+    wallOffset += clockStep;
   };
 }
 
@@ -375,11 +379,169 @@ describe("write lock interleavings", () => {
     expect(await fs.readdir(store)).toEqual([]);
   });
 
+  it.each(["stray entry", "legacy guard"])(
+    "ages out a %s without removing it fresh",
+    async (kind) => {
+      const artifact =
+        kind === "stray entry" ? path.join(guard, "stray") : guard;
+      if (artifact !== guard) await fs.mkdir(guard);
+      await fs.writeFile(artifact, "leftover");
+      const callback = vi.fn(() => "saved");
+      await expect(
+        withWriteLock(store, callback, {
+          ...options,
+          waitTimeoutMs: 65,
+        }),
+      ).rejects.toMatchObject({ code: "LOCK_TIMEOUT" });
+      expect(callback).not.toHaveBeenCalled();
+      expect(await fs.readFile(artifact, "utf8")).toBe("leftover");
+      const stale = new Date(Date.now() - 5_000);
+      await fs.utimes(artifact, stale, stale);
+      expect(await withWriteLock(store, callback, options)).toBe("saved");
+      expect(await fs.readdir(store)).toEqual([]);
+    },
+  );
+
+  it("cleans an aged stray directory without removing a fresh guard marker", async () => {
+    const stale = new Date(Date.now() - 5_000);
+    const leftover = path.join(guard, "abandoned");
+    await fs.mkdir(leftover, { recursive: true });
+    await fs.writeFile(path.join(leftover, "stray"), "leftover");
+    await fs.utimes(leftover, stale, stale);
+    const fresh = guardName(Date.now());
+    await fs.mkdir(path.join(guard, fresh));
+    const callback = vi.fn();
+    await expect(
+      withWriteLock(store, callback, { ...options, waitTimeoutMs: 65 }),
+    ).rejects.toMatchObject({ code: "LOCK_TIMEOUT" });
+    expect(callback).not.toHaveBeenCalled();
+    expect(await fs.readdir(guard)).toEqual([fresh]);
+  });
+
+  it.each(["lock", "guard"])(
+    "recovers an unchanged future-dated %s across wait deadlines",
+    async (kind) => {
+      const advance = controlledClock();
+      const artifact =
+        kind === "lock" ? lock : path.join(guard, guardName(Date.now()));
+      if (kind === "lock") await fs.writeFile(lock, record(Date.now()));
+      else await fs.mkdir(artifact, { recursive: true });
+      advance(0, -60_000);
+      const readFile = fs.readFile;
+      const readdir = fs.readdir;
+      let latestRead = 0;
+      vi.spyOn(fs, "readFile").mockImplementation(async (...args) => {
+        if (
+          kind === "lock" &&
+          args[0] === lock &&
+          [2, 6].includes(++latestRead)
+        )
+          advance(100);
+        return readFile(...args);
+      });
+      vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
+        if (
+          kind === "guard" &&
+          args[0] === guard &&
+          [2, 6].includes(++latestRead)
+        )
+          advance(100);
+        return readdir(...args);
+      });
+      const callback = vi.fn(() => "recovered");
+      await expect(
+        withWriteLock(store, callback, { ...options, waitTimeoutMs: 100 }),
+      ).rejects.toMatchObject({ code: "LOCK_TIMEOUT" });
+      expect(callback).not.toHaveBeenCalled();
+      await fs.stat(artifact);
+      advance(901);
+      await expect(
+        withWriteLock(store, callback, { ...options, waitTimeoutMs: 100 }),
+      ).resolves.toBe("recovered");
+      expect(await fs.readdir(store)).toEqual([]);
+    },
+  );
+
+  it("resets monotonic age for a new heartbeat at the same future timestamp", async () => {
+    const advance = controlledClock();
+    const initial = record(Date.now());
+    await fs.writeFile(lock, initial);
+    advance(0, -60_000);
+    const readFile = fs.readFile;
+    let reads = 0;
+    vi.spyOn(fs, "readFile").mockImplementation(async (...args) => {
+      if (args[0] === lock && [2, 4].includes(++reads)) advance(100);
+      return readFile(...args);
+    });
+    const callback = vi.fn();
+    const waitOptions = { ...options, waitTimeoutMs: 100 };
+    await expect(
+      withWriteLock(store, callback, waitOptions),
+    ).rejects.toMatchObject({ code: "LOCK_TIMEOUT" });
+    advance(901);
+    const refreshed = `${JSON.stringify({ ...JSON.parse(initial), revision: 1 })}\n`;
+    const publication = path.join(store, "simulated-heartbeat");
+    await fs.writeFile(publication, refreshed);
+    await fs.rename(publication, lock);
+    await expect(
+      withWriteLock(store, callback, waitOptions),
+    ).rejects.toMatchObject({ code: "LOCK_TIMEOUT" });
+    expect(callback).not.toHaveBeenCalled();
+    expect(await readFile(lock, "utf8")).toBe(refreshed);
+  });
+
+  it("retries if an abandoned stage is collected before publication", async () => {
+    const rename = fs.rename;
+    vi.spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+      expect(to).toBe(guard);
+      await fs.rmdir(path.join(String(from), path.basename(String(from))));
+      await fs.rmdir(from);
+      return rename(from, to);
+    });
+    const callback = vi.fn(() => "saved");
+    await expect(withWriteLock(store, callback, options)).resolves.toBe(
+      "saved",
+    );
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(await fs.readdir(store)).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "retries an expired exclusive create (past deadline: %s)",
+    async (pastDeadline) => {
+      const advance = controlledClock();
+      const open = fs.open;
+      const opens = vi
+        .spyOn(fs, "open")
+        .mockImplementationOnce(async (...args) => {
+          advance(pastDeadline ? 1_501 : 1_001);
+          return open(...args);
+        });
+      const callback = vi.fn(() => "saved");
+      const attempt = withWriteLock(store, callback, {
+        ...options,
+        waitTimeoutMs: 1_500,
+      });
+      if (pastDeadline) {
+        await expect(attempt).rejects.toMatchObject({ code: "LOCK_TIMEOUT" });
+        expect(callback).not.toHaveBeenCalled();
+      } else {
+        await expect(attempt).resolves.toBe("saved");
+        expect(opens).toHaveBeenCalledTimes(2);
+        expect(callback).toHaveBeenCalledTimes(1);
+      }
+      expect(await fs.readdir(store)).toEqual([]);
+    },
+  );
+
   it.each(["EPERM", "EBUSY", "EACCES"])(
-    "reports persistent %s from guard cleanup after bounded retries",
+    "warns about persistent %s from guard cleanup after bounded retries",
     async (errorCode) => {
       const rmdir = fs.rmdir;
       const failure = denied(errorCode);
+      const warning = vi
+        .spyOn(process, "emitWarning")
+        .mockImplementation(() => {});
       let attempts = 0;
       await expect(
         withWriteLock(
@@ -392,11 +554,16 @@ describe("write lock interleavings", () => {
               }
               return rmdir(...args);
             });
+            return "saved";
           },
           { ...options, fsRetryAttempts: 2, fsRetryDelayMs: 0 },
         ),
-      ).rejects.toBe(failure);
+      ).resolves.toBe("saved");
       expect(attempts).toBe(3);
+      expect(warning).toHaveBeenCalledExactlyOnceWith(
+        "Write lock guard cleanup failed after release.",
+        { code: errorCode },
+      );
       expect(await fs.readdir(store)).toEqual([LOCK_RECOVERY_GUARD_NAME]);
     },
   );
@@ -427,40 +594,121 @@ describe("write lock interleavings", () => {
     expect(await fs.readdir(store)).toEqual([LOCK_FILE_NAME]);
   });
 
-  it("reports a terminal heartbeat failure even when the callback returns normally", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const entered = gate();
-    const exhausted = gate();
-    const done = gate();
-    let attempts = 0;
-    const failure = denied("EACCES");
-    const rename = fs.rename;
-    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
-      if (path.basename(String(from)) === NEXT) {
-        attempts += 1;
-        if (attempts === 3) exhausted.open();
-        throw failure;
+  it.each([false, true])(
+    "warns about an exhausted heartbeat and returns the callback result (recovery tick: %s)",
+    async (recover) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const advance = controlledClock();
+      const entered = gate();
+      const exhausted = gate();
+      const recovered = gate();
+      const done = gate();
+      let attempts = 0;
+      const failure = denied("EACCES");
+      const rename = fs.rename;
+      const warning = vi
+        .spyOn(process, "emitWarning")
+        .mockImplementation((message) => {
+          if (message === "Write lock heartbeat failed.") exhausted.open();
+        });
+      vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+        if (path.basename(String(from)) === NEXT) {
+          attempts += 1;
+          if (attempts <= 3) throw failure;
+          await rename(from, to);
+          recovered.open();
+          return;
+        }
+        return rename(from, to);
+      });
+      const owner = withWriteLock(
+        store,
+        async () => {
+          entered.open();
+          await done.ready;
+          return "saved";
+        },
+        { ...options, fsRetryAttempts: 2, fsRetryDelayMs: 0 },
+      );
+      await entered.ready;
+      try {
+        await vi.advanceTimersByTimeAsync(100);
+        await exhausted.ready;
+        expect(warning).toHaveBeenCalledExactlyOnceWith(
+          "Write lock heartbeat failed.",
+          { code: "EACCES" },
+        );
+        if (recover) {
+          const before = await fs.readFile(lock, "utf8");
+          // Let the failed heartbeat settle before running the next timer tick.
+          await vi.advanceTimersByTimeAsync(0);
+          advance(100);
+          await vi.advanceTimersByTimeAsync(100);
+          await recovered.ready;
+          expect(await fs.readFile(lock, "utf8")).not.toBe(before);
+        }
+      } finally {
+        done.open();
+        await expect(owner).resolves.toBe("saved");
       }
-      return rename(from, to);
-    });
-    const owner = withWriteLock(
-      store,
-      async () => {
-        entered.open();
-        await done.ready;
-        return "would-have-succeeded";
-      },
-      { ...options, fsRetryAttempts: 2, fsRetryDelayMs: 0 },
-    );
-    const failed = expect(owner).rejects.toBe(failure);
-    await entered.ready;
-    await vi.advanceTimersByTimeAsync(100);
-    await exhausted.ready;
-    done.open();
-    await failed;
-    expect(attempts).toBe(3);
-    expect(await fs.readdir(store)).toEqual([]);
-  });
+      expect(attempts).toBe(recover ? 4 : 3);
+      expect(await fs.readdir(store)).toEqual([]);
+    },
+  );
+
+  it.each([false, true])(
+    "checks ownership on settlement after expiry (taken over: %s)",
+    async (takeover) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const advance = controlledClock();
+      const warning = vi
+        .spyOn(process, "emitWarning")
+        .mockImplementation(() => {});
+      const done = gate();
+      const entered = gate();
+      const owner = withWriteLock(
+        store,
+        async (held) => {
+          entered.open();
+          await done.ready;
+          if (takeover)
+            await expect(held.assertHeld()).rejects.toMatchObject({
+              code: "LOCK_LOST",
+            });
+          else
+            await expect(held.assertHeld()).rejects.toMatchObject({
+              code: "WRITE_LOCK_LEASE_EXPIRED",
+            });
+          return "saved";
+        },
+        options,
+      );
+      const result = takeover
+        ? expect(owner).rejects.toMatchObject({ code: "LOCK_LOST" })
+        : expect(owner).resolves.toBe("saved");
+      await entered.ready;
+      advance(1_001);
+      if (takeover) {
+        await withWriteLock(
+          store,
+          async (held) => {
+            done.open();
+            await result;
+            await held.assertHeld();
+          },
+          options,
+        );
+      } else {
+        done.open();
+        await result;
+        expect(warning).toHaveBeenCalledExactlyOnceWith(
+          "Write lock lease expired before release.",
+          { code: "WRITE_LOCK_LEASE_EXPIRED" },
+        );
+      }
+      expect(await fs.readdir(store)).toEqual([]);
+    },
+  );
 
   it("cleans up a failed exclusive create before releasing its guard", async () => {
     const open = fs.open;

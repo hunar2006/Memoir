@@ -43,11 +43,27 @@ export class LockLostError extends Error {
   }
 }
 
+class GuardExpiredError extends Error {}
+
+const LEASE_EXPIRED_CODE = "WRITE_LOCK_LEASE_EXPIRED";
+
+class LeaseExpiredError extends Error {
+  readonly code = LEASE_EXPIRED_CODE;
+
+  constructor() {
+    super("The write lock lease could not be confirmed before it expired.");
+  }
+}
+
 const GUARD_MARKER_PATTERN =
   /^\.write\.lock\.guard\.(\d+)\.[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const NEXT = ".write.lock.next";
 const RETIRED = ".write.lock.retired";
 const TRANSIENT_ERRORS = new Set(["EPERM", "EBUSY", "EACCES"]);
+const futureObservations = new Map<
+  string,
+  { version: string; since: number }
+>();
 
 type Deadline = { at: number; error(): Error };
 type Guard = { marker: string; assertActive(): Promise<void> };
@@ -191,9 +207,9 @@ export async function withWriteLock<T>(
 
   let acquired = false;
   let leaseIssuedAt = 0;
+  let revision = 0;
   let timer: NodeJS.Timeout | undefined;
   let refresh: Promise<void> | undefined;
-  let refreshFailure: { error: unknown } | undefined;
   let ended = false;
 
   async function retry<R>(
@@ -257,21 +273,101 @@ export async function withWriteLock<T>(
     }
   }
 
+  function isStale(
+    timestamp: number,
+    location: string,
+    version: string,
+  ): boolean {
+    const age = Date.now() - timestamp;
+    const observed = futureObservations.get(location);
+    if (age >= staleThresholdMs) return true;
+    if (observed?.version === version) {
+      return performance.now() - observed.since >= staleThresholdMs;
+    }
+    if (age < 0) {
+      // Keep observations across short waits. Each heartbeat has a new revision.
+      futureObservations.set(location, { version, since: performance.now() });
+    } else {
+      futureObservations.delete(location);
+    }
+    return false;
+  }
+
+  async function removeGuardLeftover(
+    entry: string,
+    deadline: Deadline,
+    legacyFile: boolean,
+  ): Promise<boolean> {
+    return retry(async () => {
+      const stat = await ifMissing(() => fs.lstat(entry));
+      if (!stat) return true;
+      if (legacyFile && stat.isDirectory()) return false;
+      const version = `${stat.dev}:${stat.ino}:${stat.birthtimeMs}:${stat.mtimeMs}`;
+      if (!isStale(stat.mtimeMs, entry, version)) return false;
+      remaining(deadline);
+      // unlink cannot remove a newly published guard directory.
+      if (legacyFile) {
+        try {
+          await ifMissing(() => fs.unlink(entry));
+        } catch (error) {
+          if ((await ifMissing(() => fs.lstat(entry)))?.isDirectory())
+            return false;
+          throw error;
+        }
+      } else {
+        await fs.rm(entry, { recursive: true, force: true });
+      }
+      futureObservations.delete(entry);
+      return true;
+    }, deadline);
+  }
+
   async function guardAvailable(deadline: Deadline): Promise<boolean> {
-    const entries = await retry(
-      () => ifMissing(() => fs.readdir(guardPath)),
+    // Inspect the pathname itself before touching entries under it.
+    const stat = await retry(
+      () => ifMissing(() => fs.lstat(guardPath)),
       deadline,
     );
-    if (!entries) return true;
-    if (entries.length > 0) {
-      const marker = entries[0];
-      const match = GUARD_MARKER_PATTERN.exec(marker);
-      if (entries.length !== 1 || !match) {
-        throw new Error("Unrecognized write lock guard contents.");
-      }
-      if (Date.now() - Number(match[1]) < staleThresholdMs) return false;
-      await removeMarker(path.join(guardPath, marker), deadline);
+    if (stat && !stat.isDirectory()) {
+      return removeGuardLeftover(guardPath, deadline, true);
     }
+    const entries =
+      stat &&
+      (await retry(() => ifMissing(() => fs.readdir(guardPath)), deadline));
+    if (!entries) {
+      futureObservations.delete(guardPath);
+      return true;
+    }
+    let available = true;
+    for (const name of entries) {
+      const marker = path.join(guardPath, name);
+      const match = GUARD_MARKER_PATTERN.exec(name);
+      if (!match) {
+        if (!(await removeGuardLeftover(marker, deadline, false)))
+          available = false;
+        continue;
+      }
+      if (!isStale(Number(match[1]), guardPath, name)) {
+        available = false;
+        continue;
+      }
+      try {
+        await removeMarker(marker, deadline);
+      } catch (error) {
+        if (
+          code(error) !== "ENOTDIR" &&
+          code(error) !== "ENOTEMPTY" &&
+          code(error) !== "EEXIST"
+        )
+          throw error;
+        await retry(
+          () => fs.rm(marker, { recursive: true, force: true }),
+          deadline,
+        );
+      }
+      futureObservations.delete(guardPath);
+    }
+    if (!available) return false;
     // A delayed remover cannot remove a new guard because it is nonempty.
     await removeEmpty(guardPath, deadline);
     return true;
@@ -292,13 +388,13 @@ export async function withWriteLock<T>(
     let published = false;
 
     await retry(() => fs.mkdir(stage), deadline);
-    return withCleanup(
+    return await withCleanup(
       async () => {
-        await retry(() => fs.mkdir(marker), deadline);
         try {
+          await retry(() => fs.mkdir(marker), deadline);
           await retry(async () => {
             if (performance.now() - preparedAt >= staleThresholdMs)
-              throw new LockLostError();
+              throw new GuardExpiredError();
             try {
               await fs.rename(stage, guardPath);
             } catch (error) {
@@ -313,7 +409,11 @@ export async function withWriteLock<T>(
             published = true;
           }, deadline);
         } catch (error) {
-          if (code(error) !== "EEXIST" && code(error) !== "ENOTEMPTY")
+          if (
+            code(error) !== "EEXIST" &&
+            code(error) !== "ENOTEMPTY" &&
+            code(error) !== "ENOENT"
+          )
             throw error;
         }
         if (!published) return false;
@@ -325,7 +425,7 @@ export async function withWriteLock<T>(
             deadline,
           );
           if (!exists || performance.now() - preparedAt >= staleThresholdMs) {
-            throw new LockLostError();
+            throw new GuardExpiredError();
           }
         }
         await assertActive();
@@ -337,7 +437,10 @@ export async function withWriteLock<T>(
         if (published) await removeEmpty(guardPath);
         else await retry(() => ifMissing(() => fs.rmdir(stage)));
       },
-    );
+    ).catch((error: unknown) => {
+      if (error instanceof GuardExpiredError) return false;
+      throw error;
+    });
   }
 
   async function waitForRetry(deadline: Deadline): Promise<void> {
@@ -348,11 +451,11 @@ export async function withWriteLock<T>(
 
   async function useGuard(
     action: (guard: Guard) => Promise<void>,
-  ): Promise<void> {
-    const deadline = {
+    deadline: Deadline = {
       at: performance.now() + staleThresholdMs,
-      error: () => new LockLostError(),
-    };
+      error: () => new Error("Timed out waiting for the write lock guard."),
+    },
+  ): Promise<void> {
     while (!(await tryGuard(action, deadline))) await waitForRetry(deadline);
   }
 
@@ -363,16 +466,27 @@ export async function withWriteLock<T>(
     );
     if (raw === undefined) return;
     const parsed = parseRecord(raw);
-    if (parsed) return parsed;
+    if (parsed) return { ...parsed, version: raw };
     const stat = await retry(
       () => ifMissing(() => fs.stat(lockPath)),
       deadline,
     );
-    if (stat) return { timestamp: stat.mtimeMs, token: undefined };
+    if (stat)
+      return {
+        timestamp: stat.mtimeMs,
+        token: undefined,
+        version: `${stat.dev}:${stat.ino}:${stat.birthtimeMs}:${stat.mtimeMs}:${raw}`,
+      };
   }
 
-  function isStale(record: { timestamp: number }): boolean {
-    return Date.now() - record.timestamp >= staleThresholdMs;
+  function canAcquire(
+    current: Awaited<ReturnType<typeof inspectLock>>,
+  ): boolean {
+    if (!current) {
+      futureObservations.delete(lockPath);
+      return true;
+    }
+    return isStale(current.timestamp, lockPath, current.version);
   }
 
   function payload(): string {
@@ -380,24 +494,21 @@ export async function withWriteLock<T>(
       pid: process.pid,
       timestamp: new Date(Date.now()).toISOString(),
       token,
+      revision: ++revision,
     })}\n`;
   }
 
   async function retireLock(guard: Guard, deadline?: Deadline): Promise<void> {
     const retired = path.join(guard.marker, RETIRED);
     // Removing the exact marker fences this destination even if the old guard resumes.
-    try {
-      await retry(() => fs.rename(lockPath, retired), deadline);
-    } catch (error) {
-      if (code(error) === "ENOENT") throw new LockLostError();
-      throw error;
-    }
+    await retry(() => fs.rename(lockPath, retired), deadline);
+    futureObservations.delete(lockPath);
   }
 
   async function acquire(guard: Guard): Promise<void> {
     const current = await inspectLock(wait);
-    if (current && !isStale(current)) return;
-    if (current) await retireLock(guard, wait);
+    if (!canAcquire(current)) return;
+    if (current) await ifMissing(() => retireLock(guard, wait));
 
     const handle = await retry(async () => {
       await guard.assertActive();
@@ -410,62 +521,106 @@ export async function withWriteLock<T>(
     }, wait);
     if (!handle) return;
 
-    let initialized = false;
     await withCleanup(
       async () => {
         await withCleanup(
           async () => {
-            remaining(wait);
+            await guard.assertActive();
             leaseIssuedAt = performance.now();
             await handle.writeFile(payload(), "utf8");
           },
           () => handle.close(),
         );
-        initialized = true;
-        acquired = true;
         await guard.assertActive();
+        acquired = true;
       },
       async () => {
         // An incomplete record has no reliable token. Only its original guard may retire it.
-        if (!initialized) await retireLock(guard);
+        if (!acquired) await ifMissing(() => retireLock(guard));
       },
     );
   }
 
   function checkLease(): void {
-    if (ended || performance.now() - leaseIssuedAt >= staleThresholdMs) {
-      throw new LockLostError();
+    if (ended || leaseExpired()) {
+      throw new LeaseExpiredError();
     }
-    if (refreshFailure) throw refreshFailure.error;
+  }
+
+  function leaseExpired(): boolean {
+    return performance.now() - leaseIssuedAt >= staleThresholdMs;
   }
 
   async function checkOwner(): Promise<void> {
-    if ((await inspectLock())?.token !== token) throw new LockLostError();
+    const current = await inspectLock();
+    if (!current || (current.token !== undefined && current.token !== token)) {
+      throw new LockLostError();
+    }
+    if (current.token === undefined)
+      throw new Error("Could not confirm write lock ownership.");
+  }
+
+  async function release(): Promise<void> {
+    let retired = false;
+    try {
+      await useGuard(async (guard) => {
+        await checkOwner();
+        try {
+          await retireLock(guard);
+        } catch (error) {
+          if (code(error) !== "ENOENT") throw error;
+          await checkOwner();
+          throw new GuardExpiredError();
+        }
+        retired = true;
+      });
+    } catch (error) {
+      if (!retired) throw error;
+      process.emitWarning("Write lock guard cleanup failed after release.", {
+        code: code(error) ?? "WRITE_LOCK_CLEANUP",
+      });
+    }
   }
 
   function startHeartbeat(): void {
     timer = setInterval(() => {
       if (refresh) return;
+      const deadline = {
+        at: leaseIssuedAt + staleThresholdMs,
+        error: () => new LeaseExpiredError(),
+      };
       refresh = useGuard(async (guard) => {
         checkLease();
         await checkOwner();
         const next = path.join(guard.marker, NEXT);
         const issuedAt = performance.now();
-        await retry(() => fs.writeFile(next, payload(), { flag: "wx" }));
+        await retry(
+          () => fs.writeFile(next, payload(), { flag: "wx" }),
+          deadline,
+        );
         await retry(async () => {
           checkLease();
           try {
             await fs.rename(next, lockPath);
           } catch (error) {
-            if (code(error) === "ENOENT") throw new LockLostError();
-            throw error;
+            if (code(error) !== "ENOENT") throw error;
+            await checkOwner();
+            throw new GuardExpiredError();
           }
-        });
+        }, deadline);
         leaseIssuedAt = issuedAt;
-      })
+      }, deadline)
         .catch((error: unknown) => {
-          refreshFailure = { error };
-          clearInterval(timer);
+          if (
+            error instanceof LockLostError ||
+            error instanceof LeaseExpiredError
+          ) {
+            clearInterval(timer);
+          } else {
+            process.emitWarning("Write lock heartbeat failed.", {
+              code: code(error) ?? "WRITE_LOCK_HEARTBEAT",
+            });
+          }
         })
         .finally(() => {
           refresh = undefined;
@@ -480,27 +635,34 @@ export async function withWriteLock<T>(
       const entries = await retry(() => fs.readdir(storePath), wait);
       for (const name of entries) {
         const match = GUARD_MARKER_PATTERN.exec(name);
-        if (match && Date.now() - Number(match[1]) >= staleThresholdMs) {
+        if (match) {
           const stage = path.join(storePath, name);
+          if (!isStale(Number(match[1]), stage, name)) continue;
           await removeMarker(path.join(stage, name), wait);
           await retry(() => ifMissing(() => fs.rmdir(stage)), wait);
+          futureObservations.delete(stage);
         }
       }
 
-      while (!acquired) {
-        await tryGuard(acquire, wait, async () => {
-          const current = await inspectLock(wait);
-          return !current || isStale(current);
-        });
-        if (!acquired) await waitForRetry(wait);
+      for (;;) {
+        await tryGuard(acquire, wait, async () =>
+          canAcquire(await inspectLock(wait)),
+        );
+        if (acquired && !leaseExpired()) break;
+        if (acquired) {
+          acquired = false;
+          // The lease expired during guard cleanup, before the callback could run.
+          await release().catch((error: unknown) => {
+            if (!(error instanceof LockLostError)) throw error;
+          });
+        }
+        await waitForRetry(wait);
       }
 
-      checkLease();
-      startHeartbeat();
       remaining(wait);
+      startHeartbeat();
       return await callback({
         async assertHeld() {
-          checkLease();
           await checkOwner();
           checkLease();
         },
@@ -512,18 +674,13 @@ export async function withWriteLock<T>(
       ended = true;
       if (!acquired) return;
 
-      const expired = performance.now() - leaseIssuedAt >= staleThresholdMs;
-      await withCleanup(
-        () =>
-          useGuard(async (guard) => {
-            await checkOwner();
-            await retireLock(guard);
-          }),
-        async () => {
-          if (refreshFailure) throw refreshFailure.error;
-          if (expired) throw new LockLostError();
-        },
-      );
+      const expired = leaseExpired();
+      await release();
+      if (expired) {
+        process.emitWarning("Write lock lease expired before release.", {
+          code: LEASE_EXPIRED_CODE,
+        });
+      }
     },
   );
 }
