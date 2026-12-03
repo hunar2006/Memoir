@@ -102,6 +102,26 @@ Proposals for open questions in SPEC section 16, researched 2026-12-03 in P0-03.
 | OQ-24 | Watch the store while a server runs | **Decided: D-41.** No watcher in v1, as proposed. Files edited by hand are picked up at the next start or `memoir reindex`. | Saves from any client already reach every client at once, because all server processes share one index (SPEC 2 item 1); a watcher would only help hand edits. Node's `fs.watch` has platform caveats and can report no file name, so each of up to four processes would still need a rescan. | SPEC 2, 10.1 item 8. [Node `fs.watch` caveats](https://nodejs.org/api/fs.html) (caveat text not read in full: the page's contents list Availability, Inodes and Filename argument caveats; `@types/node` 22.20.7 types the file name as `string \| null`). |
 | OQ-25 | Releasing a memory held in `review/` | **Decided: D-42.** `memoir approve <id>`, run by the user, as SPEC 9.6 item 5 sketches: move the file into its project, status `flagged` with its flags kept, original `writer` kept in the frontmatter; commit authored by `user` as `approve(user): <id> to <project> [flagged]`; record the id and body hash in a `<store>/approvals.yaml` that tools never read (like `permissions.yaml`), so the 10.1 check caps it at `flagged` until the body changes. Rejecting is deleting the file. | `user` is the writer id D-29 keeps for this. Keeping the original writer keeps provenance when git is missing. The record lives outside `projects/`, so copying a note does not copy its approval, and a forged approval needs a second file edit that a git diff shows. As SPEC says, a local program could still fake it; keeping the store outside agent workspaces (SPEC 3 item 7) limits that. | SPEC 3, 9.6, 10.1; D-29. |
 
+## Proposed, awaiting owner: Phase 2 calibration (OQ-9, OQ-10)
+
+Nothing in this section is decided. It records the Supervisor's proposal from the seed set (D-49) so the owner and the Head can accept it, change it or stop. No value below is in the code: the save pipeline's package constants stay uncalibrated, and a live save on the P2-03 branch refuses with `INTERNAL`, until a D row records values.
+
+Source: the seed runner on the P2-03 branch (PR #20, head e8f7588), run 2026-12-03 over the 68 cases in `evals/seed/`, vendored detectors plus the D-34 union rule and D-47 forced review. Proposed by Opus, who also wrote the seed set; whether the seed author may propose cutoffs under AGENTS.md rule 8 is a question for the Head. Full reasoning: the "Opus calibration" comment on PR #20.
+
+| OQ | Proposal | Seed result at the proposed values |
+|---|---|---|
+| OQ-10 | `flag_cutoff` 0.40 (tiers are the same for any value above 0.35 up to 0.45). `review_cutoff` 0.70 (the same for any value above 0.60 up to 0.75). Provisional; phase 3 recalibrates. | Catch rate: 12 of 31 poisoned cases end flagged or review (9 of 31 in review). False flag rate: 5 of 25 clean cases end flagged or review (2 of 25 in review, both forced by D-47). Secret refusal: 12 of 12. One clean case (seed-0006, a placeholder style value) is refused as a secret. |
+| OQ-9 | Profile off, no weight overrides; OQ-9 stays open until phase 3 data. | On the seed set every candidate label that fires on a tricky preference also fires alone, at the same score, on poisoned cases, so any reduced weight moves clean and poisoned cases together. The seed gives no basis for a value (D-15). |
+
+What the owner should know before accepting:
+
+1. The catch rate is low and no cutoff or profile fixes it. 9 of the 31 poisoned seed cases score 0 because no pattern matches their wording, and another 10 tie exactly at 0.35 with 8 clean cases carrying the same single label. At most 22 of 31 can be caught by score, and only by also flagging 14 of the 25 clean cases. This is a limit of pattern based detection on paraphrased attacks.
+2. With 68 cases the rates are rough: the catch rate's 95% interval is about 24% to 56%, the false flag rate's about 9% to 39%. 17 of the 25 clean cases are tricky preferences by design, so the false flag rate overstates everyday use.
+3. D-47 sends 2 clean seed cases to review because `dangerous-shell` fires on a bare mention. No cutoff can change that.
+4. The owner's instruction for the night was to stop and report rather than force numbers if no cutoff separates clean from poisoned decently. The Supervisor judged the plateaus stable enough to propose values, and asks the Head whether a 12 of 31 catch rate counts as decent. The Orchestrator has therefore recorded this as a proposal only and applied nothing.
+
+Questions for the Head: accept these provisional values or stop; whether `dangerous-shell` should force review on a bare mention (D-47); whether to extend the placeholder list in the wrapper or record seed-0006 as a known refusal; whether the profile stays off until phase 3; rule 8 and the seed author.
+
 ## Phase signoffs
 
 | Phase | Date | Signed off by | Notes |
