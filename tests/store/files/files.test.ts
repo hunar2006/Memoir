@@ -173,4 +173,107 @@ describe("atomic memory file writes and reads", () => {
     await expect(writeFileAtomic(targetPath, "blocked\n")).rejects.toThrow();
     expect(await exists(targetPath)).toBe(false);
   });
+
+  it("rejects a write when the staging temp file already exists and leaves it untouched", async () => {
+    const storePath = await makeTempStore();
+    const id = generateId(1_764_742_862_000);
+    const targetPath = memoryFilePath(storePath, "global", id);
+    const tmpPath = tempFilePath(targetPath);
+
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.writeFile(tmpPath, "existing-staging-content\n", "utf8");
+
+    await expect(
+      writeFileAtomic(targetPath, "second-writer-content\n"),
+    ).rejects.toThrow(/staging|already exists/i);
+
+    expect(await exists(targetPath)).toBe(false);
+    expect(await fs.readFile(tmpPath, "utf8")).toBe(
+      "existing-staging-content\n",
+    );
+  });
+
+  it("rejects a second concurrent write to the same target while letting the first writer complete", async () => {
+    const storePath = await makeTempStore();
+    const id = generateId(1_764_742_863_000);
+    const firstMemory: MemoryFile = {
+      id,
+      project: "global",
+      tags: ["first"],
+      writer: "claude-code",
+      created: "2026-12-03T06:21:03Z",
+      status: "active",
+      body: "First writer note.",
+    };
+    const secondMemory: MemoryFile = {
+      ...firstMemory,
+      tags: ["second"],
+      body: "Second writer note.",
+    };
+
+    const expectedTarget = memoryFilePath(storePath, "global", id);
+    const expectedTmp = tempFilePath(expectedTarget);
+    let secondError: unknown;
+
+    await writeMemoryFile(storePath, firstMemory, {
+      beforeRename: async (tmpPath) => {
+        const beforeSecond = await fs.readFile(tmpPath, "utf8");
+        try {
+          await writeMemoryFile(storePath, secondMemory);
+        } catch (error) {
+          secondError = error;
+        }
+        expect(await exists(tmpPath)).toBe(true);
+        expect(await fs.readFile(tmpPath, "utf8")).toBe(beforeSecond);
+      },
+    });
+
+    expect(secondError).toBeInstanceOf(Error);
+    expect((secondError as Error).message).toMatch(/staging|already exists/i);
+    expect(await exists(expectedTarget)).toBe(true);
+    expect(await exists(expectedTmp)).toBe(false);
+    expect(await readMemoryFile(expectedTarget)).toEqual({
+      ok: true,
+      memory: firstMemory,
+    });
+  });
+
+  it("reads a UTF-8 file with a single leading BOM from disk", async () => {
+    const storePath = await makeTempStore();
+    const id = generateId(1_764_742_864_000);
+    const targetPath = memoryFilePath(storePath, "palizade", id);
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+
+    const content = [
+      "---",
+      `id: ${id}`,
+      "project: palizade",
+      "tags: [preference]",
+      "writer: external",
+      "created: 2026-12-03T06:21:04Z",
+      "status: active",
+      "---",
+      "Edited in Notepad with BOM.",
+      "",
+    ].join("\r\n");
+
+    const bomBytes = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(content, "utf8"),
+    ]);
+    await fs.writeFile(targetPath, bomBytes);
+
+    expect(await readMemoryFile(targetPath)).toEqual({
+      ok: true,
+      memory: {
+        id,
+        project: "palizade",
+        tags: ["preference"],
+        writer: "external",
+        created: "2026-12-03T06:21:04Z",
+        status: "active",
+        body: "Edited in Notepad with BOM.",
+      },
+    });
+  });
 });

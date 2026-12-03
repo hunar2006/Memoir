@@ -1,4 +1,10 @@
-import { Document, YAMLSeq, parse as parseYaml } from "yaml";
+import {
+  Document,
+  LineCounter,
+  YAMLSeq,
+  parseDocument,
+  type YAMLError,
+} from "yaml";
 import { validateId } from "./id.js";
 import {
   MemoryFormatError,
@@ -15,29 +21,27 @@ import {
   validateWriter,
 } from "./validate.js";
 
-const CLOSING_DELIMITER = /(?:^|\r?\n)---(?:\r?\n|$)/;
+const CLOSING_DELIMITER = /(?:^|\n)---(?:\n|$)/;
 
 export function normalizeLineEndings(text: string): string {
-  return text.replace(/\r\n/g, "\n");
+  return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
 function splitFrontmatter(
   raw: string,
 ):
   { ok: true; yamlText: string; body: string } | { ok: false; reason: string } {
-  let openEnd: number;
-  if (raw.startsWith("---\n")) {
-    openEnd = 4;
-  } else if (raw.startsWith("---\r\n")) {
-    openEnd = 5;
-  } else {
+  const withoutBom = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
+  const normalized = normalizeLineEndings(withoutBom);
+
+  if (!normalized.startsWith("---\n")) {
     return {
       ok: false,
       reason: "Missing opening YAML frontmatter delimiter '---'",
     };
   }
 
-  const rest = raw.slice(openEnd);
+  const rest = normalized.slice(4);
   const match = CLOSING_DELIMITER.exec(rest);
   if (!match) {
     return {
@@ -47,12 +51,23 @@ function splitFrontmatter(
   }
 
   const yamlText = rest.slice(0, match.index);
-  const rawBody = normalizeLineEndings(
-    rest.slice(match.index + match[0].length),
-  );
+  const rawBody = rest.slice(match.index + match[0].length);
   const body = rawBody.endsWith("\n") ? rawBody.slice(0, -1) : rawBody;
 
   return { ok: true, yamlText, body };
+}
+
+function formatYamlDiagnostic(
+  diagnostic: YAMLError,
+  lineCounter: LineCounter,
+): string {
+  const code = diagnostic.code || "YAML_ERROR";
+  const startOffset = diagnostic.pos?.[0];
+  if (typeof startOffset === "number" && startOffset >= 0) {
+    const { line, col } = lineCounter.linePos(startOffset);
+    return `Invalid YAML frontmatter (${code} at line ${line}, column ${col})`;
+  }
+  return `Invalid YAML frontmatter (${code})`;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -65,12 +80,27 @@ export function parseMemory(raw: string): ParseMemoryResult {
     return split;
   }
 
+  const lineCounter = new LineCounter();
+  const doc = parseDocument(split.yamlText, {
+    uniqueKeys: true,
+    logLevel: "error",
+    lineCounter,
+    prettyErrors: false,
+  });
+
+  const firstDiagnostic = doc.errors[0] ?? doc.warnings[0];
+  if (firstDiagnostic) {
+    return {
+      ok: false,
+      reason: formatYamlDiagnostic(firstDiagnostic, lineCounter),
+    };
+  }
+
   let parsed: unknown;
   try {
-    parsed = parseYaml(split.yamlText, { uniqueKeys: true });
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason: `Invalid YAML frontmatter: ${detail}` };
+    parsed = doc.toJS();
+  } catch {
+    return { ok: false, reason: "Invalid YAML frontmatter" };
   }
 
   if (!isPlainRecord(parsed)) {

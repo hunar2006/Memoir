@@ -8,6 +8,10 @@ export interface WriteAtomicOptions {
   beforeRename?: (tmpPath: string, targetPath: string) => void | Promise<void>;
 }
 
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
+}
+
 export async function writeFileAtomic(
   targetPath: string,
   content: string,
@@ -18,10 +22,21 @@ export async function writeFileAtomic(
 
   await fs.mkdir(dir, { recursive: true });
 
-  let tmpOpened = false;
+  let tmpCreated = false;
   try {
-    const handle = await fs.open(tmpPath, "w");
-    tmpOpened = true;
+    let handle: fs.FileHandle;
+    try {
+      handle = await fs.open(tmpPath, "wx");
+    } catch (error) {
+      if (isErrnoException(error) && error.code === "EEXIST") {
+        throw new Error(
+          `Staging temp file already exists: ${path.basename(tmpPath)}`,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    tmpCreated = true;
     try {
       await handle.writeFile(content, "utf8");
       await handle.sync();
@@ -35,7 +50,7 @@ export async function writeFileAtomic(
 
     await fs.rename(tmpPath, targetPath);
   } catch (error) {
-    if (tmpOpened) {
+    if (tmpCreated) {
       await fs.rm(tmpPath, { force: true }).catch(() => {});
     }
     throw error;

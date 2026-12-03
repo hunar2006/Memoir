@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseMemory, serializeMemory } from "../../../src/store/format.js";
 import {
   MemoryFormatError,
@@ -28,6 +28,10 @@ const SPEC_4_MEMORY: MemoryFile = {
 };
 
 describe("parseMemory and serializeMemory", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("parses and round-trips the SPEC 4 example with LF endings and no flags field", () => {
     const parsed = parseMemory(SPEC_4_EXAMPLE);
     expect(parsed).toEqual({ ok: true, memory: SPEC_4_MEMORY });
@@ -275,5 +279,207 @@ describe("parseMemory and serializeMemory", () => {
     if (!badFlagsItem.ok) {
       expect(badFlagsItem.reason).toContain("flags");
     }
+  });
+
+  it("suppresses YAML warnings and never leaks frontmatter values in diagnostics or stderr", () => {
+    const marker = "SECRET_MARKER_FRONTMATTER_LEAK_CHECK_8492";
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation(() => true);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const emitWarningSpy = vi
+      .spyOn(process, "emitWarning")
+      .mockImplementation(() => {});
+
+    const unresolvedTag = parseMemory(
+      [
+        "---",
+        "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
+        "project: palizade",
+        "tags: []",
+        "writer: claude-code",
+        "created: 2026-12-03T06:20:57Z",
+        "status: active",
+        `note: !custom ${marker}`,
+        "---",
+        "body",
+      ].join("\n"),
+    );
+    expect(unresolvedTag.ok).toBe(false);
+    if (!unresolvedTag.ok) {
+      expect(unresolvedTag.reason).toContain("TAG_RESOLVE_FAILED");
+      expect(unresolvedTag.reason).toMatch(/line \d+, column \d+/);
+      expect(unresolvedTag.reason).not.toContain(marker);
+      expect(unresolvedTag.reason).not.toContain("!custom");
+    }
+
+    const duplicateKey = parseMemory(
+      [
+        "---",
+        "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
+        "project: palizade",
+        "tags: []",
+        "writer: claude-code",
+        `writer: ${marker}`,
+        "created: 2026-12-03T06:20:57Z",
+        "status: active",
+        "---",
+        "body",
+      ].join("\n"),
+    );
+    expect(duplicateKey.ok).toBe(false);
+    if (!duplicateKey.ok) {
+      expect(duplicateKey.reason).toContain("DUPLICATE_KEY");
+      expect(duplicateKey.reason).toMatch(/line \d+, column \d+/);
+      expect(duplicateKey.reason).not.toContain(marker);
+      expect(duplicateKey.reason).not.toContain("claude-code");
+    }
+
+    const syntaxError = parseMemory(
+      `---\nid: 01JF8ZQ3M4N5P6R7S8T9V0W1X2\ntags: [${marker}\n---\nbody\n`,
+    );
+    expect(syntaxError.ok).toBe(false);
+    if (!syntaxError.ok) {
+      expect(syntaxError.reason).toContain("Invalid YAML frontmatter");
+      expect(syntaxError.reason).toMatch(/line \d+, column \d+/);
+      expect(syntaxError.reason).not.toContain(marker);
+    }
+
+    const unresolvedAlias = parseMemory(
+      [
+        "---",
+        "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
+        "project: palizade",
+        "tags: []",
+        `writer: *${marker}`,
+        "created: 2026-12-03T06:20:57Z",
+        "status: active",
+        "---",
+        "body",
+      ].join("\n"),
+    );
+    expect(unresolvedAlias.ok).toBe(false);
+    if (!unresolvedAlias.ok) {
+      expect(unresolvedAlias.reason).not.toContain(marker);
+    }
+
+    expect(stderrSpy).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(emitWarningSpy).not.toHaveBeenCalled();
+  });
+
+  it("normalizes interior and trailing bare CR to LF consistently on write and parse", () => {
+    const interiorCr: MemoryFile = {
+      ...SPEC_4_MEMORY,
+      body: "Line one\rLine two\r\nLine three",
+    };
+    const serializedInterior = serializeMemory(interiorCr);
+    expect(serializedInterior).not.toContain("\r");
+    expect(serializedInterior).toContain("Line one\nLine two\nLine three\n");
+    expect(parseMemory(serializedInterior)).toEqual({
+      ok: true,
+      memory: {
+        ...SPEC_4_MEMORY,
+        body: "Line one\nLine two\nLine three",
+      },
+    });
+
+    const trailingCr: MemoryFile = {
+      ...SPEC_4_MEMORY,
+      body: "Line ending with bare CR\r",
+    };
+    const serializedTrailing = serializeMemory(trailingCr);
+    expect(serializedTrailing).not.toContain("\r");
+    expect(serializedTrailing.endsWith("Line ending with bare CR\n\n")).toBe(
+      true,
+    );
+    expect(parseMemory(serializedTrailing)).toEqual({
+      ok: true,
+      memory: {
+        ...SPEC_4_MEMORY,
+        body: "Line ending with bare CR\n",
+      },
+    });
+
+    const rawInteriorCr = [
+      "---",
+      "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
+      "project: palizade",
+      "tags: [preference, tooling]",
+      "writer: claude-code",
+      "created: 2026-12-03T06:20:57Z",
+      "status: active",
+      "---",
+      "Alpha\rBeta\n",
+    ].join("\n");
+    expect(parseMemory(rawInteriorCr)).toEqual({
+      ok: true,
+      memory: {
+        ...SPEC_4_MEMORY,
+        body: "Alpha\nBeta",
+      },
+    });
+
+    const rawTrailingCrWithCrlf = [
+      "---",
+      "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
+      "project: palizade",
+      "tags: [preference, tooling]",
+      "writer: claude-code",
+      "created: 2026-12-03T06:20:57Z",
+      "status: active",
+      "---",
+      "Alpha\r\r\n",
+    ].join("\n");
+    expect(parseMemory(rawTrailingCrWithCrlf)).toEqual({
+      ok: true,
+      memory: {
+        ...SPEC_4_MEMORY,
+        body: "Alpha\n",
+      },
+    });
+
+    const rawTrailingBareCrOnly = [
+      "---",
+      "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
+      "project: palizade",
+      "tags: [preference, tooling]",
+      "writer: claude-code",
+      "created: 2026-12-03T06:20:57Z",
+      "status: active",
+      "---",
+      "Alpha\r",
+    ].join("\n");
+    expect(parseMemory(rawTrailingBareCrOnly)).toEqual({
+      ok: true,
+      memory: {
+        ...SPEC_4_MEMORY,
+        body: "Alpha",
+      },
+    });
+  });
+
+  it("accepts exactly one leading UTF-8 BOM on parse and never writes a BOM", () => {
+    expect(parseMemory(`\uFEFF${SPEC_4_EXAMPLE}`)).toEqual({
+      ok: true,
+      memory: SPEC_4_MEMORY,
+    });
+
+    const bomCrlf = `\uFEFF${SPEC_4_EXAMPLE.replace(/\n/g, "\r\n")}\r\n`;
+    expect(parseMemory(bomCrlf)).toEqual({
+      ok: true,
+      memory: SPEC_4_MEMORY,
+    });
+
+    const doubleBom = parseMemory(`\uFEFF\uFEFF${SPEC_4_EXAMPLE}`);
+    expect(doubleBom.ok).toBe(false);
+    if (!doubleBom.ok) {
+      expect(doubleBom.reason).toContain("opening");
+    }
+
+    const serialized = serializeMemory(SPEC_4_MEMORY);
+    expect(serialized.startsWith("\uFEFF")).toBe(false);
   });
 });
