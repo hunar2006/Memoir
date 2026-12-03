@@ -362,6 +362,10 @@ describe("git path resolution and containment", () => {
       [store, GIT_FAILURE_REASONS.PATH_OUTSIDE_STORE],
       [".git/config", GIT_FAILURE_REASONS.PATH_IN_GIT_DIR],
       [".GIT/hooks/pre-commit", GIT_FAILURE_REASONS.PATH_IN_GIT_DIR],
+      ["projects/alpha/.git/note.md", GIT_FAILURE_REASONS.PATH_IN_GIT_DIR],
+      ["projects/alpha/.GIT/note.md", GIT_FAILURE_REASONS.PATH_IN_GIT_DIR],
+      ["projects/alpha/.git./note.md", GIT_FAILURE_REASONS.PATH_IN_GIT_DIR],
+      ["projects/alpha/git~1/note.md", GIT_FAILURE_REASONS.PATH_IN_GIT_DIR],
       [`-dash-${marker}.md`, GIT_FAILURE_REASONS.PATH_OUTSIDE_STORE],
       [
         `projects/alpha/${marker}\nfile.md`,
@@ -498,6 +502,8 @@ describe("hermetic git env and args", () => {
     );
     expect(env.GIT_ATTR_NOSYSTEM).toBe("1");
     expect(env.GIT_NO_REPLACE_OBJECTS).toBe("1");
+    expect(env.GIT_NO_LAZY_FETCH).toBe("1");
+    expect(env.GIT_ALLOW_PROTOCOL).toBe("");
     expect(env.GIT_EDITOR).toBe("false");
     expect(env.GIT_PAGER).toBe("cat");
     expect(env.LC_ALL).toBe("C");
@@ -536,6 +542,13 @@ describe("hermetic git env and args", () => {
     expect(winArgs).toContain("init.templateDir=");
     expect(winArgs).toContain("commit.template=");
     expect(winArgs).toContain("user.useConfigOnly=false");
+    expect(winArgs).toContain("protocol.allow=never");
+    expect(winArgs).toContain("protocol.ext.allow=never");
+    expect(winArgs).toContain("protocol.file.allow=never");
+    expect(winArgs).toContain("core.splitIndex=false");
+    expect(winArgs).toContain("gc.auto=0");
+    expect(winArgs).toContain("maintenance.auto=false");
+    expect(winArgs).toContain("i18n.commitEncoding=utf-8");
     expect(winArgs).toContain("core.longpaths=true");
     expect(winArgs.at(-1)).toBe("status");
 

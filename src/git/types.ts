@@ -51,6 +51,7 @@ export const GIT_FAILURE_REASONS = {
   INDEX_UNMERGED: "INDEX_UNMERGED",
   INDEX_LOCKED: "INDEX_LOCKED",
   INDEX_CONFLICTING_STAGED: "INDEX_CONFLICTING_STAGED",
+  INDEX_SYNC_FAILED: "INDEX_SYNC_FAILED",
   TARGET_CHANGED: "TARGET_CHANGED",
   CONCURRENT_HEAD_CHANGE: "CONCURRENT_HEAD_CHANGE",
   OUTCOME_INDETERMINATE: "OUTCOME_INDETERMINATE",
@@ -122,7 +123,11 @@ export type GitEnsureRepoResult =
   | { readonly status: "failed"; readonly error: GitError };
 
 export type GitCommitResult =
-  | { readonly status: "committed"; readonly commit: string }
+  | {
+      readonly status: "committed";
+      readonly commit: string;
+      readonly indexSyncError?: GitError;
+    }
   | {
       readonly status: "unavailable";
       readonly warning?: typeof GIT_UNAVAILABLE_WARNING;
@@ -133,6 +138,7 @@ export interface GitCatchupCommit {
   readonly writer: string;
   readonly count: number;
   readonly commit: string;
+  readonly indexSyncError?: GitError;
 }
 
 export type GitCatchupResult =

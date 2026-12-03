@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -2283,4 +2284,769 @@ describe("StoreGit real temporary-repository integration", () => {
       expect(liveTimeout.error.reason).toBe(GIT_FAILURE_REASONS.TIMEOUT);
     }
   }, 15_000);
+
+  it("binds ref transaction to starting branch or detached identity and refuses same-OID switches", async () => {
+    const store = await makeTempDir("memoir-git-ref-bind-");
+    const git = createStoreGit();
+
+    // 1. Unborn symbolic branch
+    expect(await git.ensureRepo(store)).toEqual({
+      status: "ready",
+      initialized: true,
+    });
+    const id1 = generateId();
+    const note1 = await writeNoteFile(
+      store,
+      `projects/alpha/${id1}.md`,
+      "Unborn branch commit.\n",
+    );
+    const r1 = await git.commitSave(store, {
+      filePath: note1,
+      writer: "claude-code",
+      id: id1,
+      project: "alpha",
+      status: "active",
+    });
+    expect(r1.status).toBe("committed");
+    if (r1.status !== "committed") return;
+    expect((await gitInspect(store, ["symbolic-ref", "HEAD"])).trim()).toBe(
+      "refs/heads/main",
+    );
+    expect(
+      (await gitInspect(store, ["rev-parse", "refs/heads/main"])).trim(),
+    ).toBe(r1.commit);
+
+    // 2. Normal symbolic branch commit
+    const id2 = generateId();
+    const note2 = await writeNoteFile(
+      store,
+      `projects/alpha/${id2}.md`,
+      "Normal symbolic branch commit.\n",
+    );
+    const r2 = await git.commitSave(store, {
+      filePath: note2,
+      writer: "claude-code",
+      id: id2,
+      project: "alpha",
+      status: "active",
+    });
+    expect(r2.status).toBe("committed");
+    if (r2.status !== "committed") return;
+    expect(
+      (await gitInspect(store, ["rev-parse", "refs/heads/main"])).trim(),
+    ).toBe(r2.commit);
+
+    // 3. Same-OID branch switch main -> other during beforeCommit must refuse and advance NEITHER branch!
+    await runHermeticGit({ cwd: store, args: ["branch", "other", r2.commit] });
+    const id3 = generateId();
+    const note3 = await writeNoteFile(
+      store,
+      `projects/alpha/${id3}.md`,
+      "Must not land on other branch.\n",
+    );
+    const r3 = await git.commitSave(store, {
+      filePath: note3,
+      writer: "claude-code",
+      id: id3,
+      project: "alpha",
+      status: "active",
+      beforeCommit: async () => {
+        const sw = await runHermeticGit({
+          cwd: store,
+          args: ["checkout", "other"],
+        });
+        expect(sw.ok).toBe(true);
+      },
+    });
+    expect(r3.status).toBe("failed");
+    if (r3.status === "failed") {
+      expect(r3.error.reason).toBe(GIT_FAILURE_REASONS.CONCURRENT_HEAD_CHANGE);
+    }
+    expect(
+      (await gitInspect(store, ["rev-parse", "refs/heads/main"])).trim(),
+    ).toBe(r2.commit);
+    expect(
+      (await gitInspect(store, ["rev-parse", "refs/heads/other"])).trim(),
+    ).toBe(r2.commit);
+    expect((await gitInspect(store, ["symbolic-ref", "HEAD"])).trim()).toBe(
+      "refs/heads/other",
+    );
+
+    // 4. Same-OID switch symbolic -> detached during beforeCommit must refuse!
+    await runHermeticGit({ cwd: store, args: ["checkout", "main"] });
+    const id4 = generateId();
+    const note4 = await writeNoteFile(
+      store,
+      `projects/alpha/${id4}.md`,
+      "Must not land after detach.\n",
+    );
+    const r4 = await git.commitSave(store, {
+      filePath: note4,
+      writer: "claude-code",
+      id: id4,
+      project: "alpha",
+      status: "active",
+      beforeCommit: async () => {
+        const det = await runHermeticGit({
+          cwd: store,
+          args: ["checkout", "--detach", "HEAD"],
+        });
+        expect(det.ok).toBe(true);
+      },
+    });
+    expect(r4.status).toBe("failed");
+    if (r4.status === "failed") {
+      expect(r4.error.reason).toBe(GIT_FAILURE_REASONS.CONCURRENT_HEAD_CHANGE);
+    }
+    expect(
+      (await gitInspect(store, ["rev-parse", "refs/heads/main"])).trim(),
+    ).toBe(r2.commit);
+
+    // 5. Normal detached HEAD commit succeeds and keeps HEAD detached without moving main
+    const id5 = generateId();
+    const note5 = await writeNoteFile(
+      store,
+      `projects/alpha/${id5}.md`,
+      "Detached HEAD commit.\n",
+    );
+    const r5 = await git.commitSave(store, {
+      filePath: note5,
+      writer: "claude-code",
+      id: id5,
+      project: "alpha",
+      status: "active",
+    });
+    expect(r5.status).toBe("committed");
+    if (r5.status !== "committed") return;
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      r5.commit,
+    );
+    const symAfterDetached = await runHermeticGit({
+      cwd: store,
+      args: ["symbolic-ref", "--quiet", "HEAD"],
+    });
+    expect(symAfterDetached.ok).toBe(false);
+    expect(
+      (await gitInspect(store, ["rev-parse", "refs/heads/main"])).trim(),
+    ).toBe(r2.commit);
+
+    // 6. Same-OID switch detached HEAD -> symbolic branch during beforeCommit must refuse!
+    await runHermeticGit({
+      cwd: store,
+      args: ["branch", "detached-target", r5.commit],
+    });
+    const id6 = generateId();
+    const note6 = await writeNoteFile(
+      store,
+      `projects/alpha/${id6}.md`,
+      "Must not land on branch switched from detached.\n",
+    );
+    const r6 = await git.commitSave(store, {
+      filePath: note6,
+      writer: "claude-code",
+      id: id6,
+      project: "alpha",
+      status: "active",
+      beforeCommit: async () => {
+        const sw = await runHermeticGit({
+          cwd: store,
+          args: ["checkout", "detached-target"],
+        });
+        expect(sw.ok).toBe(true);
+      },
+    });
+    expect(r6.status).toBe("failed");
+    if (r6.status === "failed") {
+      expect(r6.error.reason).toBe(GIT_FAILURE_REASONS.CONCURRENT_HEAD_CHANGE);
+    }
+    expect(
+      (
+        await gitInspect(store, ["rev-parse", "refs/heads/detached-target"])
+      ).trim(),
+    ).toBe(r5.commit);
+    expect((await gitInspect(store, ["symbolic-ref", "HEAD"])).trim()).toBe(
+      "refs/heads/detached-target",
+    );
+  }, 20_000);
+
+  it("rechecks real index after beforeCommit so staging distinct target bytes and restoring working bytes does not overwrite user staging", async () => {
+    const store = await makeTempDir("memoir-git-beforecommit-stage-");
+    const git = createStoreGit();
+
+    const seedId = generateId();
+    const seedPath = await writeNoteFile(
+      store,
+      `projects/alpha/${seedId}.md`,
+      "Seed.\n",
+    );
+    expect(
+      (
+        await git.commitSave(store, {
+          filePath: seedPath,
+          writer: "claude-code",
+          id: seedId,
+          project: "alpha",
+          status: "active",
+        })
+      ).status,
+    ).toBe("committed");
+    const headBefore = (await gitInspect(store, ["rev-parse", "HEAD"])).trim();
+
+    const targetId = generateId();
+    const targetRel = `projects/alpha/${targetId}.md`;
+    const targetPath = await writeNoteFile(
+      store,
+      targetRel,
+      "Original note bytes.\n",
+    );
+    let userStagedEntry = "";
+
+    const res = await git.commitSave(store, {
+      filePath: targetPath,
+      writer: "claude-code",
+      id: targetId,
+      project: "alpha",
+      status: "active",
+      beforeCommit: async () => {
+        await fs.writeFile(targetPath, "Distinct user staged bytes!\n", "utf8");
+        const addRes = await runHermeticGit({
+          cwd: store,
+          args: ["add", "--", targetRel],
+        });
+        expect(addRes.ok).toBe(true);
+        userStagedEntry = (
+          await gitInspect(store, ["ls-files", "--stage", "--", targetRel])
+        ).trim();
+        await fs.writeFile(targetPath, "Original note bytes.\n", "utf8");
+      },
+    });
+
+    expect(res.status).toBe("failed");
+    if (res.status === "failed") {
+      expect(res.error.reason).toBe(
+        GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+      );
+    }
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBefore,
+    );
+    expect(
+      (
+        await gitInspect(store, ["ls-files", "--stage", "--", targetRel])
+      ).trim(),
+    ).toBe(userStagedEntry);
+  }, 15_000);
+
+  it("rejects D/F conflicts, nested .git paths, and case-mismatched tracked paths without dropping unrequested entries or omitting requested ones", async () => {
+    const store = await makeTempDir("memoir-git-tree-delta-");
+    const git = createStoreGit();
+
+    // 1. Replacing a tracked directory with a target file must refuse and keep the tracked child in HEAD.
+    const childId = generateId();
+    const childRel = `projects/alpha/sub/${childId}.md`;
+    const childPath = await writeNoteFile(store, childRel, "Tracked child.\n");
+    const childCommit = await git.commitSave(store, {
+      filePath: childPath,
+      writer: "claude-code",
+      id: childId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(childCommit.status).toBe("committed");
+
+    const ancestorId = generateId();
+    const ancestorRel = "projects/alpha/ancestor";
+    const ancestorPath = await writeNoteFile(
+      store,
+      ancestorRel,
+      "Tracked ancestor file.\n",
+    );
+    const ancestorCommit = await git.commitSave(store, {
+      filePath: ancestorPath,
+      writer: "claude-code",
+      id: ancestorId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(ancestorCommit.status).toBe("committed");
+    const headBeforeDf = (
+      await gitInspect(store, ["rev-parse", "HEAD"])
+    ).trim();
+
+    // Replace directory projects/alpha/sub with a regular file projects/alpha/sub
+    await fs.rm(path.join(store, "projects", "alpha", "sub"), {
+      recursive: true,
+      force: true,
+    });
+    const dirReplacePath = await writeNoteFile(
+      store,
+      "projects/alpha/sub",
+      "File replacing tracked dir.\n",
+    );
+    const dirReplaceRes = await git.commitSave(store, {
+      filePath: dirReplacePath,
+      writer: "claude-code",
+      id: generateId(),
+      project: "alpha",
+      status: "active",
+    });
+    expect(dirReplaceRes.status).toBe("failed");
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBeforeDf,
+    );
+    const headFilesAfterDirReplace = await gitInspect(store, [
+      "ls-tree",
+      "-r",
+      "--name-only",
+      "HEAD",
+    ]);
+    expect(headFilesAfterDirReplace).toContain(childRel);
+
+    // 2. Adding a child beneath a formerly tracked file must refuse and keep the ancestor in HEAD.
+    await fs.rm(ancestorPath, { force: true });
+    const underFilePath = await writeNoteFile(
+      store,
+      "projects/alpha/ancestor/child.md",
+      "Child under tracked file.\n",
+    );
+    const underFileRes = await git.commitSave(store, {
+      filePath: underFilePath,
+      writer: "claude-code",
+      id: generateId(),
+      project: "alpha",
+      status: "active",
+    });
+    expect(underFileRes.status).toBe("failed");
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBeforeDf,
+    );
+    const headFilesAfterUnderFile = await gitInspect(store, [
+      "ls-tree",
+      "-r",
+      "--name-only",
+      "HEAD",
+    ]);
+    expect(headFilesAfterUnderFile).toContain(ancestorRel);
+
+    // 3. Two-file import containing a nested .git path must reject up front and commit nothing.
+    const validImpPath = await writeNoteFile(
+      store,
+      `projects/alpha/${generateId()}.md`,
+      "Valid import file.\n",
+    );
+    const nestedGitPath = await writeNoteFile(
+      store,
+      "projects/alpha/.git/nested.md",
+      "Nested dotgit file.\n",
+    );
+    await expect(
+      git.commitImport(store, {
+        filePaths: [validImpPath, nestedGitPath],
+        importerId: "import-chatgpt",
+        project: "alpha",
+        counts: { active: 2, flagged: 0, review: 0, refused: 0 },
+      }),
+    ).rejects.toMatchObject({
+      code: GIT_ERROR_CODES.INVALID_GIT_PATH,
+      reason: GIT_FAILURE_REASONS.PATH_IN_GIT_DIR,
+    });
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBeforeDf,
+    );
+
+    // 4. Case-mismatched path for a tracked file must be rejected on Windows/case-insensitive FS (never creating duplicate tree entries).
+    const caseRel = "projects/alpha/CaseTracked.md";
+    const casePath = await writeNoteFile(store, caseRel, "Original case v1.\n");
+    const caseCommit = await git.commitSave(store, {
+      filePath: casePath,
+      writer: "claude-code",
+      id: generateId(),
+      project: "alpha",
+      status: "active",
+    });
+    expect(caseCommit.status).toBe("committed");
+    const headBeforeCase = (
+      await gitInspect(store, ["rev-parse", "HEAD"])
+    ).trim();
+
+    if (process.platform === "win32" || process.platform === "darwin") {
+      // 4a. Disk has CaseTracked.md, caller passes casetracked.md -> rejected as non-canonical path!
+      await fs.writeFile(casePath, "Edited case v2.\n", "utf8");
+      await expect(
+        git.commitSave(store, {
+          filePath: "projects/alpha/casetracked.md",
+          writer: "claude-code",
+          id: generateId(),
+          project: "alpha",
+          status: "active",
+        }),
+      ).rejects.toMatchObject({
+        code: GIT_ERROR_CODES.INVALID_GIT_PATH,
+      });
+
+      // 4b. Even if disk is renamed to casetracked.md while HEAD tracks CaseTracked.md -> refused before creating duplicate tree entries!
+      await fs.unlink(casePath);
+      const lowerDiskPath = await writeNoteFile(
+        store,
+        "projects/alpha/casetracked.md",
+        "Lowercase disk rename.\n",
+      );
+      const caseCollisionRes = await git.commitSave(store, {
+        filePath: lowerDiskPath,
+        writer: "claude-code",
+        id: generateId(),
+        project: "alpha",
+        status: "active",
+      });
+      expect(caseCollisionRes.status).toBe("failed");
+      expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+        headBeforeCase,
+      );
+      const treeLines = (
+        await gitInspect(store, ["ls-tree", "-r", "--name-only", "HEAD"])
+      )
+        .trim()
+        .split(/\r?\n/);
+      expect(
+        treeLines.filter((p) => p.toLowerCase() === caseRel.toLowerCase()),
+      ).toEqual([caseRel]);
+    }
+  }, 20_000);
+
+  it("always commits memory files as 100644, detects mode-only staged changes, and handles Unicode line separator filenames in preflight", async () => {
+    const store = await makeTempDir("memoir-git-modes-and-nul-");
+    const git = createStoreGit();
+    expect(await git.ensureRepo(store)).toEqual({
+      status: "ready",
+      initialized: true,
+    });
+
+    // Seed HEAD with a 120000 symlink entry and a 100755 executable entry via plumbing.
+    const symId = generateId();
+    const symRel = `projects/alpha/${symId}.md`;
+    const execId = generateId();
+    const execRel = `projects/alpha/${execId}.md`;
+    const symBlob = (
+      await runHermeticGit({
+        cwd: store,
+        args: ["hash-object", "-w", "--stdin"],
+        stdin: "target-link\n",
+      })
+    );
+    expect(symBlob.ok).toBe(true);
+    if (!symBlob.ok) return;
+    const execBlob = (
+      await runHermeticGit({
+        cwd: store,
+        args: ["hash-object", "-w", "--stdin"],
+        stdin: "executable note v1\n",
+      })
+    );
+    expect(execBlob.ok).toBe(true);
+    if (!execBlob.ok) return;
+
+    const seedIndex = await runHermeticGit({
+      cwd: store,
+      args: ["update-index", "-z", "--index-info"],
+      stdin: `120000 ${symBlob.stdout.trim()}\t${symRel}\u0000100755 ${execBlob.stdout.trim()}\t${execRel}\u0000`,
+    });
+    expect(seedIndex.ok).toBe(true);
+    const seedTree = await gitInspect(store, ["write-tree"]);
+    const seedCommit = await runHermeticGit({
+      cwd: store,
+      args: ["commit-tree", seedTree.trim()],
+      stdin: "seed modes\n",
+      identity: { name: "owner", email: "owner@memoir.invalid" },
+    });
+    expect(seedCommit.ok).toBe(true);
+    if (!seedCommit.ok) return;
+    await runHermeticGit({
+      cwd: store,
+      args: ["update-ref", "HEAD", seedCommit.stdout.trim()],
+    });
+
+    // 1. Regular file replacing 120000 symlink in HEAD MUST commit with mode 100644!
+    const symDiskPath = await writeNoteFile(
+      store,
+      symRel,
+      "Regular note replacing symlink.\n",
+    );
+    const symAdopt = await git.commitAdopt(store, {
+      filePath: symDiskPath,
+      id: symId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(symAdopt.status).toBe("committed");
+    if (symAdopt.status !== "committed") return;
+    const symLsTree = (
+      await gitInspect(store, ["ls-tree", symAdopt.commit, "--", symRel])
+    ).trim();
+    expect(symLsTree.startsWith("100644 blob ")).toBe(true);
+
+    // 2. Regular file replacing 100755 executable in HEAD (and chmod +x on Unix) MUST commit with mode 100644!
+    const execDiskPath = await writeNoteFile(
+      store,
+      execRel,
+      "Regular note replacing executable.\n",
+    );
+    if (process.platform !== "win32") {
+      await fs.chmod(execDiskPath, 0o755);
+    }
+    const execAdopt = await git.commitAdopt(store, {
+      filePath: execDiskPath,
+      id: execId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(execAdopt.status).toBe("committed");
+    if (execAdopt.status !== "committed") return;
+    const execLsTree = (
+      await gitInspect(store, ["ls-tree", execAdopt.commit, "--", execRel])
+    ).trim();
+    expect(execLsTree.startsWith("100644 blob ")).toBe(true);
+
+    // 3. Mode-only staged change in real index (100755 with same OID as HEAD 100644) MUST be refused and preserved!
+    const modeId = generateId();
+    const modeRel = `projects/alpha/${modeId}.md`;
+    const modePath = await writeNoteFile(store, modeRel, "Mode test note v1.\n");
+    const modeSeed = await git.commitSave(store, {
+      filePath: modePath,
+      writer: "claude-code",
+      id: modeId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(modeSeed.status).toBe("committed");
+    const chmodRes = await runHermeticGit({
+      cwd: store,
+      args: ["update-index", "--chmod=+x", "--", modeRel],
+    });
+    expect(chmodRes.ok).toBe(true);
+    const stagedBefore = (
+      await gitInspect(store, ["ls-files", "--stage", "--", modeRel])
+    ).trim();
+    expect(stagedBefore.startsWith("100755 ")).toBe(true);
+
+    await fs.writeFile(modePath, "Mode test note v2.\n", "utf8");
+    const modeConflict = await git.commitAdopt(store, {
+      filePath: modePath,
+      id: modeId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(modeConflict.status).toBe("failed");
+    if (modeConflict.status === "failed") {
+      expect(modeConflict.error.reason).toBe(
+        GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+      );
+    }
+    expect(
+      (await gitInspect(store, ["ls-files", "--stage", "--", modeRel])).trim(),
+    ).toBe(stagedBefore);
+
+    // 4. Valid Unicode line separator U+2028 in filename MUST NOT bypass preflight or reconciliation!
+    const lsId = generateId();
+    const lsRel = `projects/alpha/note\u2028${lsId}.md`;
+    const lsPath = await writeNoteFile(store, lsRel, "Staged U+2028 v1.\n");
+    await runHermeticGit({ cwd: store, args: ["add", "--", lsRel] });
+    const lsStagedBefore = (
+      await gitInspect(store, ["ls-files", "--stage", "-z", "--", lsRel])
+    );
+    await fs.writeFile(lsPath, "Working U+2028 v2.\n", "utf8");
+
+    const lsConflict = await git.commitSave(store, {
+      filePath: lsPath,
+      writer: "claude-code",
+      id: lsId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(lsConflict.status).toBe("failed");
+    if (lsConflict.status === "failed") {
+      expect(lsConflict.error.reason).toBe(
+        GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+      );
+    }
+    expect(
+      await gitInspect(store, ["ls-files", "--stage", "-z", "--", lsRel]),
+    ).toBe(lsStagedBefore);
+
+    // Also commit a clean U+2028 file and verify reconciliation parses it accurately.
+    const lsCleanId = generateId();
+    const lsCleanRel = `projects/alpha/clean\u2028${lsCleanId}.md`;
+    const lsCleanPath = await writeNoteFile(
+      store,
+      lsCleanRel,
+      "Clean U+2028 note.\n",
+    );
+    const lsCleanCommit = await git.commitSave(store, {
+      filePath: lsCleanPath,
+      writer: "claude-code",
+      id: lsCleanId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(lsCleanCommit.status).toBe("committed");
+    const facts = await git.getReconciliationFacts(store);
+    expect(facts.status).toBe("ok");
+    if (facts.status === "ok") {
+      expect(facts.facts.untracked).not.toContain(lsCleanRel);
+      expect(facts.facts.modifiedSinceCommit).not.toContain(lsCleanRel);
+    }
+  }, 20_000);
+
+  it("rejects shared object stores, promisor partial clones, unsupported repo modes, and metadata directory redirects, and enforces offline reads", async () => {
+    const sandbox = await makeTempDir("memoir-git-object-iso-");
+    const srcRepo = path.join(sandbox, "source-repo");
+    await fs.mkdir(srcRepo, { recursive: true });
+    await runHermeticGit({
+      cwd: srcRepo,
+      args: ["-c", "init.defaultBranch=main", "init", "--template="],
+    });
+    await writeNoteFile(srcRepo, "seed.txt", "source seed\n");
+    await runHermeticGit({ cwd: srcRepo, args: ["add", "--", "seed.txt"] });
+    await runHermeticGit({
+      cwd: srcRepo,
+      args: ["commit", "--no-verify", "-m", "source seed"],
+      identity: { name: "owner", email: "owner@memoir.invalid" },
+    });
+    await runHermeticGit({
+      cwd: srcRepo,
+      args: ["config", "uploadpack.allowFilter", "true"],
+    });
+
+    const git = createStoreGit();
+
+    const runRawGit = (cwd: string, args: readonly string[]): Promise<void> =>
+      new Promise((resolve, reject) => {
+        execFile(
+          "git",
+          [...args],
+          {
+            cwd,
+            windowsHide: true,
+            env: {
+              ...process.env,
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL:
+                process.platform === "win32" ? "NUL" : "/dev/null",
+            },
+          },
+          (error) => {
+            if (error !== null) reject(error);
+            else resolve();
+          },
+        );
+      });
+
+    // 1. git clone --shared creates .git/objects/info/alternates -> MUST be refused!
+    const sharedStore = path.join(sandbox, "shared-store");
+    await runRawGit(sandbox, ["clone", "--shared", srcRepo, sharedStore]);
+
+    const sharedEnsure = await git.ensureRepo(sharedStore);
+    expect(sharedEnsure.status).toBe("failed");
+    if (sharedEnsure.status === "failed") {
+      expect(sharedEnsure.error.reason).toBe(GIT_FAILURE_REASONS.REPO_MISMATCH);
+    }
+    const sharedId = generateId();
+    const sharedNote = await writeNoteFile(
+      sharedStore,
+      `projects/alpha/${sharedId}.md`,
+      "Must not commit to shared object store.\n",
+    );
+    const sharedSave = await git.commitSave(sharedStore, {
+      filePath: sharedNote,
+      writer: "claude-code",
+      id: sharedId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(sharedSave.status).toBe("failed");
+    if (sharedSave.status === "failed") {
+      expect(sharedSave.error.reason).toBe(GIT_FAILURE_REASONS.REPO_MISMATCH);
+    }
+
+    // 2. Partial clone with promisor remote -> MUST be refused and hermetic reads MUST stay offline!
+    const partialStore = path.join(sandbox, "partial-store");
+    const fileUrl = `file:///${srcRepo.split(path.sep).join("/").replace(/^\/+/, "")}`;
+    await runRawGit(sandbox, [
+      "clone",
+      "--filter=blob:none",
+      "--no-checkout",
+      fileUrl,
+      partialStore,
+    ]);
+
+    const partialEnsure = await git.ensureRepo(partialStore);
+    expect(partialEnsure.status).toBe("failed");
+    if (partialEnsure.status === "failed") {
+      expect([
+        GIT_FAILURE_REASONS.REPO_MISMATCH,
+        GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+      ]).toContain(partialEnsure.error.reason);
+    }
+
+    // Verify hermetic git refuses lazy fetching and transport protocols on partial clone!
+    const missingBlobOid = (
+      await gitInspect(srcRepo, ["rev-parse", "HEAD:seed.txt"])
+    ).trim();
+    const offlineCat = await runHermeticGit({
+      cwd: partialStore,
+      args: ["cat-file", "-p", missingBlobOid],
+    });
+    expect(offlineCat.ok).toBe(false);
+    const offlineFetch = await runHermeticGit({
+      cwd: partialStore,
+      args: ["fetch"],
+    });
+    expect(offlineFetch.ok).toBe(false);
+
+    // 3. Symlinked metadata directory (.git/objects redirected to another repo) -> MUST be refused!
+    const symlinkObjStore = path.join(sandbox, "symlink-objects-store");
+    await fs.mkdir(symlinkObjStore, { recursive: true });
+    expect(await git.ensureRepo(symlinkObjStore)).toEqual({
+      status: "ready",
+      initialized: true,
+    });
+    const objectsPath = path.join(symlinkObjStore, ".git", "objects");
+    await fs.rm(objectsPath, { recursive: true, force: true });
+    await fs.symlink(
+      path.join(srcRepo, ".git", "objects"),
+      objectsPath,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const symObjEnsure = await git.ensureRepo(symlinkObjStore);
+    expect(symObjEnsure.status).toBe("failed");
+    if (symObjEnsure.status === "failed") {
+      expect(symObjEnsure.error.reason).toBe(GIT_FAILURE_REASONS.REPO_MISMATCH);
+    }
+
+    // 4. Unsupported repository modes (core.splitIndex, core.sparseCheckout, extensions.partialClone) -> MUST be refused!
+    for (const [label, extraConfig] of [
+      ["splitIndex", "[core]\n  splitIndex = true\n"],
+      ["sparseCheckout", "[core]\n  sparseCheckout = true\n"],
+      [
+        "partialCloneExt",
+        "[core]\n  repositoryformatversion = 1\n[extensions]\n  partialClone = origin\n",
+      ],
+    ] as const) {
+      const modeStore = path.join(sandbox, `unsupported-${label}`);
+      await fs.mkdir(modeStore, { recursive: true });
+      expect(await git.ensureRepo(modeStore)).toEqual({
+        status: "ready",
+        initialized: true,
+      });
+      const cfgPath = path.join(modeStore, ".git", "config");
+      const baseCfg = await fs.readFile(cfgPath, "utf8");
+      await fs.writeFile(cfgPath, `${baseCfg}\n${extraConfig}`, "utf8");
+      const ensureRes = await git.ensureRepo(modeStore);
+      expect(ensureRes.status, `mode=${label}`).toBe("failed");
+      if (ensureRes.status === "failed") {
+        expect(ensureRes.error.reason, `mode=${label}`).toBe(
+          GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+        );
+      }
+    }
+  }, 20_000);
 });

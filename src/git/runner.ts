@@ -36,12 +36,14 @@ export interface TempGitWorkspace {
   readonly emptyExcludesFile: string;
   readonly emptyAttributesFile: string;
   readonly tempIndexFile: string;
+  readonly syncIndexFile: string;
 }
 
 export interface HermeticGitArgsOptions {
   readonly excludesFile?: string;
   readonly attributesFile?: string;
   readonly extraConfigOverrides?: readonly string[];
+  readonly useLiteralPathspecs?: boolean;
 }
 
 export interface HermeticGitRunOptions {
@@ -56,6 +58,7 @@ export interface HermeticGitRunOptions {
   readonly hooksPath?: string;
   readonly extraConfigOverrides?: readonly string[];
   readonly includeRepoOverrides?: boolean;
+  readonly useLiteralPathspecs?: boolean;
   readonly timeoutMs?: number;
   readonly maxBufferBytes?: number;
   readonly failureReason?: GitFailureReason;
@@ -130,6 +133,8 @@ export function buildHermeticGitEnv(
   sanitized.GIT_CONFIG_GLOBAL = NULL_DEVICE;
   sanitized.GIT_ATTR_NOSYSTEM = "1";
   sanitized.GIT_NO_REPLACE_OBJECTS = "1";
+  sanitized.GIT_NO_LAZY_FETCH = "1";
+  sanitized.GIT_ALLOW_PROTOCOL = "";
   sanitized.GIT_EDITOR = "false";
   sanitized.GIT_PAGER = "cat";
   sanitized.LC_ALL = "C";
@@ -161,7 +166,7 @@ export function buildHermeticGitArgs(
     options.attributesFile ?? path.join(hooksPath, "empty-attributes");
 
   const args: string[] = [
-    "--literal-pathspecs",
+    ...(options.useLiteralPathspecs === false ? [] : ["--literal-pathspecs"]),
     "--no-pager",
     "-c",
     `core.hooksPath=${hooksPath}`,
@@ -188,6 +193,8 @@ export function buildHermeticGitArgs(
     "-c",
     "core.untrackedCache=false",
     "-c",
+    "core.splitIndex=false",
+    "-c",
     "core.editor=false",
     "-c",
     "sequence.editor=false",
@@ -207,6 +214,24 @@ export function buildHermeticGitArgs(
     "commit.template=",
     "-c",
     "user.useConfigOnly=false",
+    "-c",
+    "protocol.allow=never",
+    "-c",
+    "protocol.ext.allow=never",
+    "-c",
+    "protocol.file.allow=never",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "i18n.commitEncoding=utf-8",
+    "-c",
+    "core.alternateRefsCommand=",
+    "-c",
+    "core.alternateRefsPrefixes=",
+    "-c",
+    "uploadpack.packObjectsHook=",
   ];
 
   if (platform === "win32") {
@@ -234,6 +259,7 @@ export async function withTempWorkspace<T>(
     const emptyExcludesFile = path.join(rootDir, "empty-excludes");
     const emptyAttributesFile = path.join(rootDir, "empty-attributes");
     const tempIndexFile = path.join(rootDir, "index");
+    const syncIndexFile = path.join(rootDir, "sync-index");
 
     await fs.mkdir(hooksDir);
     await fs.writeFile(emptyExcludesFile, "", "utf8");
@@ -245,6 +271,7 @@ export async function withTempWorkspace<T>(
       emptyExcludesFile,
       emptyAttributesFile,
       tempIndexFile,
+      syncIndexFile,
     };
   } catch {
     if (rootDir !== undefined) {
@@ -452,6 +479,7 @@ export async function runHermeticGit(
           excludesFile: options.workspace.emptyExcludesFile,
           attributesFile: options.workspace.emptyAttributesFile,
           extraConfigOverrides: options.extraConfigOverrides,
+          useLiteralPathspecs: options.useLiteralPathspecs,
         },
       ),
     );
@@ -461,6 +489,7 @@ export async function runHermeticGit(
     return execute(
       buildHermeticGitArgs(options.hooksPath, options.args, process.platform, {
         extraConfigOverrides: options.extraConfigOverrides,
+        useLiteralPathspecs: options.useLiteralPathspecs,
       }),
     );
   }
@@ -476,6 +505,7 @@ export async function runHermeticGit(
             excludesFile: workspace.emptyExcludesFile,
             attributesFile: workspace.emptyAttributesFile,
             extraConfigOverrides: options.extraConfigOverrides,
+            useLiteralPathspecs: options.useLiteralPathspecs,
           },
         ),
       ),

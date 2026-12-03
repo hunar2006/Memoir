@@ -20,6 +20,15 @@ import {
 export const DETECTOR_FLAG_PATTERN = /^[a-z0-9](?:[a-z0-9_:-]{0,62}[a-z0-9])?$/;
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const NTFS_DOTGIT_SHORTNAME_PATTERN = /^git~\d+$/i;
+
+function isGitMetaSegment(segment: string): boolean {
+  const trimmed = segment.replace(/[. ]+$/g, "");
+  return (
+    trimmed.toLowerCase() === ".git" ||
+    NTFS_DOTGIT_SHORTNAME_PATTERN.test(trimmed)
+  );
+}
 
 const RESERVED_WRITER_SET: ReadonlySet<string> = new Set(RESERVED_WRITERS);
 const IMPORTER_ID_SET: ReadonlySet<string> = new Set(IMPORTER_IDS);
@@ -305,14 +314,13 @@ export function resolveStoreFilePath(
         message: "Target file path contains an invalid segment",
       });
     }
-  }
-
-  if (segments[0]!.toLowerCase() === ".git") {
-    throw new GitError({
-      code: GIT_ERROR_CODES.INVALID_GIT_PATH,
-      reason: GIT_FAILURE_REASONS.PATH_IN_GIT_DIR,
-      message: "Target file path cannot reside under .git",
-    });
+    if (isGitMetaSegment(segment)) {
+      throw new GitError({
+        code: GIT_ERROR_CODES.INVALID_GIT_PATH,
+        reason: GIT_FAILURE_REASONS.PATH_IN_GIT_DIR,
+        message: "Target file path cannot reside under .git",
+      });
+    }
   }
 
   const repoRelativePath = segments.join("/");
@@ -424,12 +432,23 @@ export async function inspectStoreFilePath(
   }
 
   const realRel = path.relative(realStore, realTarget);
-  const firstSegment = realRel.split(path.sep)[0];
-  if (firstSegment !== undefined && firstSegment.toLowerCase() === ".git") {
+  const realSegments = realRel.split(path.sep);
+  for (const segment of realSegments) {
+    if (isGitMetaSegment(segment)) {
+      throw new GitError({
+        code: GIT_ERROR_CODES.INVALID_GIT_PATH,
+        reason: GIT_FAILURE_REASONS.PATH_IN_GIT_DIR,
+        message: "Target file resolves under .git",
+      });
+    }
+  }
+
+  const canonicalRepoRelativePath = realSegments.join("/");
+  if (canonicalRepoRelativePath !== resolved.repoRelativePath) {
     throw new GitError({
       code: GIT_ERROR_CODES.INVALID_GIT_PATH,
-      reason: GIT_FAILURE_REASONS.PATH_IN_GIT_DIR,
-      message: "Target file resolves under .git",
+      reason: GIT_FAILURE_REASONS.PATH_OUTSIDE_STORE,
+      message: "Target file path does not match canonical store path",
     });
   }
 

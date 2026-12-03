@@ -54,16 +54,25 @@ import {
   assertValidWriter,
   hasControlCharacters,
   inspectStoreFilePath,
+  isPathInsideRoot,
   resolveStoreFilePath,
   type ResolvedStorePath,
 } from "./validate.js";
 
 const COMMIT_OID_PATTERN = /^[0-9a-f]{40,64}$/;
-const STAGE_LINE_PATTERN = /^([0-7]{6}) ([0-9a-f]{40,64}) ([0-3])\t(.+)$/;
-const LS_TREE_LINE_PATTERN =
-  /^([0-7]{6}) (blob|tree|commit) ([0-9a-f]{40,64})\t(.+)$/;
+const STAGE_HEADER_PATTERN = /^([0-7]{6}) ([0-9a-f]{40,64}) ([0-3])$/;
+const LS_TREE_HEADER_PATTERN =
+  /^([0-7]{6}) (blob|tree|commit) ([0-9a-f]{40,64})$/;
+const SHORTSTAT_FILES_PATTERN = /^\s*(\d+)\s+files?\s+changed\b/;
 
+const EMPTY_TREE_OID_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const EMPTY_TREE_OID_SHA256 =
+  "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
+
+const REGULAR_FILE_MODE = "100644";
 const MAX_ARGV_PATH_CHARS = 8_000;
+const CASE_INSENSITIVE_FS =
+  process.platform === "win32" || process.platform === "darwin";
 
 const IN_PROGRESS_GIT_MARKERS: readonly string[] = [
   "MERGE_HEAD",
@@ -80,7 +89,52 @@ const INTERNAL_STORE_ROOT_EXCLUSIONS: ReadonlySet<string> = new Set([
   ".write.lock",
 ]);
 
+const GIT_METADATA_SUBDIRS: readonly string[] = [
+  "objects",
+  path.join("objects", "info"),
+  path.join("objects", "pack"),
+  "refs",
+  path.join("refs", "heads"),
+  "reftable",
+  "info",
+  "hooks",
+];
+
+const GIT_METADATA_FILES: readonly string[] = [
+  "config",
+  "HEAD",
+  "index",
+  "packed-refs",
+  "config.worktree",
+];
+
+const BENIGN_TRIVIAL_CORE_KEYS: ReadonlySet<string> = new Set([
+  "repositoryformatversion",
+  "filemode",
+  "bare",
+  "logallrefupdates",
+  "symlinks",
+  "ignorecase",
+  "precomposeunicode",
+  "hidedotfiles",
+  "autocrlf",
+  "safecrlf",
+  "eol",
+  "longpaths",
+]);
+
 type GitObjectFormat = "sha1" | "sha256";
+
+type HeadState =
+  | {
+      readonly kind: "symbolic";
+      readonly refName: string;
+      readonly headOid: string | null;
+    }
+  | {
+      readonly kind: "detached";
+      readonly headOid: string;
+    };
 
 type InternalProbeOutcome =
   | { readonly state: "available" }
@@ -95,6 +149,10 @@ interface InternalProcessGitState extends GitProcessState {
 interface TreeOrIndexEntry {
   readonly mode: string;
   readonly oid: string;
+}
+
+interface FullTreeEntry extends TreeOrIndexEntry {
+  readonly type: "blob" | "tree" | "commit";
 }
 
 interface TargetFileSnapshot {
@@ -157,52 +215,149 @@ function zeroOidForFormat(objectFormat: GitObjectFormat): string {
   return "0".repeat(objectFormat === "sha256" ? 64 : 40);
 }
 
-function parseStagedEntries(stdout: string): Map<string, TreeOrIndexEntry> {
+function emptyTreeOidForFormat(objectFormat: GitObjectFormat): string {
+  return objectFormat === "sha256"
+    ? EMPTY_TREE_OID_SHA256
+    : EMPTY_TREE_OID_SHA1;
+}
+
+function entriesEqual(
+  a: TreeOrIndexEntry | undefined,
+  b: TreeOrIndexEntry | undefined,
+): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  return a.mode === b.mode && a.oid === b.oid;
+}
+
+function headStatesEqual(a: HeadState, b: HeadState): boolean {
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === "symbolic" && b.kind === "symbolic") {
+    return a.refName === b.refName && a.headOid === b.headOid;
+  }
+  return a.headOid === b.headOid;
+}
+
+function makeIndexSyncError(): GitError {
+  return new GitError({
+    code: GIT_ERROR_CODES.GIT_FAILED,
+    reason: GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+    message:
+      "Git commit succeeded, but the real git index could not be synchronized",
+  });
+}
+
+function parseStagedEntries(stdout: string):
+  | {
+      readonly ok: true;
+      readonly entries: Map<string, TreeOrIndexEntry>;
+      readonly hasUnmerged: boolean;
+    }
+  | { readonly ok: false } {
   const entries = new Map<string, TreeOrIndexEntry>();
+  let hasUnmerged = false;
   if (stdout.length === 0) {
-    return entries;
+    return { ok: true, entries, hasUnmerged };
   }
   for (const record of stdout.split("\0")) {
     if (record.length === 0) {
       continue;
     }
-    const match = STAGE_LINE_PATTERN.exec(record);
+    const tabIdx = record.indexOf("\t");
+    if (tabIdx <= 0 || tabIdx === record.length - 1) {
+      return { ok: false };
+    }
+    const header = record.slice(0, tabIdx);
+    const filePath = record.slice(tabIdx + 1);
+    const match = STAGE_HEADER_PATTERN.exec(header);
     if (!match) {
-      continue;
+      return { ok: false };
     }
     const mode = match[1]!;
     const oid = match[2]!;
     const stage = match[3]!;
-    const filePath = match[4]!;
     if (stage === "0") {
       entries.set(filePath, { mode, oid });
+    } else {
+      hasUnmerged = true;
     }
   }
-  return entries;
+  return { ok: true, entries, hasUnmerged };
 }
 
-function parseLsTreeBlobs(stdout: string): Map<string, TreeOrIndexEntry> {
-  const entries = new Map<string, TreeOrIndexEntry>();
+function parseLsTreeEntries(stdout: string):
+  | {
+      readonly ok: true;
+      readonly entries: Map<string, FullTreeEntry>;
+    }
+  | { readonly ok: false } {
+  const entries = new Map<string, FullTreeEntry>();
   if (stdout.length === 0) {
-    return entries;
+    return { ok: true, entries };
   }
   for (const record of stdout.split("\0")) {
     if (record.length === 0) {
       continue;
     }
-    const match = LS_TREE_LINE_PATTERN.exec(record);
+    const tabIdx = record.indexOf("\t");
+    if (tabIdx <= 0 || tabIdx === record.length - 1) {
+      return { ok: false };
+    }
+    const header = record.slice(0, tabIdx);
+    const filePath = record.slice(tabIdx + 1);
+    const match = LS_TREE_HEADER_PATTERN.exec(header);
     if (!match) {
-      continue;
+      return { ok: false };
     }
     const mode = match[1]!;
-    const type = match[2]!;
+    const type = match[2] as "blob" | "tree" | "commit";
     const oid = match[3]!;
-    const filePath = match[4]!;
-    if (type === "blob") {
-      entries.set(filePath, { mode, oid });
+    entries.set(filePath, { mode, type, oid });
+  }
+  return { ok: true, entries };
+}
+
+function collectStrictAncestors(paths: readonly string[]): string[] {
+  const ancestors = new Set<string>();
+  for (const repoPath of paths) {
+    const parts = repoPath.split("/");
+    for (let i = 1; i < parts.length; i += 1) {
+      ancestors.add(parts.slice(0, i).join("/"));
     }
   }
-  return entries;
+  return sortLex([...ancestors]);
+}
+
+function parseShortstatChangedFiles(stdout: string): number | null {
+  const trimmed = stdout.trim();
+  if (trimmed.length === 0) {
+    return 0;
+  }
+  const match = SHORTSTAT_FILES_PATTERN.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const parsed = Number.parseInt(match[1]!, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+async function renameWithRetry(fromPath: string, toPath: string): Promise<void> {
+  const retryableCodes = new Set(["EPERM", "EBUSY", "EACCES"]);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await fs.rename(fromPath, toPath);
+      return;
+    } catch (error) {
+      const code = extractOsCode(error);
+      if (attempt === 4 || code === undefined || !retryableCodes.has(code)) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+    }
+  }
 }
 
 function chunkPathsForCommand(
@@ -280,37 +435,64 @@ function isSafeConfigSubsection(subsection: string): boolean {
   );
 }
 
-async function needsFullLocalConfigAudit(gitDirPath: string): Promise<boolean> {
+async function isTrivialInitConfig(gitDirPath: string): Promise<boolean> {
   const worktreeCfg = await pathExistsOnDisk(
     path.join(gitDirPath, "config.worktree"),
   );
   if (worktreeCfg.error || worktreeCfg.exists) {
-    return true;
+    return false;
   }
 
   let rawConfig: string;
   try {
     rawConfig = await fs.readFile(path.join(gitDirPath, "config"), "utf8");
   } catch {
-    return true;
+    return false;
   }
 
-  if (
-    /include|filter|diff|merge|credential|gpg|worktree|extension/i.test(
-      rawConfig,
-    )
-  ) {
-    return true;
-  }
-
+  let inCoreSection = false;
   for (const rawLine of rawConfig.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
-    if (/^bare\b/i.test(trimmed) && !/^bare\s*=\s*false$/i.test(trimmed)) {
-      return true;
+    if (
+      trimmed.length === 0 ||
+      trimmed.startsWith("#") ||
+      trimmed.startsWith(";")
+    ) {
+      continue;
+    }
+    if (trimmed.startsWith("[")) {
+      if (/^\[core\]$/i.test(trimmed)) {
+        inCoreSection = true;
+        continue;
+      }
+      return false;
+    }
+    if (!inCoreSection) {
+      return false;
+    }
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx <= 0) {
+      return false;
+    }
+    const key = trimmed.slice(0, eqIdx).trim().toLowerCase();
+    const val = trimmed.slice(eqIdx + 1).trim().toLowerCase();
+    if (!BENIGN_TRIVIAL_CORE_KEYS.has(key)) {
+      return false;
+    }
+    if (key === "bare" && val !== "false") {
+      return false;
+    }
+    if (key === "repositoryformatversion" && val !== "0") {
+      return false;
     }
   }
 
-  return false;
+  return true;
+}
+
+function isTruthyGitConfigValue(value: string): boolean {
+  const norm = value.trim().toLowerCase();
+  return norm !== "" && norm !== "false" && norm !== "no" && norm !== "off" && norm !== "0";
 }
 
 function parseAndAuditLocalConfig(
@@ -325,10 +507,14 @@ function parseAndAuditLocalConfig(
       continue;
     }
     const newlineIdx = entry.indexOf("\n");
-    const key = newlineIdx === -1 ? entry : entry.slice(0, newlineIdx);
-    const value = newlineIdx === -1 ? "" : entry.slice(newlineIdx + 1);
+    const hasExplicitValue = newlineIdx !== -1;
+    const key = hasExplicitValue ? entry.slice(0, newlineIdx) : entry;
+    const value = hasExplicitValue ? entry.slice(newlineIdx + 1) : "";
+    const trimmedVal = value.trim();
+    const lowerVal = trimmedVal.toLowerCase();
+    const isBoolTrue = !hasExplicitValue || isTruthyGitConfigValue(value);
 
-    if (key === "core.bare" && value.trim().toLowerCase() === "true") {
+    if (key === "core.bare" && isBoolTrue) {
       return {
         ok: false,
         error: new GitError({
@@ -339,13 +525,66 @@ function parseAndAuditLocalConfig(
       };
     }
 
-    if (key === "core.worktree" && value.trim().length > 0) {
+    if (key === "core.worktree" && trimmedVal.length > 0) {
       return {
         ok: false,
         error: new GitError({
           code: GIT_ERROR_CODES.GIT_FAILED,
           reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
           message: "Store repository must not redirect core.worktree",
+        }),
+      };
+    }
+
+    if (
+      key === "core.repositoryformatversion" &&
+      trimmedVal !== "0" &&
+      trimmedVal !== "1"
+    ) {
+      return {
+        ok: false,
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+          message: "Unsupported git repository format version",
+        }),
+      };
+    }
+
+    if (
+      (key === "core.splitindex" ||
+        key === "core.sparsecheckout" ||
+        key === "core.sparsecheckoutcone" ||
+        key === "index.sparse") &&
+      isBoolTrue
+    ) {
+      return {
+        ok: false,
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+          message: "Unsupported git repository index or checkout mode",
+        }),
+      };
+    }
+
+    if (key.startsWith("extensions.")) {
+      const extName = key.slice("extensions.".length);
+      if (
+        extName === "objectformat" &&
+        (lowerVal === "sha1" || lowerVal === "sha256")
+      ) {
+        continue;
+      }
+      if (extName === "refstorage" && lowerVal === "files") {
+        continue;
+      }
+      return {
+        ok: false,
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+          message: "Store git repository enables an unsupported extension",
         }),
       };
     }
@@ -361,6 +600,35 @@ function parseAndAuditLocalConfig(
     const variable = key.slice(lastDot + 1);
 
     if (
+      section === "remote" &&
+      ((variable === "promisor" && isBoolTrue) ||
+        (variable === "partialclonefilter" && trimmedVal.length > 0))
+    ) {
+      return {
+        ok: false,
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+          message:
+            "Promisor and partial-clone remotes are not allowed in the memory store",
+        }),
+      };
+    }
+
+    if (section === "protocol" && variable === "allow") {
+      if (!isSafeConfigSubsection(subsection)) {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+            message:
+              "Store git config contains an unsupported protocol configuration",
+          }),
+        };
+      }
+      overrides.add(`protocol.${subsection}.allow=never`);
+    } else if (
       section === "filter" &&
       (variable === "clean" ||
         variable === "smudge" ||
@@ -606,6 +874,7 @@ export class StoreGit {
       readonly indexFile?: string;
       readonly stdin?: string;
       readonly extraConfigOverrides?: readonly string[];
+      readonly useLiteralPathspecs?: boolean;
       readonly failureReason: GitFailureReason;
       readonly failureMessage: string;
     },
@@ -621,6 +890,7 @@ export class StoreGit {
       indexFile: options.indexFile,
       extraConfigOverrides: options.extraConfigOverrides,
       includeRepoOverrides: true,
+      useLiteralPathspecs: options.useLiteralPathspecs,
       timeoutMs: this.timeoutMs,
       maxBufferBytes: this.maxBufferBytes,
       failureReason: options.failureReason,
@@ -628,18 +898,13 @@ export class StoreGit {
     });
   }
 
-  private async verifyRepoIsolation(
+  private async verifyGitDirMetadata(
     resolvedStore: string,
-    workspace: TempGitWorkspace,
+    gitDirPath: string,
   ): Promise<
-    | {
-        readonly ok: true;
-        readonly objectFormat: GitObjectFormat;
-        readonly dynamicConfigOverrides: readonly string[];
-      }
+    | { readonly ok: true; readonly realStore: string; readonly realGitDir: string }
     | { readonly ok: false; readonly error: GitError }
   > {
-    const gitDirPath = path.join(resolvedStore, ".git");
     let gitDirStat: Awaited<ReturnType<typeof fs.lstat>>;
     try {
       gitDirStat = await fs.lstat(gitDirPath);
@@ -665,7 +930,39 @@ export class StoreGit {
       };
     }
 
-    for (const redirectFile of ["commondir", "gitdir"]) {
+    let realStore: string;
+    let realGitDir: string;
+    try {
+      realStore = await fs.realpath(resolvedStore);
+      realGitDir = await fs.realpath(gitDirPath);
+    } catch {
+      return {
+        ok: false,
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+          message: "Failed to resolve store .git directory path",
+        }),
+      };
+    }
+
+    if (!normalizePathEqual(path.join(realStore, ".git"), realGitDir)) {
+      return {
+        ok: false,
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+          message: "Store .git directory must belong directly to the store",
+        }),
+      };
+    }
+
+    for (const redirectFile of [
+      "commondir",
+      "gitdir",
+      path.join("objects", "info", "alternates"),
+      path.join("objects", "info", "http-alternates"),
+    ]) {
       const check = await pathExistsOnDisk(path.join(gitDirPath, redirectFile));
       if (check.error || check.exists) {
         return {
@@ -674,10 +971,177 @@ export class StoreGit {
             code: GIT_ERROR_CODES.GIT_FAILED,
             reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
             message:
-              "Store .git directory must not redirect to another repository",
+              "Store .git directory must not redirect to another repository or object store",
           }),
         };
       }
+    }
+
+    for (const subDir of GIT_METADATA_SUBDIRS) {
+      const candidate = path.join(gitDirPath, subDir);
+      let stat: Awaited<ReturnType<typeof fs.lstat>>;
+      try {
+        stat = await fs.lstat(candidate);
+      } catch (error) {
+        if (extractOsCode(error) === "ENOENT") {
+          continue;
+        }
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+            message: "Failed to inspect store git metadata directory",
+          }),
+        };
+      }
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+            message: "Store git metadata directory must not be redirected",
+          }),
+        };
+      }
+      try {
+        const realCandidate = await fs.realpath(candidate);
+        if (!isPathInsideRoot(realGitDir, realCandidate)) {
+          return {
+            ok: false,
+            error: new GitError({
+              code: GIT_ERROR_CODES.GIT_FAILED,
+              reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+              message: "Store git metadata directory resolves outside .git",
+            }),
+          };
+        }
+      } catch {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+            message: "Failed to resolve store git metadata directory",
+          }),
+        };
+      }
+    }
+
+    for (const metaFile of GIT_METADATA_FILES) {
+      const candidate = path.join(gitDirPath, metaFile);
+      let stat: Awaited<ReturnType<typeof fs.lstat>>;
+      try {
+        stat = await fs.lstat(candidate);
+      } catch (error) {
+        if (extractOsCode(error) === "ENOENT") {
+          continue;
+        }
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+            message: "Failed to inspect store git metadata file",
+          }),
+        };
+      }
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+            message: "Store git metadata file must not be redirected",
+          }),
+        };
+      }
+    }
+
+    const packDir = path.join(gitDirPath, "objects", "pack");
+    try {
+      const packEntries = await fs.readdir(packDir, { withFileTypes: true });
+      for (const entry of packEntries) {
+        if (
+          entry.isSymbolicLink() ||
+          entry.name.toLowerCase().endsWith(".promisor")
+        ) {
+          return {
+            ok: false,
+            error: new GitError({
+              code: GIT_ERROR_CODES.GIT_FAILED,
+              reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+              message:
+                "Promisor pack files and symlinked packs are not allowed in the memory store",
+            }),
+          };
+        }
+      }
+    } catch (error) {
+      if (extractOsCode(error) !== "ENOENT") {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
+            message: "Failed to inspect store git pack directory",
+          }),
+        };
+      }
+    }
+
+    return { ok: true, realStore, realGitDir };
+  }
+
+  private async verifyRepoIsolation(
+    resolvedStore: string,
+    workspace: TempGitWorkspace,
+  ): Promise<
+    | {
+        readonly ok: true;
+        readonly objectFormat: GitObjectFormat;
+        readonly dynamicConfigOverrides: readonly string[];
+      }
+    | { readonly ok: false; readonly error: GitError }
+  > {
+    const gitDirPath = path.join(resolvedStore, ".git");
+    const metaCheck = await this.verifyGitDirMetadata(
+      resolvedStore,
+      gitDirPath,
+    );
+    if (!metaCheck.ok) {
+      return metaCheck;
+    }
+
+    let dynamicConfigOverrides: readonly string[] = [];
+    const trivialConfig = await isTrivialInitConfig(gitDirPath);
+    if (!trivialConfig) {
+      const configListResult = await this.runRepoGit(
+        resolvedStore,
+        workspace,
+        ["config", "--list", "-z"],
+        {
+          failureReason: GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+          failureMessage: "Failed to inspect local git configuration",
+        },
+      );
+      if (!configListResult.ok) {
+        return {
+          ok: false,
+          error: toGitFailure(
+            configListResult,
+            GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
+            "Failed to inspect local git configuration",
+          ),
+        };
+      }
+
+      const audited = parseAndAuditLocalConfig(configListResult.stdout);
+      if (!audited.ok) {
+        return { ok: false, error: audited.error };
+      }
+      dynamicConfigOverrides = audited.overrides;
     }
 
     const revParseResult = await this.runRepoGit(
@@ -693,6 +1157,7 @@ export class StoreGit {
         "--show-object-format",
       ],
       {
+        extraConfigOverrides: dynamicConfigOverrides,
         failureReason: GIT_FAILURE_REASONS.REPO_MISMATCH,
         failureMessage: "Failed to verify git repository root",
       },
@@ -748,8 +1213,7 @@ export class StoreGit {
       rawObjectFormat === "sha256" ? "sha256" : "sha1";
 
     try {
-      const realStore = await fs.realpath(resolvedStore);
-      const expectedGitDir = path.join(realStore, ".git");
+      const expectedGitDir = metaCheck.realGitDir;
       const realTopLevel = await fs.realpath(topLevel);
       const realGitDir = await fs.realpath(absGitDir);
       const realCommonDir = await fs.realpath(
@@ -757,7 +1221,7 @@ export class StoreGit {
       );
 
       if (
-        !normalizePathEqual(realStore, realTopLevel) ||
+        !normalizePathEqual(metaCheck.realStore, realTopLevel) ||
         !normalizePathEqual(expectedGitDir, realGitDir) ||
         !normalizePathEqual(expectedGitDir, realCommonDir)
       ) {
@@ -781,40 +1245,10 @@ export class StoreGit {
       };
     }
 
-    const auditRequired = await needsFullLocalConfigAudit(gitDirPath);
-    if (!auditRequired) {
-      return { ok: true, objectFormat, dynamicConfigOverrides: [] };
-    }
-
-    const configListResult = await this.runRepoGit(
-      resolvedStore,
-      workspace,
-      ["config", "--list", "-z"],
-      {
-        failureReason: GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
-        failureMessage: "Failed to inspect local git configuration",
-      },
-    );
-    if (!configListResult.ok) {
-      return {
-        ok: false,
-        error: toGitFailure(
-          configListResult,
-          GIT_FAILURE_REASONS.UNSAFE_REPO_CONFIG,
-          "Failed to inspect local git configuration",
-        ),
-      };
-    }
-
-    const audited = parseAndAuditLocalConfig(configListResult.stdout);
-    if (!audited.ok) {
-      return { ok: false, error: audited.error };
-    }
-
     return {
       ok: true,
       objectFormat,
-      dynamicConfigOverrides: audited.overrides,
+      dynamicConfigOverrides,
     };
   }
 
@@ -965,12 +1399,14 @@ export class StoreGit {
     resolvedStore: string,
     workspace: TempGitWorkspace,
     dynamicConfigOverrides: readonly string[],
+    indexFile?: string,
   ): Promise<GitError | null> {
     const unmergedResult = await this.runRepoGit(
       resolvedStore,
       workspace,
       ["ls-files", "--unmerged", "-z"],
       {
+        indexFile,
         extraConfigOverrides: dynamicConfigOverrides,
         failureReason: GIT_FAILURE_REASONS.STATUS_FAILED,
         failureMessage: "Failed to inspect unmerged git index entries",
@@ -1006,18 +1442,67 @@ export class StoreGit {
     return null;
   }
 
-  private async readHeadOnly(
+  private async readRefOid(
+    resolvedStore: string,
+    workspace: TempGitWorkspace,
+    dynamicConfigOverrides: readonly string[],
+    refName: string,
+  ): Promise<
+    | { readonly ok: true; readonly oid: string | null }
+    | { readonly ok: false; readonly error: GitError }
+  > {
+    const refCheck = await this.runRepoGit(
+      resolvedStore,
+      workspace,
+      ["rev-parse", "--verify", "--quiet", refName],
+      {
+        extraConfigOverrides: dynamicConfigOverrides,
+        failureReason: GIT_FAILURE_REASONS.STATUS_FAILED,
+        failureMessage: "Failed to check repository reference state",
+      },
+    );
+
+    if (refCheck.ok) {
+      const oid = refCheck.stdout.trim();
+      if (!COMMIT_OID_PATTERN.test(oid)) {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.STATUS_FAILED,
+            message: "Git returned an invalid reference identifier",
+          }),
+        };
+      }
+      return { ok: true, oid };
+    }
+
+    if (!refCheck.missing && refCheck.error.exitCode === 1) {
+      return { ok: true, oid: null };
+    }
+
+    return {
+      ok: false,
+      error: toGitFailure(
+        refCheck,
+        GIT_FAILURE_REASONS.STATUS_FAILED,
+        "Failed to check repository reference state",
+      ),
+    };
+  }
+
+  private async readHeadState(
     resolvedStore: string,
     workspace: TempGitWorkspace,
     dynamicConfigOverrides: readonly string[],
   ): Promise<
-    | { readonly ok: true; readonly headOid: string | null }
+    | { readonly ok: true; readonly head: HeadState }
     | { readonly ok: false; readonly error: GitError }
   > {
-    const headCheck = await this.runRepoGit(
+    const symResult = await this.runRepoGit(
       resolvedStore,
       workspace,
-      ["rev-parse", "--verify", "--quiet", "HEAD"],
+      ["symbolic-ref", "--quiet", "HEAD"],
       {
         extraConfigOverrides: dynamicConfigOverrides,
         failureReason: GIT_FAILURE_REASONS.STATUS_FAILED,
@@ -1025,33 +1510,104 @@ export class StoreGit {
       },
     );
 
-    if (headCheck.ok) {
-      const headOid = headCheck.stdout.trim();
-      if (!COMMIT_OID_PATTERN.test(headOid)) {
+    if (symResult.ok) {
+      const refName = symResult.stdout.trim();
+      if (
+        refName.length === 0 ||
+        !refName.startsWith("refs/") ||
+        hasControlCharacters(refName)
+      ) {
         return {
           ok: false,
           error: new GitError({
             code: GIT_ERROR_CODES.GIT_FAILED,
             reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-            message: "Git returned an invalid HEAD identifier",
+            message: "Git returned an invalid symbolic HEAD reference",
           }),
         };
       }
-      return { ok: true, headOid };
+      const refOidRes = await this.readRefOid(
+        resolvedStore,
+        workspace,
+        dynamicConfigOverrides,
+        refName,
+      );
+      if (!refOidRes.ok) {
+        return refOidRes;
+      }
+      return {
+        ok: true,
+        head: {
+          kind: "symbolic",
+          refName,
+          headOid: refOidRes.oid,
+        },
+      };
     }
 
-    if (!headCheck.missing && headCheck.error.exitCode === 1) {
-      return { ok: true, headOid: null };
+    if (!symResult.missing && symResult.error.exitCode === 1) {
+      const detachedOidRes = await this.readRefOid(
+        resolvedStore,
+        workspace,
+        dynamicConfigOverrides,
+        "HEAD",
+      );
+      if (!detachedOidRes.ok) {
+        return detachedOidRes;
+      }
+      if (detachedOidRes.oid === null) {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.STATUS_FAILED,
+            message: "Detached HEAD does not point to a valid commit",
+          }),
+        };
+      }
+      return {
+        ok: true,
+        head: {
+          kind: "detached",
+          headOid: detachedOidRes.oid,
+        },
+      };
     }
 
     return {
       ok: false,
       error: toGitFailure(
-        headCheck,
+        symResult,
         GIT_FAILURE_REASONS.STATUS_FAILED,
         "Failed to check repository HEAD state",
       ),
     };
+  }
+
+  private async checkIsAncestor(
+    resolvedStore: string,
+    workspace: TempGitWorkspace,
+    dynamicConfigOverrides: readonly string[],
+    ancestorOid: string,
+    descendantOid: string,
+  ): Promise<"yes" | "no" | "error"> {
+    const res = await this.runRepoGit(
+      resolvedStore,
+      workspace,
+      ["merge-base", "--is-ancestor", ancestorOid, descendantOid],
+      {
+        extraConfigOverrides: dynamicConfigOverrides,
+        failureReason: GIT_FAILURE_REASONS.STATUS_FAILED,
+        failureMessage: "Failed to verify commit ancestry",
+      },
+    );
+    if (res.ok) {
+      return "yes";
+    }
+    if (!res.missing && res.error.exitCode === 1) {
+      return "no";
+    }
+    return "error";
   }
 
   private async readCommitTreeOid(
@@ -1102,11 +1658,17 @@ export class StoreGit {
     workspace: TempGitWorkspace,
     dynamicConfigOverrides: readonly string[],
     paths: readonly string[],
+    indexFile?: string,
   ): Promise<
-    | { readonly ok: true; readonly entries: Map<string, TreeOrIndexEntry> }
+    | {
+        readonly ok: true;
+        readonly entries: Map<string, TreeOrIndexEntry>;
+        readonly hasUnmerged: boolean;
+      }
     | { readonly ok: false; readonly error: GitError }
   > {
     const entries = new Map<string, TreeOrIndexEntry>();
+    let hasUnmerged = false;
     const maxStdoutBytes = Math.max(
       128,
       Math.floor(this.maxBufferBytes * 0.65),
@@ -1125,6 +1687,7 @@ export class StoreGit {
         workspace,
         ["ls-files", "--stage", "-z", "--", ...chunk],
         {
+          indexFile,
           extraConfigOverrides: dynamicConfigOverrides,
           failureReason: GIT_FAILURE_REASONS.STATUS_FAILED,
           failureMessage: "Failed to inspect git index state",
@@ -1140,24 +1703,42 @@ export class StoreGit {
           ),
         };
       }
-      for (const [k, v] of parseStagedEntries(result.stdout)) {
+      const parsed = parseStagedEntries(result.stdout);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.STATUS_FAILED,
+            message: "Failed to parse git index entries",
+          }),
+        };
+      }
+      if (parsed.hasUnmerged) {
+        hasUnmerged = true;
+      }
+      for (const [k, v] of parsed.entries) {
         entries.set(k, v);
       }
     }
 
-    return { ok: true, entries };
+    return { ok: true, entries, hasUnmerged };
   }
 
-  private async inspectHeadTreeEntries(
+  private async inspectTreeEntries(
     resolvedStore: string,
     workspace: TempGitWorkspace,
     dynamicConfigOverrides: readonly string[],
+    treeRef: string,
     paths: readonly string[],
   ): Promise<
-    | { readonly ok: true; readonly entries: Map<string, TreeOrIndexEntry> }
+    | { readonly ok: true; readonly entries: Map<string, FullTreeEntry> }
     | { readonly ok: false; readonly error: GitError }
   > {
-    const entries = new Map<string, TreeOrIndexEntry>();
+    const entries = new Map<string, FullTreeEntry>();
+    if (paths.length === 0) {
+      return { ok: true, entries };
+    }
     const maxStdoutBytes = Math.max(
       128,
       Math.floor(this.maxBufferBytes * 0.65),
@@ -1174,11 +1755,11 @@ export class StoreGit {
       const result = await this.runRepoGit(
         resolvedStore,
         workspace,
-        ["ls-tree", "-r", "-z", "HEAD", "--", ...chunk],
+        ["ls-tree", "-z", treeRef, "--", ...chunk],
         {
           extraConfigOverrides: dynamicConfigOverrides,
           failureReason: GIT_FAILURE_REASONS.STATUS_FAILED,
-          failureMessage: "Failed to inspect HEAD tree entries",
+          failureMessage: "Failed to inspect git tree entries",
         },
       );
       if (!result.ok) {
@@ -1187,16 +1768,338 @@ export class StoreGit {
           error: toGitFailure(
             result,
             GIT_FAILURE_REASONS.STATUS_FAILED,
-            "Failed to inspect HEAD tree entries",
+            "Failed to inspect git tree entries",
           ),
         };
       }
-      for (const [k, v] of parseLsTreeBlobs(result.stdout)) {
+      const parsed = parseLsTreeEntries(result.stdout);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.STATUS_FAILED,
+            message: "Failed to parse git tree entries",
+          }),
+        };
+      }
+      for (const [k, v] of parsed.entries) {
         entries.set(k, v);
       }
     }
 
     return { ok: true, entries };
+  }
+
+  private async checkCaseCollisionsInTempIndex(
+    resolvedStore: string,
+    workspace: TempGitWorkspace,
+    dynamicConfigOverrides: readonly string[],
+    paths: readonly string[],
+  ): Promise<GitError | null> {
+    if (!CASE_INSENSITIVE_FS || paths.length === 0) {
+      return null;
+    }
+
+    const expectedByLower = new Map<string, string>();
+    const icaseSpecs: string[] = [];
+    for (const p of paths) {
+      expectedByLower.set(p.toLowerCase(), p);
+      icaseSpecs.push(`:(icase,literal)${p}`);
+    }
+
+    const maxStdoutBytes = Math.max(
+      128,
+      Math.floor(this.maxBufferBytes * 0.65),
+    );
+    const chunks = chunkPathsForCommand(
+      icaseSpecs,
+      MAX_ARGV_PATH_CHARS,
+      150,
+      96,
+      maxStdoutBytes,
+    );
+
+    for (const chunk of chunks) {
+      const result = await this.runRepoGit(
+        resolvedStore,
+        workspace,
+        ["ls-files", "--stage", "-z", "--", ...chunk],
+        {
+          indexFile: workspace.tempIndexFile,
+          extraConfigOverrides: dynamicConfigOverrides,
+          useLiteralPathspecs: false,
+          failureReason: GIT_FAILURE_REASONS.STATUS_FAILED,
+          failureMessage: "Failed to check case-insensitive path collisions",
+        },
+      );
+      if (!result.ok) {
+        return toGitFailure(
+          result,
+          GIT_FAILURE_REASONS.STATUS_FAILED,
+          "Failed to check case-insensitive path collisions",
+        );
+      }
+      const parsed = parseStagedEntries(result.stdout);
+      if (!parsed.ok) {
+        return new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.STATUS_FAILED,
+          message: "Failed to parse git index entries for case-collision check",
+        });
+      }
+      for (const trackedPath of parsed.entries.keys()) {
+        const expected = expectedByLower.get(trackedPath.toLowerCase());
+        if (expected !== undefined && trackedPath !== expected) {
+          return new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.STAGE_FAILED,
+            message:
+              "Target file path collides case-insensitively with a tracked path",
+          });
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private validateTargetStagedEntries(
+    snapshots: readonly TargetFileSnapshot[],
+    headTreeEntries: ReadonlyMap<string, FullTreeEntry>,
+    realIndexEntries: ReadonlyMap<string, TreeOrIndexEntry>,
+    optionalRemovedPath?: ResolvedStorePath,
+  ):
+    | { readonly ok: true; readonly shouldRemoveOptionalPath: boolean }
+    | { readonly ok: false; readonly error: GitError } {
+    for (const snap of snapshots) {
+      const rel = snap.resolved.repoRelativePath;
+      const headEntry = headTreeEntries.get(rel);
+      const idxEntry = realIndexEntries.get(rel);
+      const desired: TreeOrIndexEntry = {
+        mode: snap.mode,
+        oid: snap.expectedBlobOid,
+      };
+
+      if (
+        !entriesEqual(idxEntry, headEntry) &&
+        !entriesEqual(idxEntry, desired)
+      ) {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+            message: "Target path is already staged with different content",
+          }),
+        };
+      }
+    }
+
+    let shouldRemoveOptionalPath = false;
+    if (optionalRemovedPath !== undefined) {
+      const remRel = optionalRemovedPath.repoRelativePath;
+      const remHead = headTreeEntries.get(remRel);
+      const remIdx = realIndexEntries.get(remRel);
+
+      if (remHead !== undefined) {
+        if (remIdx !== undefined && !entriesEqual(remIdx, remHead)) {
+          return {
+            ok: false,
+            error: new GitError({
+              code: GIT_ERROR_CODES.GIT_FAILED,
+              reason: GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+              message:
+                "Removed review path is already staged with modified content",
+            }),
+          };
+        }
+        shouldRemoveOptionalPath = true;
+      } else if (remIdx !== undefined) {
+        return {
+          ok: false,
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+            message:
+              "Removed review path is staged as uncommitted content in index",
+          }),
+        };
+      }
+    }
+
+    return { ok: true, shouldRemoveOptionalPath };
+  }
+
+  private async syncRealIndexAfterCommit(
+    resolvedStore: string,
+    workspace: TempGitWorkspace,
+    dynamicConfigOverrides: readonly string[],
+    params: {
+      readonly startHead: HeadState;
+      readonly newCommitOid: string;
+      readonly snapshots: readonly TargetFileSnapshot[];
+      readonly headTreeEntries: ReadonlyMap<string, FullTreeEntry>;
+      readonly optionalRemovedPath?: ResolvedStorePath;
+      readonly shouldRemoveOptionalPath: boolean;
+      readonly zeroOid: string;
+    },
+  ): Promise<GitError | null> {
+    const gitDir = path.join(resolvedStore, ".git");
+    const indexPath = path.join(gitDir, "index");
+    const indexLockPath = path.join(gitDir, "index.lock");
+
+    let lockHandle: Awaited<ReturnType<typeof fs.open>> | undefined;
+    let renamed = false;
+
+    try {
+      lockHandle = await fs.open(indexLockPath, "wx");
+    } catch {
+      return makeIndexSyncError();
+    }
+
+    try {
+      const headNow = await this.readHeadState(
+        resolvedStore,
+        workspace,
+        dynamicConfigOverrides,
+      );
+      if (!headNow.ok) {
+        return makeIndexSyncError();
+      }
+      const expectedHeadAfter: HeadState =
+        params.startHead.kind === "symbolic"
+          ? {
+              kind: "symbolic",
+              refName: params.startHead.refName,
+              headOid: params.newCommitOid,
+            }
+          : {
+              kind: "detached",
+              headOid: params.newCommitOid,
+            };
+      if (!headStatesEqual(headNow.head, expectedHeadAfter)) {
+        return makeIndexSyncError();
+      }
+
+      await fs.rm(workspace.syncIndexFile, { force: true }).catch(() => {});
+      let hadRealIndex = false;
+      try {
+        await fs.copyFile(indexPath, workspace.syncIndexFile);
+        hadRealIndex = true;
+      } catch (error) {
+        if (extractOsCode(error) !== "ENOENT") {
+          return makeIndexSyncError();
+        }
+      }
+
+      let currentIdxEntries = new Map<string, TreeOrIndexEntry>();
+      if (hadRealIndex) {
+        const inspectPaths = [
+          ...params.snapshots.map((s) => s.resolved.repoRelativePath),
+          ...(params.shouldRemoveOptionalPath &&
+          params.optionalRemovedPath !== undefined
+            ? [params.optionalRemovedPath.repoRelativePath]
+            : []),
+        ];
+        const [unmergedErr, idxInfo] = await Promise.all([
+          this.checkUnmergedEntries(
+            resolvedStore,
+            workspace,
+            dynamicConfigOverrides,
+            workspace.syncIndexFile,
+          ),
+          this.inspectRealIndexEntries(
+            resolvedStore,
+            workspace,
+            dynamicConfigOverrides,
+            inspectPaths,
+            workspace.syncIndexFile,
+          ),
+        ]);
+        if (unmergedErr !== null || !idxInfo.ok || idxInfo.hasUnmerged) {
+          return makeIndexSyncError();
+        }
+        currentIdxEntries = idxInfo.entries;
+      }
+
+      const safeSyncParts: string[] = [];
+      let hasConflictingUserStaging = false;
+
+      for (const snap of params.snapshots) {
+        const rel = snap.resolved.repoRelativePath;
+        const desired: TreeOrIndexEntry = {
+          mode: snap.mode,
+          oid: snap.expectedBlobOid,
+        };
+        const headEntry = params.headTreeEntries.get(rel);
+        const idxEntry = currentIdxEntries.get(rel);
+
+        if (entriesEqual(idxEntry, desired)) {
+          continue;
+        }
+        if (entriesEqual(idxEntry, headEntry)) {
+          safeSyncParts.push(`${snap.mode} ${snap.expectedBlobOid}\t${rel}\0`);
+        } else {
+          hasConflictingUserStaging = true;
+        }
+      }
+
+      if (
+        params.shouldRemoveOptionalPath &&
+        params.optionalRemovedPath !== undefined
+      ) {
+        const remRel = params.optionalRemovedPath.repoRelativePath;
+        const remHead = params.headTreeEntries.get(remRel);
+        const remIdx = currentIdxEntries.get(remRel);
+
+        if (remIdx === undefined) {
+          // Already removed in real index.
+        } else if (entriesEqual(remIdx, remHead)) {
+          safeSyncParts.push(`0 ${params.zeroOid}\t${remRel}\0`);
+        } else {
+          hasConflictingUserStaging = true;
+        }
+      }
+
+      if (safeSyncParts.length > 0) {
+        const updateRes = await this.runRepoGit(
+          resolvedStore,
+          workspace,
+          ["update-index", "-z", "--index-info"],
+          {
+            indexFile: workspace.syncIndexFile,
+            stdin: safeSyncParts.join(""),
+            extraConfigOverrides: dynamicConfigOverrides,
+            failureReason: GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+            failureMessage: "Failed to synchronize real git index after commit",
+          },
+        );
+        if (!updateRes.ok) {
+          return makeIndexSyncError();
+        }
+
+        const updatedBytes = await fs.readFile(workspace.syncIndexFile);
+        await lockHandle.writeFile(updatedBytes);
+        await lockHandle.sync();
+        await lockHandle.close();
+        lockHandle = undefined;
+
+        await renameWithRetry(indexLockPath, indexPath);
+        renamed = true;
+      }
+
+      return hasConflictingUserStaging ? makeIndexSyncError() : null;
+    } catch {
+      return makeIndexSyncError();
+    } finally {
+      if (lockHandle !== undefined) {
+        await lockHandle.close().catch(() => {});
+      }
+      if (!renamed) {
+        await fs.rm(indexLockPath, { force: true }).catch(() => {});
+      }
+    }
   }
 
   private async hashTargetBlobs(
@@ -1321,7 +2224,7 @@ export class StoreGit {
             dynamicConfigOverrides,
           )
         : Promise.resolve(null),
-      this.readHeadOnly(resolvedStore, workspace, dynamicConfigOverrides),
+      this.readHeadState(resolvedStore, workspace, dynamicConfigOverrides),
       hasRealIndex
         ? this.inspectRealIndexEntries(
             resolvedStore,
@@ -1332,6 +2235,7 @@ export class StoreGit {
         : Promise.resolve({
             ok: true as const,
             entries: new Map<string, TreeOrIndexEntry>(),
+            hasUnmerged: false,
           }),
     ]);
 
@@ -1344,23 +2248,43 @@ export class StoreGit {
     if (!realIndexInfo.ok) {
       return { status: "failed", error: realIndexInfo.error };
     }
+    if (realIndexInfo.hasUnmerged) {
+      return {
+        status: "failed",
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.INDEX_UNMERGED,
+          message: "Git index contains unmerged conflict entries",
+        }),
+      };
+    }
 
-    const oldHead = headInfo.headOid;
+    const startHead = headInfo.head;
+    const oldHead = startHead.headOid;
     let oldTreeOid: string | null = null;
-    let headTreeEntries = new Map<string, TreeOrIndexEntry>();
+    let headTreeEntries = new Map<string, FullTreeEntry>();
     if (oldHead !== null) {
-      const [treeOidInfo, headTreeInfo] = await Promise.all([
+      const ancestorPaths = collectStrictAncestors(inspectPaths);
+      const [treeOidInfo, headTreeInfo, ancestorTreeInfo] = await Promise.all([
         this.readCommitTreeOid(
           resolvedStore,
           workspace,
           dynamicConfigOverrides,
           oldHead,
         ),
-        this.inspectHeadTreeEntries(
+        this.inspectTreeEntries(
           resolvedStore,
           workspace,
           dynamicConfigOverrides,
+          oldHead,
           inspectPaths,
+        ),
+        this.inspectTreeEntries(
+          resolvedStore,
+          workspace,
+          dynamicConfigOverrides,
+          oldHead,
+          ancestorPaths,
         ),
       ]);
       if (!treeOidInfo.ok) {
@@ -1369,8 +2293,40 @@ export class StoreGit {
       if (!headTreeInfo.ok) {
         return { status: "failed", error: headTreeInfo.error };
       }
+      if (!ancestorTreeInfo.ok) {
+        return { status: "failed", error: ancestorTreeInfo.error };
+      }
       oldTreeOid = treeOidInfo.treeOid;
       headTreeEntries = headTreeInfo.entries;
+
+      // Reject D/F conflicts where a target replaces a tracked directory or submodule,
+      // or adds a child beneath a formerly tracked non-directory.
+      for (const entry of headTreeEntries.values()) {
+        if (entry.type !== "blob") {
+          return {
+            status: "failed",
+            error: new GitError({
+              code: GIT_ERROR_CODES.GIT_FAILED,
+              reason: GIT_FAILURE_REASONS.STAGE_FAILED,
+              message:
+                "Target file path conflicts with a tracked directory or gitlink",
+            }),
+          };
+        }
+      }
+      for (const entry of ancestorTreeInfo.entries.values()) {
+        if (entry.type !== "tree") {
+          return {
+            status: "failed",
+            error: new GitError({
+              code: GIT_ERROR_CODES.GIT_FAILED,
+              reason: GIT_FAILURE_REASONS.STAGE_FAILED,
+              message:
+                "Target file path conflicts with a tracked ancestor file",
+            }),
+          };
+        }
+      }
     }
 
     const snapshots: TargetFileSnapshot[] = [];
@@ -1404,16 +2360,8 @@ export class StoreGit {
       }
 
       let rawBytes: Buffer;
-      let fileMode = "100644";
       try {
         rawBytes = await fs.readFile(target.absolutePath);
-        if (process.platform === "win32") {
-          fileMode =
-            headTreeEntries.get(target.repoRelativePath)?.mode ?? "100644";
-        } else {
-          const stat = await fs.lstat(target.absolutePath);
-          fileMode = (stat.mode & 0o111) !== 0 ? "100755" : "100644";
-        }
       } catch {
         return {
           status: "failed",
@@ -1426,61 +2374,48 @@ export class StoreGit {
       }
 
       const expectedBlobOid = computeGitBlobOid(rawBytes, objectFormat);
-      const headEntry = headTreeEntries.get(target.repoRelativePath);
-      const idxEntry = realIndexInfo.entries.get(target.repoRelativePath);
-
-      const stagedDiffersFromHead = idxEntry?.oid !== headEntry?.oid;
-      if (
-        stagedDiffersFromHead &&
-        (idxEntry === undefined || idxEntry.oid !== expectedBlobOid)
-      ) {
-        return {
-          status: "failed",
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
-            message: "Target path is already staged with different content",
-          }),
-        };
-      }
-
       snapshots.push({
         resolved: target,
-        mode: fileMode,
+        mode: REGULAR_FILE_MODE,
         expectedBlobOid,
       });
     }
 
-    let shouldRemoveOptionalPath = false;
-    if (options.optionalRemovedPath !== undefined) {
-      const remRel = options.optionalRemovedPath.repoRelativePath;
-      const remHead = headTreeEntries.get(remRel);
-      const remIdx = realIndexInfo.entries.get(remRel);
+    const preflightStagedCheck = this.validateTargetStagedEntries(
+      snapshots,
+      headTreeEntries,
+      realIndexInfo.entries,
+      options.optionalRemovedPath,
+    );
+    if (!preflightStagedCheck.ok) {
+      return { status: "failed", error: preflightStagedCheck.error };
+    }
+    const { shouldRemoveOptionalPath } = preflightStagedCheck;
 
-      if (remHead !== undefined) {
-        if (remIdx !== undefined && remIdx.oid !== remHead.oid) {
-          return {
-            status: "failed",
-            error: new GitError({
-              code: GIT_ERROR_CODES.GIT_FAILED,
-              reason: GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
-              message:
-                "Removed review path is already staged with modified content",
-            }),
-          };
-        }
-        shouldRemoveOptionalPath = true;
-      } else if (remIdx !== undefined) {
-        return {
-          status: "failed",
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
-            message:
-              "Removed review path is staged as uncommitted content in index",
-          }),
-        };
+    let expectedChangedCount = 0;
+    for (const snap of snapshots) {
+      const headEntry = headTreeEntries.get(snap.resolved.repoRelativePath);
+      if (
+        !entriesEqual(headEntry, {
+          mode: snap.mode,
+          oid: snap.expectedBlobOid,
+        })
+      ) {
+        expectedChangedCount += 1;
       }
+    }
+    if (shouldRemoveOptionalPath) {
+      expectedChangedCount += 1;
+    }
+    if (expectedChangedCount === 0) {
+      return {
+        status: "failed",
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.NOTHING_TO_COMMIT,
+          message: "Nothing to commit for the requested paths",
+        }),
+      };
     }
 
     // Hash target bytes into object DB and seed private temp index from HEAD in parallel.
@@ -1516,6 +2451,18 @@ export class StoreGit {
           "Failed to initialize temporary git index from HEAD",
         ),
       };
+    }
+
+    if (oldHead !== null) {
+      const caseCollisionErr = await this.checkCaseCollisionsInTempIndex(
+        resolvedStore,
+        workspace,
+        dynamicConfigOverrides,
+        inspectPaths,
+      );
+      if (caseCollisionErr !== null) {
+        return { status: "failed", error: caseCollisionErr };
+      }
     }
 
     const indexInfoParts: string[] = snapshots.map(
@@ -1597,6 +2544,107 @@ export class StoreGit {
       };
     }
 
+    // Verify exact resulting tree: every requested entry matches exact mode & blob OID,
+    // optional removed path is absent, and total changed file count equals expectedChangedCount.
+    const baseTreeForDiff = oldTreeOid ?? emptyTreeOidForFormat(objectFormat);
+    const [newTreeEntriesInfo, shortstatResult] = await Promise.all([
+      this.inspectTreeEntries(
+        resolvedStore,
+        workspace,
+        dynamicConfigOverrides,
+        newTreeOid,
+        inspectPaths,
+      ),
+      this.runRepoGit(
+        resolvedStore,
+        workspace,
+        [
+          "diff-tree",
+          "-r",
+          "--no-renames",
+          "--no-textconv",
+          "--no-ext-diff",
+          "--shortstat",
+          baseTreeForDiff,
+          newTreeOid,
+        ],
+        {
+          extraConfigOverrides: dynamicConfigOverrides,
+          failureReason: GIT_FAILURE_REASONS.COMMIT_FAILED,
+          failureMessage: "Failed to verify resulting git tree delta",
+        },
+      ),
+    ]);
+
+    if (!newTreeEntriesInfo.ok) {
+      return { status: "failed", error: newTreeEntriesInfo.error };
+    }
+    if (!shortstatResult.ok) {
+      return {
+        status: "failed",
+        error: toGitFailure(
+          shortstatResult,
+          GIT_FAILURE_REASONS.COMMIT_FAILED,
+          "Failed to verify resulting git tree delta",
+        ),
+      };
+    }
+
+    for (const snap of snapshots) {
+      const entry = newTreeEntriesInfo.entries.get(
+        snap.resolved.repoRelativePath,
+      );
+      if (
+        entry === undefined ||
+        entry.type !== "blob" ||
+        entry.mode !== snap.mode ||
+        entry.oid !== snap.expectedBlobOid
+      ) {
+        return {
+          status: "failed",
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.COMMIT_FAILED,
+            message:
+              "Resulting git tree omitted or altered a requested memory path",
+          }),
+        };
+      }
+    }
+
+    if (
+      shouldRemoveOptionalPath &&
+      options.optionalRemovedPath !== undefined &&
+      newTreeEntriesInfo.entries.has(
+        options.optionalRemovedPath.repoRelativePath,
+      )
+    ) {
+      return {
+        status: "failed",
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.COMMIT_FAILED,
+          message:
+            "Resulting git tree did not remove the requested review path",
+        }),
+      };
+    }
+
+    const actualChangedCount = parseShortstatChangedFiles(
+      shortstatResult.stdout,
+    );
+    if (actualChangedCount !== expectedChangedCount) {
+      return {
+        status: "failed",
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.COMMIT_FAILED,
+          message:
+            "Resulting git tree changed paths outside the requested commit scope",
+        }),
+      };
+    }
+
     if (options.beforeCommit !== undefined) {
       try {
         await options.beforeCommit();
@@ -1612,7 +2660,7 @@ export class StoreGit {
       }
     }
 
-    // Re-verify targets exist and bytes did not change, and no lock/merge appeared.
+    // Re-verify targets exist and bytes did not change, and no lock/merge/HEAD/index race appeared.
     for (const snap of snapshots) {
       let inspected: Awaited<ReturnType<typeof inspectStoreFilePath>>;
       try {
@@ -1675,6 +2723,76 @@ export class StoreGit {
       return { status: "failed", error: postStageMarkerError };
     }
 
+    const postIndexExistsCheck = await pathExistsOnDisk(
+      path.join(resolvedStore, ".git", "index"),
+    );
+    const hasPostRealIndex =
+      postIndexExistsCheck.error || postIndexExistsCheck.exists;
+
+    const [postHeadInfo, postUnmergedError, postRealIndexInfo] =
+      await Promise.all([
+        this.readHeadState(resolvedStore, workspace, dynamicConfigOverrides),
+        hasPostRealIndex
+          ? this.checkUnmergedEntries(
+              resolvedStore,
+              workspace,
+              dynamicConfigOverrides,
+            )
+          : Promise.resolve(null),
+        hasPostRealIndex
+          ? this.inspectRealIndexEntries(
+              resolvedStore,
+              workspace,
+              dynamicConfigOverrides,
+              inspectPaths,
+            )
+          : Promise.resolve({
+              ok: true as const,
+              entries: new Map<string, TreeOrIndexEntry>(),
+              hasUnmerged: false,
+            }),
+      ]);
+
+    if (!postHeadInfo.ok) {
+      return { status: "failed", error: postHeadInfo.error };
+    }
+    if (!headStatesEqual(postHeadInfo.head, startHead)) {
+      return {
+        status: "failed",
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.CONCURRENT_HEAD_CHANGE,
+          message: "Repository HEAD changed before commit could be applied",
+        }),
+      };
+    }
+    if (postUnmergedError !== null) {
+      return { status: "failed", error: postUnmergedError };
+    }
+    if (!postRealIndexInfo.ok) {
+      return { status: "failed", error: postRealIndexInfo.error };
+    }
+    if (postRealIndexInfo.hasUnmerged) {
+      return {
+        status: "failed",
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.INDEX_UNMERGED,
+          message: "Git index contains unmerged conflict entries",
+        }),
+      };
+    }
+
+    const postStagedCheck = this.validateTargetStagedEntries(
+      snapshots,
+      headTreeEntries,
+      postRealIndexInfo.entries,
+      options.optionalRemovedPath,
+    );
+    if (!postStagedCheck.ok) {
+      return { status: "failed", error: postStagedCheck.error };
+    }
+
     const commitTreeArgs =
       oldHead !== null
         ? ["commit-tree", newTreeOid, "-p", oldHead]
@@ -1715,26 +2833,165 @@ export class StoreGit {
       };
     }
 
-    // Single atomic commit step: compare-and-swap HEAD from oldHead (or zeroOid) to newCommitOid.
+    // Bind ref transaction directly to the captured branch ref or detached HEAD identity.
+    const updateTargetRef =
+      startHead.kind === "symbolic" ? startHead.refName : "HEAD";
+    const expectedOldOid = oldHead ?? zeroOid;
     const updateRefResult = await this.runRepoGit(
       resolvedStore,
       workspace,
-      ["update-ref", "HEAD", newCommitOid, oldHead ?? zeroOid],
+      ["update-ref", "--no-deref", "--stdin", "-z"],
       {
+        stdin: `update ${updateTargetRef}\0${newCommitOid}\0${expectedOldOid}\0`,
         extraConfigOverrides: dynamicConfigOverrides,
         failureReason: GIT_FAILURE_REASONS.COMMIT_FAILED,
-        failureMessage: "Failed to update repository HEAD for commit",
+        failureMessage: "Failed to update repository reference for commit",
       },
     );
 
-    // Always decide the outcome from actual repository HEAD state.
-    const headAfterCheck = await this.readHeadOnly(
+    const finalizeCommitted = async (): Promise<GitCommitResult> => {
+      const indexSyncError = await this.syncRealIndexAfterCommit(
+        resolvedStore,
+        workspace,
+        dynamicConfigOverrides,
+        {
+          startHead,
+          newCommitOid,
+          snapshots,
+          headTreeEntries,
+          optionalRemovedPath: options.optionalRemovedPath,
+          shouldRemoveOptionalPath,
+          zeroOid,
+        },
+      );
+      return indexSyncError !== null
+        ? {
+            status: "committed",
+            commit: newCommitOid,
+            indexSyncError,
+          }
+        : {
+            status: "committed",
+            commit: newCommitOid,
+          };
+    };
+
+    // A successful ref transaction guarantees the commit was applied; never trigger caller rollback.
+    if (updateRefResult.ok) {
+      return finalizeCommitted();
+    }
+
+    const isAmbiguousUpdateError =
+      updateRefResult.missing ||
+      updateRefResult.error.reason === GIT_FAILURE_REASONS.TIMEOUT ||
+      updateRefResult.error.reason === GIT_FAILURE_REASONS.OUTPUT_TOO_LARGE ||
+      updateRefResult.error.exitCode === undefined;
+
+    if (startHead.kind === "symbolic") {
+      const refAfterCheck = await this.readRefOid(
+        resolvedStore,
+        workspace,
+        dynamicConfigOverrides,
+        startHead.refName,
+      );
+      if (!refAfterCheck.ok) {
+        return {
+          status: "failed",
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE,
+            message:
+              "Git commit outcome could not be verified from original branch reference",
+          }),
+        };
+      }
+
+      if (refAfterCheck.oid === newCommitOid) {
+        return finalizeCommitted();
+      }
+
+      if (refAfterCheck.oid !== null) {
+        const ancestry = await this.checkIsAncestor(
+          resolvedStore,
+          workspace,
+          dynamicConfigOverrides,
+          newCommitOid,
+          refAfterCheck.oid,
+        );
+        if (ancestry === "yes") {
+          return finalizeCommitted();
+        }
+        if (ancestry === "error") {
+          return {
+            status: "failed",
+            error: new GitError({
+              code: GIT_ERROR_CODES.GIT_FAILED,
+              reason: GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE,
+              message:
+                "Git commit outcome could not be verified from original branch history",
+            }),
+          };
+        }
+      }
+
+      if (isAmbiguousUpdateError) {
+        return {
+          status: "failed",
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE,
+            message:
+              "Git commit outcome could not be proved unapplied after ambiguous ref update error",
+          }),
+        };
+      }
+
+      const headAfterCheck = await this.readHeadState(
+        resolvedStore,
+        workspace,
+        dynamicConfigOverrides,
+      );
+      if (!headAfterCheck.ok) {
+        return {
+          status: "failed",
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE,
+            message: "Git commit outcome could not be verified from HEAD state",
+          }),
+        };
+      }
+      if (
+        !headStatesEqual(headAfterCheck.head, startHead) ||
+        refAfterCheck.oid !== oldHead
+      ) {
+        return {
+          status: "failed",
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.CONCURRENT_HEAD_CHANGE,
+            message: "Repository HEAD changed before commit could be applied",
+          }),
+        };
+      }
+
+      return {
+        status: "failed",
+        error: toGitFailure(
+          updateRefResult,
+          GIT_FAILURE_REASONS.COMMIT_FAILED,
+          "Failed to update repository reference for commit",
+        ),
+      };
+    }
+
+    // Detached HEAD verification after update-ref failure.
+    const detachedAfterCheck = await this.readHeadState(
       resolvedStore,
       workspace,
       dynamicConfigOverrides,
     );
-
-    if (!headAfterCheck.ok) {
+    if (!detachedAfterCheck.ok) {
       return {
         status: "failed",
         error: new GitError({
@@ -1745,50 +3002,63 @@ export class StoreGit {
       };
     }
 
-    if (headAfterCheck.headOid === newCommitOid) {
-      // Verified committed! Update only the committed paths in the real index.
-      await this.runRepoGit(
+    if (detachedAfterCheck.head.kind === "detached") {
+      if (detachedAfterCheck.head.headOid === newCommitOid) {
+        return finalizeCommitted();
+      }
+      const ancestry = await this.checkIsAncestor(
         resolvedStore,
         workspace,
-        ["update-index", "-z", "--index-info"],
-        {
-          stdin: indexInfoPayload,
-          extraConfigOverrides: dynamicConfigOverrides,
-          failureReason: GIT_FAILURE_REASONS.STAGE_FAILED,
-          failureMessage: "Failed to synchronize real git index after commit",
-        },
+        dynamicConfigOverrides,
+        newCommitOid,
+        detachedAfterCheck.head.headOid,
       );
+      if (ancestry === "yes") {
+        return finalizeCommitted();
+      }
+      if (ancestry === "error") {
+        return {
+          status: "failed",
+          error: new GitError({
+            code: GIT_ERROR_CODES.GIT_FAILED,
+            reason: GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE,
+            message:
+              "Git commit outcome could not be verified from detached HEAD history",
+          }),
+        };
+      }
+    }
 
+    if (isAmbiguousUpdateError) {
       return {
-        status: "committed",
-        commit: newCommitOid,
+        status: "failed",
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE,
+          message:
+            "Git commit outcome could not be proved unapplied after ambiguous ref update error",
+        }),
       };
     }
 
-    if (headAfterCheck.headOid === oldHead) {
+    if (!headStatesEqual(detachedAfterCheck.head, startHead)) {
       return {
         status: "failed",
-        error: updateRefResult.ok
-          ? new GitError({
-              code: GIT_ERROR_CODES.GIT_FAILED,
-              reason: GIT_FAILURE_REASONS.COMMIT_FAILED,
-              message: "Repository HEAD did not advance after commit",
-            })
-          : toGitFailure(
-              updateRefResult,
-              GIT_FAILURE_REASONS.COMMIT_FAILED,
-              "Failed to update repository HEAD for commit",
-            ),
+        error: new GitError({
+          code: GIT_ERROR_CODES.GIT_FAILED,
+          reason: GIT_FAILURE_REASONS.CONCURRENT_HEAD_CHANGE,
+          message: "Repository HEAD changed before commit could be applied",
+        }),
       };
     }
 
     return {
       status: "failed",
-      error: new GitError({
-        code: GIT_ERROR_CODES.GIT_FAILED,
-        reason: GIT_FAILURE_REASONS.CONCURRENT_HEAD_CHANGE,
-        message: "Repository HEAD changed before commit could be applied",
-      }),
+      error: toGitFailure(
+        updateRefResult,
+        GIT_FAILURE_REASONS.COMMIT_FAILED,
+        "Failed to update repository reference for commit",
+      ),
     };
   }
 
@@ -1882,14 +3152,17 @@ export class StoreGit {
     const inspectedPaths: ResolvedStorePath[] = [];
     for (const rawPath of input.filePaths) {
       const inspected = await inspectStoreFilePath(resolvedStore, rawPath);
-      if (seen.has(inspected.repoRelativePath)) {
+      const dedupeKey = CASE_INSENSITIVE_FS
+        ? inspected.repoRelativePath.toLowerCase()
+        : inspected.repoRelativePath;
+      if (seen.has(dedupeKey)) {
         throw new GitError({
           code: GIT_ERROR_CODES.INVALID_GIT_INPUT,
           reason: GIT_FAILURE_REASONS.INVALID_METADATA,
           message: "Import commit paths must not contain duplicates",
         });
       }
-      seen.add(inspected.repoRelativePath);
+      seen.add(dedupeKey);
       inspectedPaths.push(inspected);
     }
 
@@ -1986,14 +3259,17 @@ export class StoreGit {
         resolvedStore,
         entry.filePath,
       );
-      if (seenPaths.has(inspected.repoRelativePath)) {
+      const dedupeKey = CASE_INSENSITIVE_FS
+        ? inspected.repoRelativePath.toLowerCase()
+        : inspected.repoRelativePath;
+      if (seenPaths.has(dedupeKey)) {
         throw new GitError({
           code: GIT_ERROR_CODES.INVALID_GIT_INPUT,
           reason: GIT_FAILURE_REASONS.INVALID_METADATA,
           message: "Catchup entries must not contain duplicate file paths",
         });
       }
-      seenPaths.add(inspected.repoRelativePath);
+      seenPaths.add(dedupeKey);
 
       const list = grouped.get(writer);
       if (list === undefined) {
@@ -2069,6 +3345,9 @@ export class StoreGit {
             writer,
             count: writerPaths.length,
             commit: commitResult.commit,
+            ...(commitResult.indexSyncError !== undefined
+              ? { indexSyncError: commitResult.indexSyncError }
+              : {}),
           });
         }
 
@@ -2100,9 +3379,11 @@ export class StoreGit {
         resolvedStore,
         input.removedReviewPath,
       );
-      if (
-        resolvedRemoved.repoRelativePath === inspectedTarget.repoRelativePath
-      ) {
+      const sameApprovalPath = CASE_INSENSITIVE_FS
+        ? resolvedRemoved.repoRelativePath.toLowerCase() ===
+          inspectedTarget.repoRelativePath.toLowerCase()
+        : resolvedRemoved.repoRelativePath === inspectedTarget.repoRelativePath;
+      if (sameApprovalPath) {
         throw new GitError({
           code: GIT_ERROR_CODES.INVALID_GIT_INPUT,
           reason: GIT_FAILURE_REASONS.INVALID_METADATA,
@@ -2166,16 +3447,17 @@ export class StoreGit {
         }
 
         const { objectFormat, dynamicConfigOverrides } = ensureResult;
-        const headInfo = await this.readHeadOnly(
+        const headInfo = await this.readRefOid(
           resolvedStore,
           workspace,
           dynamicConfigOverrides,
+          "HEAD",
         );
         if (!headInfo.ok) {
           return { status: "failed", error: headInfo.error };
         }
 
-        const { headOid } = headInfo;
+        const headOid = headInfo.oid;
         let headBlobs = new Map<string, TreeOrIndexEntry>();
 
         if (headOid !== null) {
@@ -2199,7 +3481,23 @@ export class StoreGit {
               ),
             };
           }
-          headBlobs = parseLsTreeBlobs(treeResult.stdout);
+          const parsedTree = parseLsTreeEntries(treeResult.stdout);
+          if (!parsedTree.ok) {
+            return {
+              status: "failed",
+              error: new GitError({
+                code: GIT_ERROR_CODES.GIT_FAILED,
+                reason: GIT_FAILURE_REASONS.STATUS_FAILED,
+                message: "Failed to parse committed store files",
+              }),
+            };
+          }
+          headBlobs = new Map<string, TreeOrIndexEntry>();
+          for (const [k, v] of parsedTree.entries) {
+            if (v.type === "blob") {
+              headBlobs.set(k, { mode: v.mode, oid: v.oid });
+            }
+          }
         }
 
         let liveFiles: string[];
@@ -2232,7 +3530,10 @@ export class StoreGit {
           try {
             const rawBytes = await fs.readFile(absPath);
             const liveOid = computeGitBlobOid(rawBytes, objectFormat);
-            if (liveOid !== headEntry.oid) {
+            if (
+              headEntry.mode !== REGULAR_FILE_MODE ||
+              liveOid !== headEntry.oid
+            ) {
               modifiedSinceCommit.push(repoRel);
             }
           } catch (error) {
