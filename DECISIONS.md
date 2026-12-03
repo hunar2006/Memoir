@@ -2,7 +2,7 @@
 
 Dated log. The Head owns this file. New decisions are added at the bottom of their table; nothing is deleted, superseded entries say so.
 
-Spec level open questions (OQ-1 to OQ-23) live in [SPEC.md section 16](SPEC.md#16-open-questions). This file holds the project level ones (OD-n).
+Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#16-open-questions). This file holds the project level ones (OD-n).
 
 ## Decided
 
@@ -14,7 +14,7 @@ Spec level open questions (OQ-1 to OQ-23) live in [SPEC.md section 16](SPEC.md#1
 | D-04 | 2026-12-03 | Storage: plain markdown files with YAML frontmatter (id, project, tags, writer, created, status) in a folder the user owns; SQLite full text index rebuilt from the files. |
 | D-05 | 2026-12-03 | History: every save becomes a git commit naming the tool that wrote it. |
 | D-06 | 2026-12-03 | Tools: exactly four, `save_memory`, `search_memory`, `get_project`, `list_memories`. |
-| D-07 | 2026-12-03 | Identity: each client is identified by its own MCP config entry (env var such as `MEMORY_CLIENT`), never by anything the model claims in tool arguments. |
+| D-07 | 2026-12-03 | Identity: each client is identified by its own MCP config entry (env var such as `MEMORY_CLIENT`), never by anything the model claims in tool arguments. Env var name set by D-20 (`MEMOIR_CLIENT`). |
 | D-08 | 2026-12-03 | Permissions: a file sets read, write and projects per client. |
 | D-09 | 2026-12-03 | Safety: every save is checked before storage; outcomes are store, store with a visible flag, or send to a review folder. Detected secrets are refused and never stored. |
 | D-10 | 2026-12-03 | Importers: the user's own ChatGPT data export ZIP and pasted Claude memory text, through the same checks. |
@@ -27,16 +27,25 @@ Spec level open questions (OQ-1 to OQ-23) live in [SPEC.md section 16](SPEC.md#1
 | D-17 | 2026-12-03 | Relicensing copied Palizade files to MIT requires checking Palizade's commit history for outside contributors; otherwise those files stay Apache 2.0 with license and notice. (Check done, see OD-4.) |
 | D-18 | 2026-12-03 | Hard rules 1 to 9 and team roles as written in AGENTS.md. |
 | D-19 | 2026-12-03 | Build phases 1 to 7 with "done when" gates, no dates, as in TASKS.md. |
+| D-20 | 2026-12-03 | Name: Memoir. npm package `@hunar2006/memoir` (the unscoped `memoir-mcp` belongs to another MCP memory server and `memoir` was unpublished, so the scope avoids a clash). CLI command `memoir`. Env vars `MEMOIR_CLIENT` and `MEMOIR_HOME`. Closes OD-1 and OQ-1. Owner decision, PR #1 review. |
+| D-21 | 2026-12-03 | Language: TypeScript on Node 22.13+. Closes OD-2. Owner decision, PR #1 review. |
+| D-22 | 2026-12-03 | Package manager: pnpm. Closes OD-5. Owner decision, PR #1 review. |
+| D-23 | 2026-12-03 | Default store when `MEMOIR_HOME` is unset: a visible folder named `Memoir` in the user's home directory. Closes OQ-2. Owner decision, PR #1 review. |
+| D-24 | 2026-12-03 | Memory ids: ULID generated with Node's built in `crypto`, no new dependency. Closes OQ-3. Owner decision, PR #1 review. |
+| D-25 | 2026-12-03 | `project` is required on save; `global` holds notes that apply everywhere. Closes OQ-5. Owner decision, PR #1 review. |
+| D-26 | 2026-12-03 | SQLite through `node:sqlite`. FTS5 and `bm25` checked on Node 22 on Linux; P0-03's CI must confirm them on Windows, and this decision reopens if they fail there. Closes OQ-16. Owner decision, PR #1 review. |
+| D-27 | 2026-12-03 | Files added or edited outside the server are checked when they enter the index. Secret or review tier files stay out of the index and are left untouched; external files get writer `user` (SPEC 10.1). Closes OQ-15. Owner decision, PR #1 review. |
+| D-28 | 2026-12-03 | Git missing: save without history and warn once per server process (`GIT_UNAVAILABLE`), instead of deleting the file. The rollback on a failed commit (SPEC 11.6) applies only when git is present. Owner decision, PR #1 review. |
 
 ## Open
 
 | ID | Question | Options | Proposal |
 |---|---|---|---|
-| OD-1 | Product name (also npm package, CLI, env var prefix, default store folder) | Keep the working name Memoir; or pick another | Owner picks. Must pass rule 2 and be free on npm and GitHub. "Memoir" works as a repo name; npm availability not checked. |
-| OD-2 | TypeScript or Python | TypeScript; Python | **TypeScript** on Node 22.13+: matches Palizade, so the ported detectors need no rewrite, and MCP clients launch Node servers with `npx`. |
+| OD-1 | Product name (also npm package, CLI, env var prefix, default store folder) | Keep the working name Memoir; or pick another | **Decided 2026-12-03: D-20.** |
+| OD-2 | TypeScript or Python | TypeScript; Python | **Decided 2026-12-03: D-21** (TypeScript on Node 22.13+). Reason: matches Palizade, so the ported detectors need no rewrite, and MCP clients launch Node servers with `npx`. |
 | OD-3 | Copy or depend on Palizade's detectors | Copy the four files into `src/safety/vendor/palizade/`; depend on `@palizade/detectors` | **Copy.** The package's `package.json` depends on `@huggingface/transformers` and its index reexports the ONNX and PromptGuard modules, which D-13 excludes and which would make installs heavy. The four files have no npm imports. Cost: fixes in Palizade must be ported by hand. |
 | OD-4 | License of copied files | Relicense to MIT; keep Apache 2.0 with LICENSE and NOTICE | See finding below. Owner decides. |
-| OD-5 | Package manager | pnpm; npm | **pnpm**, matching Palizade. |
+| OD-5 | Package manager | pnpm; npm | **Decided 2026-12-03: D-22** (pnpm, matching Palizade). |
 | OD-6 | Who clicks merge | Owner merges after Supervisor approval; Supervisor merges | **Owner merges**, since pushes and merges run as `hunar2006`. |
 
 ### OD-4 finding (checked 2026-12-03)

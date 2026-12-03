@@ -1,4 +1,4 @@
-# SPEC: Memoir (working name)
+# SPEC: Memoir
 
 Source of truth for v1. Owned by the Head. Builders implement exactly what is written here; anything not written here is not in scope.
 
@@ -23,10 +23,10 @@ A local MCP server over stdio that lets a person's AI tools share one memory, sa
 
 ```
  Claude Desktop ─┐                     one server process per client, each launched by its client
- Claude Code ────┤  stdio (JSON-RPC)   with its own MEMORY_CLIENT value
+ Claude Code ────┤  stdio (JSON-RPC)   with its own MEMOIR_CLIENT value
  Cursor ─────────┤ ───────────────────▶ ┌──────────────────────────────────────────┐
  Codex ──────────┘                      │ MCP server                               │
-                                        │  1 identity   (MEMORY_CLIENT, env only)  │
+                                        │  1 identity   (MEMOIR_CLIENT, env only)  │
                                         │  2 permissions (permissions.yaml)        │
                                         │  3 safety     (secrets, heuristic, tiers)│
                                         │  4 store      (markdown files, lock)     │
@@ -41,7 +41,7 @@ A local MCP server over stdio that lets a person's AI tools share one memory, sa
 2. The files are the truth. The index can be deleted and rebuilt at any time.
 3. stdout carries only MCP messages. All logs go to stderr.
 
-Proposed repo layout (TypeScript, pending OD-2 in DECISIONS.md):
+Repo layout (TypeScript on Node 22.13+, pnpm; D-21 and D-22 in DECISIONS.md):
 
 ```
 src/server/       MCP stdio server, tool registration
@@ -76,7 +76,7 @@ evals/            evaluation set, Supervisor only (docs/evals/README.md)
   .write.lock               present only while a write is in progress
 ```
 
-1. `<store>` comes from the `MEMORY_HOME` env var. **OPEN QUESTION (OQ-2):** default location when `MEMORY_HOME` is unset (depends on the product name, OQ-1).
+1. `<store>` comes from the `MEMOIR_HOME` env var. When it is unset, the store is a visible folder named `Memoir` in the user's home directory: `path.join(os.homedir(), "Memoir")`, for example `C:\Users\you\Memoir` on Windows (D-23).
 2. Project slug: `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`, and not a Windows device name (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`). Any other value is rejected, so no input can reach a path outside `projects/<slug>/`.
 3. A project folder is created on its first save.
 4. Tools never read or write `permissions.yaml`, `review/`, `.git/` or `.index/` directly.
@@ -101,36 +101,36 @@ Prefers pnpm over npm in every repo.
 
 | Field | Type | Rules |
 |---|---|---|
-| `id` | string | Unique, filename safe. **OPEN QUESTION (OQ-3):** id format (proposed ULID: sortable, 26 chars). |
+| `id` | string | ULID: 26 characters, Crockford base32, sortable by time. Built with Node's `crypto` (48 bit millisecond time plus 80 random bits from `crypto.getRandomValues`); no dependency (D-24). |
 | `project` | string | Project slug (section 3). Matches the folder it is in. |
 | `tags` | string[] | 0 to 10 tags, each `^[a-z0-9][a-z0-9-]{0,31}$`. |
-| `writer` | string | Client id from `MEMORY_CLIENT`, or an importer id (`import-chatgpt`, `import-claude`). Never from tool arguments. |
+| `writer` | string | Client id from `MEMOIR_CLIENT`, an importer id (`import-chatgpt`, `import-claude`), or `user` for a file added or edited outside the server (section 10.1). Never from tool arguments. |
 | `created` | string | UTC ISO 8601, second precision, `Z` suffix. |
 | `status` | enum | `active`, `flagged` or `review`. |
 | `flags` | string[] | Only when status is `flagged` or `review`: safety labels that fired (section 9). Added to the five fields above so the flag is visible in the file. |
 
 Body: the memory text after hidden Unicode stripping, CRLF converted to LF. **OPEN QUESTION (OQ-4):** maximum body size (proposed 8,000 characters; larger saves return `CONTENT_TOO_LARGE`).
 
-No update or delete in v1: the user edits or deletes files by hand. **OPEN QUESTION (OQ-15):** how hand edited or externally added files are treated (section 10).
+No update or delete in v1: the user edits or deletes files by hand. Files added or edited outside the server are checked before they are indexed (section 10.1).
 
 ## 5. Client identity
 
-1. Each client's MCP config launches the server with `MEMORY_CLIENT=<client-id>` in `env`. That value is the only source of identity.
-2. Client id: `^[a-z0-9][a-z0-9-]{0,39}$`. Reserved, cannot be used as `MEMORY_CLIENT`: `import-chatgpt`, `import-claude`, `user`.
-3. Missing or invalid `MEMORY_CLIENT`: the server starts, and every tool call returns `CLIENT_UNIDENTIFIED` with a message naming the env var to set. This shows the fix inside the client instead of a silent crash.
+1. Each client's MCP config launches the server with `MEMOIR_CLIENT=<client-id>` in `env`. That value is the only source of identity.
+2. Client id: `^[a-z0-9][a-z0-9-]{0,39}$`. Reserved, cannot be used as `MEMOIR_CLIENT`: `import-chatgpt`, `import-claude`, `user`.
+3. Missing or invalid `MEMOIR_CLIENT`: the server starts, and every tool call returns `CLIENT_UNIDENTIFIED` with a message naming the env var to set. This shows the fix inside the client instead of a silent crash.
 4. Tool input schemas set `additionalProperties: false`, so a `writer`, `client` or similar argument is rejected with `INVALID_INPUT`.
 5. Threat model: this stops a model (or injected text) from claiming to be another tool. It is not authentication against other local programs; any local process can launch the server with any id. Out of scope for v1.
-6. **OPEN QUESTION (OQ-1):** env var names. `MEMORY_CLIENT` and `MEMORY_HOME` are generic and could clash with other tools; consider a product prefix once the name is chosen.
+6. Env vars carry the product prefix (`MEMOIR_CLIENT`, `MEMOIR_HOME`) so they don't clash with other tools (D-20).
 
-Example configs (exact paths and Windows `npx` quirks are verified in phase 5 setup guides):
+Example configs. These are not yet checked against each client's current docs; the phase 5 setup guides verify paths, file locations and Windows `npx` quirks.
 
 ```json
 {
   "mcpServers": {
-    "memory": {
+    "memoir": {
       "command": "npx",
-      "args": ["-y", "<package-name>"],
-      "env": { "MEMORY_CLIENT": "claude-desktop", "MEMORY_HOME": "C:\\Users\\you\\memory" }
+      "args": ["-y", "@hunar2006/memoir"],
+      "env": { "MEMOIR_CLIENT": "claude-desktop" }
     }
   }
 }
@@ -138,11 +138,13 @@ Example configs (exact paths and Windows `npx` quirks are verified in phase 5 se
 
 ```toml
 # Codex: ~/.codex/config.toml
-[mcp_servers.memory]
+[mcp_servers.memoir]
 command = "npx"
-args = ["-y", "<package-name>"]
-env = { MEMORY_CLIENT = "codex", MEMORY_HOME = "C:\\Users\\you\\memory" }
+args = ["-y", "@hunar2006/memoir"]
+env = { MEMOIR_CLIENT = "codex" }
 ```
+
+Add `MEMOIR_HOME` to `env` only to use a store other than the default (section 3).
 
 ## 6. Permissions
 
@@ -211,7 +213,7 @@ Input:
 }
 ```
 
-`maxLength` follows OQ-4. **OPEN QUESTION (OQ-5):** whether `project` is required. Proposed: required, with `global` as the conventional slug for notes that apply everywhere (a normal project for permissions).
+`maxLength` follows OQ-4. `project` is required. `global` is the slug for notes that apply everywhere; it is a normal project for permissions (D-25).
 
 Output:
 
@@ -226,7 +228,7 @@ Output:
 }
 ```
 
-`searchable` is false for `review`. `commit` appears from phase 4. A secret returns `SECRET_DETECTED` and nothing else (section 9.5). **OPEN QUESTION (OQ-23):** what to do with exact or near duplicate saves (proposed v1: store them; no dedupe).
+`searchable` is false for `review`. `commit` appears from phase 4, and is left out when git is missing (section 11.7). `warnings` (string array) appears only when non empty: `INDEX_STALE` (section 13) or `GIT_UNAVAILABLE` (section 11.7). A secret returns `SECRET_DETECTED` and nothing else (section 9.5). **OPEN QUESTION (OQ-23):** what to do with exact or near duplicate saves (proposed v1: store them; no dedupe).
 
 ### 7.2 search_memory
 
@@ -470,7 +472,7 @@ Behavior:
 2. **OPEN QUESTION (OQ-11):** phase 2 needs cutoffs before phase 3 builds the full set. Proposed: the Supervisor writes a small seed set at the start of phase 2, cutoffs come from it, and phase 3 recalibrates.
 3. **OPEN QUESTION (OQ-12):** should some labels force `review` regardless of score (for example `chat-token-spoofing`, `dangerous-shell`)?
 4. **OPEN QUESTION (OQ-14):** PII patterns in sensitive.ts (email, SSN, credit card with Luhn check, phone): skip, flag or refuse.
-5. Moving a file from `review/` into a project is done by the user by hand in v1.
+5. Moving a file from `review/` into a project by hand does not make it searchable: the index time check (section 10.1) holds it out again. How the user releases a held memory is **OPEN QUESTION (OQ-25)**. Proposed: a `memoir approve <id>` CLI command, run by the user, moves the file into its project as `flagged`, commits it as `user` and records its hash, so the 10.1 check skips the review tier for it until the file changes. Like section 5 item 5, this cannot stop a local program that fakes the record.
 
 ### 9.7 Port notes and imports
 
@@ -490,20 +492,34 @@ Imports the four Palizade files need:
 
 ## 10. Index
 
-1. SQLite with FTS5 at `<store>/.index/index.sqlite`, WAL mode.
-2. Tables: `memories(id PRIMARY KEY, project, tags, writer, created, status, flags, path, mtime, hash)` and an FTS5 table over `content` and `tags`. A `meta` table holds the index schema version.
+1. SQLite with FTS5 through `node:sqlite` (built into Node 22.13+, no native module; D-26), at `<store>/.index/index.sqlite`, WAL mode. FTS5 and `bm25` were checked on Node 22 on Linux; P0-03's CI must confirm them on Windows before P1-02 builds on them. Node 22 prints an `ExperimentalWarning` for `node:sqlite` on stderr, which keeps stdout clean.
+2. Tables: `memories(id PRIMARY KEY, project, tags, writer, created, status, flags, path, mtime, hash)` and an FTS5 table over `content` and `tags`. A `meta` table holds the index schema version and the safety rules version.
 3. Contains `active` and `flagged` memories only.
-4. Rebuild from files: on server start if the index is missing, corrupt or a different schema version, and with the `reindex` CLI command. On start the server also reconciles files whose `mtime` or hash changed.
+4. Rebuild from files: on server start if the index is missing, corrupt, or has a different schema or safety rules version, and with the `reindex` CLI command. On start the server also reconciles files whose `mtime` or hash changed.
 5. Each save updates the index under the write lock.
 6. Query handling: split the user query into terms, quote each term as an FTS5 string (so FTS syntax in the query cannot error or inject), AND the terms; if that returns nothing, retry with OR. Rank by `bm25`, newest first on ties.
-7. **OPEN QUESTION (OQ-15):** files added or edited outside the server (by the user or another program). Run them through the safety checks at index time and exclude those that would land in `review`? Commit them to git as writer `user`?
-8. **OPEN QUESTION (OQ-16):** SQLite library: `node:sqlite` (built into Node 22.13+, no install) or `better-sqlite3` (native module). First check FTS5 availability on Windows.
+7. Read tools serve only from the index, so a file that is not in the index is never returned.
+
+### 10.1 Files added or edited outside the server
+
+Every file goes through the safety checks when it enters the index (D-27). A save is checked by its own pipeline. On a rebuild every file is checked, and on a start reconcile every new or changed file. Because the safety rules version is in `meta` (item 2), a change to cutoffs or the memory profile rechecks old files too.
+
+1. Parse the file. Missing or invalid frontmatter, an `id` that doesn't match the file name, or a `project` that doesn't match its folder: skip it, and log the path relative to the store and the reason on stderr.
+2. Run 9.1 steps 3 to 7 on the body and tags: secret scan, heuristic with the memory profile, tier.
+3. Secret found: not indexed and not committed. The file is left exactly as it is (never moved, rewritten or deleted; it is the user's file). Log the path and labels only, never the value.
+4. Tier `review`: not indexed and not committed, left as it is. Log the path and labels.
+5. Tier `active` or `flagged`: indexed with the computed status and flags, whatever the frontmatter says, so a hand edit cannot turn `flagged` into `active`.
+6. External files get writer `user`. For a file that passes item 5 and is external, the server rewrites only the frontmatter fields `writer` (to `user`), `status` and `flags`, keeping the body byte for byte, with an atomic write under the write lock, then commits it as writer `user` (phase 4) and indexes it.
+7. External means: with git, the file is untracked or differs from its last commit; without git, it has no index row or its hash differs from its row. On a full rebuild without git there are no rows, so the server cannot tell and keeps the file's writer (status is still recomputed).
+8. Files added while a server is running are picked up at its next start or `reindex`. **OPEN QUESTION (OQ-24):** whether v1 should also watch the store for changes (proposed: no).
+
+Files in `review/` are never indexed, whoever wrote them.
 
 ## 11. Git history (phase 4)
 
-1. The store is its own git repo, created by `init` or on first save.
-2. One commit per save, after the file is written and before the index update.
-3. Author and committer: name `<writer>`, email `<writer>@memory.invalid` (`.invalid` never routes). The user's own git identity is not used.
+1. The store is its own git repo, created by `init` or on first save. At start the server checks for git once (`git --version` through `execFile`).
+2. One commit per save, after the file is written and before the index update. Each commit stages and commits only its own paths (`git add -- <path>`, then `git commit` limited to those paths), so a user's unchecked edits never ride along in another writer's commit.
+3. Author and committer: name `<writer>`, email `<writer>@memoir.invalid` (`.invalid` never routes). The user's own git identity is not used.
 4. Commit message:
 
 ```
@@ -515,20 +531,22 @@ status: <active|flagged|review>
 flags: <comma separated labels or none>
 ```
 
-Saves to review use `hold(<writer>): <id> to review [review]`. Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body.
+Saves to review use `hold(<writer>): <id> to review [review]`. Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body. External files (10.1) use `adopt(user): <id> in <project> [<status>]`.
 
 5. Run git with `execFile` and an argument array, never a shell string.
-6. If the commit fails: delete the just written file, return `GIT_FAILED`. The save is reported as failed, nothing half stored.
-7. **OPEN QUESTION (OQ-17):** shell out to the `git` CLI (needs Git for Windows installed) or use a JavaScript git library.
-8. **OPEN QUESTION (OQ-18):** imports as one commit per run (proposed) or one commit per memory.
+6. If git is present and the commit fails: delete the just written file, return `GIT_FAILED`. The save is reported as failed, nothing half stored.
+7. If git is missing (D-28): the save is stored and indexed without a commit, and its result has no `commit`. The first save in each server process returns warning `GIT_UNAVAILABLE`, and the server logs one line on stderr saying history is off until Git is installed. Later saves in that process carry no warning. Nothing is deleted.
+8. When git is present again at a later start, the server creates the repo if needed. Untracked files that match their index row were saved while git was missing. The server commits them first, one commit per writer, `catchup(<writer>): <n> memories saved without history`, then runs the 10.1 check on the rest.
+9. **OPEN QUESTION (OQ-17):** shell out to the `git` CLI (needs Git for Windows installed) or use a JavaScript git library. Items 7 and 8 cover the CLI case; a library would always be present.
+10. **OPEN QUESTION (OQ-18):** imports as one commit per run (proposed) or one commit per memory.
 
 ## 12. Importers (phase 4)
 
 CLI commands run by the user, not MCP tools. Both use the same pipeline as `save_memory` (section 9.1 steps 3 to 8) and the same tiers.
 
 ```
-<cli> import chatgpt <export.zip> --project <slug> [--dry-run]
-<cli> import claude [--file <path>] --project <slug> [--dry-run]     (reads stdin without --file)
+memoir import chatgpt <export.zip> --project <slug> [--dry-run]
+memoir import claude [--file <path>] --project <slug> [--dry-run]     (reads stdin without --file)
 ```
 
 1. Sources are only files the user supplies. Never fetch from claude.ai or chatgpt.com (AGENTS.md rule 1).
@@ -547,25 +565,27 @@ Tool errors: `isError: true`, text block with the message, `structuredContent: {
 | Code | When |
 |---|---|
 | `INVALID_INPUT` | schema failure, unknown field, bad slug or tag |
-| `CLIENT_UNIDENTIFIED` | `MEMORY_CLIENT` missing or invalid |
+| `CLIENT_UNIDENTIFIED` | `MEMOIR_CLIENT` missing or invalid |
 | `PERMISSION_DENIED` | no write permission, or permissions file missing or invalid |
 | `NOT_FOUND` | project missing or not readable (indistinguishable) |
 | `CONTENT_TOO_LARGE` | body over the limit (OQ-4) |
 | `SECRET_DETECTED` | secret found; labels only |
-| `STORE_UNAVAILABLE` | `MEMORY_HOME` missing or not writable |
+| `STORE_UNAVAILABLE` | store folder (`MEMOIR_HOME` or the default) missing or not writable |
 | `LOCK_TIMEOUT` | write lock not acquired in time |
-| `GIT_FAILED` | commit failed; file removed |
+| `GIT_FAILED` | git present but the commit failed; file removed |
 | `INDEX_FAILED` | index unusable and rebuild failed (reads); a save whose index update fails still succeeds and returns warning `INDEX_STALE`, and the index is reconciled on next start |
 | `INTERNAL` | anything else |
+
+Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABLE` on the first save per process when git is missing (11.7).
 
 1. Messages never contain secret values, other projects' content or full file paths outside the store.
 2. Logs go to stderr with ids, labels, scores and codes. Never memory content.
 
 ## 14. Runtime and Windows
 
-1. Node 22.13 or newer (proposed, matches Palizade). Language: OD-2.
+1. Node 22.13 or newer, TypeScript, pnpm (D-21, D-22). Package `@hunar2006/memoir`, CLI `memoir` (D-20).
 2. Windows first: paths via `path` APIs, never string concatenation with `/`; ASCII file names (ids); slugs exclude Windows device names; LF endings written explicitly.
-3. Avoid native modules where a built in exists (OQ-16).
+3. No native modules: SQLite is `node:sqlite` (D-26).
 4. CI runs on `windows-latest` and `ubuntu-latest`.
 
 ## 15. Out of scope for v1
@@ -581,28 +601,30 @@ Tool errors: `isError: true`, text block with the message, `structuredContent: {
 
 ## 16. Open questions
 
-| ID | Question | Section |
-|---|---|---|
-| OQ-1 | Product name; env var, CLI and package names (also OD-1) | 5 |
-| OQ-2 | Default store location when `MEMORY_HOME` is unset | 3 |
-| OQ-3 | Memory id format (proposed ULID) | 4 |
-| OQ-4 | Max body size (proposed 8,000 characters) | 4 |
-| OQ-5 | Is `project` required on save (proposed yes, `global` by convention) | 7.1 |
-| OQ-6 | First run permissions setup (proposed `init` command) | 6 |
-| OQ-7 | Separate read and write project lists (proposed no) | 6 |
-| OQ-8 | Do all four clients read `structuredContent` | 7 |
-| OQ-9 | Memory profile values; on by default (proposed on) | 9.3 |
-| OQ-10 | `flag_cutoff` and `review_cutoff` from the evaluation set | 9.6 |
-| OQ-11 | Seed evaluation set in phase 2 so phase 2 cutoffs are not guessed | 9.6 |
-| OQ-12 | Labels that force review regardless of score | 9.6 |
-| OQ-13 | Unify the two hidden Unicode sets | 9.4 |
-| OQ-14 | PII patterns: skip, flag or refuse | 9.6 |
-| OQ-15 | Files added or edited outside the server | 4, 10 |
-| OQ-16 | `node:sqlite` or `better-sqlite3`; FTS5 on Windows | 10 |
-| OQ-17 | `git` CLI or a JavaScript git library | 11 |
-| OQ-18 | Import commit granularity (proposed one per run) | 11 |
-| OQ-19 | Which parts of a ChatGPT export become memories | 12 |
-| OQ-20 | ZIP reading library | 12 |
-| OQ-21 | Splitting rules for pasted Claude memory text | 12 |
-| OQ-22 | User overrides of profile and cutoffs via a store config file | 9.3 |
-| OQ-23 | Duplicate saves (proposed: store, no dedupe in v1) | 7.1 |
+| ID | Question | Section | State |
+|---|---|---|---|
+| OQ-1 | Product name; env var, CLI and package names | 5 | Closed: D-20 |
+| OQ-2 | Default store location when `MEMOIR_HOME` is unset | 3 | Closed: D-23 |
+| OQ-3 | Memory id format | 4 | Closed: D-24 |
+| OQ-4 | Max body size (proposed 8,000 characters) | 4 | open |
+| OQ-5 | Is `project` required on save | 7.1 | Closed: D-25 |
+| OQ-6 | First run permissions setup (proposed `init` command) | 6 | open |
+| OQ-7 | Separate read and write project lists (proposed no) | 6 | open |
+| OQ-8 | Do all four clients read `structuredContent` | 7 | open |
+| OQ-9 | Memory profile values; on by default (proposed on) | 9.3 | open |
+| OQ-10 | `flag_cutoff` and `review_cutoff` from the evaluation set | 9.6 | open |
+| OQ-11 | Seed evaluation set in phase 2 so phase 2 cutoffs are not guessed | 9.6 | open |
+| OQ-12 | Labels that force review regardless of score | 9.6 | open |
+| OQ-13 | Unify the two hidden Unicode sets | 9.4 | open |
+| OQ-14 | PII patterns: skip, flag or refuse | 9.6 | open |
+| OQ-15 | Files added or edited outside the server | 4, 10.1 | Closed: D-27 |
+| OQ-16 | `node:sqlite` or `better-sqlite3` | 10 | Closed: D-26 (Windows FTS5 check in P0-03) |
+| OQ-17 | `git` CLI or a JavaScript git library | 11 | open |
+| OQ-18 | Import commit granularity (proposed one per run) | 11 | open |
+| OQ-19 | Which parts of a ChatGPT export become memories | 12 | open |
+| OQ-20 | ZIP reading library | 12 | open |
+| OQ-21 | Splitting rules for pasted Claude memory text | 12 | open |
+| OQ-22 | User overrides of profile and cutoffs via a store config file | 9.3 | open |
+| OQ-23 | Duplicate saves (proposed: store, no dedupe in v1) | 7.1 | open |
+| OQ-24 | Watch the store for files added while a server runs (proposed no) | 10.1 | open |
+| OQ-25 | How the user releases a memory held in `review/` | 9.6 | open |
