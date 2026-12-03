@@ -1,0 +1,4 @@
+# Docs are formatted by hand; tables would be rewrapped.
+*.md
+pnpm-lock.yaml
+evals/

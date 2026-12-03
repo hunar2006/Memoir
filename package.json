@@ -1,0 +1,28 @@
+{
+  "name": "@hunar2006/memoir",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local MCP memory server that lets a person's AI tools share one memory, safely.",
+  "license": "MIT",
+  "author": "Hunar Pasricha",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "eslint": "10.16.0",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  }
+}
