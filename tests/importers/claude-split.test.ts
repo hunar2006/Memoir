@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { splitClaudeMemoryText } from "../../src/importers/claude-split.js";
+
+describe("splitClaudeMemoryText (D-38)", () => {
+  it.each([
+    [
+      "dash, star, dot and numbered bullets lose their markers",
+      "- one\n* two\n• three\n1. four\n12. five",
+      ["one", "two", "three", "four", "five"],
+    ],
+    [
+      "indented lines join the bullet above",
+      "- parent\n  child line\n    - nested bullet\n- next",
+      ["parent\nchild line\n- nested bullet", "next"],
+    ],
+    [
+      "plain lines are their own items",
+      "Prefers tabs.\nUses pnpm.",
+      ["Prefers tabs.", "Uses pnpm."],
+    ],
+    [
+      "headings and lines ending in a colon are section titles, not items",
+      "# Work\n## Tools:\nTooling:\n- uses pnpm\nNotes :",
+      ["uses pnpm"],
+    ],
+    [
+      "a leading date prefix stays in the text",
+      "- [2026-11-02] - moved to Champaign",
+      ["[2026-11-02] - moved to Champaign"],
+    ],
+    [
+      "CRLF, a BOM and blank lines are handled",
+      "﻿- a\r\n\r\n- b\r\n",
+      ["a", "b"],
+    ],
+    [
+      "a blank line ends a bullet, so a later indented line is its own item",
+      "- a\n\n  stray",
+      ["a", "stray"],
+    ],
+    [
+      "an indented line with no bullet above is its own item",
+      "  indented first\nplain",
+      ["indented first", "plain"],
+    ],
+    ["a marker without text is not an item", "-\n- \nreal", ["real"]],
+  ])("%s", (_name, input, expected) => {
+    expect(splitClaudeMemoryText(input)).toEqual(expected);
+  });
+
+  it("returns nothing for empty or blank input", () => {
+    expect(splitClaudeMemoryText("")).toEqual([]);
+    expect(splitClaudeMemoryText("\n \n\t\n")).toEqual([]);
+  });
+});
