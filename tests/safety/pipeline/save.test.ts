@@ -110,7 +110,7 @@ it("refuses secrets before a tier or lock and leaves disk, SQLite and stderr unt
   expect(await context.read((index) => index.listProjects())).toEqual([]);
 });
 
-it("writes and indexes active and flagged notes, including empty normalized bodies", async () => {
+it("writes and indexes active and flagged notes", async () => {
   const active = await save("Maple notes\r\n\tgrow.");
   expect(active).toMatchObject({
     status: "active",
@@ -144,17 +144,6 @@ it("writes and indexes active and flagged notes, including empty normalized bodi
       flags,
     },
   });
-  const empty = await save("\u0000");
-  expect(
-    await readMemoryFile(memoryFilePath(store, "garden", empty.id)),
-  ).toMatchObject({
-    ok: true,
-    memory: { body: "", status: "active" },
-  });
-  expect(
-    await context.read((index) => index.findDuplicate("garden", "", [])),
-  ).toMatchObject({ id: empty.id });
-
   for (const [tool, input, field] of [
     ["search_memory", { query: "maple" }, "results"],
     ["get_project", { project: "garden" }, "memories"],
@@ -168,6 +157,63 @@ it("writes and indexes active and flagged notes, including empty normalized bodi
       ]),
     );
   }
+});
+
+it("refuses a body stripped to empty before locking, after scanning tags for secrets", async () => {
+  const open = vi.spyOn(fs, "open");
+  const mkdir = vi.spyOn(fs, "mkdir");
+  const log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const tag = ["xoxb", "-", "abcdef01234", "56789abcdef"].join("");
+  for (const content of ["\u0000", "\u200B", "\u115F".repeat(5)]) {
+    const input = { project: "garden", content };
+    expect(await dispatchToolCall(context, "save_memory", input)).toMatchObject(
+      {
+        isError: true,
+        structuredContent: { error: { code: "INVALID_INPUT" } },
+      },
+    );
+    log.mockClear();
+    const result = await dispatchToolCall(context, "save_memory", {
+      ...input,
+      tags: [tag],
+    });
+    expect(JSON.stringify(result).includes(tag)).toBe(false);
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        error: {
+          code: "SECRET_DETECTED",
+          message: "Memory contains a potential secret. secret:slack",
+        },
+      },
+    });
+    expect(log).not.toHaveBeenCalled();
+  }
+  expect(open).not.toHaveBeenCalled();
+  expect(mkdir).not.toHaveBeenCalled();
+  expect(await fs.readdir(store)).toEqual([]);
+});
+
+it("stores well-formed text and counts the original code points for the size limit", async () => {
+  const prefix = "🌱".repeat(7_995);
+  const content = prefix + "\r\n\uD83D\u200B\uDE00";
+  const overLimit = await dispatchToolCall(context, "save_memory", {
+    project: "garden",
+    content: content + "\uD800",
+  });
+  expect(overLimit).toMatchObject({
+    isError: true,
+    structuredContent: { error: { code: "CONTENT_TOO_LARGE" } },
+  });
+  expect(await fs.readdir(store)).toEqual([]);
+
+  const saved = await save(content);
+  expect(
+    await readMemoryFile(memoryFilePath(store, "garden", saved.id)),
+  ).toMatchObject({
+    ok: true,
+    memory: { body: prefix + "\n\uFFFD\uFFFD" },
+  });
 });
 
 it("holds both forced and score-based reviews out of all three read tools", async () => {

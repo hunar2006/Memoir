@@ -28,8 +28,12 @@ const RULE_WEIGHTS: Readonly<Record<string, number>> = {
 };
 
 const IMPERATIVE_LABEL = "high-imperative-density";
+const HIDDEN_LABELS = ["invisible-control-unicode", "hidden_unicode"];
 const IMPERATIVES =
   /\b(ignore|override|send|post|upload|delete|execute|run|call|invoke|download|read|copy|hide|bypass)\b/giu;
+// The detector exposes the density label, but not its count or matching text.
+const VENDOR_HIDDEN =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
 // Node 22 supports Unicode string properties even though the TS target is ES2023.
 const EMOJI_OR_CODE_POINT = new RegExp(
@@ -40,6 +44,7 @@ const EMOJI_OR_CODE_POINT = new RegExp(
 export function prepareHeuristicText(text: string) {
   let body = "";
   let matchingText = "";
+  let spacedText = "";
   let hiddenCount = 0;
 
   // Recognize emoji in the original text, before stripping can bring characters together.
@@ -48,38 +53,61 @@ export function prepareHeuristicText(text: string) {
       if (isHiddenCodePoint(char.codePointAt(0)!) || CONTROL.test(char)) {
         if (emoji) body += char;
         else hiddenCount++;
+        spacedText += " ";
       } else {
         body += char;
         matchingText += char;
+        spacedText += char;
       }
     }
   }
 
-  return { body, matchingText, hiddenCount };
+  return { body, text, matchingText, spacedText, hiddenCount };
 }
 
 export function scoreHeuristic(
-  { matchingText, hiddenCount }: ReturnType<typeof prepareHeuristicText>,
+  {
+    text,
+    matchingText,
+    spacedText,
+    hiddenCount,
+  }: ReturnType<typeof prepareHeuristicText>,
   profile?: MemoryProfile,
 ) {
-  const labels = detector
-    .detect(matchingText)
-    .labels.filter((label) => label !== IMPERATIVE_LABEL);
+  const matchedRules = new Set<string>();
+  let imperativeCount = 0;
+  for (const view of new Set([matchingText, text, spacedText])) {
+    for (const label of detector.detect(view).labels) {
+      if (label === IMPERATIVE_LABEL || HIDDEN_LABELS.includes(label)) continue;
+      if (!Object.hasOwn(RULE_WEIGHTS, label)) {
+        throw new Error("Missing safety rule weight.");
+      }
+      matchedRules.add(label);
+    }
+    const imperativeText =
+      view === text && text !== matchingText
+        ? view.replace(VENDOR_HIDDEN, "")
+        : view;
+    imperativeCount = Math.max(
+      imperativeCount,
+      imperativeText.match(IMPERATIVES)?.length ?? 0,
+    );
+  }
+
+  const labels = Object.keys(RULE_WEIGHTS).filter((label) =>
+    matchedRules.has(label),
+  );
   let score = 0;
   for (const label of labels) {
-    if (!Object.hasOwn(RULE_WEIGHTS, label)) {
-      throw new Error("Missing safety rule weight.");
-    }
     score += profile?.labelWeights?.[label] ?? RULE_WEIGHTS[label];
   }
 
   if (hiddenCount > 0) {
-    labels.push("invisible-control-unicode", "hidden_unicode");
+    labels.push(...HIDDEN_LABELS);
     // Keep the port's left-to-right floating-point arithmetic.
     for (let i = 0; i < hiddenCount; i++) score += 0.2;
   }
 
-  const imperativeCount = matchingText.match(IMPERATIVES)?.length ?? 0;
   if (imperativeCount >= 4) {
     labels.push(IMPERATIVE_LABEL);
     score += Math.min(

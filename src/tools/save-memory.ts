@@ -74,8 +74,9 @@ export async function saveMemory(
   });
   if (scored.score === null)
     throw new ToolError("SECRET_DETECTED", scored.secretLabels);
-  const status = classifyMemory(scored, safety.cutoffs);
   const { body } = scored;
+  if (body.length === 0) throw new ToolError("INVALID_INPUT");
+  const status = classifyMemory(scored, safety.cutoffs);
 
   let written: MemoryFile | undefined;
   let completed: ReturnType<typeof saveResult> | undefined;

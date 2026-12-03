@@ -32,7 +32,10 @@ export function scoreMemory({
   readonly tags?: readonly string[];
   readonly profile?: MemoryProfile;
 }): MemorySafetyResult {
-  const normalized = normalizeLineEndings(content);
+  // Replace isolated surrogates as the UTF-8 file writer would.
+  const normalized = normalizeLineEndings(
+    Buffer.from(content, "utf8").toString("utf8"),
+  );
   const prepared = prepareHeuristicText(normalized);
   const secretLabels = new Set<string>();
   for (const text of [prepared.body, normalized, ...tags]) {
@@ -45,9 +48,7 @@ export function scoreMemory({
   }
 
   const heuristic = scoreHeuristic(prepared, profile);
-  // Match the file writer's UTF-8 representation for isolated surrogates.
-  const body = Buffer.from(prepared.body, "utf8").toString("utf8");
-  return { ...heuristic, secretLabels: [], body };
+  return { ...heuristic, secretLabels: [], body: prepared.body };
 }
 
 export function forcesReview(labels: readonly string[]): boolean {
@@ -60,8 +61,21 @@ export function classifyMemory(
   result: ScoredMemory,
   cutoffs: SafetyCutoffs,
 ): "active" | "flagged" | "review" {
-  if (forcesReview(result.labels) || result.score >= cutoffs.reviewCutoff) {
+  const flagCutoff = cutoffs?.flagCutoff;
+  const reviewCutoff = cutoffs?.reviewCutoff;
+  if (
+    !Number.isFinite(flagCutoff) ||
+    !Number.isFinite(reviewCutoff) ||
+    flagCutoff < 0 ||
+    flagCutoff >= reviewCutoff ||
+    reviewCutoff > 1
+  ) {
+    throw Object.assign(new Error("Invalid safety cutoffs."), {
+      code: "INTERNAL",
+    });
+  }
+  if (forcesReview(result.labels) || result.score >= reviewCutoff) {
     return "review";
   }
-  return result.score >= cutoffs.flagCutoff ? "flagged" : "active";
+  return result.score >= flagCutoff ? "flagged" : "active";
 }
