@@ -17,23 +17,27 @@ No model reviews its own code. Sol built P2-03 and P2-08, so Opus and Neon revie
 
 | PR | Task | State | Next step |
 |---|---|---|---|
-| #20 draft | P2-03 stage 1 | Opus approved at 9ac1c0d; CI red only on `seed-0006` | Neon second review; stage 2 wires values after the calibration decision; owner OK |
-| #21 draft | OQ-9, OQ-10 calibration proposal | docs only, CI green, not decided | Head and owner: accept 0.40 / 0.70 with profile off, or stop |
-| #22 draft | P2-08, stacked on #20 | Opus approved at acb80d8; CI red only on `seed-0006` | Neon second review; merge after #20, rebase onto main |
-| #13 | P4-01 git library | Sol requested changes twice at becd8eb (6 blockers) | Neon fix round after P2-05 and P2-06, then Sol re-review |
+| #20 draft | P2-03 stage 1 | approved by Opus and Neon at 9ac1c0d; CI red only on `seed-0006` | stage 2 wires values after the calibration decision; owner OK; rebase after #24 and #26 |
+| #21 draft | OQ-9, OQ-10 calibration proposal | docs only, not decided | Head and owner: accept 0.40 / 0.70 with profile off, or stop |
+| #22 draft | P2-08, stacked on #20 | approved by Opus and Neon at acb80d8; CI red only on `seed-0006` | merge after #20; rebase over #24 (memory-index.ts, schema.ts) |
+| #24 draft | P2-06 result marking plus Node 22 NUL read fix | Sol findings closed, Opus safety approved at 3e8127b, CI green | owner OK, then merge |
+| #26 draft | P2-05 permissions | Sol approved, Opus safety approved at 7669f8d, CI green | owner OK, then merge |
+| #13 | P4-01 git library | Sol re-review 3 at 67fb61e: changes requested; Windows CI red | Neon (quota resets about 11:55 on 2026-12-03): rename-failure fallback to `git update-index`, case-insensitive on win32 and darwin, two Windows test failures. Full brief in the "Neon: P4-01 Windows fixes" thread |
 
-## In flight
-
-- P2-05 permissions: Neon building on `feat/P2-05-permissions`.
-- P2-06 result marking: Neon building on `feat/P2-06-result-marking`.
-- Neon second review of #20 and #22.
+Merge order: #24 and #26 in either order, then #20 (after values), then #22. Each later PR rebases on the earlier ones.
 
 ## Waiting on the owner or the Head
 
-1. Calibration (PR #21): accept the provisional cutoffs or stop. Blocks P2-03 stage 2 and P2-04.
-2. `seed-0006`: extend the placeholder list or record it as a known refusal. This is the only CI failure on #20 and #22.
-3. Head questions collected in PR #20, #21 and #22 comments and in the P2-03 and P2-08 handoffs: B1 three-view matching rule, emoji joiner and keycap exemptions, empty body refusal, stricter-of index rule, D-47 bare `dangerous-shell` mention, rule 8 and the seed author proposing cutoffs.
-4. P1-06 manual check (owner plus Opus, Claude Desktop and Claude Code, both directions, Windows). Phase 1 code is all merged.
+1. Calibration (PR #21). Blocks P2-03 stage 2 and P2-04.
+2. `seed-0006`: extend the placeholder list or record it as a known refusal.
+3. Owner OKs for #24 and #26.
+4. P1-06 manual check (owner plus Opus).
+5. Head questions: those in the comments on PR #20, #21 and #22; the stricter-of index rule; D-47's bare `dangerous-shell` mention; rule 8 and the seed author; the duplicate oracle for write-without-read clients (Opus recommends skipping dedup when the client cannot read the project, see PR #26); FTS5 bm25 corpus statistics leaking across projects (accept for v1 or fix before signoff); a literal escape code typed in note text looking the same as an escaped hidden character (PR #24).
+
+## Follow-up tasks without briefs
+
+1. Scoped bm25 or per-scope ranking in `src/index/**` (P2-05 blocker 2), after #22 and #24 merge. Move `get_project` cursors to the HMAC wrapper at the same time.
+2. Export the pipeline's label vocabulary from P2-03 stage 2 and use it in P2-08 instead of sample-derived labels.
 
 ## Priority after that
 
