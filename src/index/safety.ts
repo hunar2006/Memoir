@@ -12,6 +12,9 @@ export type ScanSafety = SaveSafetyConfig;
 const RULES_REVISION = 4;
 
 const storedFlagLabels = new Set(HEURISTIC_LABELS);
+const forcedReviewLabels = HEURISTIC_LABELS.filter((label) =>
+  forcesReview([label]),
+).sort();
 
 export function areKnownFlags(flags: readonly string[]): boolean {
   return (
@@ -46,7 +49,7 @@ export function resolveIndexSafety(safety: SaveSafetyConfig) {
         cutoffs,
         weights,
         imperativeCap,
-        forcesReview.toString(),
+        forcedReviewLabels,
       ]),
     ),
   };
