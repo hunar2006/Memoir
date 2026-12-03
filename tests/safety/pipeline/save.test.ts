@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -57,11 +58,21 @@ async function save(content: string, tags?: string[], project = "garden") {
   };
 }
 
+const WRITE_OR_CREATE_FLAGS =
+  fsConstants.O_WRONLY |
+  fsConstants.O_RDWR |
+  fsConstants.O_CREAT |
+  fsConstants.O_TRUNC |
+  fsConstants.O_APPEND;
+
 function expectOnlyPermissionReads(openSpy: { mock: { calls: unknown[][] } }) {
   const permissionsPath = path.join(store, "permissions.yaml");
   for (const [target, flags] of openSpy.mock.calls) {
     expect(target).toBe(permissionsPath);
-    expect(flags === "r" || flags === 0).toBe(true);
+    expect(
+      flags === "r" ||
+        (typeof flags === "number" && (flags & WRITE_OR_CREATE_FLAGS) === 0),
+    ).toBe(true);
   }
 }
 
