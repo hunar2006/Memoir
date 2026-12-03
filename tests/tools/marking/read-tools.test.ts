@@ -399,4 +399,105 @@ describe("read tools result marking", () => {
       clients.pop();
     }
   }, 45_000);
+
+  it("returns INDEX_FAILED when an already-open server encounters JSON-escaped U+0000 in flags or tags, including project summary tags", async () => {
+    const escapedFlagJson = JSON.stringify(["synthetic\u0000tail"]);
+    const escapedTagJson = JSON.stringify(["synthetic", "bad\u0000tag"]);
+    expect(escapedFlagJson).not.toContain("\u0000");
+    expect(escapedTagJson).not.toContain("\u0000");
+
+    const older = await seed({
+      id: generateId(100),
+      created: "2026-10-01T10:00:00Z",
+      status: "flagged",
+      flags: ["synthetic"],
+      tags: ["synthetic"],
+      body: "maple older escaped nul note",
+    });
+    const newer = await seed({
+      id: generateId(200),
+      created: "2026-10-01T10:01:00Z",
+      status: "flagged",
+      flags: ["synthetic"],
+      tags: ["synthetic"],
+      body: "maple newer escaped nul note",
+    });
+
+    const cases = [
+      {
+        name: "flags",
+        tamper: (db: DatabaseSync) => {
+          db.prepare("UPDATE memories SET flags = ? WHERE id = ?").run(
+            escapedFlagJson,
+            newer.id,
+          );
+        },
+        calls: [
+          ["list_memories", { project: "marking" }],
+          ["get_project", { project: "marking" }],
+          ["search_memory", { query: "maple", project: "marking" }],
+        ] as const,
+      },
+      {
+        name: "tags",
+        tamper: (db: DatabaseSync) => {
+          db.prepare("UPDATE memories SET tags = ? WHERE id = ?").run(
+            escapedTagJson,
+            newer.id,
+          );
+        },
+        calls: [
+          ["list_memories", { project: "marking" }],
+          ["get_project", { project: "marking" }],
+          ["search_memory", { query: "maple", project: "marking" }],
+        ] as const,
+      },
+      {
+        name: "off-page project summary tags",
+        tamper: (db: DatabaseSync) => {
+          db.prepare("UPDATE memories SET tags = ? WHERE id = ?").run(
+            escapedTagJson,
+            older.id,
+          );
+        },
+        calls: [
+          ["get_project", { project: "marking", limit: 1 }],
+          ["get_project", { project: "marking" }],
+        ] as const,
+      },
+    ];
+
+    for (const testCase of cases) {
+      // Fresh server startup rebuilds any previous tamper and opens a live handle.
+      const rpc = await server();
+      const baseline = await rpc.call("get_project", { project: "marking" });
+      expect(success(baseline).tags).toEqual(["synthetic"]);
+
+      const db = new DatabaseSync(indexFilePath(store));
+      try {
+        testCase.tamper(db);
+      } finally {
+        db.close();
+      }
+
+      for (const [tool, args] of testCase.calls) {
+        const response = await rpc.call(tool, args);
+        expectError(response, "INDEX_FAILED");
+      }
+
+      await rpc.close();
+      clients.pop();
+    }
+
+    // Reopening after the last tampered index must rebuild and serve clean tags/flags.
+    const recovered = await server();
+    const project = await recovered.call("get_project", { project: "marking" });
+    const data = success<{
+      tags: string[];
+      memories: { flags: string[]; tags: string[] }[];
+    }>(project);
+    expect(data.tags).toEqual(["synthetic"]);
+    expect(data.memories.every((m) => !m.tags.some((t) => t.includes("\u0000")))).toBe(true);
+    expect(data.memories.every((m) => !m.flags.some((f) => f.includes("\u0000")))).toBe(true);
+  }, 45_000);
 });

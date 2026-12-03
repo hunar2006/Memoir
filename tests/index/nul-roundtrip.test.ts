@@ -11,6 +11,7 @@ import {
   startIndex,
   type MemoryIndex,
 } from "../../src/index/index.js";
+import { parseSqliteJsonStringArray } from "../../src/index/schema.js";
 import {
   generateId,
   writeMemoryFile,
@@ -513,4 +514,179 @@ describe("SQLite BLOB UTF-8 decoding for embedded U+0000 and leading U+FEFF", ()
       }
     },
   );
+
+  it("parseSqliteJsonStringArray rejects non-string elements and JSON-escaped U+0000", () => {
+    const escapedNul = JSON.stringify(["synthetic\u0000tail"]);
+    expect(escapedNul).not.toContain("\u0000");
+    expect(parseSqliteJsonStringArray(escapedNul)).toBeNull();
+    expect(parseSqliteJsonStringArray('["\\u0000"]')).toBeNull();
+    expect(parseSqliteJsonStringArray('["ok", "bad\\u0000tag"]')).toBeNull();
+    expect(parseSqliteJsonStringArray('["ok", 123]')).toBeNull();
+    expect(parseSqliteJsonStringArray('{"a":"b"}')).toBeNull();
+    expect(parseSqliteJsonStringArray('["ok", "clean"]')).toEqual([
+      "ok",
+      "clean",
+    ]);
+  });
+
+  it.each([
+    {
+      column: "memories.flags",
+      sql: "UPDATE memories SET flags = ?",
+    },
+    {
+      column: "memories.tags",
+      sql: "UPDATE memories SET tags = ?",
+    },
+  ] as const)(
+    "integrity check rejects JSON-escaped U+0000 in $column (INDEX_FAILED on read-only, rebuild on startIndex)",
+    async ({ column, sql }) => {
+      const escapedNulJson = JSON.stringify(["synthetic\u0000tail"]);
+      expect(escapedNulJson).not.toContain("\u0000");
+
+      const store = await createTempStore();
+      const note = makeMemory({
+        status: "flagged",
+        flags: ["synthetic"],
+        body: "cedar escaped nul integrity note",
+      });
+      await writeMemoryFile(store, note);
+
+      const started = await startIndex(store, { logger: () => {} });
+      started.index.close();
+
+      const colName = column.split(".")[1]!;
+      const db = new DatabaseSync(indexFilePath(store));
+      try {
+        db.prepare(sql).run(escapedNulJson);
+        const stored = db
+          .prepare(
+            `SELECT typeof(${colName}) AS t, CAST(${colName} AS BLOB) AS raw FROM memories`,
+          )
+          .get() as { t: string; raw: Uint8Array };
+        expect(stored.t).toBe("text");
+        expect(stored.raw.includes(0)).toBe(false);
+      } finally {
+        db.close();
+      }
+
+      await expect(
+        openIndex(store, { mode: "readonly", logger: () => {} }).then(track),
+      ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INDEX_FAILED });
+
+      const repaired = await startIndex(store, { logger: () => {} });
+      track(repaired.index);
+      expect(repaired.action).toBe("rebuilt");
+      expect(repaired.index.list({ project: "alpha" }).items[0]).toMatchObject({
+        id: note.id,
+        tags: ["synthetic"],
+        flags: ["synthetic"],
+        content: note.body,
+      });
+    },
+  );
+
+  it("already-open index rejects JSON-escaped U+0000 in flags and tags across every read path including project summary", async () => {
+    const escapedFlagJson = JSON.stringify(["synthetic\u0000tail"]);
+    const escapedTagJson = JSON.stringify(["synthetic", "bad\u0000tag"]);
+    expect(escapedFlagJson).not.toContain("\u0000");
+    expect(escapedTagJson).not.toContain("\u0000");
+
+    const expectIndexFailed = (fn: () => unknown) => {
+      expect(fn).toThrow(
+        expect.objectContaining({ code: INDEX_ERROR_CODES.INDEX_FAILED }),
+      );
+    };
+
+    const makeOpenTwoNoteIndex = async () => {
+      const store = await createTempStore();
+      const older = makeMemory({
+        id: generateId(Date.UTC(2026, 11, 3, 10, 0, 0)),
+        created: "2026-12-03T10:00:00Z",
+        status: "flagged",
+        flags: ["synthetic"],
+        tags: ["synthetic"],
+        body: "cedar older escaped nul note",
+      });
+      const newer = makeMemory({
+        id: generateId(Date.UTC(2026, 11, 3, 10, 1, 0)),
+        created: "2026-12-03T10:01:00Z",
+        status: "flagged",
+        flags: ["synthetic"],
+        tags: ["synthetic"],
+        body: "cedar newer clean note",
+      });
+      await writeMemoryFile(store, older);
+      await writeMemoryFile(store, newer);
+      const started = await startIndex(store, { logger: () => {} });
+      started.index.close();
+      const index = track(
+        await openIndex(store, { mode: "readonly", logger: () => {} }),
+      );
+      return { store, index, older, newer };
+    };
+
+    // 1. JSON-escaped NUL in memories.flags
+    {
+      const { store, index, newer } = await makeOpenTwoNoteIndex();
+      const db = new DatabaseSync(indexFilePath(store));
+      try {
+        db.prepare("UPDATE memories SET flags = ? WHERE id = ?").run(
+          escapedFlagJson,
+          newer.id,
+        );
+      } finally {
+        db.close();
+      }
+      expectIndexFailed(() => index.list({ project: "alpha" }));
+      expectIndexFailed(() => index.search({ query: "cedar" }));
+      expectIndexFailed(() => index.getProject({ project: "alpha" }));
+      expectIndexFailed(() =>
+        index.findDuplicate("alpha", newer.body, ["synthetic"]),
+      );
+    }
+
+    // 2. JSON-escaped NUL in memories.tags on the visible row
+    {
+      const { store, index, newer } = await makeOpenTwoNoteIndex();
+      const db = new DatabaseSync(indexFilePath(store));
+      try {
+        db.prepare("UPDATE memories SET tags = ? WHERE id = ?").run(
+          escapedTagJson,
+          newer.id,
+        );
+      } finally {
+        db.close();
+      }
+      expectIndexFailed(() => index.list({ project: "alpha" }));
+      expectIndexFailed(() => index.list({ tags: ["synthetic"] }));
+      expectIndexFailed(() => index.search({ query: "cedar" }));
+      expectIndexFailed(() =>
+        index.search({ query: "cedar", tags: ["synthetic"] }),
+      );
+      expectIndexFailed(() => index.getProject({ project: "alpha" }));
+      expectIndexFailed(() => index.getProjectSummary("alpha"));
+      expectIndexFailed(() =>
+        index.findDuplicate("alpha", newer.body, ["synthetic"]),
+      );
+    }
+
+    // 3. JSON-escaped NUL in memories.tags on an off-page row only hit by project summary
+    {
+      const { store, index, older } = await makeOpenTwoNoteIndex();
+      const db = new DatabaseSync(indexFilePath(store));
+      try {
+        db.prepare("UPDATE memories SET tags = ? WHERE id = ?").run(
+          escapedTagJson,
+          older.id,
+        );
+      } finally {
+        db.close();
+      }
+      expectIndexFailed(() => index.getProjectSummary("alpha"));
+      expectIndexFailed(() =>
+        index.getProject({ project: "alpha", limit: 1 }),
+      );
+    }
+  });
 });

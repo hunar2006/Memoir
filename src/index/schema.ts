@@ -47,7 +47,10 @@ export function parseSqliteJsonStringArray(raw: string): string[] | null {
   } catch {
     return null;
   }
-  if (!Array.isArray(parsed) || parsed.some((v) => typeof v !== "string")) {
+  if (
+    !Array.isArray(parsed) ||
+    parsed.some((v) => typeof v !== "string" || v.includes("\u0000"))
+  ) {
     return null;
   }
   return [...(parsed as string[])];
