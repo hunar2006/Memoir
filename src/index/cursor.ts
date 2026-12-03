@@ -7,6 +7,7 @@ const CURSOR_VERSION = 1;
 const MAX_CURSOR_LENGTH = 256;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 const TAG_HEX_PATTERN = /^[0-9a-f]{32}$/;
+const UTF8_STRICT_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 export interface NormalizedCursorScope {
   readonly kind: "list" | "get_project";
@@ -34,7 +35,7 @@ function computeScopeKey(scope: NormalizedCursorScope): string {
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
-function computeIntegrityTag(
+function computeQueryBindingDigest(
   scopeKey: string,
   created: string,
   id: string,
@@ -61,7 +62,7 @@ export function encodeCursor(
     v: CURSOR_VERSION,
     c: created,
     i: id,
-    s: computeIntegrityTag(scopeKey, created, id),
+    s: computeQueryBindingDigest(scopeKey, created, id),
   };
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 }
@@ -87,9 +88,16 @@ export function decodeCursor(cursor: unknown, scopeKey: string): DecodedCursor {
     throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
   }
 
+  let jsonText: string;
+  try {
+    jsonText = UTF8_STRICT_DECODER.decode(bytes);
+  } catch {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
   let parsed: unknown;
   try {
-    parsed = JSON.parse(bytes.toString("utf8"));
+    parsed = JSON.parse(jsonText);
   } catch {
     throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
   }
@@ -127,12 +135,28 @@ export function decodeCursor(cursor: unknown, scopeKey: string): DecodedCursor {
     throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
   }
 
-  const expectedTag = computeIntegrityTag(scopeKey, record.c, record.i);
+  const expectedDigest = computeQueryBindingDigest(
+    scopeKey,
+    record.c,
+    record.i,
+  );
   const actualBuf = Buffer.from(record.s, "hex");
-  const expectedBuf = Buffer.from(expectedTag, "hex");
+  const expectedBuf = Buffer.from(expectedDigest, "hex");
   if (
     actualBuf.length !== expectedBuf.length ||
     !timingSafeEqual(actualBuf, expectedBuf)
+  ) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  // Strict canonical round-trip check: reject any reformatted JSON, reordered
+  // keys, alternate escapes, or non-canonical base64url encoding byte-for-byte.
+  const canonicalToken = encodeCursor(scopeKey, record.c, record.i);
+  const canonicalBytes = Buffer.from(canonicalToken, "utf8");
+  const providedBytes = Buffer.from(cursor, "utf8");
+  if (
+    canonicalBytes.length !== providedBytes.length ||
+    !timingSafeEqual(canonicalBytes, providedBytes)
   ) {
     throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
   }

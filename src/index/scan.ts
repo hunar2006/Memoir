@@ -1,3 +1,4 @@
+import { constants as fsConstants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -8,8 +9,16 @@ import {
 } from "../store/index.js";
 import { INDEX_ERROR_CODES, IndexError } from "./errors.js";
 import { sha256Bytes, sha256Text } from "./hash.js";
-import { INDEX_SKIP_REASON_CODES, emitSkipLog } from "./log.js";
+import {
+  INDEX_SKIP_REASON_CODES,
+  emitSkipLog,
+  type SkipLogDetails,
+} from "./log.js";
+import { memoryRelativePath } from "./paths.js";
 import type { IndexLogger, IndexedMemoryStatus } from "./types.js";
+
+const UTF8_STRICT_DECODER = new TextDecoder("utf-8", { fatal: true });
+const OPEN_READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
 
 export interface ExistingRowMeta {
   readonly id: string;
@@ -65,37 +74,177 @@ export function isPathStrictlyInside(
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-async function readRegularFileWithMeta(
-  fullFilePath: string,
-): Promise<
-  | { ok: true; rawBytes: Buffer; mtime: number }
-  | { ok: false; reason: "missing" | "not_a_file" | "read_failed" }
-> {
-  let handle: fs.FileHandle;
+export function isDirectChildInside(
+  childRealPath: string,
+  parentRealPath: string,
+): boolean {
+  return (
+    isPathStrictlyInside(childRealPath, parentRealPath) &&
+    path.dirname(childRealPath) === parentRealPath
+  );
+}
+
+function sameFileIdentity(left: BigIntStats, right: BigIntStats): boolean {
+  if (left.dev !== right.dev) {
+    return false;
+  }
+  if ((left.ino !== 0n || right.ino !== 0n) && left.ino !== right.ino) {
+    return false;
+  }
+  return true;
+}
+
+function bigIntStatMtimeMs(stat: BigIntStats): number {
+  return Number(stat.mtimeMs) + Number(stat.mtimeNs % 1_000_000n) / 1_000_000;
+}
+
+type VerifiedDirResult =
+  | { readonly ok: true; readonly realPath: string }
+  | {
+      readonly ok: false;
+      readonly reason:
+        "missing" | "symlink" | "not_a_directory" | "read_failed";
+    };
+
+async function verifyDirectChildDirectory(
+  dirPath: string,
+  expectedParentRealPath: string,
+): Promise<VerifiedDirResult> {
+  let lstatBefore: BigIntStats;
   try {
-    handle = await fs.open(fullFilePath, "r");
+    lstatBefore = await fs.lstat(dirPath, { bigint: true });
   } catch (error) {
-    const code = getOsCode(error);
-    if (code === "ENOENT") {
+    if (getOsCode(error) === "ENOENT") {
       return { ok: false, reason: "missing" };
     }
-    if (code === "EISDIR") {
-      return { ok: false, reason: "not_a_file" };
+    return { ok: false, reason: "read_failed" };
+  }
+
+  if (lstatBefore.isSymbolicLink()) {
+    return { ok: false, reason: "symlink" };
+  }
+  if (!lstatBefore.isDirectory()) {
+    return { ok: false, reason: "not_a_directory" };
+  }
+
+  let realDirPath: string;
+  try {
+    realDirPath = await fs.realpath(dirPath);
+  } catch (error) {
+    if (getOsCode(error) === "ENOENT") {
+      return { ok: false, reason: "missing" };
+    }
+    return { ok: false, reason: "read_failed" };
+  }
+
+  if (!isDirectChildInside(realDirPath, expectedParentRealPath)) {
+    return { ok: false, reason: "symlink" };
+  }
+
+  let lstatAfter: BigIntStats;
+  try {
+    lstatAfter = await fs.lstat(realDirPath, { bigint: true });
+  } catch (error) {
+    if (getOsCode(error) === "ENOENT") {
+      return { ok: false, reason: "missing" };
+    }
+    return { ok: false, reason: "read_failed" };
+  }
+
+  if (
+    lstatAfter.isSymbolicLink() ||
+    !lstatAfter.isDirectory() ||
+    !sameFileIdentity(lstatBefore, lstatAfter)
+  ) {
+    return { ok: false, reason: "symlink" };
+  }
+
+  return { ok: true, realPath: realDirPath };
+}
+
+type VerifiedFileReadResult =
+  | { readonly ok: true; readonly rawBytes: Buffer; readonly mtime: number }
+  | {
+      readonly ok: false;
+      readonly reason: "missing" | "symlink" | "not_a_file" | "read_failed";
+    };
+
+/**
+ * Open the file handle FIRST (with O_NOFOLLOW when available), verify on the
+ * open handle and via lstat/realpath that it is a regular file with matching
+ * identity directly inside the verified project directory (no symlink,
+ * junction, or swap), and only then read bytes from that same open handle.
+ */
+async function readVerifiedFileInProject(
+  fullFilePath: string,
+  realProjectPath: string,
+): Promise<VerifiedFileReadResult> {
+  let handle: fs.FileHandle;
+  try {
+    handle = await fs.open(fullFilePath, OPEN_READ_FLAGS);
+  } catch (error) {
+    const code = getOsCode(error);
+    if (code === "ELOOP") {
+      return { ok: false, reason: "symlink" };
+    }
+    if (code === "ENOENT" || code === "EISDIR") {
+      try {
+        const lstat = await fs.lstat(fullFilePath);
+        if (lstat.isSymbolicLink()) {
+          return { ok: false, reason: "symlink" };
+        }
+      } catch {
+        // Fall through to original open classification.
+      }
+      return {
+        ok: false,
+        reason: code === "ENOENT" ? "missing" : "not_a_file",
+      };
     }
     return { ok: false, reason: "read_failed" };
   }
 
   try {
-    const fdStat = await handle.stat();
-    if (!fdStat.isFile()) {
+    const fdStat = await handle.stat({ bigint: true });
+    const pathLstat = await fs.lstat(fullFilePath, { bigint: true });
+
+    if (pathLstat.isSymbolicLink()) {
+      return { ok: false, reason: "symlink" };
+    }
+    if (!fdStat.isFile() || !pathLstat.isFile()) {
       return { ok: false, reason: "not_a_file" };
     }
+    if (!sameFileIdentity(fdStat, pathLstat)) {
+      return { ok: false, reason: "read_failed" };
+    }
+
+    const realFilePath = await fs.realpath(fullFilePath);
+    if (!isDirectChildInside(realFilePath, realProjectPath)) {
+      return { ok: false, reason: "symlink" };
+    }
+
+    const postLstat = await fs.lstat(realFilePath, { bigint: true });
+    if (
+      postLstat.isSymbolicLink() ||
+      !postLstat.isFile() ||
+      !sameFileIdentity(fdStat, postLstat)
+    ) {
+      return { ok: false, reason: "symlink" };
+    }
+
     const rawBytes = await handle.readFile();
-    return { ok: true, rawBytes, mtime: fdStat.mtimeMs };
+    return {
+      ok: true,
+      rawBytes,
+      mtime: bigIntStatMtimeMs(fdStat),
+    };
   } catch (error) {
     const code = getOsCode(error);
     if (code === "ENOENT") {
       return { ok: false, reason: "missing" };
+    }
+    if (code === "ELOOP") {
+      return { ok: false, reason: "symlink" };
     }
     if (code === "EISDIR") {
       return { ok: false, reason: "not_a_file" };
@@ -128,6 +277,154 @@ function toScannedRecord(
   };
 }
 
+type ParseBytesResult =
+  | { readonly ok: true; readonly record: ScannedMemoryRecord }
+  | { readonly ok: false; readonly skip: SkipLogDetails };
+
+/**
+ * Shared verified-bytes parser used by both full scan/reconcile and
+ * incremental addMemory so they can never disagree on eligibility, content,
+ * metadata, or hashes.
+ */
+export function parseVerifiedMemoryBytes(
+  rawBytes: Buffer,
+  mtime: number,
+  projectName: string,
+  expectedId: string,
+  relFilePath: string,
+): ParseBytesResult {
+  const hash = sha256Bytes(rawBytes);
+
+  let text: string;
+  try {
+    text = UTF8_STRICT_DECODER.decode(rawBytes);
+  } catch {
+    return {
+      ok: false,
+      skip: { code: INDEX_SKIP_REASON_CODES.INVALID_UTF8 },
+    };
+  }
+
+  const parsed = parseMemory(text);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      skip: {
+        code: parsed.error.code,
+        ...(parsed.error.field !== undefined
+          ? { field: parsed.error.field }
+          : {}),
+        ...(parsed.error.line !== undefined ? { line: parsed.error.line } : {}),
+        ...(parsed.error.column !== undefined
+          ? { column: parsed.error.column }
+          : {}),
+      },
+    };
+  }
+
+  const memory = parsed.memory;
+  if (memory.status === "review") {
+    return {
+      ok: false,
+      skip: {
+        code: INDEX_SKIP_REASON_CODES.REVIEW_STATUS_EXCLUDED,
+        field: "status",
+      },
+    };
+  }
+
+  if (memory.id !== expectedId) {
+    return {
+      ok: false,
+      skip: {
+        code: INDEX_SKIP_REASON_CODES.ID_PATH_MISMATCH,
+        field: "id",
+      },
+    };
+  }
+
+  if (memory.project !== projectName) {
+    return {
+      ok: false,
+      skip: {
+        code: INDEX_SKIP_REASON_CODES.PROJECT_PATH_MISMATCH,
+        field: "project",
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    record: toScannedRecord(memory, relFilePath, mtime, hash),
+  };
+}
+
+/**
+ * Shared single-file verified loader for incremental addMemory(project, id).
+ * Reads bytes from disk via the exact same open-first verification and parsing
+ * code path as rebuild and reconcile.
+ */
+export async function readAndParseMemoryFile(
+  storePath: string,
+  project: string,
+  id: string,
+): Promise<ScannedMemoryRecord> {
+  let realStorePath: string;
+  try {
+    const storeStat = await fs.stat(storePath);
+    if (!storeStat.isDirectory()) {
+      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    }
+    realStorePath = await fs.realpath(storePath);
+  } catch (error) {
+    if (error instanceof IndexError) {
+      throw error;
+    }
+    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  }
+
+  const projectsRoot = projectsDir(storePath);
+  const verifiedProjects = await verifyDirectChildDirectory(
+    projectsRoot,
+    realStorePath,
+  );
+  if (!verifiedProjects.ok) {
+    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  }
+
+  const projectFullPath = path.join(projectsRoot, project);
+  const verifiedProject = await verifyDirectChildDirectory(
+    projectFullPath,
+    verifiedProjects.realPath,
+  );
+  if (!verifiedProject.ok) {
+    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  }
+
+  const fullFilePath = path.join(projectFullPath, `${id}.md`);
+  const readResult = await readVerifiedFileInProject(
+    fullFilePath,
+    verifiedProject.realPath,
+  );
+  if (!readResult.ok) {
+    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  }
+
+  const relFilePath = memoryRelativePath(project, id);
+  const parsed = parseVerifiedMemoryBytes(
+    readResult.rawBytes,
+    readResult.mtime,
+    project,
+    id,
+    relFilePath,
+  );
+  if (!parsed.ok) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_RECORD);
+  }
+
+  return parsed.record;
+}
+
 export async function scanStoreForIndex(
   storePath: string,
   existingByPath: ReadonlyMap<string, ExistingRowMeta>,
@@ -138,65 +435,76 @@ export async function scanStoreForIndex(
   const seenIds = new Set<string>();
   let skipped = 0;
 
-  const projectsRoot = projectsDir(storePath);
-
-  let projectsStat: Awaited<ReturnType<typeof fs.lstat>>;
+  let realStorePath: string;
   try {
-    projectsStat = await fs.lstat(projectsRoot);
+    const storeStat = await fs.stat(storePath);
+    if (!storeStat.isDirectory()) {
+      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    }
+    realStorePath = await fs.realpath(storePath);
+  } catch (error) {
+    if (error instanceof IndexError) {
+      throw error;
+    }
+    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  }
+
+  const projectsRoot = projectsDir(storePath);
+  const verifiedProjects = await verifyDirectChildDirectory(
+    projectsRoot,
+    realStorePath,
+  );
+  if (!verifiedProjects.ok) {
+    if (verifiedProjects.reason === "missing") {
+      return { recordsToUpsert, keptPaths, skipped };
+    }
+    if (verifiedProjects.reason === "symlink") {
+      emitSkipLog(logger, "projects", {
+        code: INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED,
+      });
+      return { recordsToUpsert, keptPaths, skipped: 1 };
+    }
+    if (verifiedProjects.reason === "not_a_directory") {
+      emitSkipLog(logger, "projects", {
+        code: INDEX_SKIP_REASON_CODES.NOT_A_DIRECTORY,
+      });
+      return { recordsToUpsert, keptPaths, skipped: 1 };
+    }
+    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  }
+
+  let projectEntries: string[];
+  try {
+    projectEntries = await fs.readdir(projectsRoot);
   } catch (error) {
     if (getOsCode(error) === "ENOENT") {
       return { recordsToUpsert, keptPaths, skipped };
     }
     throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
   }
-
-  if (projectsStat.isSymbolicLink()) {
-    emitSkipLog(logger, "projects", {
-      code: INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED,
-    });
-    return { recordsToUpsert, keptPaths, skipped: 1 };
-  }
-
-  if (!projectsStat.isDirectory()) {
-    emitSkipLog(logger, "projects", {
-      code: INDEX_SKIP_REASON_CODES.NOT_A_DIRECTORY,
-    });
-    return { recordsToUpsert, keptPaths, skipped: 1 };
-  }
-
-  let realStorePath: string;
-  let realProjectsRoot: string;
-  try {
-    realStorePath = await fs.realpath(storePath);
-    realProjectsRoot = await fs.realpath(projectsRoot);
-  } catch {
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  if (!isPathStrictlyInside(realProjectsRoot, realStorePath)) {
-    emitSkipLog(logger, "projects", {
-      code: INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED,
-    });
-    return { recordsToUpsert, keptPaths, skipped: 1 };
-  }
-
-  let projectEntries: string[];
-  try {
-    projectEntries = await fs.readdir(projectsRoot);
-  } catch {
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
   projectEntries.sort(compareCodeUnits);
 
   for (const projectName of projectEntries) {
     const projectFullPath = path.join(projectsRoot, projectName);
-    const relProjectPath = `projects/${projectName}`;
+    const relProjectPath = path.posix.join("projects", projectName);
 
-    let projectStat: Awaited<ReturnType<typeof fs.lstat>>;
-    try {
-      projectStat = await fs.lstat(projectFullPath);
-    } catch (error) {
-      if (getOsCode(error) === "ENOENT") {
+    const verifiedProject = await verifyDirectChildDirectory(
+      projectFullPath,
+      verifiedProjects.realPath,
+    );
+    if (!verifiedProject.ok) {
+      if (verifiedProject.reason === "missing") {
+        continue;
+      }
+      if (verifiedProject.reason === "not_a_directory") {
+        // Ignore stray files directly inside projects/.
+        continue;
+      }
+      if (verifiedProject.reason === "symlink") {
+        emitSkipLog(logger, relProjectPath, {
+          code: INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED,
+        });
+        skipped += 1;
         continue;
       }
       emitSkipLog(logger, relProjectPath, {
@@ -206,38 +514,7 @@ export async function scanStoreForIndex(
       continue;
     }
 
-    if (projectStat.isSymbolicLink()) {
-      emitSkipLog(logger, relProjectPath, {
-        code: INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED,
-      });
-      skipped += 1;
-      continue;
-    }
-
-    if (!projectStat.isDirectory()) {
-      continue;
-    }
-
     if (!isValidSlug(projectName)) {
-      continue;
-    }
-
-    let realProjectPath: string;
-    try {
-      realProjectPath = await fs.realpath(projectFullPath);
-    } catch {
-      emitSkipLog(logger, relProjectPath, {
-        code: INDEX_SKIP_REASON_CODES.FILE_READ_FAILED,
-      });
-      skipped += 1;
-      continue;
-    }
-
-    if (!isPathStrictlyInside(realProjectPath, realProjectsRoot)) {
-      emitSkipLog(logger, relProjectPath, {
-        code: INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED,
-      });
-      skipped += 1;
       continue;
     }
 
@@ -262,71 +539,23 @@ export async function scanStoreForIndex(
       }
 
       const fullFilePath = path.join(projectFullPath, fileName);
-      const relFilePath = `projects/${projectName}/${fileName}`;
+      const relFilePath = path.posix.join("projects", projectName, fileName);
 
-      let fileStat: Awaited<ReturnType<typeof fs.lstat>>;
-      try {
-        fileStat = await fs.lstat(fullFilePath);
-      } catch (error) {
-        if (getOsCode(error) === "ENOENT") {
-          continue;
-        }
-        emitSkipLog(logger, relFilePath, {
-          code: INDEX_SKIP_REASON_CODES.FILE_READ_FAILED,
-        });
-        skipped += 1;
-        continue;
-      }
-
-      if (fileStat.isSymbolicLink()) {
-        emitSkipLog(logger, relFilePath, {
-          code: INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED,
-        });
-        skipped += 1;
-        continue;
-      }
-
-      if (!fileStat.isFile()) {
-        emitSkipLog(logger, relFilePath, {
-          code: INDEX_SKIP_REASON_CODES.NOT_A_FILE,
-        });
-        skipped += 1;
-        continue;
-      }
-
-      let realFilePath: string;
-      try {
-        realFilePath = await fs.realpath(fullFilePath);
-      } catch (error) {
-        if (getOsCode(error) === "ENOENT") {
-          continue;
-        }
-        emitSkipLog(logger, relFilePath, {
-          code: INDEX_SKIP_REASON_CODES.FILE_READ_FAILED,
-        });
-        skipped += 1;
-        continue;
-      }
-
-      if (!isPathStrictlyInside(realFilePath, realProjectPath)) {
-        emitSkipLog(logger, relFilePath, {
-          code: INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED,
-        });
-        skipped += 1;
-        continue;
-      }
-
-      const readResult = await readRegularFileWithMeta(fullFilePath);
+      const readResult = await readVerifiedFileInProject(
+        fullFilePath,
+        verifiedProject.realPath,
+      );
       if (!readResult.ok) {
         if (readResult.reason === "missing") {
           continue;
         }
-        emitSkipLog(logger, relFilePath, {
-          code:
-            readResult.reason === "not_a_file"
+        const reasonCode =
+          readResult.reason === "symlink"
+            ? INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED
+            : readResult.reason === "not_a_file"
               ? INDEX_SKIP_REASON_CODES.NOT_A_FILE
-              : INDEX_SKIP_REASON_CODES.FILE_READ_FAILED,
-        });
+              : INDEX_SKIP_REASON_CODES.FILE_READ_FAILED;
+        emitSkipLog(logger, relFilePath, { code: reasonCode });
         skipped += 1;
         continue;
       }
@@ -346,54 +575,21 @@ export async function scanStoreForIndex(
         continue;
       }
 
-      const parsed = parseMemory(rawBytes.toString("utf8"));
-      if (!parsed.ok) {
-        emitSkipLog(logger, relFilePath, {
-          code: parsed.error.code,
-          ...(parsed.error.field !== undefined
-            ? { field: parsed.error.field }
-            : {}),
-          ...(parsed.error.line !== undefined
-            ? { line: parsed.error.line }
-            : {}),
-          ...(parsed.error.column !== undefined
-            ? { column: parsed.error.column }
-            : {}),
-        });
-        skipped += 1;
-        continue;
-      }
-
-      const memory = parsed.memory;
-      if (memory.status === "review") {
-        emitSkipLog(logger, relFilePath, {
-          code: INDEX_SKIP_REASON_CODES.REVIEW_STATUS_EXCLUDED,
-          field: "status",
-        });
-        skipped += 1;
-        continue;
-      }
-
       const expectedId = fileName.slice(0, -3);
-      if (memory.id !== expectedId) {
-        emitSkipLog(logger, relFilePath, {
-          code: INDEX_SKIP_REASON_CODES.ID_PATH_MISMATCH,
-          field: "id",
-        });
+      const parsed = parseVerifiedMemoryBytes(
+        rawBytes,
+        mtime,
+        projectName,
+        expectedId,
+        relFilePath,
+      );
+      if (!parsed.ok) {
+        emitSkipLog(logger, relFilePath, parsed.skip);
         skipped += 1;
         continue;
       }
 
-      if (memory.project !== projectName) {
-        emitSkipLog(logger, relFilePath, {
-          code: INDEX_SKIP_REASON_CODES.PROJECT_PATH_MISMATCH,
-          field: "project",
-        });
-        skipped += 1;
-        continue;
-      }
-
-      if (seenIds.has(memory.id)) {
+      if (seenIds.has(parsed.record.id)) {
         emitSkipLog(logger, relFilePath, {
           code: INDEX_SKIP_REASON_CODES.DUPLICATE_ID,
           field: "id",
@@ -402,8 +598,8 @@ export async function scanStoreForIndex(
         continue;
       }
 
-      seenIds.add(memory.id);
-      recordsToUpsert.push(toScannedRecord(memory, relFilePath, mtime, hash));
+      seenIds.add(parsed.record.id);
+      recordsToUpsert.push(parsed.record);
     }
   }
 

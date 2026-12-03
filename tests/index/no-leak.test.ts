@@ -192,34 +192,76 @@ describe("zero-leak guarantees on errors and stderr logs", () => {
       assertErrorClean(err, INDEX_ERROR_CODES.INVALID_FILTER);
     }
 
-    // Invalid addMemory record containing canary in every field
-    await expect(
-      index.addMemory({
-        id: CANARY,
-        project: CANARY,
-        tags: [CANARY],
-        writer: CANARY,
-        created: CANARY,
-        status: "review",
-        flags: [CANARY],
-        body: CANARY,
-      } as unknown as MemoryFile),
-    ).rejects.toSatisfy((err) => {
+    // Invalid addMemory arguments containing canary
+    await expect(index.addMemory(CANARY, CANARY)).rejects.toSatisfy((err) => {
       assertErrorClean(err, INDEX_ERROR_CODES.INVALID_RECORD);
       return true;
     });
 
-    // Missing disk file during addMemory (canary in store path and body)
+    // Missing disk file during addMemory (canary in store path)
     await expect(
-      index.addMemory({
-        ...note,
-        id: generateId(Date.UTC(2026, 11, 3, 10, 5, 0)),
-        body: `Unsaved ${CANARY}`,
-      }),
+      index.addMemory("alpha", generateId(Date.UTC(2026, 11, 3, 10, 5, 0))),
     ).rejects.toSatisfy((err) => {
       assertErrorClean(err, INDEX_ERROR_CODES.INDEX_FAILED);
       return true;
     });
+
+    // .index vanishing mid-flight on startIndex, rebuildIndex, and addMemory
+    // must surface only a clean IndexError without raw ENOENT or absolute store paths.
+    const vanishStore = await createCanaryStore();
+    await writeMemoryFile(vanishStore, note);
+    const indexDirPath = path.join(vanishStore, ".index");
+    const realRealpath = fs.realpath.bind(fs);
+    const realpathSpy = vi
+      .spyOn(fs, "realpath")
+      .mockImplementation(async (p, opts) => {
+        if (String(p) === indexDirPath) {
+          await fs.rm(indexDirPath, { recursive: true, force: true });
+        }
+        return realRealpath(p, opts);
+      });
+
+    await expect(
+      startIndex(vanishStore, { logger: () => {} }),
+    ).rejects.toSatisfy((err) => {
+      assertErrorClean(err, INDEX_ERROR_CODES.INDEX_FAILED);
+      return true;
+    });
+    await expect(
+      rebuildIndex(vanishStore, { logger: () => {} }),
+    ).rejects.toSatisfy((err) => {
+      assertErrorClean(err, INDEX_ERROR_CODES.INDEX_FAILED);
+      return true;
+    });
+    realpathSpy.mockRestore();
+
+    // Symlink/junction escape on addMemory surfaces clean INDEX_FAILED without leaking paths
+    const symlinkStore = await createCanaryStore();
+    const outsideDir = await createCanaryStore();
+    const escapedNote: MemoryFile = {
+      ...note,
+      id: generateId(Date.UTC(2026, 11, 3, 10, 6, 0)),
+      project: "linked",
+      body: `Escaped ${CANARY}`,
+    };
+    await fs.writeFile(
+      path.join(outsideDir, `${escapedNote.id}.md`),
+      serializeMemory(escapedNote),
+      "utf8",
+    );
+    await fs.mkdir(projectsDir(symlinkStore), { recursive: true });
+    await fs.symlink(
+      outsideDir,
+      path.join(projectsDir(symlinkStore), "linked"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const symIdx = track(await openIndex(symlinkStore, { logger: () => {} }));
+    await expect(symIdx.addMemory("linked", escapedNote.id)).rejects.toSatisfy(
+      (err) => {
+        assertErrorClean(err, INDEX_ERROR_CODES.INDEX_FAILED);
+        return true;
+      },
+    );
 
     // Forced failure when .index/index.sqlite is replaced by a directory
     // while a canary-named file sits inside projects/alpha/

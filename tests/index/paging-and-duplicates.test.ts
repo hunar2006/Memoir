@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -251,6 +252,240 @@ describe("newest-first cursor paging and exact duplicate lookup", () => {
     expect(() =>
       index.getProject({ project: "alpha", limit: 1, cursor: validCursor }),
     ).toThrow(IndexError);
+
+    // Non-canonical JSON reformatting (pretty whitespace, reordered keys, unicode escapes)
+    // must be rejected byte-for-byte on BOTH list() and getProject().
+    const prettyCursor = Buffer.from(
+      JSON.stringify(decoded, null, 2),
+      "utf8",
+    ).toString("base64url");
+    const spacedCursor = Buffer.from(
+      `{"v": ${decoded.v}, "c": "${decoded.c}", "i": "${decoded.i}", "s": "${decoded.s}"}`,
+      "utf8",
+    ).toString("base64url");
+    const reorderedKeysCursor = Buffer.from(
+      JSON.stringify({
+        s: decoded.s,
+        i: decoded.i,
+        c: decoded.c,
+        v: decoded.v,
+      }),
+      "utf8",
+    ).toString("base64url");
+    const escapedJsonCursor = Buffer.from(
+      JSON.stringify(decoded).replace("Z", "\\u005A"),
+      "utf8",
+    ).toString("base64url");
+
+    for (const reformatted of [
+      prettyCursor,
+      spacedCursor,
+      reorderedKeysCursor,
+      escapedJsonCursor,
+    ]) {
+      expect(() =>
+        index.list({ project: "alpha", limit: 1, cursor: reformatted }),
+      ).toThrow(IndexError);
+      try {
+        index.list({ project: "alpha", limit: 1, cursor: reformatted });
+      } catch (err) {
+        expect((err as IndexError).code).toBe(INDEX_ERROR_CODES.INVALID_CURSOR);
+      }
+    }
+
+    // Same strict canonical check for getProject() cursors
+    const validProjectPage = index.getProject({ project: "alpha", limit: 1 });
+    const validProjectCursor = validProjectPage!.nextCursor!;
+    const decodedProj = JSON.parse(
+      Buffer.from(validProjectCursor, "base64url").toString("utf8"),
+    ) as { v: number; c: string; i: string; s: string };
+    const reformattedProjCursors = [
+      Buffer.from(JSON.stringify(decodedProj, null, 2), "utf8").toString(
+        "base64url",
+      ),
+      Buffer.from(
+        JSON.stringify({
+          c: decodedProj.c,
+          v: decodedProj.v,
+          i: decodedProj.i,
+          s: decodedProj.s,
+        }),
+        "utf8",
+      ).toString("base64url"),
+      Buffer.from(
+        JSON.stringify(decodedProj).replace("Z", "\\u005A"),
+        "utf8",
+      ).toString("base64url"),
+    ];
+    for (const badProjCursor of reformattedProjCursors) {
+      expect(() =>
+        index.getProject({
+          project: "alpha",
+          limit: 1,
+          cursor: badProjCursor,
+        }),
+      ).toThrow(IndexError);
+      try {
+        index.getProject({
+          project: "alpha",
+          limit: 1,
+          cursor: badProjCursor,
+        });
+      } catch (err) {
+        expect((err as IndexError).code).toBe(INDEX_ERROR_CODES.INVALID_CURSOR);
+      }
+    }
+    // Cross-project getProject cursor fails with INVALID_CURSOR
+    expect(() =>
+      index.getProject({
+        project: "beta",
+        limit: 1,
+        cursor: validProjectCursor,
+      }),
+    ).toThrow(IndexError);
+  });
+
+  it("never returns rows outside caller filters or allowed projects even with a syntactically valid crafted cursor", async () => {
+    const store = await createTempStore();
+    const alphaSecret = makeMemory({
+      id: "01JF8ZQ3M4N5P6R7S8T9V0W1A1",
+      project: "alpha",
+      tags: ["even"],
+      writer: "claude-code",
+      created: "2026-12-03T10:00:00Z",
+      status: "active",
+      body: "Secret alpha note.",
+    });
+    const betaFlagged = makeMemory({
+      id: "01JF8ZQ3M4N5P6R7S8T9V0W1B2",
+      project: "beta",
+      tags: ["odd"],
+      writer: "cursor",
+      created: "2026-12-03T10:01:00Z",
+      status: "flagged",
+      flags: ["approval-bypass"],
+      body: "Beta flagged note.",
+    });
+    const betaActive = makeMemory({
+      id: "01JF8ZQ3M4N5P6R7S8T9V0W1C3",
+      project: "beta",
+      tags: ["even"],
+      writer: "claude-code",
+      created: "2026-12-03T10:02:00Z",
+      status: "active",
+      body: "Beta active allowed note.",
+    });
+    for (const n of [alphaSecret, betaFlagged, betaActive]) {
+      await writeMemoryFile(store, n);
+    }
+
+    const index = track(await openIndex(store, { logger: () => {} }));
+
+    // Helper that crafts a canonically encoded unkeyed cursor for any query shape and position
+    const craftCanonicalCursor = (
+      scope: {
+        kind: "list" | "get_project";
+        project: string | null;
+        projects: string[] | null;
+        tags: string[] | null;
+        writer: string | null;
+        status: "active" | "flagged" | null;
+      },
+      created: string,
+      id: string,
+    ): string => {
+      const scopeKey = createHash("sha256")
+        .update(
+          JSON.stringify({
+            kind: scope.kind,
+            project: scope.project,
+            projects: scope.projects ? [...scope.projects].sort() : null,
+            tags: scope.tags ? [...scope.tags].sort() : null,
+            writer: scope.writer,
+            status: scope.status,
+          }),
+          "utf8",
+        )
+        .digest("hex");
+      const digest = createHash("sha256")
+        .update(`memoir-cursor-v1:${scopeKey}:${created}:${id}`, "utf8")
+        .digest("hex")
+        .slice(0, 32);
+      return Buffer.from(
+        JSON.stringify({ v: 1, c: created, i: id, s: digest }),
+        "utf8",
+      ).toString("base64url");
+    };
+
+    // 1. Crafted cursor pointing to far-future timestamp on a restricted list() query
+    // only ever returns rows matching projects=["beta"], tags=["even"], writer="claude-code", status="active"
+    const craftedListCursor = craftCanonicalCursor(
+      {
+        kind: "list",
+        project: null,
+        projects: ["beta"],
+        tags: ["even"],
+        writer: "claude-code",
+        status: "active",
+      },
+      "2099-12-31T23:59:59Z",
+      "7ZZZZZZZZZZZZZZZZZZZZZZZZZ",
+    );
+    const listRes = index.list({
+      projects: ["beta"],
+      tags: ["even"],
+      writer: "claude-code",
+      status: "active",
+      cursor: craftedListCursor,
+    });
+    expect(listRes.items.map((item) => item.id)).toEqual([betaActive.id]);
+    expect(listRes.items.every((item) => item.project === "beta")).toBe(true);
+
+    // 2. Crafted cursor pointing to alpha's row while allowedProjects is ["beta"]
+    const craftedDisallowedGetProjectCursor = craftCanonicalCursor(
+      {
+        kind: "get_project",
+        project: "alpha",
+        projects: ["beta"],
+        tags: null,
+        writer: null,
+        status: null,
+      },
+      "2099-12-31T23:59:59Z",
+      "7ZZZZZZZZZZZZZZZZZZZZZZZZZ",
+    );
+    expect(
+      index.getProject({
+        project: "alpha",
+        allowedProjects: ["beta"],
+        cursor: craftedDisallowedGetProjectCursor,
+      }),
+    ).toBeNull();
+
+    // 3. Crafted cursor for getProject("beta", allowedProjects: ["beta"]) never returns alpha rows
+    const craftedBetaProjectCursor = craftCanonicalCursor(
+      {
+        kind: "get_project",
+        project: "beta",
+        projects: ["beta"],
+        tags: null,
+        writer: null,
+        status: null,
+      },
+      "2099-12-31T23:59:59Z",
+      "7ZZZZZZZZZZZZZZZZZZZZZZZZZ",
+    );
+    const betaRes = index.getProject({
+      project: "beta",
+      allowedProjects: ["beta"],
+      cursor: craftedBetaProjectCursor,
+    });
+    expect(betaRes).not.toBeNull();
+    expect(betaRes!.memories.map((m) => m.id)).toEqual([
+      betaActive.id,
+      betaFlagged.id,
+    ]);
+    expect(betaRes!.memories.every((m) => m.project === "beta")).toBe(true);
   });
 
   it("stores sha256 hash and body_hash and finds exact duplicates by project, body, and tag set", async () => {

@@ -39,7 +39,6 @@ export {
   DEFAULT_SAFETY_RULES_VERSION,
   DEFAULT_SEARCH_LIMIT,
   INDEX_SCHEMA_VERSION,
-  type AddMemoryOptions,
   type GetProjectOptions,
   type GetProjectResult,
   type IndexLogger,

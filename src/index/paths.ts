@@ -12,5 +12,5 @@ export function indexFilePath(storePath: string): string {
 }
 
 export function memoryRelativePath(project: string, id: string): string {
-  return `projects/${project}/${id}.md`;
+  return path.posix.join("projects", project, `${id}.md`);
 }

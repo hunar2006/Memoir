@@ -1,11 +1,15 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  INDEX_ERROR_CODES,
   INDEX_SKIP_REASON_CODES,
   formatSkipLogLine,
+  indexFilePath,
   openIndex,
+  rebuildIndex,
   sanitizeLogPath,
   startIndex,
   type MemoryIndex,
@@ -49,6 +53,7 @@ function makeMemory(overrides: Partial<MemoryFile> = {}): MemoryFile {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   while (openHandles.length > 0) {
     openHandles.pop()?.close();
   }
@@ -254,9 +259,28 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
       await writeMemoryFile(store, n);
     }
 
+    // Seed an exact integer-second representable timestamp BEFORE initial indexing
+    // so Windows NTFS sub-millisecond timestamps cannot drift when restored.
+    const sameMtimePath = memoryFilePath(store, "alpha", sameMtimeNote.id);
+    const exactTimestamp = new Date(Date.UTC(2026, 11, 3, 12, 1, 0));
+    await fs.utimes(sameMtimePath, exactTimestamp, exactTimestamp);
+    const indexedMtimeMs = (await fs.stat(sameMtimePath)).mtimeMs;
+    expect(indexedMtimeMs).toBe(exactTimestamp.getTime());
+
     const first = await startIndex(store, { logger: () => {} });
     first.index.close();
     expect(first.stats.indexed).toBe(6);
+
+    // Confirm the SQLite row recorded that exact mtime before the edit
+    const checkInitialDb = new DatabaseSync(indexFilePath(store));
+    try {
+      const storedRow = checkInitialDb
+        .prepare("SELECT mtime FROM memories WHERE id = ?")
+        .get(sameMtimeNote.id) as { mtime: number };
+      expect(storedRow.mtime).toBe(indexedMtimeMs);
+    } finally {
+      checkInitialDb.close();
+    }
 
     // 1. Add a new note
     const addedNote = makeMemory({
@@ -266,9 +290,7 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
     });
     await writeMemoryFile(store, addedNote);
 
-    // 2. Modify sameMtimeNote while preserving its exact atime & mtime
-    const sameMtimePath = memoryFilePath(store, "alpha", sameMtimeNote.id);
-    const beforeStat = await fs.stat(sameMtimePath);
+    // 2. Modify sameMtimeNote and restore the EXACT timestamp; assert equality before reconcile
     const updatedSameMtime = {
       ...sameMtimeNote,
       body: "Mutated body with identical mtime!",
@@ -278,7 +300,9 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
       serializeMemory(updatedSameMtime),
       "utf8",
     );
-    await fs.utimes(sameMtimePath, beforeStat.atime, beforeStat.mtime);
+    await fs.utimes(sameMtimePath, exactTimestamp, exactTimestamp);
+    const afterEditMtimeMs = (await fs.stat(sameMtimePath)).mtimeMs;
+    expect(afterEditMtimeMs).toBe(indexedMtimeMs);
 
     // 3. Touch mtimeTouchNote with a newer mtime (same content)
     const touchPath = memoryFilePath(store, "alpha", mtimeTouchNote.id);
@@ -334,6 +358,46 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
     expect(
       second.index.search({ query: "replaced by a directory" }).results,
     ).toEqual([]);
+
+    // Directly inspect BOTH memories and memories_fts tables (not just joined search)
+    // to verify zero orphan or missing FTS rows and exact content after updates & removals.
+    const rawDb = new DatabaseSync(indexFilePath(store));
+    try {
+      const memRows = rawDb
+        .prepare("SELECT rowid, id, path FROM memories ORDER BY rowid ASC")
+        .all() as { rowid: number; id: string; path: string }[];
+      const ftsRows = rawDb
+        .prepare(
+          "SELECT rowid, content, tags FROM memories_fts ORDER BY rowid ASC",
+        )
+        .all() as { rowid: number; content: string; tags: string }[];
+
+      expect(memRows).toHaveLength(4);
+      expect(ftsRows).toHaveLength(4);
+      expect(ftsRows.map((r) => r.rowid)).toEqual(memRows.map((r) => r.rowid));
+
+      const ftsContents = ftsRows.map((r) => r.content).sort();
+      expect(ftsContents).toEqual(
+        [
+          keepNote.body,
+          updatedSameMtime.body,
+          mtimeTouchNote.body,
+          addedNote.body,
+        ].sort(),
+      );
+      expect(ftsContents.join("\n")).not.toContain("Original body");
+      expect(ftsContents.join("\n")).not.toContain("Note to be deleted.");
+      expect(ftsContents.join("\n")).not.toContain("become invalid");
+      expect(ftsContents.join("\n")).not.toContain("replaced by a directory");
+
+      // Stored paths use POSIX forward slashes on all platforms
+      for (const row of memRows) {
+        expect(row.path).toBe(`projects/alpha/${row.id}.md`);
+        expect(row.path).not.toContain("\\");
+      }
+    } finally {
+      rawDb.close();
+    }
 
     expect(
       logs.some(
@@ -534,5 +598,254 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
     expect(
       index.search({ query: "Moved" }).results.map((r) => r.project),
     ).toEqual(["beta"]);
+  });
+
+  it("rejects invalid UTF-8 files during scan with INVALID_UTF8 reason and never indexes replacement characters", async () => {
+    const store = await createTempStore();
+    const valid = makeMemory({
+      id: generateId(Date.UTC(2026, 11, 3, 12, 0, 0)),
+      body: "Valid UTF-8 note.",
+    });
+    await writeMemoryFile(store, valid);
+
+    const badUtf8Id = generateId(Date.UTC(2026, 11, 3, 12, 1, 0));
+    const header = `---\nid: ${badUtf8Id}\nproject: alpha\ntags: [broken]\nwriter: claude-code\ncreated: 2026-12-03T12:01:00Z\nstatus: active\n---\nInvalid bytes: `;
+    await fs.writeFile(
+      path.join(projectDir(store, "alpha"), `${badUtf8Id}.md`),
+      Buffer.concat([
+        Buffer.from(header, "utf8"),
+        Buffer.from([0xff, 0xfe, 0x80, 0x0a]),
+      ]),
+    );
+
+    const logs: string[] = [];
+    const started = await startIndex(store, { logger: (l) => logs.push(l) });
+    track(started.index);
+
+    expect(started.stats.indexed).toBe(1);
+    expect(started.stats.skipped).toBe(1);
+    expect(started.index.list().items.map((i) => i.id)).toEqual([valid.id]);
+    expect(started.index.search({ query: "Invalid" }).results).toEqual([]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain(`path=projects/alpha/${badUtf8Id}.md`);
+    expect(logs[0]).toContain(`reason=${INDEX_SKIP_REASON_CODES.INVALID_UTF8}`);
+  });
+
+  it("keeps cross-project duplicate IDs consistent across addMemory, reconcile, and rebuild", async () => {
+    const store = await createTempStore();
+    const dupId = generateId(Date.UTC(2026, 11, 3, 12, 0, 0));
+
+    // Start with dupId in alpha
+    await writeMemoryFile(
+      store,
+      makeMemory({ id: dupId, project: "alpha", body: "Alpha original note." }),
+    );
+    const logs: string[] = [];
+    const index = track(
+      await openIndex(store, { logger: (l) => logs.push(l) }),
+    );
+
+    // Write same id in beta and attempt incremental addMemory
+    await writeMemoryFile(
+      store,
+      makeMemory({ id: dupId, project: "beta", body: "Beta colliding note." }),
+    );
+    await expect(index.addMemory("beta", dupId)).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.DUPLICATE_ID,
+    });
+
+    // Alpha row stays untouched; beta is not indexed
+    expect(index.list().items.map((i) => [i.id, i.project])).toEqual([
+      [dupId, "alpha"],
+    ]);
+    expect(index.search({ query: "Alpha" }).results).toHaveLength(1);
+    expect(index.search({ query: "Beta" }).results).toEqual([]);
+
+    // Reconcile agrees: alpha stays, beta is skipped with DUPLICATE_ID and logged
+    const recStats = await index.reconcile();
+    expect(recStats.indexed).toBe(1);
+    expect(recStats.skipped).toBe(1);
+    expect(
+      logs.some(
+        (l) =>
+          l.includes(`path=projects/beta/${dupId}.md`) &&
+          l.includes(`reason=${INDEX_SKIP_REASON_CODES.DUPLICATE_ID}`),
+      ),
+    ).toBe(true);
+    expect(index.list().items.map((i) => [i.id, i.project])).toEqual([
+      [dupId, "alpha"],
+    ]);
+
+    // Rebuild agrees identically
+    const rebuildLogs: string[] = [];
+    const rebuildStats = await rebuildIndex(store, {
+      logger: (l) => rebuildLogs.push(l),
+    });
+    expect(rebuildStats.indexed).toBe(1);
+    expect(rebuildStats.skipped).toBe(1);
+    expect(
+      rebuildLogs.some(
+        (l) =>
+          l.includes(`path=projects/beta/${dupId}.md`) &&
+          l.includes(`reason=${INDEX_SKIP_REASON_CODES.DUPLICATE_ID}`),
+      ),
+    ).toBe(true);
+    index.close();
+
+    // Reverse scenario: beta already indexed, alpha file appears later
+    const store2 = await createTempStore();
+    await writeMemoryFile(
+      store2,
+      makeMemory({ id: dupId, project: "beta", body: "Beta existed first." }),
+    );
+    const logs2: string[] = [];
+    const idx2 = track(
+      await openIndex(store2, { logger: (l) => logs2.push(l) }),
+    );
+    await writeMemoryFile(
+      store2,
+      makeMemory({ id: dupId, project: "alpha", body: "Alpha added later." }),
+    );
+    // addMemory refuses to evict beta's existing row
+    await expect(idx2.addMemory("alpha", dupId)).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.DUPLICATE_ID,
+    });
+    expect(idx2.list().items.map((i) => [i.id, i.project])).toEqual([
+      [dupId, "beta"],
+    ]);
+
+    // On reconcile, lexicographically first project folder (alpha) wins and beta is logged as DUPLICATE_ID
+    const rec2 = await idx2.reconcile();
+    expect(rec2.indexed).toBe(1);
+    expect(rec2.skipped).toBe(1);
+    expect(idx2.list().items.map((i) => [i.id, i.project])).toEqual([
+      [dupId, "alpha"],
+    ]);
+    expect(
+      logs2.some(
+        (l) =>
+          l.includes(`path=projects/beta/${dupId}.md`) &&
+          l.includes(`reason=${INDEX_SKIP_REASON_CODES.DUPLICATE_ID}`),
+      ),
+    ).toBe(true);
+  });
+
+  it("rolls back both memories and memories_fts atomically when a failure occurs between the two writes", async () => {
+    const store = await createTempStore();
+    const note = makeMemory({
+      id: generateId(Date.UTC(2026, 11, 3, 12, 0, 0)),
+      body: "Atomic baseline body.",
+    });
+    await writeMemoryFile(store, note);
+
+    const index = track(await openIndex(store, { logger: () => {} }));
+    const dbPath = indexFilePath(store);
+
+    // 1. Inject failure AFTER DELETE FROM memories_fts and BEFORE DELETE FROM memories
+    const hookDb = new DatabaseSync(dbPath);
+    try {
+      hookDb.exec(`
+        CREATE TRIGGER test_abort_mem_delete
+        BEFORE DELETE ON memories
+        BEGIN
+          SELECT RAISE(ABORT, 'injected_delete_failure');
+        END;
+      `);
+    } finally {
+      hookDb.close();
+    }
+
+    // Attempt to remove note via reconcile() -> must fail and roll back the FTS deletion
+    await fs.unlink(memoryFilePath(store, "alpha", note.id));
+    await expect(index.reconcile()).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.INDEX_FAILED,
+    });
+
+    const verifyAfterDeleteFail = new DatabaseSync(dbPath);
+    try {
+      const mems = verifyAfterDeleteFail
+        .prepare("SELECT rowid, id FROM memories")
+        .all() as { rowid: number; id: string }[];
+      const fts = verifyAfterDeleteFail
+        .prepare("SELECT rowid, content FROM memories_fts")
+        .all() as { rowid: number; content: string }[];
+      expect(mems).toHaveLength(1);
+      expect(fts).toHaveLength(1);
+      expect(fts[0]!.rowid).toBe(mems[0]!.rowid);
+      expect(fts[0]!.content).toBe("Atomic baseline body.");
+
+      // Clean up delete trigger, then test failure AFTER INSERT INTO memories and BEFORE INSERT INTO memories_fts
+      verifyAfterDeleteFail.exec("DROP TRIGGER test_abort_mem_delete");
+      const nextRowid = mems[0]!.rowid + 1;
+      verifyAfterDeleteFail
+        .prepare(
+          "INSERT INTO memories_fts (rowid, content, tags) VALUES (?, 'collider', '')",
+        )
+        .run(nextRowid);
+    } finally {
+      verifyAfterDeleteFail.close();
+    }
+
+    const note2 = makeMemory({
+      id: generateId(Date.UTC(2026, 11, 3, 12, 1, 0)),
+      created: "2026-12-03T12:01:00Z",
+      body: "Second note whose FTS insert collides.",
+    });
+    await writeMemoryFile(store, note2);
+
+    await expect(index.addMemory("alpha", note2.id)).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.INDEX_FAILED,
+    });
+
+    // Verify INSERT INTO memories was rolled back so note2 was NOT left in memories
+    const verifyAfterInsertFail = new DatabaseSync(dbPath);
+    try {
+      const memIds = (
+        verifyAfterInsertFail
+          .prepare("SELECT id FROM memories ORDER BY rowid ASC")
+          .all() as { id: string }[]
+      ).map((r) => r.id);
+      expect(memIds).toEqual([note.id]);
+    } finally {
+      verifyAfterInsertFail.close();
+    }
+  });
+
+  it("verifies opened file handle identity against lstat and rejects swapped files before reading", async () => {
+    const store = await createTempStore();
+    const note = makeMemory({
+      id: generateId(Date.UTC(2026, 11, 3, 12, 0, 0)),
+      body: "Identity check note.",
+    });
+    await writeMemoryFile(store, note);
+    const targetFile = memoryFilePath(store, "alpha", note.id);
+
+    const realLstat = fs.lstat.bind(fs);
+    vi.spyOn(fs, "lstat").mockImplementation(async (p, opts) => {
+      const result = await realLstat(p, opts as { bigint: true });
+      if (String(p) === targetFile && typeof result.ino === "bigint") {
+        return Object.assign(Object.create(Object.getPrototypeOf(result)), {
+          ...result,
+          ino: result.ino + 999999n,
+        });
+      }
+      return result;
+    });
+
+    const logs: string[] = [];
+    const started = await startIndex(store, { logger: (l) => logs.push(l) });
+    track(started.index);
+
+    expect(started.stats.indexed).toBe(0);
+    expect(started.stats.skipped).toBe(1);
+    expect(logs[0]).toContain(
+      `reason=${INDEX_SKIP_REASON_CODES.FILE_READ_FAILED}`,
+    );
+
+    await expect(
+      started.index.addMemory("alpha", note.id),
+    ).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.INDEX_FAILED,
+    });
   });
 });

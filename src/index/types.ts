@@ -47,11 +47,6 @@ export interface IndexSyncStats {
   skipped: number;
 }
 
-export interface AddMemoryOptions {
-  rawBytes?: Uint8Array;
-  mtime?: number;
-}
-
 export interface MemoryFilter {
   project?: string;
   projects?: readonly string[];

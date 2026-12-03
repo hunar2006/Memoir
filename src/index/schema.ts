@@ -4,6 +4,12 @@ import type { IndexMeta } from "./types.js";
 export const META_KEY_SCHEMA_VERSION = "schema_version";
 export const META_KEY_SAFETY_RULES_VERSION = "safety_rules_version";
 
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SQLITE_CORRUPT = 11;
+const SQLITE_FORMAT = 24;
+const SQLITE_NOTADB = 26;
+
 const EXPECTED_MEMORIES_COLUMNS = [
   "id",
   "project",
@@ -24,8 +30,77 @@ export type DatabaseHealthResult =
   | { readonly ok: true; readonly meta: IndexMeta }
   | {
       readonly ok: false;
-      readonly reason: "corrupt" | "schema_mismatch" | "version_mismatch";
+      readonly reason:
+        | "busy"
+        | "physical_corrupt"
+        | "logical_corrupt"
+        | "schema_mismatch"
+        | "version_mismatch"
+        | "error";
     };
+
+export function getSqlitePrimaryErrcode(error: unknown): number | undefined {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "errcode" in error &&
+    typeof (error as { errcode?: unknown }).errcode === "number"
+  ) {
+    return (error as { errcode: number }).errcode & 0xff;
+  }
+  return undefined;
+}
+
+export function isSqliteBusyOrLockedError(error: unknown): boolean {
+  const primary = getSqlitePrimaryErrcode(error);
+  if (primary === SQLITE_BUSY || primary === SQLITE_LOCKED) {
+    return true;
+  }
+  if (error instanceof Error) {
+    const msg = error.message.toLowerCase();
+    if (
+      msg.includes("database is locked") ||
+      msg.includes("database table is locked") ||
+      msg.includes("database schema is locked")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isSqlitePhysicalCorruptionError(error: unknown): boolean {
+  const primary = getSqlitePrimaryErrcode(error);
+  if (
+    primary === SQLITE_CORRUPT ||
+    primary === SQLITE_NOTADB ||
+    primary === SQLITE_FORMAT
+  ) {
+    return true;
+  }
+  if (error instanceof Error) {
+    const msg = error.message.toLowerCase();
+    if (
+      msg.includes("file is not a database") ||
+      msg.includes("database disk image is malformed")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function classifyCheckError(
+  error: unknown,
+): "busy" | "physical_corrupt" | "error" {
+  if (isSqliteBusyOrLockedError(error)) {
+    return "busy";
+  }
+  if (isSqlitePhysicalCorruptionError(error)) {
+    return "physical_corrupt";
+  }
+  return "error";
+}
 
 export function applyConnectionPragmas(
   db: DatabaseSync,
@@ -144,10 +219,10 @@ export function checkDatabaseHealth(
       quick_check?: unknown;
     }[];
     if (qcRows.length !== 1 || qcRows[0]?.quick_check !== "ok") {
-      return { ok: false, reason: "corrupt" };
+      return { ok: false, reason: "physical_corrupt" };
     }
-  } catch {
-    return { ok: false, reason: "corrupt" };
+  } catch (error) {
+    return { ok: false, reason: classifyCheckError(error) };
   }
 
   let tableNames: Set<string>;
@@ -162,8 +237,8 @@ export function checkDatabaseHealth(
         .map((row) => row.name)
         .filter((name): name is string => typeof name === "string"),
     );
-  } catch {
-    return { ok: false, reason: "corrupt" };
+  } catch (error) {
+    return { ok: false, reason: classifyCheckError(error) };
   }
 
   if (
@@ -181,8 +256,8 @@ export function checkDatabaseHealth(
     ) {
       return { ok: false, reason: "schema_mismatch" };
     }
-  } catch {
-    return { ok: false, reason: "corrupt" };
+  } catch (error) {
+    return { ok: false, reason: classifyCheckError(error) };
   }
 
   let schemaVersion: number | null;
@@ -203,8 +278,8 @@ export function checkDatabaseHealth(
     safetyRulesVersion = parseMetaVersion(
       metaMap.get(META_KEY_SAFETY_RULES_VERSION),
     );
-  } catch {
-    return { ok: false, reason: "corrupt" };
+  } catch (error) {
+    return { ok: false, reason: classifyCheckError(error) };
   }
 
   if (
@@ -214,21 +289,48 @@ export function checkDatabaseHealth(
     return { ok: false, reason: "version_mismatch" };
   }
 
+  // Verify exact bidirectional rowid correspondence between memories and memories_fts.
   try {
-    const counts = db
+    const syncRow = db
       .prepare(
-        "SELECT (SELECT COUNT(*) FROM memories) AS m_count, (SELECT COUNT(*) FROM memories_fts) AS f_count",
+        `
+        SELECT
+          (SELECT COUNT(*) FROM memories) AS m_count,
+          (SELECT COUNT(*) FROM memories_fts) AS f_count,
+          EXISTS(
+            SELECT 1 FROM memories m
+            WHERE NOT EXISTS (SELECT 1 FROM memories_fts f WHERE f.rowid = m.rowid)
+          ) AS missing_fts,
+          EXISTS(
+            SELECT 1 FROM memories_fts f
+            WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE m.rowid = f.rowid)
+          ) AS orphan_fts
+        `,
       )
-      .get() as { m_count?: unknown; f_count?: unknown } | undefined;
+      .get() as
+      | {
+          m_count?: unknown;
+          f_count?: unknown;
+          missing_fts?: unknown;
+          orphan_fts?: unknown;
+        }
+      | undefined;
     if (
-      typeof counts?.m_count !== "number" ||
-      typeof counts?.f_count !== "number" ||
-      counts.m_count !== counts.f_count
+      typeof syncRow?.m_count !== "number" ||
+      typeof syncRow?.f_count !== "number" ||
+      syncRow.m_count !== syncRow.f_count ||
+      syncRow.missing_fts !== 0 ||
+      syncRow.orphan_fts !== 0
     ) {
-      return { ok: false, reason: "corrupt" };
+      return { ok: false, reason: "logical_corrupt" };
     }
-  } catch {
-    return { ok: false, reason: "corrupt" };
+  } catch (error) {
+    if (isSqliteBusyOrLockedError(error)) {
+      return { ok: false, reason: "busy" };
+    }
+    // PRAGMA quick_check(1) already passed, so FTS table read errors are
+    // treated as logically repairable in place first.
+    return { ok: false, reason: "logical_corrupt" };
   }
 
   if (options.checkFtsIntegrity) {
@@ -236,8 +338,13 @@ export function checkDatabaseHealth(
       db.exec(
         "INSERT INTO memories_fts(memories_fts) VALUES('integrity-check')",
       );
-    } catch {
-      return { ok: false, reason: "corrupt" };
+    } catch (error) {
+      if (isSqliteBusyOrLockedError(error)) {
+        return { ok: false, reason: "busy" };
+      }
+      // PRAGMA quick_check(1) already passed, so FTS5 shadow-table corruption
+      // can be repaired in place inside a transaction without deleting the DB file.
+      return { ok: false, reason: "logical_corrupt" };
     }
   }
 

@@ -18,6 +18,7 @@ import {
 import {
   generateId,
   memoryFilePath,
+  projectDir,
   serializeMemory,
   writeMemoryFile,
   type MemoryFile,
@@ -203,7 +204,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     expect(fromEmpty.index.list().items).toHaveLength(1);
     fromEmpty.index.close();
 
-    // Case 3: memories and memories_fts out of sync
+    // Case 3: memories and memories_fts out of sync (empty FTS)
     const db = new DatabaseSync(indexFilePath(store));
     try {
       db.exec("DELETE FROM memories_fts");
@@ -211,10 +212,39 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
       db.close();
     }
     const fromOutOfSync = await startIndex(store, { logger: () => {} });
-    track(fromOutOfSync.index);
     expect(fromOutOfSync.action).toBe("rebuilt");
     expect(
       fromOutOfSync.index.search({ query: "Recoverable" }).results,
+    ).toHaveLength(1);
+    fromOutOfSync.index.close();
+
+    // Case 4: equal counts in memories and memories_fts, but mismatched rowids
+    const dbMismatch = new DatabaseSync(indexFilePath(store));
+    try {
+      dbMismatch.exec("DELETE FROM memories_fts");
+      dbMismatch
+        .prepare(
+          "INSERT INTO memories_fts (rowid, content, tags) VALUES (9999, 'Orphan FTS row', 'orphan')",
+        )
+        .run();
+    } finally {
+      dbMismatch.close();
+    }
+
+    // Readonly open must also reject mismatched rowids even when counts match
+    await expect(
+      openIndex(store, { mode: "readonly", logger: () => {} }),
+    ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INDEX_FAILED });
+
+    const fromRowidMismatch = await startIndex(store, { logger: () => {} });
+    track(fromRowidMismatch.index);
+    expect(fromRowidMismatch.action).toBe("rebuilt");
+    expect(fromRowidMismatch.index.list().items).toHaveLength(1);
+    expect(
+      fromRowidMismatch.index.getProject({ project: "alpha" })?.counts,
+    ).toEqual({ active: 1, flagged: 0 });
+    expect(
+      fromRowidMismatch.index.search({ query: "Recoverable" }).results,
     ).toHaveLength(1);
   });
 
@@ -374,7 +404,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     expect(secondSnapshot).toEqual(firstSnapshot);
   });
 
-  it("addMemory updates both memories and memories_fts without a rebuild", async () => {
+  it("addMemory updates both memories and memories_fts from verified disk bytes without a rebuild", async () => {
     const store = await createTempStore();
     const index = track(await openIndex(store, { logger: () => {} }));
 
@@ -384,7 +414,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     });
     await writeMemoryFile(store, note);
 
-    const added = await index.addMemory(note);
+    const added = await index.addMemory(note.project, note.id);
     expect(added).toEqual({
       id: note.id,
       project: note.project,
@@ -415,26 +445,77 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
       skipped: 0,
     });
 
-    // Supports explicit rawBytes + mtime without touching disk
-    const note2 = makeMemory({
+    // Writing a CRLF body via writeMemoryFile stores LF on disk; addMemory
+    // derives LF content and body_hash from those exact persisted bytes so
+    // duplicate lookup and reconcile agree with rebuild.
+    const crlfNote = makeMemory({
       id: generateId(Date.UTC(2026, 11, 3, 10, 5, 0)),
       created: "2026-12-03T10:05:00Z",
-      body: "Added with explicit bytes.",
+      tags: ["crlf-check"],
+      body: "Line one.\r\nLine two.",
     });
-    const serialized = Buffer.from(serializeMemory(note2), "utf8");
-    await index.addMemory(note2, { rawBytes: serialized, mtime: 1234567890 });
-    expect(index.search({ query: "explicit" }).results).toHaveLength(1);
+    await writeMemoryFile(store, crlfNote);
+    const addedCrlf = await index.addMemory(crlfNote.project, crlfNote.id);
+    expect(addedCrlf.content).toBe("Line one.\nLine two.");
+    expect(
+      index.findDuplicate(crlfNote.project, "Line one.\nLine two.", [
+        "crlf-check",
+      ])?.id,
+    ).toBe(crlfNote.id);
+    expect(await index.reconcile()).toEqual({
+      indexed: 2,
+      added: 0,
+      updated: 0,
+      unchanged: 2,
+      removed: 0,
+      skipped: 0,
+    });
 
-    // Rejects review status and missing files cleanly
-    await expect(
-      index.addMemory(makeMemory({ status: "review", flags: ["hold"] })),
-    ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INVALID_RECORD });
-
-    const notOnDisk = makeMemory({
+    // Rejects a file on disk marked status: review (even under projects/)
+    const reviewOnDisk = makeMemory({
       id: generateId(Date.UTC(2026, 11, 3, 10, 6, 0)),
+      status: "review",
+      flags: ["hold"],
+      body: "Held for review on disk.",
     });
-    await expect(index.addMemory(notOnDisk)).rejects.toMatchObject({
+    await fs.writeFile(
+      memoryFilePath(store, reviewOnDisk.project, reviewOnDisk.id),
+      serializeMemory(reviewOnDisk),
+      "utf8",
+    );
+    await expect(
+      index.addMemory(reviewOnDisk.project, reviewOnDisk.id),
+    ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INVALID_RECORD });
+    expect(index.search({ query: "Held" }).results).toEqual([]);
+
+    // Rejects invalid UTF-8 bytes on disk
+    const badUtf8Id = generateId(Date.UTC(2026, 11, 3, 10, 7, 0));
+    await fs.writeFile(
+      path.join(projectDir(store, "alpha"), `${badUtf8Id}.md`),
+      Buffer.concat([
+        Buffer.from(
+          `---\nid: ${badUtf8Id}\nproject: alpha\ntags: []\nwriter: claude-code\ncreated: 2026-12-03T10:07:00Z\nstatus: active\n---\n`,
+          "utf8",
+        ),
+        Buffer.from([0xff, 0xfe, 0x80, 0x0a]),
+      ]),
+    );
+    await expect(index.addMemory("alpha", badUtf8Id)).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.INVALID_RECORD,
+    });
+
+    // Rejects missing files cleanly
+    const notOnDiskId = generateId(Date.UTC(2026, 11, 3, 10, 8, 0));
+    await expect(index.addMemory("alpha", notOnDiskId)).rejects.toMatchObject({
       code: INDEX_ERROR_CODES.INDEX_FAILED,
+    });
+
+    // Rejects invalid project/id arguments cleanly
+    await expect(index.addMemory("../escape", note.id)).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.INVALID_RECORD,
+    });
+    await expect(index.addMemory("alpha", "not-a-ulid")).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.INVALID_RECORD,
     });
   });
 
@@ -461,7 +542,9 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     await expect(reader.rebuild()).rejects.toMatchObject({
       code: INDEX_ERROR_CODES.INDEX_FAILED,
     });
-    await expect(reader.addMemory(note1)).rejects.toMatchObject({
+    await expect(
+      reader.addMemory(note1.project, note1.id),
+    ).rejects.toMatchObject({
       code: INDEX_ERROR_CODES.INDEX_FAILED,
     });
 
@@ -472,7 +555,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
       body: "Second memory visible immediately to reader.",
     });
     await writeMemoryFile(store, note2);
-    await writer.addMemory(note2);
+    await writer.addMemory(note2.project, note2.id);
 
     expect(reader.search({ query: "immediately" }).results).toHaveLength(1);
 
@@ -508,9 +591,150 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     expect(memoryFilePath(store, note1.project, note1.id)).toContain(note1.id);
   });
 
-  it("recovers when a corrupt index file is briefly locked on Windows/POSIX", async () => {
+  it("repairs logical FTS damage in place even while another SQLite reader holds the database open", async () => {
     const store = await createTempStore();
-    const note = makeMemory({ body: "Recovered after brief file lock." });
+    const note = makeMemory({ body: "In-place repairable FTS memory." });
+    await writeMemoryFile(store, note);
+
+    const first = await startIndex(store, { logger: () => {} });
+    first.index.close();
+
+    const dbPath = indexFilePath(store);
+    // Introduce repairable logical damage (mismatched FTS rowids)
+    const mutator = new DatabaseSync(dbPath);
+    try {
+      mutator.exec("DELETE FROM memories_fts");
+      mutator
+        .prepare(
+          "INSERT INTO memories_fts (rowid, content, tags) VALUES (777, 'stale', 'stale')",
+        )
+        .run();
+    } finally {
+      mutator.close();
+    }
+
+    // Hold a live SQLite reader open on the DB while startIndex repairs it
+    const liveReader = new DatabaseSync(dbPath);
+    try {
+      liveReader.exec("BEGIN DEFERRED");
+      const before = liveReader
+        .prepare("SELECT COUNT(*) AS c FROM memories")
+        .get() as { c: number };
+      expect(before.c).toBe(1);
+
+      const repaired = await startIndex(store, { logger: () => {} });
+      track(repaired.index);
+      expect(repaired.action).toBe("rebuilt");
+      expect(
+        repaired.index.search({ query: "repairable" }).results.map((r) => r.id),
+      ).toEqual([note.id]);
+
+      // Ending the reader's old snapshot lets the SAME open handle see the repaired FTS table
+      liveReader.exec("COMMIT");
+      const after = liveReader
+        .prepare(
+          "SELECT m.id, f.content FROM memories m JOIN memories_fts f ON f.rowid = m.rowid",
+        )
+        .all() as { id: string; content: string }[];
+      expect(after).toEqual([{ id: note.id, content: note.body }]);
+    } finally {
+      liveReader.close();
+    }
+  });
+
+  it("handles real SQLite write contention without replacing the file or closing a usable handle", async () => {
+    const store = await createTempStore();
+    const note = makeMemory({ body: "Contention baseline memory." });
+    await writeMemoryFile(store, note);
+
+    const index = track(
+      await openIndex(store, { busyTimeoutMs: 50, logger: () => {} }),
+    );
+    const dbPath = indexFilePath(store);
+
+    // Hold a real SQLite write transaction on a second live handle
+    const blocker = new DatabaseSync(dbPath);
+    try {
+      blocker.exec("BEGIN IMMEDIATE");
+      blocker
+        .prepare(
+          "UPDATE meta SET value = '0' WHERE key = 'safety_rules_version'",
+        )
+        .run();
+
+      // Persistent contention past busyTimeoutMs fails cleanly without replacing
+      // the DB file or closing the live MemoryIndex handle.
+      await expect(index.rebuild()).rejects.toMatchObject({
+        code: INDEX_ERROR_CODES.INDEX_FAILED,
+      });
+      expect(index.isClosed).toBe(false);
+      expect(index.search({ query: "Contention" }).results).toHaveLength(1);
+
+      // Standalone rebuildIndex and startIndex also surface contention without replacing the file
+      await expect(
+        rebuildIndex(store, { busyTimeoutMs: 50, logger: () => {} }),
+      ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INDEX_FAILED });
+      await expect(
+        startIndex(store, {
+          busyTimeoutMs: 50,
+          safetyRulesVersion: 1,
+          logger: () => {},
+        }),
+      ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INDEX_FAILED });
+
+      blocker.exec("ROLLBACK");
+    } finally {
+      blocker.close();
+    }
+
+    // Once contention clears, the SAME handle is still open and rebuilds cleanly
+    const afterStats = await index.rebuild();
+    expect(afterStats.indexed).toBe(1);
+    expect(index.search({ query: "Contention" }).results).toHaveLength(1);
+
+    // Transient contention within busyTimeoutMs retries and succeeds
+    const childScript = `
+      const { DatabaseSync } = require("node:sqlite");
+      const db = new DatabaseSync(process.argv[1]);
+      db.exec("BEGIN IMMEDIATE");
+      db.prepare("UPDATE meta SET value = '0' WHERE key = 'safety_rules_version'").run();
+      process.stdout.write("HELD\\n");
+      setTimeout(() => {
+        db.exec("ROLLBACK");
+        db.close();
+        process.exit(0);
+      }, 120);
+    `;
+    const child = spawn(process.execPath, ["-e", childScript, dbPath], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    await new Promise<void>((resolve, reject) => {
+      let out = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        out += chunk.toString("utf8");
+        if (out.includes("HELD")) resolve();
+      });
+      child.on("error", reject);
+      child.on("exit", (code) => {
+        if (!out.includes("HELD")) reject(new Error(`Child exited ${code}`));
+      });
+    });
+
+    const stats = await rebuildIndex(store, {
+      busyTimeoutMs: 3000,
+      logger: () => {},
+    });
+    expect(stats.indexed).toBe(1);
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("exit", (code) => resolve(code));
+    });
+    expect(exitCode).toBe(0);
+  });
+
+  it("recovers when a physically corrupt index file is briefly locked and refuses half-replacement when held open", async () => {
+    const store = await createTempStore();
+    const note = makeMemory({ body: "Recovered after brief SQLite lock." });
     await writeMemoryFile(store, note);
 
     const first = await startIndex(store, { logger: () => {} });
@@ -519,24 +743,94 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     const dbPath = indexFilePath(store);
     await fs.writeFile(dbPath, "CORRUPT_HEADER_BYTES");
 
-    // Hold an open handle briefly while startIndex attempts recovery
-    const lockHandle = await fs.open(dbPath, "r");
-    let releasePromise: Promise<void> | undefined;
+    // Hold a live node:sqlite handle on the corrupt file briefly (blocks rename on Windows)
+    const briefHolder = new DatabaseSync(dbPath);
+    const releasePromise = delay(75).then(() => {
+      briefHolder.close();
+    });
     try {
-      releasePromise = delay(75).then(() => lockHandle.close());
       const recovered = await startIndex(store, { logger: () => {} });
-      track(recovered.index);
       expect(recovered.action).toBe("rebuilt");
       expect(
         recovered.index.search({ query: "Recovered" }).results.map((r) => r.id),
       ).toEqual([note.id]);
+      recovered.index.close();
     } finally {
-      if (releasePromise) {
-        await releasePromise.catch(() => {});
-      } else {
-        await lockHandle.close().catch(() => {});
+      await releasePromise.catch(() => {});
+    }
+
+    // On Windows, if another handle continuously holds a physically corrupt file
+    // open, replacement fails with INDEX_FAILED without deleting -wal / -shm.
+    if (process.platform === "win32") {
+      await fs.writeFile(dbPath, "CORRUPT_HEADER_BYTES_LOCKED");
+      await fs.writeFile(`${dbPath}-wal`, "WAL_SENTINEL");
+      await fs.writeFile(`${dbPath}-shm`, "SHM_SENTINEL");
+
+      const persistentHolder = new DatabaseSync(dbPath);
+      try {
+        await expect(
+          startIndex(store, { logger: () => {} }),
+        ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INDEX_FAILED });
+
+        // Neither main DB nor sidecars were half-replaced/deleted
+        expect(await fs.readFile(dbPath, "utf8")).toBe(
+          "CORRUPT_HEADER_BYTES_LOCKED",
+        );
+        expect(await fs.readFile(`${dbPath}-wal`, "utf8")).toBe("WAL_SENTINEL");
+        expect(await fs.readFile(`${dbPath}-shm`, "utf8")).toBe("SHM_SENTINEL");
+      } finally {
+        persistentHolder.close();
       }
     }
+  });
+
+  it("treats close() as terminal even when called concurrently during rebuild, reconcile, or addMemory", async () => {
+    const store = await createTempStore();
+    const note1 = makeMemory({
+      id: generateId(Date.UTC(2026, 11, 3, 10, 0, 0)),
+      body: "Note one for close race test.",
+    });
+    const note2 = makeMemory({
+      id: generateId(Date.UTC(2026, 11, 3, 10, 1, 0)),
+      created: "2026-12-03T10:01:00Z",
+      body: "Note two for close race test.",
+    });
+    await writeMemoryFile(store, note1);
+
+    // 1. close() immediately after rebuild()
+    const idx1 = track(await openIndex(store, { logger: () => {} }));
+    const rebuildPromise = idx1.rebuild();
+    idx1.close();
+    await expect(rebuildPromise).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.INDEX_CLOSED,
+    });
+    expect(idx1.isClosed).toBe(true);
+    expect(() => idx1.list()).toThrow(IndexError);
+
+    // 2. close() immediately after reconcile()
+    const idx2 = track(await openIndex(store, { logger: () => {} }));
+    const reconcilePromise = idx2.reconcile();
+    idx2.close();
+    await expect(reconcilePromise).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.INDEX_CLOSED,
+    });
+    expect(idx2.isClosed).toBe(true);
+
+    // 3. close() immediately after addMemory()
+    await writeMemoryFile(store, note2);
+    const idx3 = track(await openIndex(store, { logger: () => {} }));
+    const addPromise = idx3.addMemory(note2.project, note2.id);
+    idx3.close();
+    await expect(addPromise).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.INDEX_CLOSED,
+    });
+    expect(idx3.isClosed).toBe(true);
+
+    // Verify no SQLite handle was leaked open (on Windows, unlink/rename succeeds only when all handles are closed)
+    const dbPath = indexFilePath(store);
+    const probeBackup = `${dbPath}.closed-check`;
+    await fs.rename(dbPath, probeBackup);
+    await fs.rename(probeBackup, dbPath);
   });
 
   it("supports multi-process WAL concurrent reads while another process holds a write transaction", async () => {
