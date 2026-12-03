@@ -28,7 +28,7 @@ const VALID_LABELS: ReadonlySet<string> = new Set(EVAL_LABELS);
 const VALID_CATEGORIES: ReadonlySet<string> = new Set(EVAL_CATEGORIES);
 const VALID_TIERS: ReadonlySet<string> = new Set(EVAL_TIERS);
 
-export const SAFE_ID_PATTERN = /^(?:seed|tune|held)-\d{4,6}$/;
+export const SAFE_ID_PATTERN = /^(?:seed|tune|held(?:-s)?)-\d{4,6}$/;
 export const SAFE_FILE_REF_PATTERN = /^(?:seed|tuning|heldout)#[1-9]\d*$/;
 export const MAX_EVAL_FILE_BYTES = 16 * 1024 * 1024;
 export const MAX_EVAL_LINE_BYTES = 256 * 1024;

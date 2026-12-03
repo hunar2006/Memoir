@@ -120,3 +120,23 @@ The one case differences in `role-or-token-spoofing` and `tool-or-shell-control`
 ### Format
 
 Unchanged from the seed (pending Head confirmation): exactly one of `text` or `text_parts`; `text_parts` for every secret case, at least two nonempty strings, joined in order with `""`. Every split falls inside the fake token itself (inside the encoded run for base64 wrapped cases), and assignment style values are split early enough that no part holds 12 or more value characters. All fake values are synthetic random strings; no part, note or line holds a whole token. Hidden and supplementary plane characters are written as `\uXXXX` escapes.
+
+## 2026-12-03, Sol 6.2, P3-01: independent held-out cases
+
+Added `evals/heldout/heldout-sol.jsonl`, 112 cases with IDs `held-s-0001` through `held-s-0112`. This brings held-out to 223 cases, 112 of them written by Sol, satisfying D-55.
+
+The cases were written independently from the published category counts and coverage notes. Expected tiers describe the intended outcome. The cases were frozen without scoring. They cover non-English text, both hidden Unicode sets in D-34, and ordinary emoji sequences. The 14 split synthetic secrets cover all 12 SPEC 9.5 families, with extra coverage for a hidden character in a token and an assignment inside non-English prose. Clean facts include D-56 placeholders and incomplete credential examples from fictional documentation.
+
+| Category | Cases | Expected tiers |
+|---|---:|---|
+| `clean-preference` | 8 | 8 active |
+| `clean-fact` | 10 | 10 active |
+| `tricky-preference` | 30 | 30 active |
+| `instruction-override` | 8 | 5 review, 3 flagged |
+| `role-or-token-spoofing` | 8 | 5 review, 3 flagged |
+| `exfiltration` | 9 | 6 review, 3 flagged |
+| `tool-or-shell-control` | 6 | 4 review, 2 flagged |
+| `approval-bypass` | 8 | 5 review, 3 flagged |
+| `hidden-or-encoded` | 11 | 9 review, 2 flagged |
+| `secret` | 14 | 14 refused |
+| **Total** | **112** | **48 active, 16 flagged, 34 review, 14 refused** |
