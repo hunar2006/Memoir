@@ -6,6 +6,7 @@ import {
   isValidId,
   validateId,
 } from "../../../src/store/id.js";
+import { MEMORY_REJECTION_CODES } from "../../../src/store/types.js";
 
 describe("ULID generation and validation", () => {
   it("generates 26-character Crockford base32 ids without I, L, O, or U", () => {
@@ -71,10 +72,24 @@ describe("ULID generation and validation", () => {
       "81JF8ZQ3M4N5P6R7S8T9V0W1X2",
     ]) {
       expect(isValidId(invalid)).toBe(false);
-      expect(validateId(invalid)).toBeTypeOf("string");
+      const rejection = validateId(invalid);
+      expect(rejection).toMatchObject({
+        code: MEMORY_REJECTION_CODES.INVALID_ID,
+        field: "id",
+      });
+      expect(rejection?.message).toBeTypeOf("string");
+      if (invalid.length > 0) {
+        expect(JSON.stringify(rejection)).not.toContain(invalid);
+      }
     }
 
-    expect(validateId(123)).toBeTypeOf("string");
-    expect(validateId(null)).toBeTypeOf("string");
+    expect(validateId(123)).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_ID,
+      field: "id",
+    });
+    expect(validateId(null)).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_ID,
+      field: "id",
+    });
   });
 });

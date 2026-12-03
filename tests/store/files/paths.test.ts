@@ -9,7 +9,10 @@ import {
   reviewFilePath,
   tempFilePath,
 } from "../../../src/store/paths.js";
-import { MemoryFormatError } from "../../../src/store/types.js";
+import {
+  MEMORY_REJECTION_CODES,
+  MemoryFormatError,
+} from "../../../src/store/types.js";
 
 const SAMPLE_ID = "01JF8ZQ3M4N5P6R7S8T9V0W1X2";
 
@@ -69,15 +72,53 @@ describe("memory and review paths", () => {
     );
   });
 
-  it("rejects invalid slugs and ids before building paths", () => {
-    expect(() => projectDir(storePath, "..")).toThrow(MemoryFormatError);
-    expect(() => projectDir(storePath, "con")).toThrow(MemoryFormatError);
-    expect(() => projectDir(storePath, "a/b")).toThrow(MemoryFormatError);
-    expect(() => memoryFilePath(storePath, "palizade", "bad-id")).toThrow(
-      MemoryFormatError,
-    );
-    expect(() => reviewFilePath(storePath, "../evil")).toThrow(
-      MemoryFormatError,
-    );
+  it("rejects invalid slugs and ids before building paths with structured codes and no echoed input", () => {
+    const cases: readonly [() => unknown, string, string, string][] = [
+      [
+        () => projectDir(storePath, ".."),
+        MEMORY_REJECTION_CODES.INVALID_PROJECT,
+        "project",
+        "..",
+      ],
+      [
+        () => projectDir(storePath, "con"),
+        MEMORY_REJECTION_CODES.RESERVED_PROJECT,
+        "project",
+        "con",
+      ],
+      [
+        () => projectDir(storePath, "a/b"),
+        MEMORY_REJECTION_CODES.INVALID_PROJECT,
+        "project",
+        "a/b",
+      ],
+      [
+        () => memoryFilePath(storePath, "palizade", "bad-id"),
+        MEMORY_REJECTION_CODES.INVALID_ID,
+        "id",
+        "bad-id",
+      ],
+      [
+        () => reviewFilePath(storePath, "../evil"),
+        MEMORY_REJECTION_CODES.INVALID_ID,
+        "id",
+        "../evil",
+      ],
+    ];
+
+    for (const [fn, expectedCode, expectedField, rejectedValue] of cases) {
+      let thrown: unknown;
+      try {
+        fn();
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(MemoryFormatError);
+      const err = thrown as MemoryFormatError;
+      expect(err.code).toBe(expectedCode);
+      expect(err.field).toBe(expectedField);
+      expect(err.message).not.toContain(rejectedValue);
+      expect(JSON.stringify(err.rejection)).not.toContain(rejectedValue);
+    }
   });
 });

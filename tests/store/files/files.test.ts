@@ -191,6 +191,24 @@ describe("atomic memory file writes and reads", () => {
     expect(await fs.readFile(tmpPath, "utf8")).toBe(
       "existing-staging-content\n",
     );
+    const stagingMarker = "STAGING_MARKER_9912";
+    const markedTarget = path.join(storePath, `${stagingMarker}.md`);
+    const markedTmp = tempFilePath(markedTarget);
+    await fs.writeFile(markedTmp, "existing-staging-content\n", "utf8");
+
+    let stagingError: unknown;
+    try {
+      await writeFileAtomic(markedTarget, "second-writer-content\n");
+    } catch (error) {
+      stagingError = error;
+    }
+    expect(stagingError).toBeInstanceOf(Error);
+    expect((stagingError as Error).message).toMatch(/staging|already exists/i);
+    expect((stagingError as Error).message).not.toContain(stagingMarker);
+    expect(await exists(markedTarget)).toBe(false);
+    expect(await fs.readFile(markedTmp, "utf8")).toBe(
+      "existing-staging-content\n",
+    );
   });
 
   it("rejects a second concurrent write to the same target while letting the first writer complete", async () => {

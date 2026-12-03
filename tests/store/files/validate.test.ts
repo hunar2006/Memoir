@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MEMORY_REJECTION_CODES } from "../../../src/store/types.js";
 import {
   MAX_BODY_CODE_POINTS,
   WINDOWS_DEVICE_NAMES,
@@ -65,13 +66,18 @@ describe("slug validation", () => {
 
     for (const [label, slug] of invalidCases) {
       expect(isValidSlug(slug), `expected ${label} to be rejected`).toBe(false);
-      expect(
-        validateSlug(slug),
-        `expected ${label} to return reason`,
-      ).toBeTypeOf("string");
+      const rejection = validateSlug(slug);
+      expect(rejection, `expected ${label} to return rejection`).toMatchObject({
+        code: MEMORY_REJECTION_CODES.INVALID_PROJECT,
+        field: "project",
+      });
+      expect(rejection?.message).toBeTypeOf("string");
     }
 
-    expect(validateSlug(123)).toBeTypeOf("string");
+    expect(validateSlug(123)).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_PROJECT,
+      field: "project",
+    });
   });
 
   it("rejects every Windows device name", () => {
@@ -107,7 +113,13 @@ describe("slug validation", () => {
         isValidSlug(deviceName),
         `expected device name ${deviceName} to be rejected`,
       ).toBe(false);
-      expect(validateSlug(deviceName)).toContain("Windows device name");
+      const rejection = validateSlug(deviceName);
+      expect(rejection).toMatchObject({
+        code: MEMORY_REJECTION_CODES.RESERVED_PROJECT,
+        field: "project",
+      });
+      expect(rejection?.message).toContain("Windows device name");
+      expect(JSON.stringify(rejection)).not.toContain(deviceName);
     }
   });
 });
@@ -127,11 +139,23 @@ describe("tag validation", () => {
   });
 
   it("rejects more than 10 tags or invalid tag values", () => {
-    expect(
-      validateTags(Array.from({ length: 11 }, (_, i) => `tag-${i}`)),
-    ).toContain("at most 10");
-    expect(validateTags("preference")).toBeTypeOf("string");
-    expect(validateTags([123])).toBeTypeOf("string");
+    const tooMany = validateTags(
+      Array.from({ length: 11 }, (_, i) => `tag-${i}`),
+    );
+    expect(tooMany).toMatchObject({
+      code: MEMORY_REJECTION_CODES.TOO_MANY_TAGS,
+      field: "tags",
+    });
+    expect(tooMany?.message).toContain("at most 10");
+
+    expect(validateTags("preference")).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_TAGS,
+      field: "tags",
+    });
+    expect(validateTags([123])).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_TAGS,
+      field: "tags",
+    });
 
     const len33 = `a${"b".repeat(32)}`;
     expect(len33).toHaveLength(33);
@@ -145,7 +169,14 @@ describe("tag validation", () => {
       len33,
     ]) {
       expect(isValidTag(invalid)).toBe(false);
-      expect(validateTags([invalid])).toBeTypeOf("string");
+      const rejection = validateTags([invalid]);
+      expect(rejection).toMatchObject({
+        code: MEMORY_REJECTION_CODES.INVALID_TAGS,
+        field: "tags",
+      });
+      if (invalid.length > 0) {
+        expect(JSON.stringify(rejection)).not.toContain(invalid);
+      }
     }
   });
 });
@@ -178,9 +209,19 @@ describe("writer validation", () => {
 
     for (const invalid of ["", "-claude", "Claude", "a_b", "a/b", len41]) {
       expect(isValidWriter(invalid)).toBe(false);
-      expect(validateWriter(invalid)).toBeTypeOf("string");
+      const rejection = validateWriter(invalid);
+      expect(rejection).toMatchObject({
+        code: MEMORY_REJECTION_CODES.INVALID_WRITER,
+        field: "writer",
+      });
+      if (invalid.length > 0) {
+        expect(JSON.stringify(rejection)).not.toContain(invalid);
+      }
     }
-    expect(validateWriter(null)).toBeTypeOf("string");
+    expect(validateWriter(null)).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_WRITER,
+      field: "writer",
+    });
   });
 });
 
@@ -218,10 +259,20 @@ describe("created timestamp validation", () => {
       expect(isValidCreated(invalid), `expected ${invalid} to fail`).toBe(
         false,
       );
-      expect(validateCreated(invalid)).toBeTypeOf("string");
+      const rejection = validateCreated(invalid);
+      expect(rejection).toMatchObject({
+        code: MEMORY_REJECTION_CODES.INVALID_CREATED,
+        field: "created",
+      });
+      if (invalid.length > 0) {
+        expect(JSON.stringify(rejection)).not.toContain(invalid);
+      }
     }
 
-    expect(validateCreated(new Date())).toBeTypeOf("string");
+    expect(validateCreated(new Date())).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_CREATED,
+      field: "created",
+    });
   });
 
   it("formats a Date to UTC second precision with Z suffix", () => {
@@ -238,24 +289,51 @@ describe("status and flags validation", () => {
     expect(validateStatus("flagged")).toBeNull();
     expect(validateStatus("review")).toBeNull();
 
-    expect(validateStatus("archived")).toBeTypeOf("string");
-    expect(validateStatus("")).toBeTypeOf("string");
-    expect(validateStatus(1)).toBeTypeOf("string");
+    const archived = validateStatus("archived");
+    expect(archived).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_STATUS,
+      field: "status",
+    });
+    expect(JSON.stringify(archived)).not.toContain("archived");
+
+    expect(validateStatus("")).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_STATUS,
+      field: "status",
+    });
+    expect(validateStatus(1)).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_STATUS,
+      field: "status",
+    });
   });
 
   it("allows flags only for flagged or review as a string array", () => {
     expect(validateFlags(undefined, "active")).toBeNull();
-    expect(validateFlags(["approval-bypass"], "active")).toBeTypeOf("string");
-    expect(validateFlags([], "active")).toBeTypeOf("string");
+    expect(validateFlags(["approval-bypass"], "active")).toMatchObject({
+      code: MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED,
+      field: "flags",
+    });
+    expect(validateFlags([], "active")).toMatchObject({
+      code: MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED,
+      field: "flags",
+    });
 
     expect(validateFlags(["approval-bypass"], "flagged")).toBeNull();
     expect(
       validateFlags(["ignore-instructions", "hidden_unicode"], "review"),
     ).toBeNull();
     expect(validateFlags(undefined, "flagged")).toBeNull();
-    expect(validateFlags("approval-bypass", "flagged")).toBeTypeOf("string");
-    expect(validateFlags([""], "flagged")).toBeTypeOf("string");
-    expect(validateFlags([42], "review")).toBeTypeOf("string");
+    expect(validateFlags("approval-bypass", "flagged")).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_FLAGS,
+      field: "flags",
+    });
+    expect(validateFlags([""], "flagged")).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_FLAGS,
+      field: "flags",
+    });
+    expect(validateFlags([42], "review")).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_FLAGS,
+      field: "flags",
+    });
   });
 });
 

@@ -28,12 +28,18 @@ export {
   tempFilePath,
 } from "./paths.js";
 export {
+  MEMORY_FIELDS,
+  MEMORY_REJECTION_CODES,
   MEMORY_STATUSES,
   MemoryFormatError,
+  type MemoryField,
   type MemoryFile,
   type MemoryFrontmatter,
+  type MemoryRejection,
+  type MemoryRejectionCode,
   type MemoryStatus,
   type ParseMemoryResult,
+  type StoreRejectionCode,
 } from "./types.js";
 export {
   CREATED_PATTERN,

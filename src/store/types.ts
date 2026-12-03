@@ -1,6 +1,73 @@
+import type { ErrorCode as YamlErrorCode } from "yaml";
+
 export const MEMORY_STATUSES = ["active", "flagged", "review"] as const;
 
 export type MemoryStatus = (typeof MEMORY_STATUSES)[number];
+
+export const MEMORY_FIELDS = [
+  "id",
+  "project",
+  "tags",
+  "writer",
+  "created",
+  "status",
+  "flags",
+  "body",
+] as const;
+
+export type MemoryField = (typeof MEMORY_FIELDS)[number];
+
+export const MEMORY_REJECTION_CODES = {
+  MISSING_FRONTMATTER_START: "MISSING_FRONTMATTER_START",
+  MISSING_FRONTMATTER_END: "MISSING_FRONTMATTER_END",
+  YAML_ERROR: "YAML_ERROR",
+  YAML_CONVERSION_FAILED: "YAML_CONVERSION_FAILED",
+  NON_MAPPING_ROOT: "NON_MAPPING_ROOT",
+  ALIAS_NOT_ALLOWED: "ALIAS_NOT_ALLOWED",
+  ANCHOR_NOT_ALLOWED: "ANCHOR_NOT_ALLOWED",
+  EXPLICIT_TAG_NOT_ALLOWED: "EXPLICIT_TAG_NOT_ALLOWED",
+  INVALID_MAPPING_KEY: "INVALID_MAPPING_KEY",
+  MERGE_KEY_NOT_ALLOWED: "MERGE_KEY_NOT_ALLOWED",
+  DUPLICATE_KEY: "DUPLICATE_KEY",
+  UNSUPPORTED_YAML_NODE: "UNSUPPORTED_YAML_NODE",
+  MISSING_FIELD: "MISSING_FIELD",
+  INVALID_ID: "INVALID_ID",
+  INVALID_PROJECT: "INVALID_PROJECT",
+  RESERVED_PROJECT: "RESERVED_PROJECT",
+  INVALID_TAGS: "INVALID_TAGS",
+  TOO_MANY_TAGS: "TOO_MANY_TAGS",
+  INVALID_WRITER: "INVALID_WRITER",
+  INVALID_CREATED: "INVALID_CREATED",
+  INVALID_STATUS: "INVALID_STATUS",
+  INVALID_FLAGS: "INVALID_FLAGS",
+  FLAGS_NOT_ALLOWED: "FLAGS_NOT_ALLOWED",
+  INVALID_BODY: "INVALID_BODY",
+} as const;
+
+export type StoreRejectionCode =
+  (typeof MEMORY_REJECTION_CODES)[keyof typeof MEMORY_REJECTION_CODES];
+
+export type MemoryRejectionCode = StoreRejectionCode | YamlErrorCode;
+
+export interface MemoryRejection {
+  readonly code: MemoryRejectionCode;
+  readonly field?: MemoryField;
+  readonly line?: number;
+  readonly column?: number;
+  readonly message: string;
+}
+
+export function createMemoryRejection(
+  rejection: MemoryRejection,
+): MemoryRejection {
+  return {
+    code: rejection.code,
+    ...(rejection.field !== undefined ? { field: rejection.field } : {}),
+    ...(rejection.line !== undefined ? { line: rejection.line } : {}),
+    ...(rejection.column !== undefined ? { column: rejection.column } : {}),
+    message: rejection.message,
+  };
+}
 
 export interface MemoryFrontmatter {
   id: string;
@@ -17,14 +84,29 @@ export interface MemoryFile extends MemoryFrontmatter {
 }
 
 export type ParseMemoryResult =
-  { ok: true; memory: MemoryFile } | { ok: false; reason: string };
+  { ok: true; memory: MemoryFile } | { ok: false; error: MemoryRejection };
 
-export class MemoryFormatError extends Error {
-  readonly reason: string;
+export class MemoryFormatError extends Error implements MemoryRejection {
+  readonly code: MemoryRejectionCode;
+  readonly field?: MemoryField;
+  readonly line?: number;
+  readonly column?: number;
+  readonly rejection: MemoryRejection;
 
-  constructor(reason: string) {
-    super(reason);
+  constructor(rejection: MemoryRejection) {
+    const normalized = createMemoryRejection(rejection);
+    super(normalized.message);
     this.name = "MemoryFormatError";
-    this.reason = reason;
+    this.code = normalized.code;
+    if (normalized.field !== undefined) {
+      this.field = normalized.field;
+    }
+    if (normalized.line !== undefined) {
+      this.line = normalized.line;
+    }
+    if (normalized.column !== undefined) {
+      this.column = normalized.column;
+    }
+    this.rejection = normalized;
   }
 }

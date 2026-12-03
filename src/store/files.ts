@@ -29,10 +29,7 @@ export async function writeFileAtomic(
       handle = await fs.open(tmpPath, "wx");
     } catch (error) {
       if (isErrnoException(error) && error.code === "EEXIST") {
-        throw new Error(
-          `Staging temp file already exists: ${path.basename(tmpPath)}`,
-          { cause: error },
-        );
+        throw new Error("Staging temp file already exists", { cause: error });
       }
       throw error;
     }

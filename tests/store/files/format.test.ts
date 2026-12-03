@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseMemory, serializeMemory } from "../../../src/store/format.js";
 import {
+  MEMORY_REJECTION_CODES,
   MemoryFormatError,
   type MemoryFile,
 } from "../../../src/store/types.js";
@@ -116,13 +117,54 @@ describe("parseMemory and serializeMemory", () => {
       memory: SPEC_4_MEMORY,
     });
 
-    expect(() =>
+    let activeFlagsError: unknown;
+    try {
       serializeMemory({
         ...SPEC_4_MEMORY,
         status: "active",
         flags: ["approval-bypass"],
-      }),
-    ).toThrow(MemoryFormatError);
+      });
+    } catch (error) {
+      activeFlagsError = error;
+    }
+    expect(activeFlagsError).toBeInstanceOf(MemoryFormatError);
+    expect(activeFlagsError).toMatchObject({
+      code: MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED,
+      field: "flags",
+    });
+
+    let nonStringBodyError: unknown;
+    try {
+      serializeMemory({
+        ...SPEC_4_MEMORY,
+        body: 123 as unknown as string,
+      });
+    } catch (error) {
+      nonStringBodyError = error;
+    }
+    expect(nonStringBodyError).toBeInstanceOf(MemoryFormatError);
+    expect(nonStringBodyError).toMatchObject({
+      code: MEMORY_REJECTION_CODES.INVALID_BODY,
+      field: "body",
+    });
+
+    let reservedProjectError: unknown;
+    try {
+      serializeMemory({
+        ...SPEC_4_MEMORY,
+        project: "con",
+      });
+    } catch (error) {
+      reservedProjectError = error;
+    }
+    expect(reservedProjectError).toBeInstanceOf(MemoryFormatError);
+    expect(reservedProjectError).toMatchObject({
+      code: MEMORY_REJECTION_CODES.RESERVED_PROJECT,
+      field: "project",
+    });
+    expect(
+      JSON.stringify((reservedProjectError as MemoryFormatError).rejection),
+    ).not.toContain("con");
   });
 
   it("converts CRLF to LF in serialized bodies and parses CRLF files cleanly", () => {
@@ -175,23 +217,38 @@ describe("parseMemory and serializeMemory", () => {
     });
   });
 
-  it("reports reasons for invalid frontmatter delimiters and invalid YAML", () => {
+  it("reports structured rejections for invalid frontmatter delimiters and invalid YAML", () => {
     const missingOpen = parseMemory("id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2\n---\nhi");
     expect(missingOpen.ok).toBe(false);
     if (!missingOpen.ok) {
-      expect(missingOpen.reason).toContain("opening");
+      expect(missingOpen.error.code).toBe(
+        MEMORY_REJECTION_CODES.MISSING_FRONTMATTER_START,
+      );
+      expect(missingOpen.error.field).toBeUndefined();
+      expect(missingOpen.error.line).toBeUndefined();
+      expect(missingOpen.error.column).toBeUndefined();
+      expect(missingOpen.error.message).toContain("opening");
     }
 
     const missingClose = parseMemory("---\nid: 01JF8ZQ3M4N5P6R7S8T9V0W1X2\nhi");
     expect(missingClose.ok).toBe(false);
     if (!missingClose.ok) {
-      expect(missingClose.reason).toContain("closing");
+      expect(missingClose.error.code).toBe(
+        MEMORY_REJECTION_CODES.MISSING_FRONTMATTER_END,
+      );
+      expect(missingClose.error.field).toBeUndefined();
+      expect(missingClose.error.line).toBeUndefined();
+      expect(missingClose.error.column).toBeUndefined();
+      expect(missingClose.error.message).toContain("closing");
     }
 
     const badYaml = parseMemory("---\ntags: [unclosed\n---\nbody\n");
     expect(badYaml.ok).toBe(false);
     if (!badYaml.ok) {
-      expect(badYaml.reason).toContain("Invalid YAML");
+      expect(badYaml.error.code).toMatch(/^[A-Z][A-Z0-9_]*$/);
+      expect(badYaml.error.line).toBeGreaterThanOrEqual(1);
+      expect(badYaml.error.column).toBeGreaterThanOrEqual(1);
+      expect(badYaml.error.message).toContain("Invalid YAML");
     }
 
     const duplicateKey = parseMemory(
@@ -210,17 +267,27 @@ describe("parseMemory and serializeMemory", () => {
     );
     expect(duplicateKey.ok).toBe(false);
     if (!duplicateKey.ok) {
-      expect(duplicateKey.reason).toContain("Invalid YAML");
+      expect(duplicateKey.error.code).toBe(
+        MEMORY_REJECTION_CODES.DUPLICATE_KEY,
+      );
+      expect(duplicateKey.error.line).toBe(5);
+      expect(duplicateKey.error.column).toBe(1);
+      expect(duplicateKey.error.message).toContain("Invalid YAML");
     }
 
     const nonMapping = parseMemory("---\n- a\n- b\n---\nbody\n");
     expect(nonMapping.ok).toBe(false);
     if (!nonMapping.ok) {
-      expect(nonMapping.reason).toContain("mapping");
+      expect(nonMapping.error.code).toBe(
+        MEMORY_REJECTION_CODES.NON_MAPPING_ROOT,
+      );
+      expect(nonMapping.error.line).toBe(1);
+      expect(nonMapping.error.column).toBe(1);
+      expect(nonMapping.error.message).toContain("mapping");
     }
   });
 
-  it("reports reasons for each missing or invalid required field and invalid flags", () => {
+  it("reports structured rejections with codes, fields, and positions for missing or invalid fields and flags", () => {
     const lines = {
       id: "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
       project: "project: palizade",
@@ -238,8 +305,64 @@ describe("parseMemory and serializeMemory", () => {
       const result = parseMemory(raw);
       expect(result.ok, `expected missing ${field} to fail`).toBe(false);
       if (!result.ok) {
-        expect(result.reason).toContain(field);
+        expect(result.error.code).toBe(MEMORY_REJECTION_CODES.MISSING_FIELD);
+        expect(result.error.field).toBe(field);
+        expect(result.error.line).toBeUndefined();
+        expect(result.error.column).toBeUndefined();
+        expect(result.error.message).toContain(field);
       }
+    }
+
+    const reservedProject = parseMemory(
+      SPEC_4_EXAMPLE.replace("project: palizade", "project: con"),
+    );
+    expect(reservedProject.ok).toBe(false);
+    if (!reservedProject.ok) {
+      expect(reservedProject.error).toEqual({
+        code: MEMORY_REJECTION_CODES.RESERVED_PROJECT,
+        field: "project",
+        line: 2,
+        column: 10,
+        message: "project cannot be a reserved Windows device name",
+      });
+      expect(JSON.stringify(reservedProject)).not.toContain("con");
+    }
+
+    const badBlockTag = parseMemory(
+      [
+        "---",
+        "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
+        "project: palizade",
+        "tags:",
+        "  - preference",
+        "  - Bad_Tag_Value",
+        "writer: claude-code",
+        "created: 2026-12-03T06:20:57Z",
+        "status: active",
+        "---",
+        "body",
+      ].join("\n"),
+    );
+    expect(badBlockTag.ok).toBe(false);
+    if (!badBlockTag.ok) {
+      expect(badBlockTag.error.code).toBe(MEMORY_REJECTION_CODES.INVALID_TAGS);
+      expect(badBlockTag.error.field).toBe("tags");
+      expect(badBlockTag.error.line).toBe(5);
+      expect(badBlockTag.error.column).toBe(5);
+      expect(JSON.stringify(badBlockTag)).not.toContain("Bad_Tag_Value");
+    }
+
+    const emptyProjectValue = parseMemory(
+      SPEC_4_EXAMPLE.replace("project: palizade", "project:"),
+    );
+    expect(emptyProjectValue.ok).toBe(false);
+    if (!emptyProjectValue.ok) {
+      expect(emptyProjectValue.error.code).toBe(
+        MEMORY_REJECTION_CODES.INVALID_PROJECT,
+      );
+      expect(emptyProjectValue.error.field).toBe("project");
+      expect(emptyProjectValue.error.line).toBe(2);
+      expect(emptyProjectValue.error.column).toBeGreaterThanOrEqual(1);
     }
 
     const invalidStatus = parseMemory(
@@ -247,7 +370,14 @@ describe("parseMemory and serializeMemory", () => {
     );
     expect(invalidStatus.ok).toBe(false);
     if (!invalidStatus.ok) {
-      expect(invalidStatus.reason).toContain("status");
+      expect(invalidStatus.error.code).toBe(
+        MEMORY_REJECTION_CODES.INVALID_STATUS,
+      );
+      expect(invalidStatus.error.field).toBe("status");
+      expect(invalidStatus.error.line).toBe(6);
+      expect(invalidStatus.error.column).toBe(9);
+      expect(invalidStatus.error.message).toContain("status");
+      expect(JSON.stringify(invalidStatus)).not.toContain("deleted");
     }
 
     const flagsOnActive = parseMemory(
@@ -258,7 +388,14 @@ describe("parseMemory and serializeMemory", () => {
     );
     expect(flagsOnActive.ok).toBe(false);
     if (!flagsOnActive.ok) {
-      expect(flagsOnActive.reason).toContain("flags");
+      expect(flagsOnActive.error.code).toBe(
+        MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED,
+      );
+      expect(flagsOnActive.error.field).toBe("flags");
+      expect(flagsOnActive.error.line).toBe(7);
+      expect(flagsOnActive.error.column).toBe(1);
+      expect(flagsOnActive.error.message).toContain("flags");
+      expect(JSON.stringify(flagsOnActive)).not.toContain("approval-bypass");
     }
 
     const badFlagsType = parseMemory(
@@ -269,7 +406,14 @@ describe("parseMemory and serializeMemory", () => {
     );
     expect(badFlagsType.ok).toBe(false);
     if (!badFlagsType.ok) {
-      expect(badFlagsType.reason).toContain("flags");
+      expect(badFlagsType.error.code).toBe(
+        MEMORY_REJECTION_CODES.INVALID_FLAGS,
+      );
+      expect(badFlagsType.error.field).toBe("flags");
+      expect(badFlagsType.error.line).toBe(7);
+      expect(badFlagsType.error.column).toBe(8);
+      expect(badFlagsType.error.message).toContain("flags");
+      expect(JSON.stringify(badFlagsType)).not.toContain("approval-bypass");
     }
 
     const badFlagsItem = parseMemory(
@@ -277,11 +421,17 @@ describe("parseMemory and serializeMemory", () => {
     );
     expect(badFlagsItem.ok).toBe(false);
     if (!badFlagsItem.ok) {
-      expect(badFlagsItem.reason).toContain("flags");
+      expect(badFlagsItem.error.code).toBe(
+        MEMORY_REJECTION_CODES.INVALID_FLAGS,
+      );
+      expect(badFlagsItem.error.field).toBe("flags");
+      expect(badFlagsItem.error.line).toBe(7);
+      expect(badFlagsItem.error.column).toBe(9);
+      expect(badFlagsItem.error.message).toContain("flags");
     }
   });
 
-  it("suppresses YAML warnings and never leaks frontmatter values in diagnostics or stderr", () => {
+  it("suppresses YAML warnings and never leaks frontmatter values in diagnostics or stderr across every rejection path", () => {
     const marker = "SECRET_MARKER_FRONTMATTER_LEAK_CHECK_8492";
     const stderrSpy = vi
       .spyOn(process.stderr, "write")
@@ -292,7 +442,89 @@ describe("parseMemory and serializeMemory", () => {
       .spyOn(process, "emitWarning")
       .mockImplementation(() => {});
 
-    const unresolvedTag = parseMemory(
+    const assertLeakFreeRejection = (
+      label: string,
+      raw: string,
+      expected: {
+        code?: string;
+        codePattern?: RegExp;
+        field?: string;
+        line?: number;
+        column?: number;
+        hasPosition?: boolean;
+        extraForbidden?: readonly string[];
+      },
+    ): void => {
+      const result = parseMemory(raw);
+      expect(result.ok, `expected ${label} to fail`).toBe(false);
+      if (result.ok) {
+        return;
+      }
+
+      const serialized = JSON.stringify(result);
+      expect(result.error.code, label).toMatch(/^[A-Z][A-Z0-9_]*$/);
+      if (expected.code !== undefined) {
+        expect(result.error.code, label).toBe(expected.code);
+      }
+      if (expected.codePattern !== undefined) {
+        expect(result.error.code, label).toMatch(expected.codePattern);
+      }
+      if (expected.field !== undefined) {
+        expect(result.error.field, label).toBe(expected.field);
+      } else {
+        expect(result.error.field, label).toBeUndefined();
+      }
+      if (expected.line !== undefined) {
+        expect(result.error.line, label).toBe(expected.line);
+      }
+      if (expected.column !== undefined) {
+        expect(result.error.column, label).toBe(expected.column);
+      }
+      if (expected.hasPosition === true) {
+        expect(result.error.line, label).toBeGreaterThanOrEqual(1);
+        expect(result.error.column, label).toBeGreaterThanOrEqual(1);
+      } else if (expected.hasPosition === false) {
+        expect(result.error.line, label).toBeUndefined();
+        expect(result.error.column, label).toBeUndefined();
+      }
+
+      expect(serialized, `${label} must not echo marker`).not.toContain(marker);
+      for (const forbidden of expected.extraForbidden ?? []) {
+        expect(serialized, `${label} must not echo ${forbidden}`).not.toContain(
+          forbidden,
+        );
+      }
+    };
+
+    // Delimiter rejection paths
+    assertLeakFreeRejection(
+      "missing opening delimiter",
+      `id: ${marker}\n---\nbody`,
+      {
+        code: MEMORY_REJECTION_CODES.MISSING_FRONTMATTER_START,
+        hasPosition: false,
+      },
+    );
+    assertLeakFreeRejection(
+      "double BOM before opening delimiter",
+      `\uFEFF\uFEFF---\nid: ${marker}\n---\nbody`,
+      {
+        code: MEMORY_REJECTION_CODES.MISSING_FRONTMATTER_START,
+        hasPosition: false,
+      },
+    );
+    assertLeakFreeRejection(
+      "missing closing delimiter",
+      `---\nid: ${marker}\nbody`,
+      {
+        code: MEMORY_REJECTION_CODES.MISSING_FRONTMATTER_END,
+        hasPosition: false,
+      },
+    );
+
+    // YAML parser & AST structure rejection paths
+    assertLeakFreeRejection(
+      "unresolved YAML tag",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -305,16 +537,15 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: "TAG_RESOLVE_FAILED",
+        hasPosition: true,
+        extraForbidden: ["!custom"],
+      },
     );
-    expect(unresolvedTag.ok).toBe(false);
-    if (!unresolvedTag.ok) {
-      expect(unresolvedTag.reason).toContain("TAG_RESOLVE_FAILED");
-      expect(unresolvedTag.reason).toMatch(/line \d+, column \d+/);
-      expect(unresolvedTag.reason).not.toContain(marker);
-      expect(unresolvedTag.reason).not.toContain("!custom");
-    }
 
-    const duplicateKey = parseMemory(
+    assertLeakFreeRejection(
+      "duplicate key",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -327,26 +558,25 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.DUPLICATE_KEY,
+        line: 5,
+        column: 1,
+        extraForbidden: ["claude-code"],
+      },
     );
-    expect(duplicateKey.ok).toBe(false);
-    if (!duplicateKey.ok) {
-      expect(duplicateKey.reason).toContain("DUPLICATE_KEY");
-      expect(duplicateKey.reason).toMatch(/line \d+, column \d+/);
-      expect(duplicateKey.reason).not.toContain(marker);
-      expect(duplicateKey.reason).not.toContain("claude-code");
-    }
 
-    const syntaxError = parseMemory(
+    assertLeakFreeRejection(
+      "YAML syntax error",
       `---\nid: 01JF8ZQ3M4N5P6R7S8T9V0W1X2\ntags: [${marker}\n---\nbody\n`,
+      {
+        codePattern: /^[A-Z][A-Z0-9_]*$/,
+        hasPosition: true,
+      },
     );
-    expect(syntaxError.ok).toBe(false);
-    if (!syntaxError.ok) {
-      expect(syntaxError.reason).toContain("Invalid YAML frontmatter");
-      expect(syntaxError.reason).toMatch(/line \d+, column \d+/);
-      expect(syntaxError.reason).not.toContain(marker);
-    }
 
-    const unresolvedAlias = parseMemory(
+    assertLeakFreeRejection(
+      "unresolved alias value",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -358,15 +588,15 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.ALIAS_NOT_ALLOWED,
+        line: 4,
+        column: 9,
+      },
     );
-    expect(unresolvedAlias.ok).toBe(false);
-    if (!unresolvedAlias.ok) {
-      expect(unresolvedAlias.reason).toContain("ALIAS_NOT_ALLOWED");
-      expect(unresolvedAlias.reason).toContain("line 4, column 9");
-      expect(unresolvedAlias.reason).not.toContain(marker);
-    }
 
-    const aliasedKeyOverwrite = parseMemory(
+    assertLeakFreeRejection(
+      "aliased key overwrite anchor",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -380,17 +610,16 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
+        line: 5,
+        hasPosition: true,
+        extraForbidden: ["writer", "cursor"],
+      },
     );
-    expect(aliasedKeyOverwrite.ok).toBe(false);
-    if (!aliasedKeyOverwrite.ok) {
-      expect(aliasedKeyOverwrite.reason).toContain("ANCHOR_NOT_ALLOWED");
-      expect(aliasedKeyOverwrite.reason).toMatch(/line 5, column \d+/);
-      expect(aliasedKeyOverwrite.reason).not.toContain(marker);
-      expect(aliasedKeyOverwrite.reason).not.toContain("writer");
-      expect(aliasedKeyOverwrite.reason).not.toContain("cursor");
-    }
 
-    const standaloneAliasKey = parseMemory(
+    assertLeakFreeRejection(
+      "standalone alias key",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -403,16 +632,16 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.ALIAS_NOT_ALLOWED,
+        line: 5,
+        column: 1,
+        extraForbidden: ["cursor"],
+      },
     );
-    expect(standaloneAliasKey.ok).toBe(false);
-    if (!standaloneAliasKey.ok) {
-      expect(standaloneAliasKey.reason).toContain("ALIAS_NOT_ALLOWED");
-      expect(standaloneAliasKey.reason).toContain("line 5, column 1");
-      expect(standaloneAliasKey.reason).not.toContain(marker);
-      expect(standaloneAliasKey.reason).not.toContain("cursor");
-    }
 
-    const explicitKnownTag = parseMemory(
+    assertLeakFreeRejection(
+      "explicit known tag",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -425,16 +654,16 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
+        line: 7,
+        hasPosition: true,
+        extraForbidden: ["!!str"],
+      },
     );
-    expect(explicitKnownTag.ok).toBe(false);
-    if (!explicitKnownTag.ok) {
-      expect(explicitKnownTag.reason).toContain("EXPLICIT_TAG_NOT_ALLOWED");
-      expect(explicitKnownTag.reason).toMatch(/line 7, column \d+/);
-      expect(explicitKnownTag.reason).not.toContain(marker);
-      expect(explicitKnownTag.reason).not.toContain("!!str");
-    }
 
-    const collectionKey = parseMemory(
+    assertLeakFreeRejection(
+      "sequence collection key",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -447,15 +676,15 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_MAPPING_KEY,
+        line: 7,
+        column: 1,
+      },
     );
-    expect(collectionKey.ok).toBe(false);
-    if (!collectionKey.ok) {
-      expect(collectionKey.reason).toContain("INVALID_MAPPING_KEY");
-      expect(collectionKey.reason).toContain("line 7, column 1");
-      expect(collectionKey.reason).not.toContain(marker);
-    }
 
-    const mapKey = parseMemory(
+    assertLeakFreeRejection(
+      "mapping collection key",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -468,15 +697,15 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_MAPPING_KEY,
+        line: 7,
+        column: 1,
+      },
     );
-    expect(mapKey.ok).toBe(false);
-    if (!mapKey.ok) {
-      expect(mapKey.reason).toContain("INVALID_MAPPING_KEY");
-      expect(mapKey.reason).toContain("line 7, column 1");
-      expect(mapKey.reason).not.toContain(marker);
-    }
 
-    const blockScalarKey = parseMemory(
+    assertLeakFreeRejection(
+      "block scalar key",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -491,15 +720,15 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_MAPPING_KEY,
+        line: 7,
+        hasPosition: true,
+      },
     );
-    expect(blockScalarKey.ok).toBe(false);
-    if (!blockScalarKey.ok) {
-      expect(blockScalarKey.reason).toContain("INVALID_MAPPING_KEY");
-      expect(blockScalarKey.reason).toMatch(/line 7, column \d+/);
-      expect(blockScalarKey.reason).not.toContain(marker);
-    }
 
-    const nullKey = parseMemory(
+    assertLeakFreeRejection(
+      "null key",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -512,15 +741,15 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_MAPPING_KEY,
+        line: 7,
+        column: 1,
+      },
     );
-    expect(nullKey.ok).toBe(false);
-    if (!nullKey.ok) {
-      expect(nullKey.reason).toContain("INVALID_MAPPING_KEY");
-      expect(nullKey.reason).toContain("line 7, column 1");
-      expect(nullKey.reason).not.toContain(marker);
-    }
 
-    const mergeKey = parseMemory(
+    assertLeakFreeRejection(
+      "merge key",
       [
         "---",
         "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
@@ -533,55 +762,338 @@ describe("parseMemory and serializeMemory", () => {
         "---",
         "body",
       ].join("\n"),
+      {
+        code: MEMORY_REJECTION_CODES.MERGE_KEY_NOT_ALLOWED,
+        line: 7,
+        column: 1,
+        extraForbidden: ["<<"],
+      },
     );
-    expect(mergeKey.ok).toBe(false);
-    if (!mergeKey.ok) {
-      expect(mergeKey.reason).toContain("MERGE_KEY_NOT_ALLOWED");
-      expect(mergeKey.reason).toContain("line 7, column 1");
-      expect(mergeKey.reason).not.toContain(marker);
-      expect(mergeKey.reason).not.toContain("<<");
-    }
 
-    const nonMappingWithMarker = parseMemory(`---\n- ${marker}\n---\nbody\n`);
-    expect(nonMappingWithMarker.ok).toBe(false);
-    if (!nonMappingWithMarker.ok) {
-      expect(nonMappingWithMarker.reason).toContain("mapping");
-      expect(nonMappingWithMarker.reason).toContain("NON_MAPPING_ROOT");
-      expect(nonMappingWithMarker.reason).toContain("line 1, column 1");
-      expect(nonMappingWithMarker.reason).not.toContain(marker);
-    }
+    assertLeakFreeRejection(
+      "non-mapping sequence root",
+      `---\n- ${marker}\n---\nbody\n`,
+      {
+        code: MEMORY_REJECTION_CODES.NON_MAPPING_ROOT,
+        line: 1,
+        column: 1,
+      },
+    );
 
-    const extraRejectionInputs = [
-      `id: ${marker}\n---\nbody`,
-      `---\nid: ${marker}\nbody`,
-      `\uFEFF\uFEFF---\nid: ${marker}\n---\nbody`,
+    assertLeakFreeRejection(
+      "comment-only frontmatter",
       `---\n# ${marker}\n---\nbody`,
+      {
+        code: MEMORY_REJECTION_CODES.NON_MAPPING_ROOT,
+        hasPosition: false,
+      },
+    );
+
+    // Every missing required field (with marker in unknown key and value)
+    const requiredFieldLines = {
+      id: "id: 01JF8ZQ3M4N5P6R7S8T9V0W1X2",
+      project: "project: palizade",
+      tags: "tags: [preference]",
+      writer: "writer: claude-code",
+      created: "created: 2026-12-03T06:20:57Z",
+      status: "status: active",
+    };
+    for (const missingField of Object.keys(
+      requiredFieldLines,
+    ) as (keyof typeof requiredFieldLines)[]) {
+      const subset = Object.entries(requiredFieldLines)
+        .filter(([key]) => key !== missingField)
+        .map(([, line]) => line);
+      assertLeakFreeRejection(
+        `missing field ${missingField}`,
+        ["---", ...subset, `${marker}_key: ${marker}`, "---", "body"].join(
+          "\n",
+        ),
+        {
+          code: MEMORY_REJECTION_CODES.MISSING_FIELD,
+          field: missingField,
+          hasPosition: false,
+        },
+      );
+    }
+
+    // Every invalid field path with marker in the bad value
+    assertLeakFreeRejection(
+      "invalid id",
       SPEC_4_EXAMPLE.replace("01JF8ZQ3M4N5P6R7S8T9V0W1X2", marker),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_ID,
+        field: "id",
+        line: 1,
+        column: 5,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "invalid project",
       SPEC_4_EXAMPLE.replace("project: palizade", `project: ${marker}`),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_PROJECT,
+        field: "project",
+        line: 2,
+        column: 10,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "reserved project",
+      SPEC_4_EXAMPLE.replace(
+        "project: palizade",
+        `project: con\nextra_${marker}: ${marker}`,
+      ),
+      {
+        code: MEMORY_REJECTION_CODES.RESERVED_PROJECT,
+        field: "project",
+        line: 2,
+        column: 10,
+        extraForbidden: ["con"],
+      },
+    );
+
+    assertLeakFreeRejection(
+      "tags not an array",
+      SPEC_4_EXAMPLE.replace("tags: [preference, tooling]", `tags: ${marker}`),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_TAGS,
+        field: "tags",
+        line: 3,
+        column: 7,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "tags too many",
       SPEC_4_EXAMPLE.replace(
         "tags: [preference, tooling]",
-        `tags: [${marker}]`,
+        `tags: [t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, ${marker}]`,
       ),
+      {
+        code: MEMORY_REJECTION_CODES.TOO_MANY_TAGS,
+        field: "tags",
+        line: 3,
+        column: 7,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "bad tag item",
+      SPEC_4_EXAMPLE.replace(
+        "tags: [preference, tooling]",
+        `tags: [preference, ${marker}]`,
+      ),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_TAGS,
+        field: "tags",
+        line: 3,
+        column: 20,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "invalid writer",
       SPEC_4_EXAMPLE.replace("writer: claude-code", `writer: ${marker}`),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_WRITER,
+        field: "writer",
+        line: 4,
+        column: 9,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "invalid created",
       SPEC_4_EXAMPLE.replace(
         "created: 2026-12-03T06:20:57Z",
         `created: ${marker}`,
       ),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_CREATED,
+        field: "created",
+        line: 5,
+        column: 10,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "invalid status",
       SPEC_4_EXAMPLE.replace("status: active", `status: ${marker}`),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_STATUS,
+        field: "status",
+        line: 6,
+        column: 9,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "flags on active",
       SPEC_4_EXAMPLE.replace(
         "status: active",
         `status: active\nflags: [${marker}]`,
       ),
+      {
+        code: MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED,
+        field: "flags",
+        line: 7,
+        column: 1,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "bad flags (non-array)",
       SPEC_4_EXAMPLE.replace(
         "status: active",
         `status: flagged\nflags: ${marker}`,
       ),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_FLAGS,
+        field: "flags",
+        line: 7,
+        column: 8,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "bad flags (empty string item)",
+      SPEC_4_EXAMPLE.replace(
+        "status: active",
+        `status: review\nflags: [${marker}, ""]`,
+      ),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_FLAGS,
+        field: "flags",
+        line: 7,
+        column: 10 + marker.length + 1,
+      },
+    );
+
+    assertLeakFreeRejection(
+      "bad flags (non-string item)",
+      SPEC_4_EXAMPLE.replace(
+        "status: active",
+        `status: review\nflags: [${marker}, 123]`,
+      ),
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_FLAGS,
+        field: "flags",
+        line: 7,
+        column: 10 + marker.length + 1,
+      },
+    );
+
+    // Also verify serializeMemory throws structured MemoryFormatError without echoing markers
+    const invalidSerializeCases: readonly [
+      string,
+      MemoryFile,
+      string,
+      string,
+    ][] = [
+      [
+        "serialize invalid id",
+        { ...SPEC_4_MEMORY, id: marker },
+        MEMORY_REJECTION_CODES.INVALID_ID,
+        "id",
+      ],
+      [
+        "serialize invalid project",
+        { ...SPEC_4_MEMORY, project: marker },
+        MEMORY_REJECTION_CODES.INVALID_PROJECT,
+        "project",
+      ],
+      [
+        "serialize reserved project",
+        { ...SPEC_4_MEMORY, project: "con" },
+        MEMORY_REJECTION_CODES.RESERVED_PROJECT,
+        "project",
+      ],
+      [
+        "serialize tags too many",
+        {
+          ...SPEC_4_MEMORY,
+          tags: [
+            "t1",
+            "t2",
+            "t3",
+            "t4",
+            "t5",
+            "t6",
+            "t7",
+            "t8",
+            "t9",
+            "t10",
+            marker,
+          ],
+        },
+        MEMORY_REJECTION_CODES.TOO_MANY_TAGS,
+        "tags",
+      ],
+      [
+        "serialize bad tag",
+        { ...SPEC_4_MEMORY, tags: [marker] },
+        MEMORY_REJECTION_CODES.INVALID_TAGS,
+        "tags",
+      ],
+      [
+        "serialize invalid writer",
+        { ...SPEC_4_MEMORY, writer: marker },
+        MEMORY_REJECTION_CODES.INVALID_WRITER,
+        "writer",
+      ],
+      [
+        "serialize invalid created",
+        { ...SPEC_4_MEMORY, created: marker },
+        MEMORY_REJECTION_CODES.INVALID_CREATED,
+        "created",
+      ],
+      [
+        "serialize invalid status",
+        { ...SPEC_4_MEMORY, status: marker as MemoryFile["status"] },
+        MEMORY_REJECTION_CODES.INVALID_STATUS,
+        "status",
+      ],
+      [
+        "serialize flags on active",
+        { ...SPEC_4_MEMORY, status: "active", flags: [marker] },
+        MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED,
+        "flags",
+      ],
+      [
+        "serialize bad flags",
+        {
+          ...SPEC_4_MEMORY,
+          status: "flagged",
+          flags: marker as unknown as string[],
+        },
+        MEMORY_REJECTION_CODES.INVALID_FLAGS,
+        "flags",
+      ],
     ];
-    for (const raw of extraRejectionInputs) {
-      const result = parseMemory(raw);
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.reason).not.toContain(marker);
+
+    for (const [
+      label,
+      memory,
+      expectedCode,
+      expectedField,
+    ] of invalidSerializeCases) {
+      let thrown: unknown;
+      try {
+        serializeMemory(memory);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown, label).toBeInstanceOf(MemoryFormatError);
+      const err = thrown as MemoryFormatError;
+      expect(err.code, label).toBe(expectedCode);
+      expect(err.field, label).toBe(expectedField);
+      expect(err.message, label).not.toContain(marker);
+      expect(JSON.stringify(err.rejection), label).not.toContain(marker);
+      if (expectedCode === MEMORY_REJECTION_CODES.RESERVED_PROJECT) {
+        expect(JSON.stringify(err.rejection), label).not.toContain("con");
       }
     }
 
@@ -609,18 +1121,22 @@ describe("parseMemory and serializeMemory", () => {
     );
     expect(aliasOverwrite.ok).toBe(false);
     if (!aliasOverwrite.ok) {
-      expect(aliasOverwrite.reason).toMatch(
-        /(ANCHOR_NOT_ALLOWED|ALIAS_NOT_ALLOWED)/,
+      expect(aliasOverwrite.error.code).toMatch(
+        /^(ANCHOR_NOT_ALLOWED|ALIAS_NOT_ALLOWED)$/,
       );
-      expect(aliasOverwrite.reason).toMatch(/line \d+, column \d+/);
+      expect(aliasOverwrite.error.line).toBeGreaterThanOrEqual(1);
+      expect(aliasOverwrite.error.column).toBeGreaterThanOrEqual(1);
     }
 
     // Anchors on root, key, and sequence item
     const rootAnchor = parseMemory(wrap(["&root", ...baseLines]));
     expect(rootAnchor.ok).toBe(false);
     if (!rootAnchor.ok) {
-      expect(rootAnchor.reason).toContain("ANCHOR_NOT_ALLOWED");
-      expect(rootAnchor.reason).toMatch(/line \d+, column \d+/);
+      expect(rootAnchor.error.code).toBe(
+        MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
+      );
+      expect(rootAnchor.error.line).toBeGreaterThanOrEqual(1);
+      expect(rootAnchor.error.column).toBeGreaterThanOrEqual(1);
     }
 
     const keyAnchor = parseMemory(
@@ -628,8 +1144,11 @@ describe("parseMemory and serializeMemory", () => {
     );
     expect(keyAnchor.ok).toBe(false);
     if (!keyAnchor.ok) {
-      expect(keyAnchor.reason).toContain("ANCHOR_NOT_ALLOWED");
-      expect(keyAnchor.reason).toMatch(/line 1, column \d+/);
+      expect(keyAnchor.error.code).toBe(
+        MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
+      );
+      expect(keyAnchor.error.line).toBe(1);
+      expect(keyAnchor.error.column).toBeGreaterThanOrEqual(1);
     }
 
     const seqAnchor = parseMemory(
@@ -641,8 +1160,11 @@ describe("parseMemory and serializeMemory", () => {
     );
     expect(seqAnchor.ok).toBe(false);
     if (!seqAnchor.ok) {
-      expect(seqAnchor.reason).toContain("ANCHOR_NOT_ALLOWED");
-      expect(seqAnchor.reason).toMatch(/line 3, column \d+/);
+      expect(seqAnchor.error.code).toBe(
+        MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
+      );
+      expect(seqAnchor.error.line).toBe(3);
+      expect(seqAnchor.error.column).toBeGreaterThanOrEqual(1);
     }
 
     // Explicit tags on root, scalar, timestamp, non-specific tag, and sequence
@@ -665,8 +1187,11 @@ describe("parseMemory and serializeMemory", () => {
       const result = parseMemory(raw);
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.reason).toContain("EXPLICIT_TAG_NOT_ALLOWED");
-        expect(result.reason).toMatch(/line \d+, column \d+/);
+        expect(result.error.code).toBe(
+          MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
+        );
+        expect(result.error.line).toBeGreaterThanOrEqual(1);
+        expect(result.error.column).toBeGreaterThanOrEqual(1);
       }
     }
 
@@ -684,8 +1209,11 @@ describe("parseMemory and serializeMemory", () => {
       const result = parseMemory(raw);
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.reason).toContain("INVALID_MAPPING_KEY");
-        expect(result.reason).toMatch(/line \d+, column \d+/);
+        expect(result.error.code).toBe(
+          MEMORY_REJECTION_CODES.INVALID_MAPPING_KEY,
+        );
+        expect(result.error.line).toBeGreaterThanOrEqual(1);
+        expect(result.error.column).toBeGreaterThanOrEqual(1);
       }
     }
 
@@ -699,8 +1227,11 @@ describe("parseMemory and serializeMemory", () => {
       const result = parseMemory(raw);
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.reason).toContain("MERGE_KEY_NOT_ALLOWED");
-        expect(result.reason).toMatch(/line \d+, column \d+/);
+        expect(result.error.code).toBe(
+          MEMORY_REJECTION_CODES.MERGE_KEY_NOT_ALLOWED,
+        );
+        expect(result.error.line).toBeGreaterThanOrEqual(1);
+        expect(result.error.column).toBeGreaterThanOrEqual(1);
       }
     }
 
@@ -708,8 +1239,12 @@ describe("parseMemory and serializeMemory", () => {
     const emptyFrontmatter = parseMemory("---\n# comment only\n---\nbody\n");
     expect(emptyFrontmatter.ok).toBe(false);
     if (!emptyFrontmatter.ok) {
-      expect(emptyFrontmatter.reason).toContain("mapping");
-      expect(emptyFrontmatter.reason).toContain("NON_MAPPING_ROOT");
+      expect(emptyFrontmatter.error.code).toBe(
+        MEMORY_REJECTION_CODES.NON_MAPPING_ROOT,
+      );
+      expect(emptyFrontmatter.error.line).toBeUndefined();
+      expect(emptyFrontmatter.error.column).toBeUndefined();
+      expect(emptyFrontmatter.error.message).toContain("mapping");
     }
   });
 
@@ -872,7 +1407,10 @@ describe("parseMemory and serializeMemory", () => {
     const doubleBom = parseMemory(`\uFEFF\uFEFF${SPEC_4_EXAMPLE}`);
     expect(doubleBom.ok).toBe(false);
     if (!doubleBom.ok) {
-      expect(doubleBom.reason).toContain("opening");
+      expect(doubleBom.error.code).toBe(
+        MEMORY_REJECTION_CODES.MISSING_FRONTMATTER_START,
+      );
+      expect(doubleBom.error.message).toContain("opening");
     }
 
     const serialized = serializeMemory(SPEC_4_MEMORY);

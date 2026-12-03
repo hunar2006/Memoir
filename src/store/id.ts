@@ -1,4 +1,9 @@
 import { getRandomValues } from "node:crypto";
+import {
+  MEMORY_REJECTION_CODES,
+  createMemoryRejection,
+  type MemoryRejection,
+} from "./types.js";
 
 export const CROCKFORD_BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const ULID_LENGTH = 26;
@@ -59,12 +64,20 @@ export function isValidId(value: string): boolean {
   return ULID_PATTERN.test(value);
 }
 
-export function validateId(value: unknown): string | null {
+export function validateId(value: unknown): MemoryRejection | null {
   if (typeof value !== "string") {
-    return "id must be a string";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_ID,
+      field: "id",
+      message: "id must be a string",
+    });
   }
   if (!isValidId(value)) {
-    return "id must be a 26-character Crockford base32 ULID";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_ID,
+      field: "id",
+      message: "id must be a 26-character Crockford base32 ULID",
+    });
   }
   return null;
 }

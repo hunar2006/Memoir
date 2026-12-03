@@ -1,6 +1,7 @@
 import {
   Document,
   LineCounter,
+  Pair,
   Scalar,
   YAMLMap,
   YAMLSeq,
@@ -15,12 +16,18 @@ import {
 } from "yaml";
 import { validateId } from "./id.js";
 import {
+  MEMORY_REJECTION_CODES,
   MemoryFormatError,
+  createMemoryRejection,
+  type MemoryField,
   type MemoryFile,
+  type MemoryRejection,
+  type MemoryRejectionCode,
   type MemoryStatus,
   type ParseMemoryResult,
 } from "./types.js";
 import {
+  isValidTag,
   validateCreated,
   validateFlags,
   validateSlug,
@@ -30,6 +37,7 @@ import {
 } from "./validate.js";
 
 const CLOSING_DELIMITER = /(?:^|\n)---(?:\n|$)/;
+const UPPER_SNAKE_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
 export function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -38,14 +46,18 @@ export function normalizeLineEndings(text: string): string {
 function splitFrontmatter(
   raw: string,
 ):
-  { ok: true; yamlText: string; body: string } | { ok: false; reason: string } {
+  | { ok: true; yamlText: string; body: string }
+  | { ok: false; error: MemoryRejection } {
   const withoutBom = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
   const normalized = normalizeLineEndings(withoutBom);
 
   if (!normalized.startsWith("---\n")) {
     return {
       ok: false,
-      reason: "Missing opening YAML frontmatter delimiter '---'",
+      error: createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.MISSING_FRONTMATTER_START,
+        message: "Missing opening YAML frontmatter delimiter '---'",
+      }),
     };
   }
 
@@ -54,7 +66,10 @@ function splitFrontmatter(
   if (!match) {
     return {
       ok: false,
-      reason: "Missing closing YAML frontmatter delimiter '---'",
+      error: createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.MISSING_FRONTMATTER_END,
+        message: "Missing closing YAML frontmatter delimiter '---'",
+      }),
     };
   }
 
@@ -65,27 +80,40 @@ function splitFrontmatter(
   return { ok: true, yamlText, body };
 }
 
-function formatDiagnosticMessage(
-  prefix: string,
-  code: string,
-  startOffset: number | undefined,
-  lineCounter: LineCounter,
-): string {
-  if (typeof startOffset === "number" && startOffset >= 0) {
-    const { line, col } = lineCounter.linePos(startOffset);
-    return `${prefix} (${code} at line ${line}, column ${col})`;
+function normalizeDiagnosticCode(code: unknown): MemoryRejectionCode {
+  if (typeof code === "string" && UPPER_SNAKE_CODE_PATTERN.test(code)) {
+    return code as MemoryRejectionCode;
   }
-  return `${prefix} (${code})`;
+  return MEMORY_REJECTION_CODES.YAML_ERROR;
 }
 
-function formatYamlDiagnostic(
+function withPosition(
+  rejection: MemoryRejection,
+  startOffset: number | undefined,
+  lineCounter: LineCounter,
+): MemoryRejection {
+  if (typeof startOffset === "number" && startOffset >= 0) {
+    const { line, col } = lineCounter.linePos(startOffset);
+    if (line >= 1 && col >= 1) {
+      return createMemoryRejection({
+        ...rejection,
+        line,
+        column: col,
+      });
+    }
+  }
+  return createMemoryRejection(rejection);
+}
+
+function createYamlDiagnosticRejection(
   diagnostic: YAMLError,
   lineCounter: LineCounter,
-): string {
-  const code = diagnostic.code || "YAML_ERROR";
-  return formatDiagnosticMessage(
-    "Invalid YAML frontmatter",
-    code,
+): MemoryRejection {
+  return withPosition(
+    {
+      code: normalizeDiagnosticCode(diagnostic.code),
+      message: "Invalid YAML frontmatter",
+    },
     diagnostic.pos?.[0],
     lineCounter,
   );
@@ -111,28 +139,34 @@ function validateMappingKey(
   fallbackOffset: number | undefined,
   seenKeys: Set<string>,
   lineCounter: LineCounter,
-): string | null {
+): MemoryRejection | null {
   if (isAlias(key)) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "ALIAS_NOT_ALLOWED",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.ALIAS_NOT_ALLOWED,
+        message: "Aliases are not allowed in YAML frontmatter",
+      },
       getNodeOffset(key) ?? fallbackOffset,
       lineCounter,
     );
   }
   if (isNode(key)) {
     if (key.anchor !== undefined) {
-      return formatDiagnosticMessage(
-        "Invalid YAML frontmatter",
-        "ANCHOR_NOT_ALLOWED",
+      return withPosition(
+        {
+          code: MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
+          message: "Anchors are not allowed in YAML frontmatter",
+        },
         getNodeOffset(key) ?? fallbackOffset,
         lineCounter,
       );
     }
     if (key.tag !== undefined) {
-      return formatDiagnosticMessage(
-        "Invalid YAML frontmatter",
-        "EXPLICIT_TAG_NOT_ALLOWED",
+      return withPosition(
+        {
+          code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
+          message: "Explicit tags are not allowed in YAML frontmatter",
+        },
         getNodeOffset(key) ?? fallbackOffset,
         lineCounter,
       );
@@ -143,25 +177,32 @@ function validateMappingKey(
     typeof key.value !== "string" ||
     !isAllowedKeyScalarType(key.type)
   ) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "INVALID_MAPPING_KEY",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.INVALID_MAPPING_KEY,
+        message:
+          "Mapping keys in YAML frontmatter must be plain or quoted strings",
+      },
       getNodeOffset(key) ?? fallbackOffset,
       lineCounter,
     );
   }
   if (key.value === "<<") {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "MERGE_KEY_NOT_ALLOWED",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.MERGE_KEY_NOT_ALLOWED,
+        message: "Merge keys are not allowed in YAML frontmatter",
+      },
       getNodeOffset(key) ?? fallbackOffset,
       lineCounter,
     );
   }
   if (seenKeys.has(key.value)) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "DUPLICATE_KEY",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.DUPLICATE_KEY,
+        message: "Duplicate keys are not allowed in YAML frontmatter",
+      },
       getNodeOffset(key) ?? fallbackOffset,
       lineCounter,
     );
@@ -173,14 +214,16 @@ function validateMappingKey(
 function validateYamlNode(
   node: unknown,
   lineCounter: LineCounter,
-): string | null {
+): MemoryRejection | null {
   if (node === null || node === undefined) {
     return null;
   }
   if (isAlias(node)) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "ALIAS_NOT_ALLOWED",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.ALIAS_NOT_ALLOWED,
+        message: "Aliases are not allowed in YAML frontmatter",
+      },
       getNodeOffset(node),
       lineCounter,
     );
@@ -199,25 +242,27 @@ function validateYamlNode(
     return validateYamlNode(node.value, lineCounter);
   }
   if (!isNode(node)) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "UNSUPPORTED_YAML_NODE",
-      undefined,
-      lineCounter,
-    );
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.UNSUPPORTED_YAML_NODE,
+      message: "Unsupported YAML node in frontmatter",
+    });
   }
   if (node.anchor !== undefined) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "ANCHOR_NOT_ALLOWED",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
+        message: "Anchors are not allowed in YAML frontmatter",
+      },
       getNodeOffset(node),
       lineCounter,
     );
   }
   if (node.tag !== undefined) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "EXPLICIT_TAG_NOT_ALLOWED",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
+        message: "Explicit tags are not allowed in YAML frontmatter",
+      },
       getNodeOffset(node),
       lineCounter,
     );
@@ -227,9 +272,11 @@ function validateYamlNode(
   }
   if (isSeq(node)) {
     if (node.constructor !== YAMLSeq) {
-      return formatDiagnosticMessage(
-        "Invalid YAML frontmatter",
-        "EXPLICIT_TAG_NOT_ALLOWED",
+      return withPosition(
+        {
+          code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
+          message: "Explicit tags are not allowed in YAML frontmatter",
+        },
         getNodeOffset(node),
         lineCounter,
       );
@@ -244,9 +291,11 @@ function validateYamlNode(
   }
   if (isMap(node)) {
     if (node.constructor !== YAMLMap) {
-      return formatDiagnosticMessage(
-        "Invalid YAML frontmatter",
-        "EXPLICIT_TAG_NOT_ALLOWED",
+      return withPosition(
+        {
+          code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
+          message: "Explicit tags are not allowed in YAML frontmatter",
+        },
         getNodeOffset(node),
         lineCounter,
       );
@@ -254,9 +303,12 @@ function validateYamlNode(
     const seenKeys = new Set<string>();
     for (const pair of node.items) {
       if (!isPair(pair)) {
-        return formatDiagnosticMessage(
-          "Invalid YAML frontmatter",
-          "INVALID_MAPPING_KEY",
+        return withPosition(
+          {
+            code: MEMORY_REJECTION_CODES.INVALID_MAPPING_KEY,
+            message:
+              "Mapping keys in YAML frontmatter must be plain or quoted strings",
+          },
           getNodeOffset(pair) ?? getNodeOffset(node),
           lineCounter,
         );
@@ -277,9 +329,11 @@ function validateYamlNode(
     }
     return null;
   }
-  return formatDiagnosticMessage(
-    "Invalid YAML frontmatter",
-    "UNSUPPORTED_YAML_NODE",
+  return withPosition(
+    {
+      code: MEMORY_REJECTION_CODES.UNSUPPORTED_YAML_NODE,
+      message: "Unsupported YAML node in frontmatter",
+    },
     getNodeOffset(node),
     lineCounter,
   );
@@ -288,44 +342,50 @@ function validateYamlNode(
 function validateFrontmatterDocument(
   doc: Document.Parsed,
   lineCounter: LineCounter,
-): string | null {
+): MemoryRejection | null {
   const root = doc.contents;
   if (root === null || root === undefined) {
-    return formatDiagnosticMessage(
-      "Frontmatter must be a YAML mapping",
-      "NON_MAPPING_ROOT",
-      undefined,
-      lineCounter,
-    );
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.NON_MAPPING_ROOT,
+      message: "Frontmatter must be a YAML mapping",
+    });
   }
   if (isAlias(root)) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "ALIAS_NOT_ALLOWED",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.ALIAS_NOT_ALLOWED,
+        message: "Aliases are not allowed in YAML frontmatter",
+      },
       getNodeOffset(root),
       lineCounter,
     );
   }
   if (root.anchor !== undefined) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "ANCHOR_NOT_ALLOWED",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
+        message: "Anchors are not allowed in YAML frontmatter",
+      },
       getNodeOffset(root),
       lineCounter,
     );
   }
   if (root.tag !== undefined) {
-    return formatDiagnosticMessage(
-      "Invalid YAML frontmatter",
-      "EXPLICIT_TAG_NOT_ALLOWED",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
+        message: "Explicit tags are not allowed in YAML frontmatter",
+      },
       getNodeOffset(root),
       lineCounter,
     );
   }
   if (!isMap(root) || root.constructor !== YAMLMap) {
-    return formatDiagnosticMessage(
-      "Frontmatter must be a YAML mapping",
-      "NON_MAPPING_ROOT",
+    return withPosition(
+      {
+        code: MEMORY_REJECTION_CODES.NON_MAPPING_ROOT,
+        message: "Frontmatter must be a YAML mapping",
+      },
       getNodeOffset(root),
       lineCounter,
     );
@@ -335,6 +395,62 @@ function validateFrontmatterDocument(
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function indexTopLevelPairs(doc: Document.Parsed): Map<string, Pair> {
+  const pairs = new Map<string, Pair>();
+  if (isMap(doc.contents)) {
+    for (const pair of doc.contents.items) {
+      if (
+        isPair(pair) &&
+        isScalar(pair.key) &&
+        typeof pair.key.value === "string"
+      ) {
+        pairs.set(pair.key.value, pair);
+      }
+    }
+  }
+  return pairs;
+}
+
+function getFieldValueOffset(
+  fieldPairs: ReadonlyMap<string, Pair>,
+  field: MemoryField,
+): number | undefined {
+  const pair = fieldPairs.get(field);
+  if (!pair) {
+    return undefined;
+  }
+  return getNodeOffset(pair.value) ?? getNodeOffset(pair.key);
+}
+
+function getFieldKeyOffset(
+  fieldPairs: ReadonlyMap<string, Pair>,
+  field: MemoryField,
+): number | undefined {
+  const pair = fieldPairs.get(field);
+  if (!pair) {
+    return undefined;
+  }
+  return getNodeOffset(pair.key) ?? getNodeOffset(pair.value);
+}
+
+function getSequenceItemOffset(
+  fieldPairs: ReadonlyMap<string, Pair>,
+  field: MemoryField,
+  index: number,
+): number | undefined {
+  const pair = fieldPairs.get(field);
+  if (!pair) {
+    return undefined;
+  }
+  if (isSeq(pair.value) && index >= 0 && index < pair.value.items.length) {
+    const itemOffset = getNodeOffset(pair.value.items[index]);
+    if (itemOffset !== undefined) {
+      return itemOffset;
+    }
+  }
+  return getNodeOffset(pair.value) ?? getNodeOffset(pair.key);
 }
 
 export function parseMemory(raw: string): ParseMemoryResult {
@@ -356,13 +472,13 @@ export function parseMemory(raw: string): ParseMemoryResult {
   if (firstDiagnostic) {
     return {
       ok: false,
-      reason: formatYamlDiagnostic(firstDiagnostic, lineCounter),
+      error: createYamlDiagnosticRejection(firstDiagnostic, lineCounter),
     };
   }
 
   const structureError = validateFrontmatterDocument(doc, lineCounter);
   if (structureError !== null) {
-    return { ok: false, reason: structureError };
+    return { ok: false, error: structureError };
   }
 
   let parsed: unknown;
@@ -371,26 +487,24 @@ export function parseMemory(raw: string): ParseMemoryResult {
   } catch {
     return {
       ok: false,
-      reason: formatDiagnosticMessage(
-        "Invalid YAML frontmatter",
-        "YAML_CONVERSION_FAILED",
-        undefined,
-        lineCounter,
-      ),
+      error: createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.YAML_CONVERSION_FAILED,
+        message: "Failed to convert YAML frontmatter",
+      }),
     };
   }
 
   if (!isPlainRecord(parsed)) {
     return {
       ok: false,
-      reason: formatDiagnosticMessage(
-        "Frontmatter must be a YAML mapping",
-        "NON_MAPPING_ROOT",
-        undefined,
-        lineCounter,
-      ),
+      error: createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.NON_MAPPING_ROOT,
+        message: "Frontmatter must be a YAML mapping",
+      }),
     };
   }
+
+  const fieldPairs = indexTopLevelPairs(doc);
 
   const requiredFields = [
     "id",
@@ -402,38 +516,95 @@ export function parseMemory(raw: string): ParseMemoryResult {
   ] as const;
   for (const field of requiredFields) {
     if (!Object.prototype.hasOwnProperty.call(parsed, field)) {
-      return { ok: false, reason: `Missing required field: ${field}` };
+      return {
+        ok: false,
+        error: createMemoryRejection({
+          code: MEMORY_REJECTION_CODES.MISSING_FIELD,
+          field,
+          message: `Missing required field: ${field}`,
+        }),
+      };
     }
   }
 
   const idError = validateId(parsed.id);
   if (idError !== null) {
-    return { ok: false, reason: idError };
+    return {
+      ok: false,
+      error: withPosition(
+        idError,
+        getFieldValueOffset(fieldPairs, "id"),
+        lineCounter,
+      ),
+    };
   }
 
   const slugError = validateSlug(parsed.project);
   if (slugError !== null) {
-    return { ok: false, reason: slugError };
+    return {
+      ok: false,
+      error: withPosition(
+        slugError,
+        getFieldValueOffset(fieldPairs, "project"),
+        lineCounter,
+      ),
+    };
   }
 
   const tagsError = validateTags(parsed.tags);
   if (tagsError !== null) {
-    return { ok: false, reason: tagsError };
+    let offset = getFieldValueOffset(fieldPairs, "tags");
+    if (
+      tagsError.code === MEMORY_REJECTION_CODES.INVALID_TAGS &&
+      Array.isArray(parsed.tags)
+    ) {
+      const badIndex = parsed.tags.findIndex(
+        (tag: unknown) => typeof tag !== "string" || !isValidTag(tag),
+      );
+      if (badIndex >= 0) {
+        offset = getSequenceItemOffset(fieldPairs, "tags", badIndex);
+      }
+    }
+    return {
+      ok: false,
+      error: withPosition(tagsError, offset, lineCounter),
+    };
   }
 
   const writerError = validateWriter(parsed.writer);
   if (writerError !== null) {
-    return { ok: false, reason: writerError };
+    return {
+      ok: false,
+      error: withPosition(
+        writerError,
+        getFieldValueOffset(fieldPairs, "writer"),
+        lineCounter,
+      ),
+    };
   }
 
   const createdError = validateCreated(parsed.created);
   if (createdError !== null) {
-    return { ok: false, reason: createdError };
+    return {
+      ok: false,
+      error: withPosition(
+        createdError,
+        getFieldValueOffset(fieldPairs, "created"),
+        lineCounter,
+      ),
+    };
   }
 
   const statusError = validateStatus(parsed.status);
   if (statusError !== null) {
-    return { ok: false, reason: statusError };
+    return {
+      ok: false,
+      error: withPosition(
+        statusError,
+        getFieldValueOffset(fieldPairs, "status"),
+        lineCounter,
+      ),
+    };
   }
 
   const status = parsed.status as MemoryStatus;
@@ -442,12 +613,35 @@ export function parseMemory(raw: string): ParseMemoryResult {
     if (status === "active") {
       return {
         ok: false,
-        reason: "flags is only allowed when status is flagged or review",
+        error: withPosition(
+          {
+            code: MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED,
+            field: "flags",
+            message: "flags is only allowed when status is flagged or review",
+          },
+          getFieldKeyOffset(fieldPairs, "flags"),
+          lineCounter,
+        ),
       };
     }
     const flagsError = validateFlags(parsed.flags, status);
     if (flagsError !== null) {
-      return { ok: false, reason: flagsError };
+      let offset = getFieldValueOffset(fieldPairs, "flags");
+      if (
+        flagsError.code === MEMORY_REJECTION_CODES.INVALID_FLAGS &&
+        Array.isArray(parsed.flags)
+      ) {
+        const badIndex = parsed.flags.findIndex(
+          (flag: unknown) => typeof flag !== "string" || flag.length === 0,
+        );
+        if (badIndex >= 0) {
+          offset = getSequenceItemOffset(fieldPairs, "flags", badIndex);
+        }
+      }
+      return {
+        ok: false,
+        error: withPosition(flagsError, offset, lineCounter),
+      };
     }
   }
 
@@ -491,14 +685,35 @@ export function serializeMemory(memory: MemoryFile): string {
   }
 
   if (typeof memory.body !== "string") {
-    throw new MemoryFormatError("body must be a string");
+    throw new MemoryFormatError(
+      createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.INVALID_BODY,
+        field: "body",
+        message: "body must be a string",
+      }),
+    );
   }
 
   if (memory.status === "active") {
-    if (memory.flags !== undefined && memory.flags.length > 0) {
-      throw new MemoryFormatError(
-        "flags is only allowed when status is flagged or review",
-      );
+    if (memory.flags !== undefined) {
+      if (!Array.isArray(memory.flags)) {
+        throw new MemoryFormatError(
+          createMemoryRejection({
+            code: MEMORY_REJECTION_CODES.INVALID_FLAGS,
+            field: "flags",
+            message: "flags must be an array of strings",
+          }),
+        );
+      }
+      if (memory.flags.length > 0) {
+        throw new MemoryFormatError(
+          createMemoryRejection({
+            code: MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED,
+            field: "flags",
+            message: "flags is only allowed when status is flagged or review",
+          }),
+        );
+      }
     }
   } else {
     const flagsError = validateFlags(memory.flags, memory.status);

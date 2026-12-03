@@ -1,4 +1,10 @@
-import { MEMORY_STATUSES, type MemoryStatus } from "./types.js";
+import {
+  MEMORY_REJECTION_CODES,
+  MEMORY_STATUSES,
+  createMemoryRejection,
+  type MemoryRejection,
+  type MemoryStatus,
+} from "./types.js";
 
 export const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 export const TAG_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -50,15 +56,27 @@ export function isValidSlug(value: string): boolean {
   return SLUG_PATTERN.test(value) && !WINDOWS_DEVICE_NAMES.has(value);
 }
 
-export function validateSlug(value: unknown): string | null {
+export function validateSlug(value: unknown): MemoryRejection | null {
   if (typeof value !== "string") {
-    return "project must be a string";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_PROJECT,
+      field: "project",
+      message: "project must be a string",
+    });
   }
   if (!SLUG_PATTERN.test(value)) {
-    return "project must match ^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_PROJECT,
+      field: "project",
+      message: "project must match ^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$",
+    });
   }
   if (WINDOWS_DEVICE_NAMES.has(value)) {
-    return `project cannot be a reserved Windows device name: ${value}`;
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.RESERVED_PROJECT,
+      field: "project",
+      message: "project cannot be a reserved Windows device name",
+    });
   }
   return null;
 }
@@ -67,20 +85,36 @@ export function isValidTag(value: string): boolean {
   return TAG_PATTERN.test(value);
 }
 
-export function validateTags(value: unknown): string | null {
+export function validateTags(value: unknown): MemoryRejection | null {
   if (!Array.isArray(value)) {
-    return "tags must be an array of strings";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_TAGS,
+      field: "tags",
+      message: "tags must be an array of strings",
+    });
   }
   if (value.length > MAX_TAGS) {
-    return `tags must have at most ${MAX_TAGS} items`;
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.TOO_MANY_TAGS,
+      field: "tags",
+      message: `tags must have at most ${MAX_TAGS} items`,
+    });
   }
   for (let i = 0; i < value.length; i += 1) {
     const tag: unknown = value[i];
     if (typeof tag !== "string") {
-      return `tags[${i}] must be a string`;
+      return createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.INVALID_TAGS,
+        field: "tags",
+        message: `tags[${i}] must be a string`,
+      });
     }
     if (!isValidTag(tag)) {
-      return `tags[${i}] must match ^[a-z0-9][a-z0-9-]{0,31}$`;
+      return createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.INVALID_TAGS,
+        field: "tags",
+        message: `tags[${i}] must match ^[a-z0-9][a-z0-9-]{0,31}$`,
+      });
     }
   }
   return null;
@@ -90,12 +124,20 @@ export function isValidWriter(value: string): boolean {
   return WRITER_PATTERN.test(value);
 }
 
-export function validateWriter(value: unknown): string | null {
+export function validateWriter(value: unknown): MemoryRejection | null {
   if (typeof value !== "string") {
-    return "writer must be a string";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_WRITER,
+      field: "writer",
+      message: "writer must be a string",
+    });
   }
   if (!isValidWriter(value)) {
-    return "writer must match ^[a-z0-9][a-z0-9-]{0,39}$";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_WRITER,
+      field: "writer",
+      message: "writer must match ^[a-z0-9][a-z0-9-]{0,39}$",
+    });
   }
   return null;
 }
@@ -139,12 +181,21 @@ export function isValidCreated(value: string): boolean {
   );
 }
 
-export function validateCreated(value: unknown): string | null {
+export function validateCreated(value: unknown): MemoryRejection | null {
   if (typeof value !== "string") {
-    return "created must be a string";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_CREATED,
+      field: "created",
+      message: "created must be a string",
+    });
   }
   if (!isValidCreated(value)) {
-    return "created must be a valid UTC ISO 8601 timestamp with second precision and Z suffix";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_CREATED,
+      field: "created",
+      message:
+        "created must be a valid UTC ISO 8601 timestamp with second precision and Z suffix",
+    });
   }
   return null;
 }
@@ -166,12 +217,20 @@ export function isValidStatus(value: string): value is MemoryStatus {
   return VALID_STATUS_SET.has(value);
 }
 
-export function validateStatus(value: unknown): string | null {
+export function validateStatus(value: unknown): MemoryRejection | null {
   if (typeof value !== "string") {
-    return "status must be a string";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_STATUS,
+      field: "status",
+      message: "status must be a string",
+    });
   }
   if (!isValidStatus(value)) {
-    return "status must be one of active, flagged, or review";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_STATUS,
+      field: "status",
+      message: "status must be one of active, flagged, or review",
+    });
   }
   return null;
 }
@@ -179,20 +238,32 @@ export function validateStatus(value: unknown): string | null {
 export function validateFlags(
   value: unknown,
   status: MemoryStatus,
-): string | null {
+): MemoryRejection | null {
   if (value === undefined) {
     return null;
   }
   if (status === "active") {
-    return "flags is only allowed when status is flagged or review";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED,
+      field: "flags",
+      message: "flags is only allowed when status is flagged or review",
+    });
   }
   if (!Array.isArray(value)) {
-    return "flags must be an array of strings";
+    return createMemoryRejection({
+      code: MEMORY_REJECTION_CODES.INVALID_FLAGS,
+      field: "flags",
+      message: "flags must be an array of strings",
+    });
   }
   for (let i = 0; i < value.length; i += 1) {
     const flag: unknown = value[i];
     if (typeof flag !== "string" || flag.length === 0) {
-      return `flags[${i}] must be a non-empty string`;
+      return createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.INVALID_FLAGS,
+        field: "flags",
+        message: `flags[${i}] must be a non-empty string`,
+      });
     }
   }
   return null;
