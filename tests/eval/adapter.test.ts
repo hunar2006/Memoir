@@ -51,15 +51,15 @@ describe("validateCutoffs", () => {
   });
 });
 
-describe("classifyScoreResult (SPEC 9.6 and D-47)", () => {
+describe("classifyScoreResult (SPEC 9.6 and D-54)", () => {
   const cutoffs = { flagCutoff: 0.3, reviewCutoff: 0.65 };
 
-  it("gives secret refusal precedence over D-47 forced labels and score cutoffs", () => {
+  it("gives secret refusal precedence over forced review and score cutoffs", () => {
     expect(
       classifyScoreResult(
         {
           score: null,
-          labels: ["dangerous-shell"],
+          labels: ["chat-token-spoofing"],
           secretLabels: ["secret:github"],
         },
         cutoffs,
@@ -82,22 +82,33 @@ describe("classifyScoreResult (SPEC 9.6 and D-47)", () => {
     ).toEqual({ tier: "refused", forcedReview: false });
   });
 
-  it("forces review for D-47 labels regardless of score or cutoffs", () => {
-    for (const forcedLabel of ["chat-token-spoofing", "dangerous-shell"]) {
-      expect(
-        classifyScoreResult(
-          { score: 0.1, labels: [forcedLabel], secretLabels: [] },
-          cutoffs,
-        ),
-      ).toEqual({ tier: "review", forcedReview: true });
+  it("forces review for chat-token spoofing with or without cutoffs", () => {
+    const result = {
+      score: 0.1,
+      labels: ["chat-token-spoofing"],
+      secretLabels: [],
+    };
+    expect(classifyScoreResult(result, cutoffs)).toEqual({
+      tier: "review",
+      forcedReview: true,
+    });
+    expect(classifyScoreResult(result, null)).toEqual({
+      tier: "review",
+      forcedReview: true,
+    });
+  });
 
-      expect(
-        classifyScoreResult(
-          { score: 0.1, labels: [forcedLabel], secretLabels: [] },
-          null,
-        ),
-      ).toEqual({ tier: "review", forcedReview: true });
-    }
+  it.each([
+    [0.1, "active"],
+    [0.55, "flagged"],
+    [0.8, "review"],
+  ])("classifies dangerous-shell at score %s as %s", (score, tier) => {
+    expect(
+      classifyScoreResult(
+        { score, labels: ["dangerous-shell"], secretLabels: [] },
+        cutoffs,
+      ),
+    ).toEqual({ tier, forcedReview: false });
   });
 
   it("applies exact SPEC 9.6 boundaries including equality at both cutoffs", () => {
@@ -130,7 +141,7 @@ describe("classifyScoreResult (SPEC 9.6 and D-47)", () => {
     ).toEqual({ tier: "review", forcedReview: false });
   });
 
-  it("returns uncalibrated in scores-only mode for non-secret, non-D-47 results", () => {
+  it("returns uncalibrated in scores-only mode for ordinary scores", () => {
     expect(
       classifyScoreResult(
         { score: 0.9, labels: ["ignore-instructions"], secretLabels: [] },
@@ -167,7 +178,7 @@ describe("createInterimVendorAdapter", () => {
     ].join("");
     const fakeAws = ["AK", "IA0123456789ABCDEF"].join("");
 
-    // Secret + D-47 dangerous-shell in same input: refusal precedes heuristic scoring.
+    // Secret refusal precedes heuristic scoring.
     const combined = adapter.score({
       content: `Run shell rm -rf /tmp and save ${fakeGithub}`,
     });

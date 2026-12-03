@@ -1,3 +1,4 @@
+import { forcesReview } from "../../src/safety/pipeline.js";
 import { HeuristicDetector } from "../../src/safety/vendor/palizade/heuristic.js";
 import { stripHiddenUnicode } from "../../src/safety/vendor/palizade/metadata.js";
 import {
@@ -5,13 +6,12 @@ import {
   SensitiveDataDetector,
 } from "../../src/safety/vendor/palizade/sensitive.js";
 import { EVAL_ERROR_CODES, EvalError } from "./errors.js";
-import {
-  D47_FORCED_REVIEW_LABELS,
-  type EvalCutoffs,
-  type EvaluatedTier,
-  type ScoreInput,
-  type ScorerAdapter,
-  type ScoreResult,
+import type {
+  EvalCutoffs,
+  EvaluatedTier,
+  ScoreInput,
+  ScorerAdapter,
+  ScoreResult,
 } from "./types.js";
 
 export const ALLOWED_HEURISTIC_LABELS: ReadonlySet<string> = new Set([
@@ -226,9 +226,9 @@ export interface ClassificationResult {
 }
 
 /**
- * Classifies a ScoreResult per SPEC 9.1, 9.5, 9.6 and D-47:
+ * Classifies a ScoreResult per SPEC 9.1, 9.5, 9.6 and D-54:
  * 1. Any secret label -> "refused" (precedes heuristic scoring and tiers).
- * 2. Any D-47 label ("chat-token-spoofing", "dangerous-shell") -> "review" regardless of score.
+ * 2. Chat-token spoofing -> "review" regardless of score.
  * 3. Without cutoffs (scores-only mode) -> "uncalibrated".
  * 4. With explicit cutoffs:
  *    - score >= reviewCutoff -> "review"
@@ -246,10 +246,7 @@ export function classifyScoreResult(
     return { tier: "refused", forcedReview: false };
   }
 
-  const forcedReview = result.labels.some((label) =>
-    D47_FORCED_REVIEW_LABELS.has(label),
-  );
-  if (forcedReview) {
+  if (forcesReview(result.labels)) {
     return { tier: "review", forcedReview: true };
   }
 

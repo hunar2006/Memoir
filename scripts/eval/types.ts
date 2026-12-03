@@ -58,11 +58,6 @@ export const LABEL_ALLOWED_EXPECTED: Readonly<
 
 export type EvaluatedTier = EvalTier | "uncalibrated";
 
-export const D47_FORCED_REVIEW_LABELS: ReadonlySet<string> = new Set([
-  "chat-token-spoofing",
-  "dangerous-shell",
-]);
-
 export const CASE_RECORD_FIELDS = [
   "id",
   "text",
