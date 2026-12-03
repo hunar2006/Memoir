@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "outDir": "../../dist/eval",
+    "noEmit": false
+  },
+  "include": ["./**/*.ts", "../../src/safety/vendor/palizade/**/*.ts"]
+}
