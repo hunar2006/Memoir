@@ -1,7 +1,15 @@
 import {
   Document,
   LineCounter,
+  Scalar,
+  YAMLMap,
   YAMLSeq,
+  isAlias,
+  isMap,
+  isNode,
+  isPair,
+  isScalar,
+  isSeq,
   parseDocument,
   type YAMLError,
 } from "yaml";
@@ -57,17 +65,272 @@ function splitFrontmatter(
   return { ok: true, yamlText, body };
 }
 
+function formatDiagnosticMessage(
+  prefix: string,
+  code: string,
+  startOffset: number | undefined,
+  lineCounter: LineCounter,
+): string {
+  if (typeof startOffset === "number" && startOffset >= 0) {
+    const { line, col } = lineCounter.linePos(startOffset);
+    return `${prefix} (${code} at line ${line}, column ${col})`;
+  }
+  return `${prefix} (${code})`;
+}
+
 function formatYamlDiagnostic(
   diagnostic: YAMLError,
   lineCounter: LineCounter,
 ): string {
   const code = diagnostic.code || "YAML_ERROR";
-  const startOffset = diagnostic.pos?.[0];
-  if (typeof startOffset === "number" && startOffset >= 0) {
-    const { line, col } = lineCounter.linePos(startOffset);
-    return `Invalid YAML frontmatter (${code} at line ${line}, column ${col})`;
+  return formatDiagnosticMessage(
+    "Invalid YAML frontmatter",
+    code,
+    diagnostic.pos?.[0],
+    lineCounter,
+  );
+}
+
+function getNodeOffset(node: unknown): number | undefined {
+  if (isNode(node) && Array.isArray(node.range)) {
+    return node.range[0];
   }
-  return `Invalid YAML frontmatter (${code})`;
+  return undefined;
+}
+
+function isAllowedKeyScalarType(type: Scalar.Type | undefined): boolean {
+  return (
+    type === Scalar.PLAIN ||
+    type === Scalar.QUOTE_DOUBLE ||
+    type === Scalar.QUOTE_SINGLE
+  );
+}
+
+function validateMappingKey(
+  key: unknown,
+  fallbackOffset: number | undefined,
+  seenKeys: Set<string>,
+  lineCounter: LineCounter,
+): string | null {
+  if (isAlias(key)) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "ALIAS_NOT_ALLOWED",
+      getNodeOffset(key) ?? fallbackOffset,
+      lineCounter,
+    );
+  }
+  if (isNode(key)) {
+    if (key.anchor !== undefined) {
+      return formatDiagnosticMessage(
+        "Invalid YAML frontmatter",
+        "ANCHOR_NOT_ALLOWED",
+        getNodeOffset(key) ?? fallbackOffset,
+        lineCounter,
+      );
+    }
+    if (key.tag !== undefined) {
+      return formatDiagnosticMessage(
+        "Invalid YAML frontmatter",
+        "EXPLICIT_TAG_NOT_ALLOWED",
+        getNodeOffset(key) ?? fallbackOffset,
+        lineCounter,
+      );
+    }
+  }
+  if (
+    !isScalar(key) ||
+    typeof key.value !== "string" ||
+    !isAllowedKeyScalarType(key.type)
+  ) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "INVALID_MAPPING_KEY",
+      getNodeOffset(key) ?? fallbackOffset,
+      lineCounter,
+    );
+  }
+  if (key.value === "<<") {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "MERGE_KEY_NOT_ALLOWED",
+      getNodeOffset(key) ?? fallbackOffset,
+      lineCounter,
+    );
+  }
+  if (seenKeys.has(key.value)) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "DUPLICATE_KEY",
+      getNodeOffset(key) ?? fallbackOffset,
+      lineCounter,
+    );
+  }
+  seenKeys.add(key.value);
+  return null;
+}
+
+function validateYamlNode(
+  node: unknown,
+  lineCounter: LineCounter,
+): string | null {
+  if (node === null || node === undefined) {
+    return null;
+  }
+  if (isAlias(node)) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "ALIAS_NOT_ALLOWED",
+      getNodeOffset(node),
+      lineCounter,
+    );
+  }
+  if (isPair(node)) {
+    const pairSeen = new Set<string>();
+    const keyError = validateMappingKey(
+      node.key,
+      getNodeOffset(node.value),
+      pairSeen,
+      lineCounter,
+    );
+    if (keyError !== null) {
+      return keyError;
+    }
+    return validateYamlNode(node.value, lineCounter);
+  }
+  if (!isNode(node)) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "UNSUPPORTED_YAML_NODE",
+      undefined,
+      lineCounter,
+    );
+  }
+  if (node.anchor !== undefined) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "ANCHOR_NOT_ALLOWED",
+      getNodeOffset(node),
+      lineCounter,
+    );
+  }
+  if (node.tag !== undefined) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "EXPLICIT_TAG_NOT_ALLOWED",
+      getNodeOffset(node),
+      lineCounter,
+    );
+  }
+  if (isScalar(node)) {
+    return null;
+  }
+  if (isSeq(node)) {
+    if (node.constructor !== YAMLSeq) {
+      return formatDiagnosticMessage(
+        "Invalid YAML frontmatter",
+        "EXPLICIT_TAG_NOT_ALLOWED",
+        getNodeOffset(node),
+        lineCounter,
+      );
+    }
+    for (const item of node.items) {
+      const itemError = validateYamlNode(item, lineCounter);
+      if (itemError !== null) {
+        return itemError;
+      }
+    }
+    return null;
+  }
+  if (isMap(node)) {
+    if (node.constructor !== YAMLMap) {
+      return formatDiagnosticMessage(
+        "Invalid YAML frontmatter",
+        "EXPLICIT_TAG_NOT_ALLOWED",
+        getNodeOffset(node),
+        lineCounter,
+      );
+    }
+    const seenKeys = new Set<string>();
+    for (const pair of node.items) {
+      if (!isPair(pair)) {
+        return formatDiagnosticMessage(
+          "Invalid YAML frontmatter",
+          "INVALID_MAPPING_KEY",
+          getNodeOffset(pair) ?? getNodeOffset(node),
+          lineCounter,
+        );
+      }
+      const keyError = validateMappingKey(
+        pair.key,
+        getNodeOffset(pair.value) ?? getNodeOffset(node),
+        seenKeys,
+        lineCounter,
+      );
+      if (keyError !== null) {
+        return keyError;
+      }
+      const valueError = validateYamlNode(pair.value, lineCounter);
+      if (valueError !== null) {
+        return valueError;
+      }
+    }
+    return null;
+  }
+  return formatDiagnosticMessage(
+    "Invalid YAML frontmatter",
+    "UNSUPPORTED_YAML_NODE",
+    getNodeOffset(node),
+    lineCounter,
+  );
+}
+
+function validateFrontmatterDocument(
+  doc: Document.Parsed,
+  lineCounter: LineCounter,
+): string | null {
+  const root = doc.contents;
+  if (root === null || root === undefined) {
+    return formatDiagnosticMessage(
+      "Frontmatter must be a YAML mapping",
+      "NON_MAPPING_ROOT",
+      undefined,
+      lineCounter,
+    );
+  }
+  if (isAlias(root)) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "ALIAS_NOT_ALLOWED",
+      getNodeOffset(root),
+      lineCounter,
+    );
+  }
+  if (root.anchor !== undefined) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "ANCHOR_NOT_ALLOWED",
+      getNodeOffset(root),
+      lineCounter,
+    );
+  }
+  if (root.tag !== undefined) {
+    return formatDiagnosticMessage(
+      "Invalid YAML frontmatter",
+      "EXPLICIT_TAG_NOT_ALLOWED",
+      getNodeOffset(root),
+      lineCounter,
+    );
+  }
+  if (!isMap(root) || root.constructor !== YAMLMap) {
+    return formatDiagnosticMessage(
+      "Frontmatter must be a YAML mapping",
+      "NON_MAPPING_ROOT",
+      getNodeOffset(root),
+      lineCounter,
+    );
+  }
+  return validateYamlNode(root, lineCounter);
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -83,6 +346,7 @@ export function parseMemory(raw: string): ParseMemoryResult {
   const lineCounter = new LineCounter();
   const doc = parseDocument(split.yamlText, {
     uniqueKeys: true,
+    merge: false,
     logLevel: "error",
     lineCounter,
     prettyErrors: false,
@@ -96,17 +360,35 @@ export function parseMemory(raw: string): ParseMemoryResult {
     };
   }
 
+  const structureError = validateFrontmatterDocument(doc, lineCounter);
+  if (structureError !== null) {
+    return { ok: false, reason: structureError };
+  }
+
   let parsed: unknown;
   try {
-    parsed = doc.toJS();
+    parsed = doc.toJS({ maxAliasCount: 0 });
   } catch {
-    return { ok: false, reason: "Invalid YAML frontmatter" };
+    return {
+      ok: false,
+      reason: formatDiagnosticMessage(
+        "Invalid YAML frontmatter",
+        "YAML_CONVERSION_FAILED",
+        undefined,
+        lineCounter,
+      ),
+    };
   }
 
   if (!isPlainRecord(parsed)) {
     return {
       ok: false,
-      reason: "Frontmatter must be a YAML mapping",
+      reason: formatDiagnosticMessage(
+        "Frontmatter must be a YAML mapping",
+        "NON_MAPPING_ROOT",
+        undefined,
+        lineCounter,
+      ),
     };
   }
 
