@@ -60,6 +60,9 @@ export async function dispatchToolCall<Name extends ToolName>(
       return result;
     });
   } catch (error) {
-    return toolFailure(failureCode(error));
+    return toolFailure(
+      failureCode(error),
+      error instanceof ToolError ? error.secretLabels : undefined,
+    );
   }
 }

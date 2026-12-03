@@ -1,12 +1,13 @@
 import fs from "node:fs/promises";
 import type { MemoryIndex } from "../index/index.js";
 import { canWriteProject } from "../permissions/index.js";
+import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import {
   formatCreated,
   generateId,
-  normalizeLineEndings,
   projectDir,
   projectsDir,
+  reviewDir,
   writeMemoryFile,
   type MemoryFile,
   type MemoryStatus,
@@ -66,32 +67,42 @@ export async function saveMemory(
   if (!canWriteProject(permission, input.project)) {
     throw new ToolError("PERMISSION_DENIED");
   }
-  // P2-03 applies the save safety pipeline here before taking the write lock.
+
+  const { safety } = context;
+  const tags = input.tags ?? [];
+  const scored = scoreMemory({
+    content: input.content,
+    tags,
+    profile: safety.profile,
+  });
+  if (scored.score === null)
+    throw new ToolError("SECRET_DETECTED", scored.secretLabels);
+  const { body } = scored;
+  if (body.length === 0) throw new ToolError("INVALID_INPUT");
+  const status = classifyMemory(scored, safety.cutoffs);
+
   let written: MemoryFile | undefined;
   let completed: ReturnType<typeof saveResult> | undefined;
   try {
     return await withWriteLock(context.storePath, async (lock) => {
-      const body = Buffer.from(
-        normalizeLineEndings(input.content),
-        "utf8",
-      ).toString("utf8");
-      const tags = input.tags ?? [];
       let index: MemoryIndex | undefined;
       let existing;
-      try {
-        index = await context.writableIndex(lock);
+      if (status !== "review") {
         try {
-          existing = index.findDuplicate(input.project, body, tags);
-        } catch (error) {
-          if (errorCode(error) !== "INDEX_CLOSED") throw error;
-          context.invalidateIndex();
           index = await context.writableIndex(lock);
-          existing = index.findDuplicate(input.project, body, tags);
+          try {
+            existing = index.findDuplicate(input.project, body, tags);
+          } catch (error) {
+            if (errorCode(error) !== "INDEX_CLOSED") throw error;
+            context.invalidateIndex();
+            index = await context.writableIndex(lock);
+            existing = index.findDuplicate(input.project, body, tags);
+          }
+        } catch (error) {
+          context.invalidateIndex();
+          if (errorCode(error) === "STORE_UNAVAILABLE") throw error;
+          index = undefined;
         }
-      } catch (error) {
-        context.invalidateIndex();
-        if (errorCode(error) === "STORE_UNAVAILABLE") throw error;
-        index = undefined;
       }
 
       if (existing) {
@@ -105,15 +116,21 @@ export async function saveMemory(
         tags,
         writer: client,
         created: formatCreated(new Date()),
-        status: "active",
+        status,
         body,
+        ...(status === "active" ? {} : { flags: [...scored.labels] }),
       };
-      await ensureDirectory(projectsDir(context.storePath));
-      await ensureDirectory(projectDir(context.storePath, memory.project));
+      if (status === "review") {
+        await ensureDirectory(reviewDir(context.storePath));
+      } else {
+        await ensureDirectory(projectsDir(context.storePath));
+        await ensureDirectory(projectDir(context.storePath, memory.project));
+      }
       await lock.assertHeld();
       await writeMemoryFile(context.storePath, memory, {
         beforeRename: () => lock.assertHeld(),
       });
+      if (status === "review") return (completed = saveResult(memory));
       written = memory;
 
       if (!index) return (completed = staleSave(memory));

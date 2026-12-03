@@ -14,6 +14,10 @@ import {
   type ClientPermission,
   type ReadScope,
 } from "../permissions/index.js";
+import {
+  PACKAGE_SAFETY_CONFIG,
+  type SaveSafetyConfig,
+} from "../safety/config.js";
 import { withWriteLock, type WriteLock } from "../store/lock.js";
 import { errorCode, storeUnavailable, ToolError } from "./errors.js";
 
@@ -133,10 +137,15 @@ export class ToolContext {
   private stopped = false;
   private readonly cursorKey: Buffer = randomBytes(32);
   readonly storePath: string;
+  readonly safety: SaveSafetyConfig;
   readonly permissions: PermissionsLoader;
 
-  constructor(storePath: string) {
+  constructor(
+    storePath: string,
+    safety: SaveSafetyConfig = PACKAGE_SAFETY_CONFIG,
+  ) {
     this.storePath = storePath;
+    this.safety = safety;
     this.permissions = new PermissionsLoader(storePath);
   }
 

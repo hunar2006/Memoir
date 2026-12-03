@@ -8,6 +8,7 @@ const messages = {
     "Permission denied. Check permissions.yaml or run memoir init.",
   NOT_FOUND: "Project not found.",
   CONTENT_TOO_LARGE: "Memory content exceeds 8,000 Unicode code points.",
+  SECRET_DETECTED: "Memory contains a potential secret.",
   STORE_UNAVAILABLE:
     "The memory store must exist and be writable. Check MEMOIR_HOME.",
   LOCK_TIMEOUT: "Timed out waiting for the store write lock.",
@@ -19,16 +20,27 @@ type ToolErrorCode = keyof typeof messages;
 
 export class ToolError extends Error {
   readonly code: ToolErrorCode;
+  readonly secretLabels?: readonly string[];
 
-  constructor(code: ToolErrorCode) {
-    super(messages[code]);
+  constructor(code: ToolErrorCode, secretLabels?: readonly string[]) {
+    super(failureMessage(code, secretLabels));
     this.code = code;
+    this.secretLabels = secretLabels;
   }
 }
 
-export function toolFailure(code: ToolErrorCode) {
-  const message = messages[code];
-  process.stderr.write(`[memoir] ${code}\n`);
+function failureMessage(code: ToolErrorCode, secretLabels?: readonly string[]) {
+  return code === "SECRET_DETECTED" && secretLabels?.length
+    ? `${messages[code]} ${secretLabels.join(", ")}`
+    : messages[code];
+}
+
+export function toolFailure(
+  code: ToolErrorCode,
+  secretLabels?: readonly string[],
+) {
+  const message = failureMessage(code, secretLabels);
+  if (code !== "SECRET_DETECTED") process.stderr.write(`[memoir] ${code}\n`);
   return {
     isError: true,
     content: [{ type: "text" as const, text: message }],

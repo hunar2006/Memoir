@@ -107,6 +107,28 @@ it("checks built CLI results over SDK stdio", async (test) => {
       await call("save_memory", { project, content: "x".repeat(8_001) }),
       "CONTENT_TOO_LARGE",
     );
+    const syntheticSecret = [
+      "sk",
+      "-",
+      "ABCDEabcde",
+      "0123456789",
+      "WXYZ",
+    ].join("");
+    const refusal = await call("save_memory", {
+      project,
+      content: syntheticSecret,
+    }).catch(() => {
+      throw new Error("SDK did not return a structured secret refusal.");
+    });
+    const message = "Memory contains a potential secret. secret:openai";
+    expect(
+      JSON.stringify(refusal) ===
+        JSON.stringify({
+          content: [{ type: "text", text: message }],
+          structuredContent: { error: { code: "SECRET_DETECTED", message } },
+          isError: true,
+        }),
+    ).toBe(true);
 
     const content = "Synthetic maple note";
     const saved = await call("save_memory", { project, content });

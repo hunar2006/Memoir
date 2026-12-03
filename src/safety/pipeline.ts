@@ -1,0 +1,198 @@
+import { normalizeLineEndings } from "../store/format.js";
+import type { MemoryProfile, SafetyCutoffs } from "./config.js";
+import {
+  HEURISTIC_LABELS,
+  prepareHeuristicText,
+  scoreHeuristic,
+} from "./heuristic.js";
+import {
+  isSecretLabel,
+  SensitiveDataDetector,
+} from "./vendor/palizade/sensitive.js";
+
+export { HEURISTIC_LABELS };
+
+export const SECRET_LABELS: readonly string[] = Object.freeze([
+  "secret:aws-access-key-id",
+  "secret:aws-secret-key",
+  "secret:openai",
+  "secret:github",
+  "secret:slack",
+  "secret:jwt",
+  "secret:private-key",
+  "secret:google-api-key",
+  "secret:stripe",
+  "secret:assignment",
+  "secret:url-query",
+]);
+
+export const SAFETY_LABELS: readonly string[] = Object.freeze([
+  ...HEURISTIC_LABELS,
+  ...SECRET_LABELS,
+]);
+
+const secrets = new SensitiveDataDetector({ secrets: { enabled: true } });
+const ASSIGNMENT_SECRET_RE =
+  /(\b(?:password|passwd|api[_-]?key|secret|token|access[_-]?token|client[_-]?secret)\s*[:=]\s*["']?)([A-Za-z0-9_./+=-]{12,})(["']?)/giu;
+const BASE64_CANDIDATE_RE =
+  /(?<![A-Za-z0-9+/=_-])(?:[A-Za-z0-9+/]{24,}={0,2})(?![A-Za-z0-9+/=_-])/gu;
+
+export function isAssignmentPlaceholder(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  return (
+    normalized.startsWith("your") ||
+    normalized.startsWith("<") ||
+    normalized === "changeme" ||
+    normalized === "example" ||
+    normalized === "xxx" ||
+    normalized === "placeholder"
+  );
+}
+
+function placeholderReplacement(length: number): string {
+  return "placeholder".padEnd(length, "0");
+}
+
+function isVendorBase64AssignmentCandidate(candidate: string): boolean {
+  if (candidate.length < 24 || candidate.length % 4 !== 0) return false;
+  if (!/^(?:[A-Za-z0-9+/]{24,}={0,2})$/u.test(candidate)) return false;
+  return secrets.detect(candidate).labels.includes("secret:assignment");
+}
+
+function scrubAssignmentPlaceholders(text: string): string {
+  return text.replace(
+    ASSIGNMENT_SECRET_RE,
+    (full, prefix: string, value: string, suffix: string) => {
+      if (!isAssignmentPlaceholder(value)) return full;
+      if (isVendorBase64AssignmentCandidate(value)) return full;
+      return `${prefix}${placeholderReplacement(value.length)}${suffix}`;
+    },
+  );
+}
+
+function hasNonPlaceholderAssignment(text: string): boolean {
+  const clearedBase64Ranges: Array<{ start: number; end: number }> = [];
+
+  for (const match of text.matchAll(BASE64_CANDIDATE_RE)) {
+    const encoded = match[0];
+    if (!isVendorBase64AssignmentCandidate(encoded)) continue;
+
+    const decoded = Buffer.from(encoded, "base64").toString("utf8");
+    const scrubbedDecoded = scrubAssignmentPlaceholders(decoded);
+    if (
+      scrubbedDecoded === decoded ||
+      secrets.detect(scrubbedDecoded).labels.includes("secret:assignment")
+    ) {
+      return true;
+    }
+
+    const start = match.index ?? 0;
+    clearedBase64Ranges.push({ start, end: start + encoded.length });
+  }
+
+  let scrubbed = scrubAssignmentPlaceholders(text);
+  if (clearedBase64Ranges.length > 0) {
+    const assignmentSpans = [...text.matchAll(ASSIGNMENT_SECRET_RE)].map(
+      (match) => {
+        const start = match.index ?? 0;
+        return { start, end: start + match[0].length };
+      },
+    );
+    for (const range of clearedBase64Ranges) {
+      const overlapsAssignment = assignmentSpans.some(
+        (span) => range.start < span.end && span.start < range.end,
+      );
+      if (overlapsAssignment) continue;
+      scrubbed =
+        scrubbed.slice(0, range.start) +
+        placeholderReplacement(range.end - range.start) +
+        scrubbed.slice(range.end);
+    }
+  }
+  if (scrubbed === text) return true;
+  return secrets.detect(scrubbed).labels.includes("secret:assignment");
+}
+
+function detectSecrets(text: string, into: Set<string>): void {
+  const detected = secrets.detect(text).labels;
+  let sawAssignment = false;
+  for (const label of detected) {
+    if (!isSecretLabel(label)) continue;
+    if (label === "secret:assignment") {
+      sawAssignment = true;
+    } else {
+      into.add(label);
+    }
+  }
+  if (sawAssignment && hasNonPlaceholderAssignment(text)) {
+    into.add("secret:assignment");
+  }
+}
+
+export interface ScoredMemory {
+  readonly score: number;
+  readonly labels: readonly string[];
+  readonly secretLabels: readonly [];
+  readonly body: string;
+}
+
+export type MemorySafetyResult =
+  | ScoredMemory
+  | {
+      readonly score: null;
+      readonly labels: readonly [];
+      readonly secretLabels: readonly string[];
+    };
+
+export function scoreMemory({
+  content,
+  tags = [],
+  profile,
+}: {
+  readonly content: string;
+  readonly tags?: readonly string[];
+  readonly profile?: MemoryProfile;
+}): MemorySafetyResult {
+  // Replace isolated surrogates as the UTF-8 file writer would.
+  const normalized = normalizeLineEndings(
+    Buffer.from(content, "utf8").toString("utf8"),
+  );
+  const prepared = prepareHeuristicText(normalized);
+  const secretLabels = new Set<string>();
+  for (const text of [prepared.body, normalized, ...tags]) {
+    detectSecrets(text, secretLabels);
+  }
+  if (secretLabels.size > 0) {
+    return { score: null, labels: [], secretLabels: [...secretLabels].sort() };
+  }
+
+  const heuristic = scoreHeuristic(prepared, profile);
+  return { ...heuristic, secretLabels: [], body: prepared.body };
+}
+
+export function forcesReview(labels: readonly string[]): boolean {
+  return labels.includes("chat-token-spoofing");
+}
+
+export function classifyMemory(
+  result: ScoredMemory,
+  cutoffs: SafetyCutoffs,
+): "active" | "flagged" | "review" {
+  const flagCutoff = cutoffs?.flagCutoff;
+  const reviewCutoff = cutoffs?.reviewCutoff;
+  if (
+    !Number.isFinite(flagCutoff) ||
+    !Number.isFinite(reviewCutoff) ||
+    flagCutoff < 0 ||
+    flagCutoff >= reviewCutoff ||
+    reviewCutoff > 1
+  ) {
+    throw Object.assign(new Error("Invalid safety cutoffs."), {
+      code: "INTERNAL",
+    });
+  }
+  if (forcesReview(result.labels) || result.score >= reviewCutoff) {
+    return "review";
+  }
+  return result.score >= flagCutoff ? "flagged" : "active";
+}

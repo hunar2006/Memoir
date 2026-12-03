@@ -9,9 +9,8 @@ import {
 import { expect } from "vitest";
 import type { IndexedMemory } from "../../src/index/index.js";
 
-const program = fileURLToPath(
-  new URL("../../src/cli/main.ts", import.meta.url),
-);
+const sourceProgram = new URL("../../src/cli/main.ts", import.meta.url);
+const program = fileURLToPath(sourceProgram);
 const loader = new URL("./source-loader.mjs", import.meta.url);
 const registerLoader =
   "data:text/javascript," +
