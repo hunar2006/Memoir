@@ -1,6 +1,7 @@
 import {
   MEMORY_REJECTION_CODES,
   MEMORY_STATUSES,
+  MemoryFormatError,
   createMemoryRejection,
   type MemoryRejection,
   type MemoryStatus,
@@ -201,8 +202,21 @@ export function validateCreated(value: unknown): MemoryRejection | null {
 }
 
 export function formatCreated(date: Date = new Date()): string {
-  if (Number.isNaN(date.getTime())) {
-    throw new RangeError("Invalid Date");
+  if (
+    typeof date !== "object" ||
+    date === null ||
+    typeof date.getTime !== "function" ||
+    Number.isNaN(date.getTime()) ||
+    date.getUTCFullYear() < 0 ||
+    date.getUTCFullYear() > 9999
+  ) {
+    throw new MemoryFormatError(
+      createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.INVALID_CREATED,
+        field: "created",
+        message: "created must be a valid Date",
+      }),
+    );
   }
   const year = String(date.getUTCFullYear()).padStart(4, "0");
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");

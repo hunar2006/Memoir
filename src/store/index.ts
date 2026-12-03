@@ -32,6 +32,8 @@ export {
   MEMORY_REJECTION_CODES,
   MEMORY_STATUSES,
   MemoryFormatError,
+  STORE_FILE_ERROR_CODES,
+  StoreFileError,
   type MemoryField,
   type MemoryFile,
   type MemoryFrontmatter,
@@ -39,6 +41,8 @@ export {
   type MemoryRejectionCode,
   type MemoryStatus,
   type ParseMemoryResult,
+  type StoreFileErrorCode,
+  type StoreFileErrorInfo,
   type StoreRejectionCode,
 } from "./types.js";
 export {

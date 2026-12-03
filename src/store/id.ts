@@ -1,6 +1,7 @@
 import { getRandomValues } from "node:crypto";
 import {
   MEMORY_REJECTION_CODES,
+  MemoryFormatError,
   createMemoryRejection,
   type MemoryRejection,
 } from "./types.js";
@@ -16,8 +17,12 @@ function encodeTimestamp(timestampMs: number): string {
     timestampMs < 0 ||
     timestampMs > MAX_ULID_TIME
   ) {
-    throw new RangeError(
-      `ULID timestamp must be an integer between 0 and ${MAX_ULID_TIME}`,
+    throw new MemoryFormatError(
+      createMemoryRejection({
+        code: MEMORY_REJECTION_CODES.INVALID_ID,
+        field: "id",
+        message: `ULID timestamp must be an integer between 0 and ${MAX_ULID_TIME}`,
+      }),
     );
   }
 

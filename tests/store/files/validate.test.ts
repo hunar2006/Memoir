@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { MEMORY_REJECTION_CODES } from "../../../src/store/types.js";
+import {
+  MEMORY_REJECTION_CODES,
+  MemoryFormatError,
+} from "../../../src/store/types.js";
 import {
   MAX_BODY_CODE_POINTS,
   WINDOWS_DEVICE_NAMES,
@@ -279,7 +282,26 @@ describe("created timestamp validation", () => {
     const formatted = formatCreated(new Date("2026-12-03T06:20:57.987Z"));
     expect(formatted).toBe("2026-12-03T06:20:57Z");
     expect(isValidCreated(formatted)).toBe(true);
-    expect(() => formatCreated(new Date("not-a-date"))).toThrow(RangeError);
+
+    for (const invalidDate of [
+      new Date("not-a-date"),
+      new Date(Date.UTC(10_000, 0, 1)),
+    ]) {
+      let thrown: unknown;
+      try {
+        formatCreated(invalidDate);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(MemoryFormatError);
+      const err = thrown as MemoryFormatError;
+      expect(err.code).toBe(MEMORY_REJECTION_CODES.INVALID_CREATED);
+      expect(err.field).toBe("created");
+      expect(err.rejection).toMatchObject({
+        code: MEMORY_REJECTION_CODES.INVALID_CREATED,
+        field: "created",
+      });
+    }
   });
 });
 

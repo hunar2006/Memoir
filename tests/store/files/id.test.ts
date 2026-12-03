@@ -6,7 +6,10 @@ import {
   isValidId,
   validateId,
 } from "../../../src/store/id.js";
-import { MEMORY_REJECTION_CODES } from "../../../src/store/types.js";
+import {
+  MEMORY_REJECTION_CODES,
+  MemoryFormatError,
+} from "../../../src/store/types.js";
 
 describe("ULID generation and validation", () => {
   it("generates 26-character Crockford base32 ids without I, L, O, or U", () => {
@@ -41,10 +44,22 @@ describe("ULID generation and validation", () => {
     expect(max.slice(0, 10)).toBe("7ZZZZZZZZZ");
     expect(zero < max).toBe(true);
 
-    expect(() => generateId(-1)).toThrow(RangeError);
-    expect(() => generateId(MAX_ULID_TIME + 1)).toThrow(RangeError);
-    expect(() => generateId(1.5)).toThrow(RangeError);
-    expect(() => generateId(Number.NaN)).toThrow(RangeError);
+    for (const invalidTimestamp of [-1, MAX_ULID_TIME + 1, 1.5, Number.NaN]) {
+      let thrown: unknown;
+      try {
+        generateId(invalidTimestamp);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(MemoryFormatError);
+      const err = thrown as MemoryFormatError;
+      expect(err.code).toBe(MEMORY_REJECTION_CODES.INVALID_ID);
+      expect(err.field).toBe("id");
+      expect(err.rejection).toMatchObject({
+        code: MEMORY_REJECTION_CODES.INVALID_ID,
+        field: "id",
+      });
+    }
   });
 
   it("generates distinct random suffixes within the same millisecond", () => {
