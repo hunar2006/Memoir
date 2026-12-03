@@ -29,10 +29,10 @@ The example checkout is `C:\Users\you\code\Memoir`. Replace `you` with your Wind
 1. Create the source folder and clone the repository:
 
    ```powershell
-   New-Item -ItemType Directory -Force C:\Users\you\code
-   Set-Location C:\Users\you\code
+   New-Item -ItemType Directory -Force -Path 'C:\Users\you\code'
+   Set-Location -LiteralPath 'C:\Users\you\code'
    git clone https://github.com/hunar2006/Memoir.git
-   Set-Location .\Memoir
+   Set-Location -LiteralPath '.\Memoir'
    ```
 
 2. Install the locked dependencies:
@@ -52,22 +52,23 @@ The example checkout is `C:\Users\you\code\Memoir`. Replace `you` with your Wind
 4. Check that the P1-04 entry file exists:
 
    ```powershell
-   Test-Path .\dist\cli\main.js
+   Test-Path -LiteralPath '.\dist\cli\main.js'
    ```
 
    The expected answer is `True`. If it is not there, the build did not produce the P1-04 entry file and the rest of this guide will not work.
 
 ## 3. Create the throwaway store
 
-1. Create the folder by hand:
+1. Choose a throwaway folder that does not exist yet. If creation fails because it already exists, choose a different path. Use the actual path in both client configs and in the cleanup command. Delete only the folder you created for this test.
+2. Create the folder by hand:
 
    ```powershell
-   New-Item -ItemType Directory C:\Users\you\MemoirTestStore
+   New-Item -ItemType Directory -Path 'C:\Users\you\MemoirTestStore'
    ```
 
-2. Use `C:\Users\you\MemoirTestStore` only for made up notes, and use the same folder in Claude Desktop and Claude Code so they share one memory.
+3. Use `C:\Users\you\MemoirTestStore` only for made up notes, and use the same folder in Claude Desktop and Claude Code so they share one memory.
 
-> **Keep `MEMOIR_HOME` outside any folder a coding agent works in**, such as a repo you open in Claude Code, Cursor or Codex. An agent that can edit files there can write memory files directly instead of going through `save_memory`. Memoir still checks those files, but records their writer as `external`, because it cannot tell who wrote them (SPEC 3 item 7, D-29).
+> **Keep `MEMOIR_HOME` outside any folder a coding agent works in**, such as a repo you open in Claude Code, Cursor or Codex. An agent that can edit files there can write memory files directly instead of going through `save_memory`. Phase 2 adds safety checks for files written outside the server and records their writer as `external` (SPEC 3 item 7, D-29, P2-08).
 
 Do not rely on the default store for this local build. When `MEMOIR_HOME` is unset, the default is `C:\Users\you\Memoir` (D-23). If you clone this repository into your home folder with its default folder name, the checkout is also `C:\Users\you\Memoir`, the same path. The owner's checkout at `C:\Users\hunar\Memoir` has that same collision. Setting `MEMOIR_HOME` explicitly keeps memory files out of the clone.
 

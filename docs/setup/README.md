@@ -25,7 +25,7 @@ Phase 1 builds have no permissions layer and no safety layer. Use a throwaway st
 
 ## Where to keep the store
 
-> **Keep `MEMOIR_HOME` outside any folder a coding agent works in**, such as a repo you open in Claude Code, Cursor or Codex. An agent that can edit files there can write memory files directly instead of going through `save_memory`. Memoir still checks those files, but records their writer as `external`, because it cannot tell who wrote them (SPEC 3 item 7, D-29).
+> **Keep `MEMOIR_HOME` outside any folder a coding agent works in**, such as a repo you open in Claude Code, Cursor or Codex. An agent that can edit files there can write memory files directly instead of going through `save_memory`. Phase 2 adds safety checks for files written outside the server and records their writer as `external` (SPEC 3 item 7, D-29, P2-08).
 
 The default store, used when `MEMOIR_HOME` is unset, is a folder named `Memoir` in your home folder, for example `C:\Users\you\Memoir` (D-23). Do not rely on the default for a local build. If you clone this repository into your home folder with its default folder name, the checkout is also `C:\Users\you\Memoir`, the same path as the default store. The owner's checkout at `C:\Users\hunar\Memoir` has that same collision.
 
@@ -40,11 +40,10 @@ Writing a Windows path in a config:
 
 The local build guides use `node` directly and do not use `npx`. This section stays with the npm form and applies only after P6-03.
 
-On Windows `npx` is a batch file (`npx.cmd`). A program that starts it without a shell can fail with errors like `ENOENT` or `spawn npx`. If a client cannot start Memoir on Windows, run it through `cmd`:
+On Windows `npx` is a batch file (`npx.cmd`). A program that starts it without a shell can fail with errors like `ENOENT` or `spawn npx`. If a client cannot start Memoir on Windows, run it through `cmd`. Use these `command` and `args` fields in the existing `memoir` entry. Keep its `env` fields.
 
 ```json
-"command": "cmd",
-"args": ["/c", "npx", "-y", "@hunar2006/memoir"]
+{"command":"cmd","args":["/c","npx","-y","@hunar2006/memoir"]}
 ```
 
 This is general Windows behavior, not something each client's docs state. Claude Desktop's official Windows example uses plain `npx`. The Claude Code, Cursor and Codex pages read on 2026-12-03 give no Windows rule (unverified for each; the phase 5 and 6 guide checks test it).
