@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   INDEX_ERROR_CODES,
   INDEX_SCHEMA_VERSION,
@@ -52,6 +53,7 @@ function makeMemory(overrides: Partial<MemoryFile> = {}): MemoryFile {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   while (openHandles.length > 0) {
     openHandles.pop()?.close();
   }
@@ -297,6 +299,163 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     track(afterSafetyMismatch.index);
     expect(afterSafetyMismatch.action).toBe("rebuilt");
     expect(afterSafetyMismatch.index.getMeta().safetyRulesVersion).toBe(0);
+  });
+
+  it.each(["content", "tags"] as const)(
+    "rejects and rebuilds stale FTS %s with unchanged rowids",
+    async (field) => {
+      const store = await createTempStore();
+      const note = makeMemory({ body: "Original searchable content." });
+      await writeMemoryFile(store, note);
+      (await startIndex(store)).index.close();
+
+      const db = new DatabaseSync(indexFilePath(store));
+      try {
+        db.prepare(`UPDATE memories_fts SET ${field} = ?`).run("stalecanary");
+        expect(db.prepare("PRAGMA quick_check").get()?.quick_check).toBe("ok");
+        expect(
+          db
+            .prepare(
+              "SELECT m.rowid FROM memories m JOIN memories_fts f ON f.rowid = m.rowid",
+            )
+            .all(),
+        ).toHaveLength(1);
+        db.exec(
+          "INSERT INTO memories_fts(memories_fts) VALUES('integrity-check')",
+        );
+      } finally {
+        db.close();
+      }
+
+      await expect(
+        openIndex(store, { mode: "readonly" }),
+      ).rejects.toMatchObject({
+        code: INDEX_ERROR_CODES.INDEX_FAILED,
+      });
+      const repaired = await startIndex(store);
+      track(repaired.index);
+      expect(repaired.action).toBe("rebuilt");
+      expect(repaired.index.list().items[0]?.content).toBe(note.body);
+      expect(repaired.index.search({ query: "stalecanary" }).results).toEqual(
+        [],
+      );
+      expect(
+        repaired.index.search({ query: note.tags[0]! }).results[0]?.id,
+      ).toBe(note.id);
+      expect(
+        repaired.index.findDuplicate(note.project, note.body, note.tags)?.id,
+      ).toBe(note.id);
+      track(await openIndex(store, { mode: "readonly" }));
+    },
+  );
+
+  it.each(["startup", "standalone rebuild"] as const)(
+    "repairs a CHECK constraint violation in place during %s",
+    async (operation) => {
+      const store = await createTempStore();
+      const note = makeMemory();
+      await writeMemoryFile(store, note);
+      (await startIndex(store)).index.close();
+
+      const reader = new DatabaseSync(indexFilePath(store));
+      try {
+        reader.exec(
+          "PRAGMA ignore_check_constraints = ON; UPDATE memories SET status = 'review'; PRAGMA ignore_check_constraints = OFF;",
+        );
+        expect(reader.prepare("PRAGMA quick_check(1)").get()?.quick_check).toBe(
+          "CHECK constraint failed in memories",
+        );
+        reader.exec("BEGIN DEFERRED");
+        expect(
+          reader.prepare("SELECT status FROM memories").get()?.status,
+        ).toBe("review");
+
+        if (operation === "startup") {
+          const repaired = await startIndex(store);
+          track(repaired.index);
+          expect(repaired.action).toBe("rebuilt");
+          expect(repaired.index.list().items[0]?.status).toBe("active");
+        } else {
+          expect((await rebuildIndex(store)).indexed).toBe(1);
+        }
+
+        expect(
+          reader.prepare("SELECT status FROM memories").get()?.status,
+        ).toBe("review");
+        reader.exec("COMMIT");
+        expect(
+          reader.prepare("SELECT status FROM memories").get()?.status,
+        ).toBe("active");
+      } finally {
+        reader.close();
+      }
+    },
+  );
+
+  it("repairs renamed meta columns in place while another SQLite reader is open", async () => {
+    const store = await createTempStore();
+    await writeMemoryFile(store, makeMemory());
+    (await startIndex(store)).index.close();
+
+    const reader = new DatabaseSync(indexFilePath(store));
+    try {
+      reader.exec(
+        "ALTER TABLE meta RENAME COLUMN value TO revision; BEGIN DEFERRED;",
+      );
+      expect(
+        reader
+          .prepare("SELECT revision FROM meta WHERE key = 'schema_version'")
+          .get()?.revision,
+      ).toBe("1");
+      await expect(
+        openIndex(store, { mode: "readonly" }),
+      ).rejects.toMatchObject({
+        code: INDEX_ERROR_CODES.INDEX_FAILED,
+      });
+
+      const repaired = await startIndex(store);
+      track(repaired.index);
+      expect(repaired.action).toBe("rebuilt");
+      expect(repaired.stats.indexed).toBe(1);
+      expect(
+        reader
+          .prepare("SELECT revision FROM meta WHERE key = 'schema_version'")
+          .get()?.revision,
+      ).toBe("1");
+      reader.exec("COMMIT");
+      expect(
+        reader
+          .prepare("SELECT value FROM meta WHERE key = 'schema_version'")
+          .get()?.value,
+      ).toBe("1");
+    } finally {
+      reader.close();
+    }
+  });
+
+  it("defers physical corruption detection to SQLite and replaces without raw opens or renames", async () => {
+    const store = await createTempStore();
+    const note = makeMemory();
+    await writeMemoryFile(store, note);
+    (await startIndex(store)).index.close();
+
+    const dbPath = indexFilePath(store);
+    const opens = vi.spyOn(fs, "open");
+    const renames = vi.spyOn(fs, "rename");
+    const healthy = await startIndex(store);
+    track(healthy.index);
+    expect(healthy.action).toBe("reconciled");
+    healthy.index.close();
+
+    await fs.writeFile(dbPath, "NOT A DATABASE");
+    const repaired = await startIndex(store);
+    track(repaired.index);
+    expect(repaired.action).toBe("rebuilt");
+    expect(repaired.index.list().items[0]?.id).toBe(note.id);
+    expect(opens.mock.calls.map(([filename]) => filename)).not.toContain(
+      dbPath,
+    );
+    expect(renames).not.toHaveBeenCalled();
   });
 
   it("exposes INDEX_FAILED when rebuild cannot succeed", async () => {
@@ -708,6 +867,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     const child = spawn(process.execPath, ["-e", childScript, dbPath], {
       stdio: ["ignore", "pipe", "pipe"],
     });
+    const exited = once(child, "exit").catch(() => [null]);
     await new Promise<void>((resolve, reject) => {
       let out = "";
       child.stdout.on("data", (chunk: Buffer) => {
@@ -725,10 +885,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
       logger: () => {},
     });
     expect(stats.indexed).toBe(1);
-    const exitCode = await new Promise<number | null>((resolve, reject) => {
-      child.on("error", reject);
-      child.on("exit", (code) => resolve(code));
-    });
+    const [exitCode] = await exited;
     expect(exitCode).toBe(0);
   });
 
@@ -743,7 +900,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     const dbPath = indexFilePath(store);
     await fs.writeFile(dbPath, "CORRUPT_HEADER_BYTES");
 
-    // Hold a live node:sqlite handle on the corrupt file briefly (blocks rename on Windows)
+    // A live SQLite handle on Windows briefly blocks unlinking the corrupt file.
     const briefHolder = new DatabaseSync(dbPath);
     const releasePromise = delay(75).then(() => {
       briefHolder.close();
@@ -877,6 +1034,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     const child = spawn(process.execPath, ["-e", childScript, dbPath], {
       stdio: ["ignore", "pipe", "pipe"],
     });
+    const exited = once(child, "exit").catch(() => [null]);
 
     await new Promise<void>((resolve, reject) => {
       let stdout = "";
@@ -902,10 +1060,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     expect(index.listProjects()).toEqual(["alpha"]);
 
     // Wait for child to commit and exit
-    const exitCode = await new Promise<number | null>((resolve, reject) => {
-      child.on("error", reject);
-      child.on("exit", (code) => resolve(code));
-    });
+    const [exitCode] = await exited;
     expect(exitCode).toBe(0);
 
     // Parent immediately sees child's committed write

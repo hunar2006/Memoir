@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -706,18 +708,30 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
       store2,
       makeMemory({ id: dupId, project: "alpha", body: "Alpha added later." }),
     );
-    // addMemory refuses to evict beta's existing row
-    await expect(idx2.addMemory("alpha", dupId)).rejects.toMatchObject({
-      code: INDEX_ERROR_CODES.DUPLICATE_ID,
+    // An eligible earlier folder replaces beta immediately.
+    await expect(idx2.addMemory("alpha", dupId)).resolves.toMatchObject({
+      project: "alpha",
     });
     expect(idx2.list().items.map((i) => [i.id, i.project])).toEqual([
-      [dupId, "beta"],
+      [dupId, "alpha"],
+    ]);
+    expect(logs2).toEqual([
+      formatSkipLogLine(`projects/beta/${dupId}.md`, {
+        code: INDEX_SKIP_REASON_CODES.DUPLICATE_ID,
+        field: "id",
+      }),
     ]);
 
-    // On reconcile, lexicographically first project folder (alpha) wins and beta is logged as DUPLICATE_ID
+    // Reconcile leaves both tables unchanged.
     const rec2 = await idx2.reconcile();
-    expect(rec2.indexed).toBe(1);
-    expect(rec2.skipped).toBe(1);
+    expect(rec2).toMatchObject({
+      indexed: 1,
+      unchanged: 1,
+      added: 0,
+      updated: 0,
+      removed: 0,
+      skipped: 1,
+    });
     expect(idx2.list().items.map((i) => [i.id, i.project])).toEqual([
       [dupId, "alpha"],
     ]);
@@ -729,6 +743,112 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
       ),
     ).toBe(true);
   });
+
+  it("rejects a later add when an earlier eligible file has not yet been indexed", async () => {
+    const store = await createTempStore();
+    const index = track(await openIndex(store, { logger: () => {} }));
+    const alpha = makeMemory({ project: "alpha" });
+    const beta = { ...alpha, project: "beta" };
+    await writeMemoryFile(store, alpha);
+    await writeMemoryFile(store, beta);
+
+    const before = index.list();
+    await expect(index.addMemory(beta.project, beta.id)).rejects.toMatchObject({
+      code: INDEX_ERROR_CODES.DUPLICATE_ID,
+    });
+    expect(index.list()).toEqual(before);
+    await index.addMemory(alpha.project, alpha.id);
+    expect(await index.reconcile()).toMatchObject({ unchanged: 1, skipped: 1 });
+  });
+
+  it.each(["uppercase project folder", "lowercase id filename"])(
+    "rejects the %s alias during add and reconcile",
+    async (alias) => {
+      const store = await createTempStore();
+      const index = track(await openIndex(store, { logger: () => {} }));
+      const note = makeMemory();
+      const folder =
+        alias === "uppercase project folder"
+          ? note.project.toUpperCase()
+          : note.project;
+      const id =
+        alias === "lowercase id filename" ? note.id.toLowerCase() : note.id;
+      const dir = path.join(projectsDir(store), folder);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, `${id}.md`), serializeMemory(note));
+
+      if (process.platform === "win32") {
+        expect(
+          (
+            await fs.stat(memoryFilePath(store, note.project, note.id))
+          ).isFile(),
+        ).toBe(true);
+      }
+      await expect(
+        index.addMemory(note.project, note.id),
+      ).rejects.toMatchObject({
+        code: INDEX_ERROR_CODES.INDEX_FAILED,
+      });
+      expect(index.list().items).toEqual([]);
+      expect(await index.reconcile()).toMatchObject({ indexed: 0, removed: 0 });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "skips a real FIFO and uses nonblocking open if a regular note becomes a FIFO (requires POSIX mkfifo)",
+    async () => {
+      const store = await createTempStore();
+      const note = makeMemory();
+      await fs.mkdir(projectDir(store, note.project), { recursive: true });
+      const fifo = memoryFilePath(store, note.project, note.id);
+      execFileSync("mkfifo", [fifo]);
+      expect((await fs.lstat(fifo)).isFIFO()).toBe(true);
+      const swapped = makeMemory({
+        id: generateId(Date.UTC(2026, 11, 3, 12, 1)),
+      });
+      await writeMemoryFile(store, swapped);
+      const swappedPath = memoryFilePath(store, swapped.project, swapped.id);
+
+      const realOpen = fs.open.bind(fs);
+      const opens = vi
+        .spyOn(fs, "open")
+        .mockImplementation(async (filename, flags, mode) => {
+          // A failed regression must not leave the test runner blocked in open(2).
+          if (filename === fifo) throw new Error("unexpected FIFO open");
+          if (filename === swappedPath) {
+            expect(
+              typeof flags === "number" &&
+                (flags & fsConstants.O_NONBLOCK) !== 0,
+            ).toBe(true);
+            await fs.unlink(swappedPath);
+            execFileSync("mkfifo", [swappedPath]);
+          }
+          return realOpen(filename, flags, mode);
+        });
+      const logs: string[] = [];
+      const started = await startIndex(store, {
+        logger: (line) => logs.push(line),
+      });
+      track(started.index);
+      expect(started.stats).toMatchObject({ indexed: 0, skipped: 2 });
+      expect(logs).toEqual([
+        formatSkipLogLine(`projects/${note.project}/${note.id}.md`, {
+          code: INDEX_SKIP_REASON_CODES.NOT_A_FILE,
+        }),
+        formatSkipLogLine(`projects/${swapped.project}/${swapped.id}.md`, {
+          code: INDEX_SKIP_REASON_CODES.NOT_A_FILE,
+        }),
+      ]);
+      await expect(
+        started.index.addMemory(note.project, note.id),
+      ).rejects.toMatchObject({
+        code: INDEX_ERROR_CODES.INDEX_FAILED,
+      });
+      expect(opens.mock.calls.map(([filename]) => filename)).not.toContain(
+        fifo,
+      );
+    },
+  );
 
   it("rolls back both memories and memories_fts atomically when a failure occurs between the two writes", async () => {
     const store = await createTempStore();

@@ -585,7 +585,6 @@ describe("newest-first cursor paging and exact duplicate lookup", () => {
     ).toBeNull();
 
     // Even if body_hash collides in DB, exact body check prevents false duplicate
-    reopened.close();
     const dbMut = new DatabaseSync(indexFilePath(store));
     try {
       dbMut
@@ -594,14 +593,14 @@ describe("newest-first cursor paging and exact duplicate lookup", () => {
     } finally {
       dbMut.close();
     }
-    const afterMut = track(
-      await openIndex(store, { mode: "readonly", logger: () => {} }),
-    );
     expect(
-      afterMut.findDuplicate("alpha", "Different body with forced hash match", [
+      reopened.findDuplicate("alpha", "Different body with forced hash match", [
         "preference",
         "tooling",
       ]),
     ).toBeNull();
+    await expect(
+      openIndex(store, { mode: "readonly", logger: () => {} }),
+    ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INDEX_FAILED });
   });
 });

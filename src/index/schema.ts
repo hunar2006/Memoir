@@ -1,14 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { IndexMeta } from "./types.js";
+import { sha256Text } from "./hash.js";
 
 export const META_KEY_SCHEMA_VERSION = "schema_version";
 export const META_KEY_SAFETY_RULES_VERSION = "safety_rules_version";
 
+const SQLITE_ERROR = 1;
 const SQLITE_BUSY = 5;
 const SQLITE_LOCKED = 6;
 const SQLITE_CORRUPT = 11;
-const SQLITE_FORMAT = 24;
 const SQLITE_NOTADB = 26;
+const lockWait = new Int32Array(new SharedArrayBuffer(4));
 
 const EXPECTED_MEMORIES_COLUMNS = [
   "id",
@@ -24,22 +25,9 @@ const EXPECTED_MEMORIES_COLUMNS = [
   "body_hash",
 ] as const;
 
-const EXPECTED_FTS_COLUMNS = ["content", "tags"] as const;
+const EXPECTED_FTS_COLUMNS = ["content", "tags", "memories_fts", "rank"];
 
-export type DatabaseHealthResult =
-  | { readonly ok: true; readonly meta: IndexMeta }
-  | {
-      readonly ok: false;
-      readonly reason:
-        | "busy"
-        | "physical_corrupt"
-        | "logical_corrupt"
-        | "schema_mismatch"
-        | "version_mismatch"
-        | "error";
-    };
-
-export function getSqlitePrimaryErrcode(error: unknown): number | undefined {
+function getSqlitePrimaryErrcode(error: unknown): number | undefined {
   if (
     typeof error === "object" &&
     error !== null &&
@@ -53,53 +41,32 @@ export function getSqlitePrimaryErrcode(error: unknown): number | undefined {
 
 export function isSqliteBusyOrLockedError(error: unknown): boolean {
   const primary = getSqlitePrimaryErrcode(error);
-  if (primary === SQLITE_BUSY || primary === SQLITE_LOCKED) {
-    return true;
-  }
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    if (
-      msg.includes("database is locked") ||
-      msg.includes("database table is locked") ||
-      msg.includes("database schema is locked")
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return primary === SQLITE_BUSY || primary === SQLITE_LOCKED;
 }
 
 export function isSqlitePhysicalCorruptionError(error: unknown): boolean {
   const primary = getSqlitePrimaryErrcode(error);
-  if (
-    primary === SQLITE_CORRUPT ||
-    primary === SQLITE_NOTADB ||
-    primary === SQLITE_FORMAT
-  ) {
-    return true;
-  }
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    if (
-      msg.includes("file is not a database") ||
-      msg.includes("database disk image is malformed")
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return primary === SQLITE_CORRUPT || primary === SQLITE_NOTADB;
 }
 
-function classifyCheckError(
-  error: unknown,
-): "busy" | "physical_corrupt" | "error" {
-  if (isSqliteBusyOrLockedError(error)) {
-    return "busy";
+export function isSqliteNotDatabaseError(error: unknown): boolean {
+  return getSqlitePrimaryErrcode(error) === SQLITE_NOTADB;
+}
+
+export function retrySqliteLocked<T>(timeoutMs: number, run: () => T): T {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    try {
+      return run();
+    } catch (error) {
+      const remaining = deadline - performance.now();
+      // SQLite's busy handler waits for BUSY. It is not called for LOCKED.
+      if (getSqlitePrimaryErrcode(error) !== SQLITE_LOCKED || remaining <= 0) {
+        throw error;
+      }
+      Atomics.wait(lockWait, 0, 0, Math.min(remaining, 25));
+    }
   }
-  if (isSqlitePhysicalCorruptionError(error)) {
-    return "physical_corrupt";
-  }
-  return "error";
 }
 
 export function applyConnectionPragmas(
@@ -124,11 +91,15 @@ export function applyConnectionPragmas(
 }
 
 export function dropSchema(db: DatabaseSync): void {
-  db.exec(`
-    DROP TABLE IF EXISTS memories_fts;
-    DROP TABLE IF EXISTS memories;
-    DROP TABLE IF EXISTS meta;
-  `);
+  const lookup = db.prepare(
+    "SELECT type FROM sqlite_schema WHERE name = ? COLLATE NOCASE",
+  );
+  for (const name of ["memories_fts", "memories", "meta"]) {
+    const type = lookup.get(name)?.type;
+    if (type === "view") db.exec(`DROP VIEW ${name}`);
+    if (type === "table") db.exec(`DROP TABLE ${name}`);
+    if (type === "index") db.exec(`DROP INDEX ${name}`);
+  }
 }
 
 export function createSchema(
@@ -191,168 +162,105 @@ function parseMetaVersion(value: unknown): number | null {
 
 function hasExactColumns(
   db: DatabaseSync,
-  tableName: "memories" | "memories_fts",
+  table: "meta" | "memories" | "memories_fts",
   expected: readonly string[],
 ): boolean {
-  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as {
-    name?: unknown;
-  }[];
-  if (rows.length !== expected.length) {
-    return false;
-  }
-  for (let i = 0; i < expected.length; i += 1) {
-    if (rows[i]?.name !== expected[i]) {
-      return false;
-    }
-  }
-  return true;
+  const rows = db.prepare(`PRAGMA table_xinfo(${table})`).all();
+  return (
+    rows.length === expected.length &&
+    expected.every((name, index) => rows[index]?.name === name)
+  );
 }
 
-export function checkDatabaseHealth(
+export function isDatabaseUsable(
   db: DatabaseSync,
   expectedSchemaVersion: number,
   expectedSafetyRulesVersion: number,
-  options: { checkFtsIntegrity: boolean },
-): DatabaseHealthResult {
-  try {
-    const qcRows = db.prepare("PRAGMA quick_check(1)").all() as {
-      quick_check?: unknown;
-    }[];
-    if (qcRows.length !== 1 || qcRows[0]?.quick_check !== "ok") {
-      return { ok: false, reason: "physical_corrupt" };
-    }
-  } catch (error) {
-    return { ok: false, reason: classifyCheckError(error) };
+  readOnly: boolean,
+): boolean {
+  if (db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok") {
+    return false;
   }
 
-  let tableNames: Set<string>;
-  try {
-    const tables = db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('meta', 'memories', 'memories_fts')",
-      )
-      .all() as { name?: unknown }[];
-    tableNames = new Set(
-      tables
-        .map((row) => row.name)
-        .filter((name): name is string => typeof name === "string"),
-    );
-  } catch (error) {
-    return { ok: false, reason: classifyCheckError(error) };
-  }
-
+  const tables = new Map(
+    db
+      .prepare("PRAGMA main.table_list")
+      .all()
+      .map((row) => [row.name, row.type]),
+  );
   if (
-    !tableNames.has("meta") ||
-    !tableNames.has("memories") ||
-    !tableNames.has("memories_fts")
+    tables.get("meta") !== "table" ||
+    tables.get("memories") !== "table" ||
+    tables.get("memories_fts") !== "virtual" ||
+    !hasExactColumns(db, "memories", EXPECTED_MEMORIES_COLUMNS) ||
+    !hasExactColumns(db, "meta", ["key", "value"])
   ) {
-    return { ok: false, reason: "schema_mismatch" };
+    return false;
   }
 
-  try {
-    if (
-      !hasExactColumns(db, "memories", EXPECTED_MEMORIES_COLUMNS) ||
-      !hasExactColumns(db, "memories_fts", EXPECTED_FTS_COLUMNS)
-    ) {
-      return { ok: false, reason: "schema_mismatch" };
-    }
-  } catch (error) {
-    return { ok: false, reason: classifyCheckError(error) };
-  }
-
-  let schemaVersion: number | null;
-  let safetyRulesVersion: number | null;
-  try {
-    const metaRows = db
-      .prepare(
-        "SELECT key, value FROM meta WHERE key IN ('schema_version', 'safety_rules_version')",
-      )
-      .all() as { key?: unknown; value?: unknown }[];
-    const metaMap = new Map<string, unknown>();
-    for (const row of metaRows) {
-      if (typeof row.key === "string") {
-        metaMap.set(row.key, row.value);
-      }
-    }
-    schemaVersion = parseMetaVersion(metaMap.get(META_KEY_SCHEMA_VERSION));
-    safetyRulesVersion = parseMetaVersion(
-      metaMap.get(META_KEY_SAFETY_RULES_VERSION),
-    );
-  } catch (error) {
-    return { ok: false, reason: classifyCheckError(error) };
-  }
-
+  const versions = db.prepare("SELECT value FROM meta WHERE key = ?");
   if (
-    schemaVersion !== expectedSchemaVersion ||
-    safetyRulesVersion !== expectedSafetyRulesVersion
+    parseMetaVersion(versions.get(META_KEY_SCHEMA_VERSION)?.value) !==
+      expectedSchemaVersion ||
+    parseMetaVersion(versions.get(META_KEY_SAFETY_RULES_VERSION)?.value) !==
+      expectedSafetyRulesVersion
   ) {
-    return { ok: false, reason: "version_mismatch" };
+    return false;
   }
 
-  // Verify exact bidirectional rowid correspondence between memories and memories_fts.
   try {
-    const syncRow = db
+    if (!hasExactColumns(db, "memories_fts", EXPECTED_FTS_COLUMNS)) {
+      return false;
+    }
+
+    const rows = db
       .prepare(
         `
-        SELECT
-          (SELECT COUNT(*) FROM memories) AS m_count,
-          (SELECT COUNT(*) FROM memories_fts) AS f_count,
-          EXISTS(
-            SELECT 1 FROM memories m
-            WHERE NOT EXISTS (SELECT 1 FROM memories_fts f WHERE f.rowid = m.rowid)
-          ) AS missing_fts,
-          EXISTS(
-            SELECT 1 FROM memories_fts f
-            WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE m.rowid = f.rowid)
-          ) AS orphan_fts
-        `,
+      SELECT m.rowid AS memory_rowid, f.rowid AS fts_rowid,
+             m.body_hash, m.tags AS expected_tags, f.content, f.tags
+      FROM memories m FULL OUTER JOIN memories_fts f ON f.rowid = m.rowid
+    `,
       )
-      .get() as
-      | {
-          m_count?: unknown;
-          f_count?: unknown;
-          missing_fts?: unknown;
-          orphan_fts?: unknown;
-        }
-      | undefined;
-    if (
-      typeof syncRow?.m_count !== "number" ||
-      typeof syncRow?.f_count !== "number" ||
-      syncRow.m_count !== syncRow.f_count ||
-      syncRow.missing_fts !== 0 ||
-      syncRow.orphan_fts !== 0
-    ) {
-      return { ok: false, reason: "logical_corrupt" };
+      .iterate();
+    for (const row of rows) {
+      if (
+        row.memory_rowid === null ||
+        row.fts_rowid === null ||
+        typeof row.content !== "string" ||
+        sha256Text(row.content) !== row.body_hash ||
+        typeof row.expected_tags !== "string" ||
+        typeof row.tags !== "string" ||
+        !ftsTagsMatch(row.expected_tags, row.tags)
+      ) {
+        return false;
+      }
     }
-  } catch (error) {
-    if (isSqliteBusyOrLockedError(error)) {
-      return { ok: false, reason: "busy" };
-    }
-    // PRAGMA quick_check(1) already passed, so FTS table read errors are
-    // treated as logically repairable in place first.
-    return { ok: false, reason: "logical_corrupt" };
-  }
 
-  if (options.checkFtsIntegrity) {
-    try {
+    if (!readOnly) {
       db.exec(
         "INSERT INTO memories_fts(memories_fts) VALUES('integrity-check')",
       );
-    } catch (error) {
-      if (isSqliteBusyOrLockedError(error)) {
-        return { ok: false, reason: "busy" };
-      }
-      // PRAGMA quick_check(1) already passed, so FTS5 shadow-table corruption
-      // can be repaired in place inside a transaction without deleting the DB file.
-      return { ok: false, reason: "logical_corrupt" };
     }
+    return true;
+  } catch (error) {
+    const code = getSqlitePrimaryErrcode(error);
+    if (code === SQLITE_CORRUPT || code === SQLITE_ERROR) {
+      // A broken FTS table can usually be dropped even when it cannot be read.
+      return false;
+    }
+    throw error;
   }
+}
 
-  return {
-    ok: true,
-    meta: {
-      schemaVersion,
-      safetyRulesVersion,
-    },
-  };
+function ftsTagsMatch(expected: string, actual: string): boolean {
+  try {
+    const tags: unknown = JSON.parse(expected);
+    return (
+      Array.isArray(tags) &&
+      tags.every((tag) => typeof tag === "string") &&
+      tags.join(" ") === actual
+    );
+  } catch {
+    return false;
+  }
 }

@@ -1,9 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { constants as fsConstants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
-import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { validateId, validateSlug } from "../store/index.js";
 import { buildCursorScopeKey, decodeCursor, encodeCursor } from "./cursor.js";
 import {
@@ -12,25 +10,34 @@ import {
   type IndexErrorCode,
 } from "./errors.js";
 import { haveSameTagSet, sha256Text } from "./hash.js";
-import { defaultIndexLogger } from "./log.js";
-import { indexDir, indexFilePath } from "./paths.js";
+import {
+  defaultIndexLogger,
+  emitSkipLog,
+  INDEX_SKIP_REASON_CODES,
+} from "./log.js";
+import { indexDir, indexFilePath, memoryRelativePath } from "./paths.js";
 import { buildFtsMatchExpressions } from "./query.js";
 import {
   isDirectChildInside,
+  listProjectsForIndex,
   readAndParseMemoryFile,
+  sameFileIdentity,
   scanStoreForIndex,
   type ExistingRowMeta,
   type ScannedMemoryRecord,
+  type StoreScanResult,
 } from "./scan.js";
 import {
   META_KEY_SAFETY_RULES_VERSION,
   META_KEY_SCHEMA_VERSION,
   applyConnectionPragmas,
-  checkDatabaseHealth,
   createSchema,
   dropSchema,
+  isDatabaseUsable,
   isSqliteBusyOrLockedError,
+  isSqliteNotDatabaseError,
   isSqlitePhysicalCorruptionError,
+  retrySqliteLocked,
 } from "./schema.js";
 import {
   DEFAULT_BUSY_TIMEOUT_MS,
@@ -59,18 +66,11 @@ import {
 const FS_RETRY_ATTEMPTS = 6;
 const FS_RETRY_BASE_DELAY_MS = 25;
 const TRANSIENT_FS_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
-const SQLITE_HEADER_MAGIC = Buffer.from("SQLite format 3\0", "ascii");
-const OPEN_READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
 
 interface ResolvedIndexConfig {
   readonly safetyRulesVersion: number;
   readonly busyTimeoutMs: number;
   readonly logger: IndexLogger;
-}
-
-interface VerifiedIndexDir {
-  readonly dir: string;
-  readonly realDir: string;
 }
 
 interface RawMemoryRow {
@@ -126,16 +126,6 @@ function toIndexError(
     );
   }
   return new IndexError(fallbackCode);
-}
-
-function sameStatIdentity(left: BigIntStats, right: BigIntStats): boolean {
-  if (left.dev !== right.dev) {
-    return false;
-  }
-  if ((left.ino !== 0n || right.ino !== 0n) && left.ino !== right.ino) {
-    return false;
-  }
-  return true;
 }
 
 function resolveIndexConfig(options?: IndexOptions): ResolvedIndexConfig {
@@ -363,233 +353,89 @@ async function ensureStoreDirectory(storePath: string): Promise<string> {
   }
 }
 
-async function ensureIndexDirectory(
+async function resolveIndexTarget(
   storePath: string,
-  realStorePath: string,
-): Promise<VerifiedIndexDir> {
+  create: boolean,
+): Promise<{ targetPath: string; hasSidecars: boolean }> {
+  const realStorePath = await ensureStoreDirectory(storePath);
   const dir = indexDir(storePath);
-  let statBefore: BigIntStats;
-  try {
-    statBefore = await fs.lstat(dir, { bigint: true });
-  } catch (error) {
-    if (getOsCode(error) !== "ENOENT") {
-      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    }
+  if (create) {
     try {
       await fs.mkdir(dir);
-    } catch (mkdirError) {
-      if (getOsCode(mkdirError) !== "EEXIST") {
+    } catch (error) {
+      if (getOsCode(error) !== "EEXIST") throw error;
+    }
+  }
+
+  const before = await fs.lstat(dir, { bigint: true });
+  const realDir = await fs.realpath(dir);
+  const after = await fs.lstat(realDir, { bigint: true });
+  if (
+    !before.isDirectory() ||
+    !after.isDirectory() ||
+    !sameFileIdentity(before, after) ||
+    !isDirectChildInside(realDir, realStorePath)
+  ) {
+    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  }
+
+  const targetPath = indexFilePath(realStorePath);
+  let hasSidecars = false;
+  for (const filename of [
+    targetPath,
+    `${targetPath}-wal`,
+    `${targetPath}-shm`,
+  ]) {
+    try {
+      // Opening a separate descriptor here could release SQLite's POSIX locks.
+      const stat = await fs.lstat(filename);
+      if (!stat.isFile()) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+      if (filename !== targetPath) hasSidecars = true;
+    } catch (error) {
+      if (getOsCode(error) !== "ENOENT") throw error;
+    }
+  }
+  return { targetPath, hasSidecars };
+}
+
+function probeWindowsMainDatabase(targetPath: string): void {
+  // Even a read-only WAL connection can modify -shm during its first read.
+  // Ask SQLite about the main file without opening sidecars before trying removal.
+  const uri = pathToFileURL(targetPath);
+  uri.searchParams.set("immutable", "1");
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(uri.href, { readOnly: true });
+    db.prepare("PRAGMA schema_version").get();
+  } catch (error) {
+    // This connection skips WAL, so let a normal connection judge other errors.
+    if (isSqliteNotDatabaseError(error)) throw error;
+  } finally {
+    closeDbQuietly(db);
+  }
+}
+
+function connectIndex(
+  targetPath: string,
+  config: ResolvedIndexConfig,
+  readOnly = false,
+): DatabaseSync {
+  const db = new DatabaseSync(targetPath, { readOnly });
+  try {
+    retrySqliteLocked(config.busyTimeoutMs, () => {
+      applyConnectionPragmas(db, config.busyTimeoutMs, { setWal: !readOnly });
+      if (
+        readOnly &&
+        db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "wal"
+      ) {
         throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
       }
-    }
-    try {
-      statBefore = await fs.lstat(dir, { bigint: true });
-    } catch {
-      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    }
-  }
-
-  if (statBefore.isSymbolicLink() || !statBefore.isDirectory()) {
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  let realDir: string;
-  let statAfter: BigIntStats;
-  try {
-    realDir = await fs.realpath(dir);
-    statAfter = await fs.lstat(realDir, { bigint: true });
-  } catch {
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  if (
-    !isDirectChildInside(realDir, realStorePath) ||
-    statAfter.isSymbolicLink() ||
-    !statAfter.isDirectory() ||
-    !sameStatIdentity(statBefore, statAfter)
-  ) {
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  return { dir, realDir };
-}
-
-async function verifyExistingIndexDirectory(
-  storePath: string,
-  realStorePath: string,
-): Promise<VerifiedIndexDir> {
-  const dir = indexDir(storePath);
-  let statBefore: BigIntStats;
-  let realDir: string;
-  let statAfter: BigIntStats;
-  try {
-    statBefore = await fs.lstat(dir, { bigint: true });
-    if (statBefore.isSymbolicLink() || !statBefore.isDirectory()) {
-      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    }
-    realDir = await fs.realpath(dir);
-    statAfter = await fs.lstat(realDir, { bigint: true });
+    });
+    return db;
   } catch (error) {
-    throw toIndexError(error);
+    closeDbQuietly(db);
+    throw error;
   }
-
-  if (
-    !isDirectChildInside(realDir, realStorePath) ||
-    statAfter.isSymbolicLink() ||
-    !statAfter.isDirectory() ||
-    !sameStatIdentity(statBefore, statAfter)
-  ) {
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  return { dir, realDir };
-}
-
-async function checkTargetIndexFilePath(
-  targetPath: string,
-  realIndexDir: string,
-): Promise<"missing" | "file"> {
-  let statBefore: BigIntStats;
-  try {
-    statBefore = await fs.lstat(targetPath, { bigint: true });
-  } catch (error) {
-    if (getOsCode(error) === "ENOENT") {
-      return "missing";
-    }
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  if (statBefore.isSymbolicLink() || !statBefore.isFile()) {
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  let realTarget: string;
-  let statAfter: BigIntStats;
-  try {
-    realTarget = await fs.realpath(targetPath);
-    statAfter = await fs.lstat(realTarget, { bigint: true });
-  } catch {
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  if (
-    !isDirectChildInside(realTarget, realIndexDir) ||
-    statAfter.isSymbolicLink() ||
-    !statAfter.isFile() ||
-    !sameStatIdentity(statBefore, statAfter)
-  ) {
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  return "file";
-}
-
-type InspectedIndexFile = "missing" | "empty" | "sqlite_header" | "not_sqlite";
-
-/**
- * Open the target index file first (with O_NOFOLLOW when supported), verify
- * on the open handle and lstat/realpath that it is a regular file directly
- * inside the verified .index directory, and inspect its 16-byte SQLite header
- * from that same handle.
- */
-async function inspectTargetIndexFile(
-  targetPath: string,
-  realIndexDir: string,
-): Promise<InspectedIndexFile> {
-  let handle: fs.FileHandle;
-  try {
-    handle = await fs.open(targetPath, OPEN_READ_FLAGS);
-  } catch (error) {
-    if (getOsCode(error) === "ENOENT") {
-      try {
-        const lstat = await fs.lstat(targetPath);
-        if (lstat.isSymbolicLink()) {
-          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-        }
-      } catch (lstatError) {
-        if (lstatError instanceof IndexError) {
-          throw lstatError;
-        }
-        if (getOsCode(lstatError) !== "ENOENT") {
-          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-        }
-      }
-      return "missing";
-    }
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-  }
-
-  try {
-    const fdStat = await handle.stat({ bigint: true });
-    const pathLstat = await fs.lstat(targetPath, { bigint: true });
-    if (
-      pathLstat.isSymbolicLink() ||
-      !fdStat.isFile() ||
-      !pathLstat.isFile() ||
-      !sameStatIdentity(fdStat, pathLstat)
-    ) {
-      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    }
-
-    const realTarget = await fs.realpath(targetPath);
-    if (!isDirectChildInside(realTarget, realIndexDir)) {
-      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    }
-
-    const postLstat = await fs.lstat(realTarget, { bigint: true });
-    if (
-      postLstat.isSymbolicLink() ||
-      !postLstat.isFile() ||
-      !sameStatIdentity(fdStat, postLstat)
-    ) {
-      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    }
-
-    if (fdStat.size === 0n) {
-      return "empty";
-    }
-    if (fdStat.size < BigInt(SQLITE_HEADER_MAGIC.length)) {
-      return "not_sqlite";
-    }
-    const header = Buffer.alloc(SQLITE_HEADER_MAGIC.length);
-    const { bytesRead } = await handle.read(
-      header,
-      0,
-      SQLITE_HEADER_MAGIC.length,
-      0,
-    );
-    if (bytesRead < SQLITE_HEADER_MAGIC.length) {
-      return "not_sqlite";
-    }
-    return header.equals(SQLITE_HEADER_MAGIC) ? "sqlite_header" : "not_sqlite";
-  } catch (error) {
-    throw toIndexError(error);
-  } finally {
-    await handle.close().catch(() => {});
-  }
-}
-
-async function moveRegularFileIfExists(
-  sourcePath: string,
-  backupPath: string,
-  realIndexDir: string,
-): Promise<boolean> {
-  const state = await checkTargetIndexFilePath(sourcePath, realIndexDir);
-  if (state === "missing") {
-    return false;
-  }
-
-  return await retryFsOp(async () => {
-    try {
-      await fs.rename(sourcePath, backupPath);
-      return true;
-    } catch (error) {
-      if (getOsCode(error) === "ENOENT") {
-        return false;
-      }
-      throw error;
-    }
-  });
 }
 
 function insertRecordsIntoFreshTables(
@@ -631,9 +477,7 @@ function upsertSingleRecordInTransaction(
   db: DatabaseSync,
   record: ScannedMemoryRecord,
 ): void {
-  const findById = db.prepare(
-    "SELECT rowid, project, path FROM memories WHERE id = ?",
-  );
+  const findById = db.prepare("SELECT rowid FROM memories WHERE id = ?");
   const findByPath = db.prepare("SELECT rowid FROM memories WHERE path = ?");
   const deleteFts = db.prepare("DELETE FROM memories_fts WHERE rowid = ?");
   const deleteMemory = db.prepare("DELETE FROM memories WHERE rowid = ?");
@@ -646,16 +490,7 @@ function upsertSingleRecordInTransaction(
     INSERT INTO memories_fts (rowid, content, tags) VALUES (?, ?, ?)
   `);
 
-  const existingById = findById.all(record.id) as {
-    rowid: number | bigint;
-    project: string;
-    path: string;
-  }[];
-  for (const row of existingById) {
-    if (row.project !== record.project) {
-      throw new IndexError(INDEX_ERROR_CODES.DUPLICATE_ID);
-    }
-  }
+  const existingById = findById.all(record.id) as { rowid: number | bigint }[];
 
   const rowidsToDelete = new Set<number | bigint>();
   for (const row of existingById) {
@@ -727,118 +562,53 @@ function runReadSnapshot<T>(db: DatabaseSync, fn: () => T): T {
 
 function rebuildInPlace(
   db: DatabaseSync,
-  records: readonly ScannedMemoryRecord[],
-  safetyRulesVersion: number,
-): void {
-  runWriteTransaction(db, () => {
-    dropSchema(db);
-    createSchema(db, INDEX_SCHEMA_VERSION, safetyRulesVersion);
-    insertRecordsIntoFreshTables(db, records);
-  });
+  scan: StoreScanResult,
+  config: ResolvedIndexConfig,
+): IndexSyncStats {
+  retrySqliteLocked(config.busyTimeoutMs, () =>
+    runWriteTransaction(db, () => {
+      dropSchema(db);
+      createSchema(db, INDEX_SCHEMA_VERSION, config.safetyRulesVersion);
+      insertRecordsIntoFreshTables(db, scan.recordsToUpsert);
+    }),
+  );
+  return {
+    indexed: scan.recordsToUpsert.length,
+    added: scan.recordsToUpsert.length,
+    updated: 0,
+    unchanged: 0,
+    removed: 0,
+    skipped: scan.skipped,
+  };
 }
 
-/**
- * Replace a missing or verified physically corrupt database file via a staged
- * SQLite database. Before touching WAL/SHM sidecars or replacing the target,
- * existing files are moved to temporary backups in the same directory so that
- * any Windows open-handle lock prevents partial/half replacement and rolls back
- * cleanly with INDEX_FAILED.
- */
-async function rebuildViaStagingFile(
-  storePath: string,
-  records: readonly ScannedMemoryRecord[],
+async function replaceCorruptDatabase(
+  targetPath: string,
+  scan: StoreScanResult,
   config: ResolvedIndexConfig,
-): Promise<DatabaseSync> {
-  const realStorePath = await ensureStoreDirectory(storePath);
-  const { dir: idxDir, realDir: realIdxDir } = await ensureIndexDirectory(
-    storePath,
-    realStorePath,
-  );
-  const targetPath = indexFilePath(storePath);
-
-  await checkTargetIndexFilePath(targetPath, realIdxDir);
-
-  const token = randomUUID();
-  const stagingPath = path.join(idxDir, `index.sqlite.rebuild.${token}.tmp`);
-  const backupMain = path.join(idxDir, `index.sqlite.corrupt.${token}.bak`);
-  const backupWal = path.join(idxDir, `index.sqlite.corrupt.${token}.bak-wal`);
-  const backupShm = path.join(idxDir, `index.sqlite.corrupt.${token}.bak-shm`);
-
-  let stagingDb: DatabaseSync | null = null;
-  let finalDb: DatabaseSync | null = null;
-  const movedBackups: { original: string; backup: string }[] = [];
-
-  const restoreBackups = async (): Promise<void> => {
-    for (let i = movedBackups.length - 1; i >= 0; i -= 1) {
-      const entry = movedBackups[i]!;
-      await retryFsOp(() => fs.rename(entry.backup, entry.original)).catch(
-        () => {},
-      );
+  canOpen = () => {},
+): Promise<{ db: DatabaseSync; stats: IndexSyncStats }> {
+  // A live SQLite connection on Windows blocks removal of the main file.
+  // Try it first so a blocked removal leaves both sidecars intact.
+  for (const filename of [
+    targetPath,
+    `${targetPath}-wal`,
+    `${targetPath}-shm`,
+  ]) {
+    try {
+      await retryFsOp(() => fs.unlink(filename));
+    } catch (error) {
+      if (getOsCode(error) !== "ENOENT") throw error;
     }
-  };
+  }
 
+  canOpen();
+  const db = connectIndex(targetPath, config);
   try {
-    stagingDb = new DatabaseSync(stagingPath);
-    applyConnectionPragmas(stagingDb, config.busyTimeoutMs, { setWal: false });
-    runWriteTransaction(stagingDb, () => {
-      createSchema(stagingDb!, INDEX_SCHEMA_VERSION, config.safetyRulesVersion);
-      insertRecordsIntoFreshTables(stagingDb!, records);
-    });
-    stagingDb.close();
-    stagingDb = null;
-
-    // Move target file FIRST so an open reader/writer handle on Windows fails
-    // before WAL/SHM sidecars are touched.
-    const movedMain = await moveRegularFileIfExists(
-      targetPath,
-      backupMain,
-      realIdxDir,
-    );
-    if (movedMain) {
-      movedBackups.push({ original: targetPath, backup: backupMain });
-    }
-
-    const walPath = `${targetPath}-wal`;
-    const movedWal = await moveRegularFileIfExists(
-      walPath,
-      backupWal,
-      realIdxDir,
-    );
-    if (movedWal) {
-      movedBackups.push({ original: walPath, backup: backupWal });
-    }
-
-    const shmPath = `${targetPath}-shm`;
-    const movedShm = await moveRegularFileIfExists(
-      shmPath,
-      backupShm,
-      realIdxDir,
-    );
-    if (movedShm) {
-      movedBackups.push({ original: shmPath, backup: backupShm });
-    }
-
-    await retryFsOp(() => fs.rename(stagingPath, targetPath));
-
-    // Replacement succeeded; remove backups best-effort.
-    for (const entry of movedBackups) {
-      await fs.rm(entry.backup, { force: true }).catch(() => {});
-    }
-    movedBackups.length = 0;
-
-    finalDb = new DatabaseSync(targetPath);
-    applyConnectionPragmas(finalDb, config.busyTimeoutMs, { setWal: true });
-    return finalDb;
-  } catch {
-    closeDbQuietly(stagingDb);
-    closeDbQuietly(finalDb);
-    if (movedBackups.length > 0) {
-      await restoreBackups();
-    }
-    await fs.rm(stagingPath, { force: true }).catch(() => {});
-    await fs.rm(`${stagingPath}-wal`, { force: true }).catch(() => {});
-    await fs.rm(`${stagingPath}-shm`, { force: true }).catch(() => {});
-    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    return { db, stats: rebuildInPlace(db, scan, config) };
+  } catch (error) {
+    closeDbQuietly(db);
+    throw error;
   }
 }
 
@@ -906,14 +676,13 @@ export class MemoryIndex {
   async reconcile(): Promise<IndexSyncStats> {
     try {
       const db = this.requireWritableDb();
-      let existingRows: ExistingRowMeta[];
-      try {
-        existingRows = db
-          .prepare("SELECT id, path, mtime, hash FROM memories")
-          .all() as unknown as ExistingRowMeta[];
-      } catch (error) {
-        throw toIndexError(error);
-      }
+      const existingRows = retrySqliteLocked(
+        this.config.busyTimeoutMs,
+        () =>
+          db
+            .prepare("SELECT id, path, mtime, hash FROM memories")
+            .all() as unknown as ExistingRowMeta[],
+      );
 
       const existingByPath = new Map<string, ExistingRowMeta>();
       for (const row of existingRows) {
@@ -947,7 +716,7 @@ export class MemoryIndex {
         }
       }
 
-      try {
+      retrySqliteLocked(this.config.busyTimeoutMs, () =>
         runWriteTransaction(activeDb, () => {
           const findByPath = activeDb.prepare(
             "SELECT rowid FROM memories WHERE path = ?",
@@ -972,10 +741,8 @@ export class MemoryIndex {
           for (const record of scan.recordsToUpsert) {
             upsertSingleRecordInTransaction(activeDb, record);
           }
-        });
-      } catch (error) {
-        throw toIndexError(error);
-      }
+        }),
+      );
 
       return {
         indexed: scan.keptPaths.size + scan.recordsToUpsert.length,
@@ -986,6 +753,7 @@ export class MemoryIndex {
         skipped: scan.skipped,
       };
     } catch (error) {
+      if (this.closed) throw new IndexError(INDEX_ERROR_CODES.INDEX_CLOSED);
       throw toIndexError(error);
     }
   }
@@ -998,116 +766,98 @@ export class MemoryIndex {
         new Map(),
         this.config.logger,
       );
-
-      // Recheck lifecycle after async scan; closed is terminal.
-      const currentDb = this.requireWritableDb();
-
+      const db = this.requireWritableDb();
       try {
-        rebuildInPlace(
-          currentDb,
-          scan.recordsToUpsert,
-          this.config.safetyRulesVersion,
-        );
-        return {
-          indexed: scan.recordsToUpsert.length,
-          added: scan.recordsToUpsert.length,
-          updated: 0,
-          unchanged: 0,
-          removed: 0,
-          skipped: scan.skipped,
-        };
+        return rebuildInPlace(db, scan, this.config);
       } catch (error) {
-        // Contention (busy/locked) and other non-corruption errors must keep
-        // the live usable handle intact and never replace the physical file.
-        if (
-          isSqliteBusyOrLockedError(error) ||
-          !isSqlitePhysicalCorruptionError(error)
-        ) {
-          throw toIndexError(error);
-        }
+        if (!isSqlitePhysicalCorruptionError(error)) throw error;
       }
 
-      // Only verified physical corruption triggers physical file replacement.
-      if (this.closed) {
-        throw new IndexError(INDEX_ERROR_CODES.INDEX_CLOSED);
-      }
-
+      const { targetPath } = await resolveIndexTarget(this.storePath, false);
+      this.requireWritableDb();
+      db.close();
       this.db = null;
-      closeDbQuietly(currentDb);
-
-      let freshDb: DatabaseSync;
-      try {
-        freshDb = await rebuildViaStagingFile(
-          this.storePath,
-          scan.recordsToUpsert,
-          this.config,
-        );
-      } catch (error) {
-        if (this.closed) {
-          throw new IndexError(INDEX_ERROR_CODES.INDEX_CLOSED);
-        }
-        throw toIndexError(error);
-      }
-
-      // Recheck lifecycle after async replacement; close newly opened handle
-      // immediately if close() ran while rebuild was in flight.
+      const replacement = await replaceCorruptDatabase(
+        targetPath,
+        scan,
+        this.config,
+        () => {
+          if (this.closed) throw new IndexError(INDEX_ERROR_CODES.INDEX_CLOSED);
+        },
+      );
       if (this.closed) {
-        closeDbQuietly(freshDb);
+        closeDbQuietly(replacement.db);
         throw new IndexError(INDEX_ERROR_CODES.INDEX_CLOSED);
       }
-
-      this.db = freshDb;
-
-      return {
-        indexed: scan.recordsToUpsert.length,
-        added: scan.recordsToUpsert.length,
-        updated: 0,
-        unchanged: 0,
-        removed: 0,
-        skipped: scan.skipped,
-      };
+      this.db = replacement.db;
+      return replacement.stats;
     } catch (error) {
+      if (this.closed) throw new IndexError(INDEX_ERROR_CODES.INDEX_CLOSED);
       throw toIndexError(error);
     }
   }
 
-  /**
-   * Incrementally index one persisted memory file by its (project, id) target.
-   * Reads, verifies, parses, and hashes the file from disk through the exact
-   * same code path as rebuild and reconcile so they can never disagree.
-   */
   async addMemory(project: string, id: string): Promise<IndexedMemory> {
     try {
       this.requireWritableDb();
-
       if (validateSlug(project) !== null || validateId(id) !== null) {
         throw new IndexError(INDEX_ERROR_CODES.INVALID_RECORD);
       }
 
-      const record = await readAndParseMemoryFile(this.storePath, project, id);
+      const projects = await listProjectsForIndex(this.storePath);
+      this.requireWritableDb();
+      if (!projects.ok) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+      const result = await readAndParseMemoryFile(projects, project, id);
+      this.requireWritableDb();
+      if (!result.ok) throw new IndexError(result.errorCode);
 
-      // Recheck lifecycle after async disk read; closed is terminal.
-      const activeDb = this.requireWritableDb();
+      for (const earlier of projects.names) {
+        if (earlier >= project) break;
+        const candidate = await readAndParseMemoryFile(projects, earlier, id);
+        this.requireWritableDb();
+        if (candidate.ok) {
+          emitSkipLog(this.config.logger, result.record.path, {
+            code: INDEX_SKIP_REASON_CODES.DUPLICATE_ID,
+            field: "id",
+          });
+          throw new IndexError(INDEX_ERROR_CODES.DUPLICATE_ID);
+        }
+      }
 
-      try {
-        runWriteTransaction(activeDb, () => {
-          upsertSingleRecordInTransaction(activeDb, record);
+      const db = this.requireWritableDb();
+      const record = result.record;
+      const displaced = retrySqliteLocked(this.config.busyTimeoutMs, () =>
+        runWriteTransaction(db, () => {
+          const previous = db
+            .prepare("SELECT project FROM memories WHERE id = ?")
+            .get(id);
+          upsertSingleRecordInTransaction(db, record);
+          return typeof previous?.project === "string" &&
+            previous.project > project &&
+            validateSlug(previous.project) === null
+            ? previous.project
+            : undefined;
+        }),
+      );
+      if (displaced !== undefined) {
+        emitSkipLog(this.config.logger, memoryRelativePath(displaced, id), {
+          code: INDEX_SKIP_REASON_CODES.DUPLICATE_ID,
+          field: "id",
         });
-      } catch (error) {
-        throw toIndexError(error);
       }
 
       return {
         id: record.id,
         project: record.project,
-        tags: [...record.tags],
+        tags: record.tags,
         writer: record.writer,
         created: record.created,
         status: record.status,
-        flags: [...record.flags],
+        flags: record.flags,
         content: record.content,
       };
     } catch (error) {
+      if (this.closed) throw new IndexError(INDEX_ERROR_CODES.INDEX_CLOSED);
       throw toIndexError(error);
     }
   }
@@ -1524,219 +1274,106 @@ function readProjectSummary(
   };
 }
 
-export async function startIndex(
+async function syncIndex(
   storePath: string,
-  options?: IndexOptions,
+  options: IndexOptions | undefined,
+  forceRebuild: boolean,
 ): Promise<StartIndexResult> {
   try {
     const config = resolveIndexConfig(options);
-    const realStorePath = await ensureStoreDirectory(storePath);
-    const { realDir: realIdxDir } = await ensureIndexDirectory(
+    const { targetPath, hasSidecars } = await resolveIndexTarget(
       storePath,
-      realStorePath,
+      true,
     );
-    const targetPath = indexFilePath(storePath);
+    let db: DatabaseSync | undefined;
+    let usable = false;
+    try {
+      if (process.platform === "win32" && hasSidecars)
+        probeWindowsMainDatabase(targetPath);
+      db = connectIndex(targetPath, config);
+      if (!forceRebuild) {
+        const connection = db;
+        usable = retrySqliteLocked(config.busyTimeoutMs, () =>
+          runWriteTransaction(connection, () =>
+            isDatabaseUsable(
+              connection,
+              INDEX_SCHEMA_VERSION,
+              config.safetyRulesVersion,
+              false,
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      closeDbQuietly(db);
+      if (!isSqlitePhysicalCorruptionError(error)) throw error;
+      db = undefined;
+    }
 
-    const fileState = await inspectTargetIndexFile(targetPath, realIdxDir);
-
-    if (fileState === "missing") {
+    if (db === undefined) {
       const scan = await scanStoreForIndex(storePath, new Map(), config.logger);
-      const db = await rebuildViaStagingFile(
-        storePath,
-        scan.recordsToUpsert,
+      const replacement = await replaceCorruptDatabase(
+        targetPath,
+        scan,
         config,
       );
-      const index = new MemoryIndex(storePath, db, config);
       return {
-        index,
+        index: new MemoryIndex(storePath, replacement.db, config),
         action: "rebuilt",
-        stats: {
-          indexed: scan.recordsToUpsert.length,
-          added: scan.recordsToUpsert.length,
-          updated: 0,
-          unchanged: 0,
-          removed: 0,
-          skipped: scan.skipped,
-        },
+        stats: replacement.stats,
       };
     }
 
-    let db: DatabaseSync | null = null;
-    let health: ReturnType<typeof checkDatabaseHealth>;
-
-    if (fileState === "not_sqlite") {
-      health = { ok: false, reason: "physical_corrupt" };
-    } else {
-      try {
-        db = new DatabaseSync(targetPath);
-        applyConnectionPragmas(db, config.busyTimeoutMs, { setWal: true });
-        health = checkDatabaseHealth(
-          db,
-          INDEX_SCHEMA_VERSION,
-          config.safetyRulesVersion,
-          { checkFtsIntegrity: true },
-        );
-      } catch (error) {
-        closeDbQuietly(db);
-        db = null;
-        if (isSqliteBusyOrLockedError(error)) {
-          throw new IndexError(
-            INDEX_ERROR_CODES.INDEX_FAILED,
-            "Memory index is busy or locked",
-          );
-        }
-        if (!isSqlitePhysicalCorruptionError(error)) {
-          throw toIndexError(error);
-        }
-        health = { ok: false, reason: "physical_corrupt" };
-      }
+    const index = new MemoryIndex(storePath, db, config);
+    try {
+      if (usable)
+        return { index, action: "reconciled", stats: await index.reconcile() };
+      return { index, action: "rebuilt", stats: await index.rebuild() };
+    } catch (error) {
+      index.close();
+      throw error;
     }
-
-    if (health.ok && db !== null) {
-      const index = new MemoryIndex(storePath, db, config);
-      try {
-        const stats = await index.reconcile();
-        return { index, action: "reconciled", stats };
-      } catch (error) {
-        index.close();
-        throw toIndexError(error);
-      }
-    }
-
-    if (!health.ok && health.reason === "busy") {
-      closeDbQuietly(db);
-      throw new IndexError(
-        INDEX_ERROR_CODES.INDEX_FAILED,
-        "Memory index is busy or locked",
-      );
-    }
-
-    if (!health.ok && health.reason === "error") {
-      closeDbQuietly(db);
-      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    }
-
-    let scan: Awaited<ReturnType<typeof scanStoreForIndex>> | null = null;
-
-    if (
-      db !== null &&
-      !health.ok &&
-      (health.reason === "version_mismatch" ||
-        health.reason === "schema_mismatch" ||
-        health.reason === "logical_corrupt")
-    ) {
-      try {
-        scan = await scanStoreForIndex(storePath, new Map(), config.logger);
-        rebuildInPlace(db, scan.recordsToUpsert, config.safetyRulesVersion);
-        const index = new MemoryIndex(storePath, db, config);
-        return {
-          index,
-          action: "rebuilt",
-          stats: {
-            indexed: scan.recordsToUpsert.length,
-            added: scan.recordsToUpsert.length,
-            updated: 0,
-            unchanged: 0,
-            removed: 0,
-            skipped: scan.skipped,
-          },
-        };
-      } catch (error) {
-        closeDbQuietly(db);
-        db = null;
-        if (
-          isSqliteBusyOrLockedError(error) ||
-          !isSqlitePhysicalCorruptionError(error)
-        ) {
-          throw toIndexError(error);
-        }
-      }
-    } else {
-      closeDbQuietly(db);
-      db = null;
-    }
-
-    // Verified physical corruption only: replace the physical file via staging.
-    const finalScan =
-      scan ?? (await scanStoreForIndex(storePath, new Map(), config.logger));
-    const freshDb = await rebuildViaStagingFile(
-      storePath,
-      finalScan.recordsToUpsert,
-      config,
-    );
-    const index = new MemoryIndex(storePath, freshDb, config);
-    return {
-      index,
-      action: "rebuilt",
-      stats: {
-        indexed: finalScan.recordsToUpsert.length,
-        added: finalScan.recordsToUpsert.length,
-        updated: 0,
-        unchanged: 0,
-        removed: 0,
-        skipped: finalScan.skipped,
-      },
-    };
   } catch (error) {
     throw toIndexError(error);
   }
+}
+
+export function startIndex(
+  storePath: string,
+  options?: IndexOptions,
+): Promise<StartIndexResult> {
+  return syncIndex(storePath, options, false);
 }
 
 export async function openIndex(
   storePath: string,
   options?: OpenIndexOptions,
 ): Promise<MemoryIndex> {
+  let db: DatabaseSync | undefined;
   try {
     const mode = options?.mode ?? "start";
-    if (mode !== "start" && mode !== "readonly") {
+    if (mode === "start") return (await startIndex(storePath, options)).index;
+    if (mode !== "readonly")
       throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
-    }
-
-    if (mode === "start") {
-      const started = await startIndex(storePath, options);
-      return started.index;
-    }
 
     const config = resolveIndexConfig(options);
-    const realStorePath = await ensureStoreDirectory(storePath);
-    const { realDir: realIdxDir } = await verifyExistingIndexDirectory(
-      storePath,
-      realStorePath,
+    const { targetPath } = await resolveIndexTarget(storePath, false);
+    const connection = connectIndex(targetPath, config, true);
+    db = connection;
+    const usable = retrySqliteLocked(config.busyTimeoutMs, () =>
+      runReadSnapshot(connection, () =>
+        isDatabaseUsable(
+          connection,
+          INDEX_SCHEMA_VERSION,
+          config.safetyRulesVersion,
+          true,
+        ),
+      ),
     );
-
-    const targetPath = indexFilePath(storePath);
-    const fileState = await inspectTargetIndexFile(targetPath, realIdxDir);
-    if (fileState !== "sqlite_header") {
-      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    }
-
-    let db: DatabaseSync | null = null;
-    try {
-      db = new DatabaseSync(targetPath);
-      applyConnectionPragmas(db, config.busyTimeoutMs, { setWal: false });
-      const jmRow = db.prepare("PRAGMA journal_mode").get() as
-        { journal_mode?: unknown } | undefined;
-      if (
-        typeof jmRow?.journal_mode !== "string" ||
-        jmRow.journal_mode.toLowerCase() !== "wal"
-      ) {
-        throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-      }
-      const health = checkDatabaseHealth(
-        db,
-        INDEX_SCHEMA_VERSION,
-        config.safetyRulesVersion,
-        { checkFtsIntegrity: false },
-      );
-      if (!health.ok) {
-        throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-      }
-      return new MemoryIndex(storePath, db, config, true);
-    } catch (error) {
-      closeDbQuietly(db);
-      throw toIndexError(error);
-    }
+    if (!usable) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    return new MemoryIndex(storePath, connection, config, true);
   } catch (error) {
+    closeDbQuietly(db);
     throw toIndexError(error);
   }
 }
@@ -1745,86 +1382,7 @@ export async function rebuildIndex(
   storePath: string,
   options?: IndexOptions,
 ): Promise<IndexSyncStats> {
-  try {
-    const config = resolveIndexConfig(options);
-    const realStorePath = await ensureStoreDirectory(storePath);
-    const { realDir: realIdxDir } = await ensureIndexDirectory(
-      storePath,
-      realStorePath,
-    );
-    const targetPath = indexFilePath(storePath);
-
-    const fileState = await inspectTargetIndexFile(targetPath, realIdxDir);
-    const scan = await scanStoreForIndex(storePath, new Map(), config.logger);
-
-    if (fileState !== "missing") {
-      let existingDb: DatabaseSync | null = null;
-      let needsPhysicalReplacement = fileState === "not_sqlite";
-
-      if (!needsPhysicalReplacement) {
-        try {
-          existingDb = new DatabaseSync(targetPath);
-          applyConnectionPragmas(existingDb, config.busyTimeoutMs, {
-            setWal: true,
-          });
-          const qcRows = existingDb.prepare("PRAGMA quick_check(1)").all() as {
-            quick_check?: unknown;
-          }[];
-          if (qcRows.length === 1 && qcRows[0]?.quick_check === "ok") {
-            rebuildInPlace(
-              existingDb,
-              scan.recordsToUpsert,
-              config.safetyRulesVersion,
-            );
-            closeDbQuietly(existingDb);
-            existingDb = null;
-            return {
-              indexed: scan.recordsToUpsert.length,
-              added: scan.recordsToUpsert.length,
-              updated: 0,
-              unchanged: 0,
-              removed: 0,
-              skipped: scan.skipped,
-            };
-          }
-          needsPhysicalReplacement = true;
-        } catch (error) {
-          if (isSqliteBusyOrLockedError(error)) {
-            throw new IndexError(
-              INDEX_ERROR_CODES.INDEX_FAILED,
-              "Memory index is busy or locked",
-            );
-          }
-          if (isSqlitePhysicalCorruptionError(error)) {
-            needsPhysicalReplacement = true;
-          } else {
-            throw toIndexError(error);
-          }
-        } finally {
-          closeDbQuietly(existingDb);
-        }
-      }
-
-      if (!needsPhysicalReplacement) {
-        throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-      }
-    }
-
-    const freshDb = await rebuildViaStagingFile(
-      storePath,
-      scan.recordsToUpsert,
-      config,
-    );
-    closeDbQuietly(freshDb);
-    return {
-      indexed: scan.recordsToUpsert.length,
-      added: scan.recordsToUpsert.length,
-      updated: 0,
-      unchanged: 0,
-      removed: 0,
-      skipped: scan.skipped,
-    };
-  } catch (error) {
-    throw toIndexError(error);
-  }
+  const result = await syncIndex(storePath, options, true);
+  result.index.close();
+  return result.stats;
 }
