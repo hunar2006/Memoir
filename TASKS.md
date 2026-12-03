@@ -20,12 +20,14 @@ Done when: docs merged, Phase 1 blocking decisions made, toolchain runs on Windo
 
 Done when: Claude Desktop and Claude Code can save and find a memory.
 
+Team for this phase (owner, 2026-12-03): the Supervisor role is split. Neon builds; Sol 6.2 approves briefs and reviews every PR (AGENTS.md section 4); SWE-2.1 takes trivial docs and config tasks; Opus 5.5 is consulted only, for open brief questions, SPEC disagreements and one whole phase review before P1-06. A model never reviews its own code. "Supervisor" in the Owner column below means Sol for reviews, and Opus with the owner for P1-06.
+
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P1-01 | Memory file format: frontmatter parse and write, ULID ids from `crypto`, slug and tag validation, default store path, atomic write | Builder | `src/store/**`, `tests/store/**` | round trip keeps every field; bad slugs, Windows device names and `..` rejected | `tests/store` | todo |
-| P1-02 | SQLite FTS5 index with `node:sqlite`: schema, rebuild from files, incremental add, query quoting, AND then OR | Builder | `src/index/**`, `tests/index/**` | rebuild matches files; FTS syntax in a query cannot error | `tests/index` | todo |
-| P1-03 | Write lock for several server processes | Builder | `src/store/lock*`, `tests/store/**` | two concurrent saves both land, no corrupt file; stale lock recovered | `tests/store` | todo |
-| P1-04 | MCP stdio server with the four tools, exact schemas and descriptions from SPEC 7, identity from `MEMOIR_CLIENT` | Builder | `src/server/**`, `src/tools/**`, `src/cli/**`, `tests/tools/**` | tool list and schemas match SPEC; unknown args rejected; missing env returns `CLIENT_UNIDENTIFIED` | `tests/tools` | todo |
+| P1-01 | Memory file format: frontmatter parse and write, ULID ids from `crypto`, slug and tag validation, default store path, atomic write | Builder | `src/store/**` and `tests/store/**` except the lock paths of P1-03, `package.json` and lockfile (`yaml` only, D-43) | round trip keeps every field; bad slugs, Windows device names and `..` rejected | `tests/store` | todo |
+| P1-02 | SQLite FTS5 index with `node:sqlite`: schema, rebuild from files, incremental add, query quoting, AND then OR, body hash lookup for duplicates (D-40) | Builder | `src/index/**`, `tests/index/**` | rebuild matches files; FTS syntax in a query cannot error | `tests/index` | todo |
+| P1-03 | Write lock for several server processes | Builder | `src/store/lock*`, `tests/store/lock/**` | two concurrent saves both land, no corrupt file; stale lock recovered | `tests/store/lock` | todo |
+| P1-04 | MCP stdio server with the four tools, exact schemas and descriptions from SPEC 7, identity from `MEMOIR_CLIENT` | Builder | `src/server/**`, `src/tools/**`, `src/cli/**`, `tests/tools/**`, `package.json` and lockfile (`bin`, MCP SDK and `ajv` only, D-43) | tool list and schemas match SPEC; unknown args rejected; missing env returns `CLIENT_UNIDENTIFIED`; oversized content returns `CONTENT_TOO_LARGE` (D-30); an exact duplicate returns warning `DUPLICATE` (D-40); read results carry `notice` (D-33) | `tests/tools` | todo |
 | P1-05 | Local dev setup guide for Claude Desktop and Claude Code on Windows | Small | `docs/setup/**` | Supervisor follows it on a clean config | none | todo |
 | P1-06 | Phase check: save in Claude Desktop, find it from Claude Code (and back) | Supervisor with owner | `docs/handoffs/**` | both directions work on Windows | manual | todo |
 
@@ -40,8 +42,9 @@ Done when: a poisoned save lands in review and a read only client cannot write.
 | P2-03 | Save pipeline: order from SPEC 9.1, secret refusal, three tiers, `review/` folder, `flags` field | Builder | `src/safety/**`, `src/tools/save*`, `src/store/**`, `tests/safety/**` | secrets never touch disk or logs; tiers follow cutoffs from DECISIONS | `tests/safety`, `tests/tools` | blocked (P2-01) |
 | P2-04 | Memory profile with configurable weight overrides | Builder (values from Supervisor) | `src/safety/profile*`, `tests/safety/**` | profile values come from DECISIONS, none hardcoded without a decision | `tests/safety` | blocked (OQ-9) |
 | P2-05 | Permissions: load, cache by mtime, fail closed, enforce read, write, projects | Builder | `src/permissions/**`, `src/tools/**`, `tests/permissions/**` | read only client gets `PERMISSION_DENIED` on save; unreadable project returns `NOT_FOUND` | `tests/permissions` | todo |
-| P2-06 | Search result marking with writer and escaping (SPEC 8) | Builder | `src/tools/**`, `tests/tools/**` | stored text cannot close or fake a `<memory>` tag; writer always shown | `tests/tools` | todo |
+| P2-06 | Search result marking with writer and escaping (SPEC 8). P1-04 already builds items 1, 3 and 4; this task adds item 2 (hidden code points shown escaped) and rechecks the rest with the safety layer in place | Builder | `src/tools/**`, `tests/tools/**` | stored text cannot close or fake a `<memory>` tag; writer always shown | `tests/tools` | todo |
 | P2-08 | Index time check (SPEC 10.1): rebuild and reconcile run the checks; secret and review tier files stay out of the index, untouched; external files get writer `external` (D-29) | Builder | `src/index/**`, `src/safety/**`, `src/store/**`, `tests/index/**` | a hand added poisoned file is never returned; a hand edit cannot clear a flag; a file with a secret is not indexed or changed | `tests/index`, `tests/safety` | blocked (P2-03) |
+| P2-09 | `memoir init --client <id>` (D-31, SPEC 6 item 7): creates the store and a deny all `permissions.yaml` with an entry per named client; never overwrites an existing file | Builder | `src/cli/**`, `src/permissions/**`, `tests/cli/**` | a fresh store denies every client not named; a second run does not overwrite the permissions file | `tests/cli` | blocked (P2-05) |
 | P2-07 | Safety review: line by line, run attack examples | Supervisor | `docs/handoffs/**` | poisoned save lands in review; read only client cannot write | full suite (ask owner) | todo |
 
 ## Phase 3: Evaluation set
@@ -60,10 +63,10 @@ Done when: a real ChatGPT export imports cleanly on Windows.
 
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P4-01 | Git commit per save (SPEC 11): author is the writer, message format, only its own paths staged, rollback on a failed commit, save without history and one `GIT_UNAVAILABLE` warning when git is missing, catchup and `adopt(external)` commits | Builder | `src/git/**`, `src/tools/save*`, `tests/git/**` | one commit per save with correct writer; failed commit leaves no file; with git missing the save lands and warns once per process | `tests/git` | blocked (OQ-17) |
+| P4-01 | Git commit per save (SPEC 11): author is the writer, message format, only its own paths staged, rollback on a failed commit, save without history and one `GIT_UNAVAILABLE` warning when git is missing, catchup and `adopt(external)` commits | Builder | `src/git/**`, `src/tools/save*`, `tests/git/**` | one commit per save with correct writer; failed commit leaves no file; with git missing the save lands and warns once per process | `tests/git` | todo |
 | P4-02 | Inspect the owner's real ChatGPT export locally and decide what imports | Head with Supervisor and owner | `DECISIONS.md`, `SPEC.md` | OQ-19 decided | none | todo |
-| P4-03 | ChatGPT ZIP importer: in memory read, path and size limits, same pipeline, `--dry-run` | Builder | `src/importers/chatgpt*`, `src/cli/**`, `tests/importers/**` (synthetic ZIPs only) | zip slip and oversize rejected; secrets refused per item | `tests/importers` | blocked (P4-02, OQ-20) |
-| P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per OQ-21; secrets refused per item | `tests/importers` | blocked (OQ-21) |
+| P4-03 | ChatGPT ZIP importer: in memory read, path and size limits, same pipeline, `--dry-run` | Builder | `src/importers/chatgpt*`, `src/cli/**`, `tests/importers/**` (synthetic ZIPs only), `package.json` and lockfile (`yauzl` only, D-37) | zip slip and oversize rejected; secrets refused per item | `tests/importers` | blocked (P4-02) |
+| P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per D-38; secrets refused per item | `tests/importers` | todo |
 | P4-05 | Phase check: import a real ChatGPT export on Windows | Supervisor with owner | `docs/handoffs/**` | import completes, counts reported, no secret stored | manual | todo |
 
 ## Phase 5: More clients and a skill
@@ -93,3 +96,7 @@ Publishing to npm is done by the owner.
 ## Phase 7: Later (not scheduled)
 
 Remote mode with OAuth, sync across a user's own devices, Palizade's ML scanner as an optional plugin. No tasks until the Head opens this phase.
+
+## Not yet placed
+
+`memoir approve <id>` (D-42, SPEC 9.6 item 5) has no task. It needs the review folder (P2-03), the 10.1 check (P2-08) and, for its commit, git (P4-01). The Head decides which phase it belongs to.

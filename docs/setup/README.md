@@ -17,7 +17,7 @@ The id names the client in `permissions.yaml` and in history. Any value matching
 
 1. Node 22.13 or newer. Check with `node --version`.
 2. Git, optional. Without it saves still work but have no history (D-28, phase 4). On Windows that means Git for Windows.
-3. An entry for the client in `<store>\permissions.yaml` (SPEC 6). The shipped defaults deny everything. How that file is first created is still open (OQ-6).
+3. From phase 2 on, an entry for the client in `<store>\permissions.yaml` (SPEC 6); the shipped defaults deny everything. Phase 1 builds have no permissions layer yet. `memoir init --client <id>` will create it (D-31, built in phase 2).
 
 ## Where to keep the store
 
