@@ -24,9 +24,9 @@ Team for this phase (owner, 2026-12-03): the Supervisor role is split. Neon buil
 
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P1-01 | Memory file format: frontmatter parse and write, ULID ids from `crypto`, slug and tag validation, default store path, atomic write | Builder | `src/store/**` and `tests/store/**` except the lock paths of P1-03, `package.json` and lockfile (`yaml` only, D-43) | round trip keeps every field; bad slugs, Windows device names and `..` rejected | `tests/store` | in progress |
-| P1-02 | SQLite FTS5 index with `node:sqlite`: schema, rebuild from files, incremental add, query quoting, AND then OR, body hash lookup for duplicates (D-40) | Builder | `src/index/**`, `tests/index/**` | rebuild matches files; FTS syntax in a query cannot error | `tests/index` | todo |
-| P1-03 | Write lock for several server processes | Builder | `src/store/lock*`, `tests/store/lock/**` | two concurrent saves both land, no corrupt file; stale lock recovered | `tests/store/lock` | in progress |
+| P1-01 | Memory file format: frontmatter parse and write, ULID ids from `crypto`, slug and tag validation, default store path, atomic write | Builder | `src/store/**` and `tests/store/**` except the lock paths of P1-03, `package.json` and lockfile (`yaml` only, D-43) | round trip keeps every field; bad slugs, Windows device names and `..` rejected | `tests/store` | done (PR #6) |
+| P1-02 | SQLite FTS5 index with `node:sqlite`: schema, rebuild from files, incremental add, query quoting, AND then OR, body hash lookup for duplicates (D-40) | Builder | `src/index/**`, `tests/index/**` | rebuild matches files; FTS syntax in a query cannot error | `tests/index` | in review (PR #8) |
+| P1-03 | Write lock for several server processes | Builder | `src/store/lock*`, `tests/store/lock/**` | two concurrent saves both land, no corrupt file; stale lock recovered | `tests/store/lock` | done (PR #7) |
 | P1-04 | MCP stdio server with the four tools, exact schemas and descriptions from SPEC 7, identity from `MEMOIR_CLIENT` | Builder | `src/server/**`, `src/tools/**`, `src/cli/**`, `tests/tools/**`, `package.json` and lockfile (`bin`, MCP SDK and `ajv` only, D-43) | tool list and schemas match SPEC; unknown args rejected; missing env returns `CLIENT_UNIDENTIFIED`; oversized content returns `CONTENT_TOO_LARGE` (D-30); an exact duplicate returns warning `DUPLICATE` (D-40); read results carry `notice` (D-33) | `tests/tools` | todo |
 | P1-05 | Local dev setup guide for Claude Desktop and Claude Code on Windows | Small | `docs/setup/**` | Supervisor follows it on a clean config | none | todo |
 | P1-06 | Phase check: save in Claude Desktop, find it from Claude Code (and back) | Supervisor with owner | `docs/handoffs/**` | both directions work on Windows | manual | todo |
@@ -37,8 +37,8 @@ Done when: a poisoned save lands in review and a read only client cannot write.
 
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P2-01 | Seed evaluation set for first cutoffs (D-49) | Supervisor | `evals/**` | seed set labeled per docs/evals | none | todo |
-| P2-02 | Port Palizade detectors: heuristic, hidden Unicode helpers, secret patterns, with license headers per D-46 | Builder | `src/safety/vendor/palizade/**`, `tests/safety/vendor/**` | ported tests pass; no ML, shell or egress code; no new dependency | `tests/safety` | todo |
+| P2-01 | Seed evaluation set for first cutoffs (D-49) | Supervisor | `evals/**` | seed set labeled per docs/evals | none | in progress |
+| P2-02 | Port Palizade detectors: heuristic, hidden Unicode helpers, secret patterns, with license headers per D-46 | Builder | `src/safety/vendor/palizade/**`, `tests/safety/vendor/**` | ported tests pass; no ML, shell or egress code; no new dependency | `tests/safety` | in progress |
 | P2-03 | Save pipeline: order from SPEC 9.1, secret refusal, three tiers, `review/` folder, `flags` field | Builder | `src/safety/**`, `src/tools/save*`, `src/store/**`, `tests/safety/**` | secrets never touch disk or logs; tiers follow cutoffs from DECISIONS | `tests/safety`, `tests/tools` | blocked (P2-01, P2-02) |
 | P2-04 | Memory profile with configurable weight overrides | Builder (values from Supervisor) | `src/safety/profile*`, `tests/safety/**` | profile values come from DECISIONS, none hardcoded without a decision | `tests/safety` | blocked (P2-01, P2-02; values close OQ-9) |
 | P2-05 | Permissions: load, cache by mtime, fail closed, enforce read, write, projects | Builder | `src/permissions/**`, `src/tools/**`, `tests/permissions/**` | read only client gets `PERMISSION_DENIED` on save; unreadable project returns `NOT_FOUND` | `tests/permissions` | todo |
@@ -54,7 +54,7 @@ Done when: we can report catch rate and false flag rate.
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
 | P3-01 | Labeled set: clean, poisoned, tricky real preferences, fake secrets; tuning and held out splits | Supervisor | `evals/**` | categories and counts recorded in docs/evals | none | todo |
-| P3-02 | Eval runner: reads `evals/`, reports catch rate, false flag rate, secret refusal rate, per tier | Builder (code only) | `scripts/eval/**`, `tests/eval/**` | report matches hand count on a small sample; runner never writes to `evals/` | `tests/eval` | todo |
+| P3-02 | Eval runner: reads `evals/`, reports catch rate, false flag rate, secret refusal rate, per tier | Builder (code only) | `scripts/eval/**`, `tests/eval/**`, `docs/handoffs/P3-02.md` | report matches hand count on a small sample; runner never writes to `evals/` | `tests/eval` | todo |
 | P3-03 | Calibrate cutoffs and profile weights on the tuning split; report on held out | Supervisor proposes, Head decides, Builder applies | `DECISIONS.md` (Head), `src/safety/config*` (Builder) | values recorded with the held out report | full eval run (ask owner) | todo |
 
 ## Phase 4: History and importers
@@ -63,7 +63,7 @@ Done when: a real ChatGPT export imports cleanly on Windows.
 
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P4-01 | Git commit per save (SPEC 11): author is the writer, message format, only its own paths staged, rollback on a failed commit, save without history and one `GIT_UNAVAILABLE` warning when git is missing, catchup and `adopt(external)` commits | Builder | `src/git/**`, `src/tools/save*`, `tests/git/**` | one commit per save with correct writer; failed commit leaves no file; with git missing the save lands and warns once per process | `tests/git` | todo |
+| P4-01 | Git commit per save (SPEC 11): author is the writer, message format, only its own paths staged, rollback on a failed commit, save without history and one `GIT_UNAVAILABLE` warning when git is missing, catchup and `adopt(external)` commits | Builder | `src/git/**`, `tests/git/**`, `docs/handoffs/P4-01.md` (standalone library first; wiring into save waits for P2-03) | one commit per save with correct writer; failed commit leaves no file; with git missing the save lands and warns once per process | `tests/git` | todo |
 | P4-02 | Inspect the owner's real ChatGPT export locally and decide what imports | Head with Supervisor and owner | `DECISIONS.md`, `SPEC.md` | OQ-19 decided | none | todo |
 | P4-03 | ChatGPT ZIP importer: in memory read, path and size limits, same pipeline, `--dry-run` | Builder | `src/importers/chatgpt*`, `src/cli/**`, `tests/importers/**` (synthetic ZIPs only), `package.json` and lockfile (`yauzl` only, D-37) | zip slip and oversize rejected; secrets refused per item | `tests/importers` | blocked (P4-02) |
 | P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per D-38; secrets refused per item | `tests/importers` | todo |
