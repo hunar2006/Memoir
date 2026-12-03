@@ -1,0 +1,138 @@
+import fs from "node:fs/promises";
+import type { MemoryIndex } from "../index/index.js";
+import {
+  formatCreated,
+  generateId,
+  normalizeLineEndings,
+  projectDir,
+  projectsDir,
+  writeMemoryFile,
+  type MemoryFile,
+  type MemoryStatus,
+} from "../store/index.js";
+import { LOCK_TIMEOUT_CODE, withWriteLock } from "../store/lock.js";
+import type { ToolContext } from "./context.js";
+import {
+  errorCode,
+  storeUnavailable,
+  ToolError,
+  toolSuccess,
+} from "./errors.js";
+import type { SaveMemoryInput } from "./schemas.js";
+
+type SaveWarning = "DUPLICATE" | "INDEX_STALE";
+
+function saveResult(
+  record: {
+    id: string;
+    project: string;
+    status: MemoryStatus;
+    flags?: string[];
+  },
+  warning?: SaveWarning,
+) {
+  const { id, project, status, flags = [] } = record;
+  const action = warning === "DUPLICATE" ? "Already saved" : "Saved";
+  return toolSuccess(
+    `${action} memory ${id} in ${project}.${warning ? ` ${warning}.` : ""}`,
+    {
+      id,
+      project,
+      status,
+      flags,
+      searchable: status !== "review",
+      ...(warning ? { warnings: [warning] } : {}),
+    },
+  );
+}
+
+async function ensureDirectory(dir: string): Promise<void> {
+  try {
+    await fs.mkdir(dir);
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") throw error;
+    if (!(await fs.lstat(dir)).isDirectory())
+      throw new ToolError("STORE_UNAVAILABLE");
+  }
+}
+
+export async function saveMemory(
+  context: ToolContext,
+  client: string,
+  input: SaveMemoryInput,
+) {
+  // P2-03 applies the save safety pipeline here before taking the write lock.
+  let written: MemoryFile | undefined;
+  let completed: ReturnType<typeof saveResult> | undefined;
+  try {
+    return await withWriteLock(context.storePath, async (lock) => {
+      const body = Buffer.from(
+        normalizeLineEndings(input.content),
+        "utf8",
+      ).toString("utf8");
+      const tags = input.tags ?? [];
+      let index: MemoryIndex | undefined;
+      let existing;
+      try {
+        index = await context.writableIndex(lock);
+        try {
+          existing = index.findDuplicate(input.project, body, tags);
+        } catch (error) {
+          if (errorCode(error) !== "INDEX_CLOSED") throw error;
+          context.invalidateIndex();
+          index = await context.writableIndex(lock);
+          existing = index.findDuplicate(input.project, body, tags);
+        }
+      } catch (error) {
+        context.invalidateIndex();
+        if (errorCode(error) === "STORE_UNAVAILABLE") throw error;
+        index = undefined;
+      }
+
+      if (existing) {
+        await lock.assertHeld();
+        return (completed = saveResult(existing, "DUPLICATE"));
+      }
+
+      const memory: MemoryFile = {
+        id: generateId(),
+        project: input.project,
+        tags,
+        writer: client,
+        created: formatCreated(new Date()),
+        status: "active",
+        body,
+      };
+      await ensureDirectory(projectsDir(context.storePath));
+      await ensureDirectory(projectDir(context.storePath, memory.project));
+      await lock.assertHeld();
+      await writeMemoryFile(context.storePath, memory, {
+        beforeRename: () => lock.assertHeld(),
+      });
+      written = memory;
+
+      if (!index) return (completed = staleSave(memory));
+      await lock.assertHeld();
+      await index.addMemory(memory.project, memory.id);
+      return (completed = saveResult(memory));
+    });
+  } catch (error) {
+    if (completed) {
+      process.stderr.write("[memoir] LOCK_RELEASE_FAILED\n");
+      return completed;
+    }
+    if (written) {
+      context.invalidateIndex();
+      return staleSave(written);
+    }
+    if (errorCode(error) === LOCK_TIMEOUT_CODE)
+      throw new ToolError("LOCK_TIMEOUT");
+    if (storeUnavailable(error)) throw new ToolError("STORE_UNAVAILABLE");
+    throw error;
+  }
+}
+
+function staleSave(memory: MemoryFile) {
+  process.stderr.write(`[memoir] id=${memory.id} INDEX_STALE\n`);
+  return saveResult(memory, "INDEX_STALE");
+}

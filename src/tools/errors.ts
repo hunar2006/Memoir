@@ -1,0 +1,77 @@
+import { isIndexError } from "../index/index.js";
+import { StoreFileError } from "../store/index.js";
+
+const messages = {
+  INVALID_INPUT: "Invalid tool arguments.",
+  CLIENT_UNIDENTIFIED: "Set MEMOIR_CLIENT to a valid, non-reserved client id.",
+  NOT_FOUND: "Project not found.",
+  CONTENT_TOO_LARGE: "Memory content exceeds 8,000 Unicode code points.",
+  STORE_UNAVAILABLE:
+    "The memory store must exist and be writable. Check MEMOIR_HOME.",
+  LOCK_TIMEOUT: "Timed out waiting for the store write lock.",
+  INDEX_FAILED: "The memory index is unavailable. Try memoir reindex.",
+  INTERNAL: "An internal error occurred.",
+};
+
+type ToolErrorCode = keyof typeof messages;
+
+export class ToolError extends Error {
+  readonly code: ToolErrorCode;
+
+  constructor(code: ToolErrorCode) {
+    super(messages[code]);
+    this.code = code;
+  }
+}
+
+export function toolFailure(code: ToolErrorCode) {
+  const message = messages[code];
+  process.stderr.write(`[memoir] ${code}\n`);
+  return {
+    isError: true,
+    content: [{ type: "text" as const, text: message }],
+    structuredContent: { error: { code, message } },
+  };
+}
+
+export function toolSuccess(
+  text: string,
+  structuredContent: Record<string, unknown>,
+) {
+  return { content: [{ type: "text" as const, text }], structuredContent };
+}
+
+export function errorCode(error: unknown): string | undefined {
+  if (
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof error.code === "string"
+  ) {
+    return error.code;
+  }
+}
+
+export function storeUnavailable(error: unknown): boolean {
+  const code =
+    error instanceof StoreFileError ? error.osCode : errorCode(error);
+  return (
+    code !== undefined &&
+    ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EROFS"].includes(code)
+  );
+}
+
+export function failureCode(error: unknown): ToolErrorCode {
+  if (error instanceof ToolError) return error.code;
+  if (isIndexError(error)) {
+    switch (error.code) {
+      case "INVALID_QUERY":
+      case "INVALID_CURSOR":
+      case "INVALID_FILTER":
+        return "INVALID_INPUT";
+      case "INDEX_FAILED":
+        return "INDEX_FAILED";
+    }
+  }
+  return "INTERNAL";
+}
