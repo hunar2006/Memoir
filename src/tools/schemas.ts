@@ -1,33 +1,22 @@
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { Ajv, type ValidateFunction } from "ajv";
-import {
-  MAX_BODY_CODE_POINTS,
-  WINDOWS_DEVICE_NAMES,
-  countCodePoints,
-} from "../store/index.js";
-import {
-  INVALID_DEVICE_PROJECT_MESSAGE,
-  TOOL_ERROR_CODES,
-  ToolError,
-  type ToolWarningCode,
-} from "./errors.js";
+import { ToolError } from "./errors.js";
+import { MEMORY_NOTICE } from "./render-memory.js";
 
-export const TOOL_NAMES = [
+const names = [
   "save_memory",
   "search_memory",
   "get_project",
   "list_memories",
 ] as const;
-
-export type ToolName = (typeof TOOL_NAMES)[number];
-
-const TOOL_NAME_SET: ReadonlySet<string> = new Set(TOOL_NAMES);
+export type ToolName = (typeof names)[number];
 
 export function isToolName(value: string): value is ToolName {
-  return TOOL_NAME_SET.has(value);
+  return names.some((name) => name === value);
 }
 
 // Copied character-for-character from SPEC.md section 7 (AGENTS.md hard rule 4).
-export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
+const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   save_memory:
     "Saves a short note to the user's local memory store under a project. Each save is checked for secrets and prompt injection. Secrets are refused, and suspicious notes are flagged or held for the user's review. The writer is taken from the server configuration.",
   search_memory:
@@ -39,8 +28,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
 };
 
 // Exact JSON Schema objects from SPEC.md section 7 (D-30, D-43).
-export const SAVE_MEMORY_INPUT_SCHEMA = {
-  type: "object",
+const SAVE_MEMORY_INPUT_SCHEMA = {
+  type: "object" as const,
   additionalProperties: false,
   required: ["content", "project"],
   properties: {
@@ -56,10 +45,10 @@ export const SAVE_MEMORY_INPUT_SCHEMA = {
       items: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,31}$" },
     },
   },
-} as const;
+};
 
-export const SEARCH_MEMORY_INPUT_SCHEMA = {
-  type: "object",
+const SEARCH_MEMORY_INPUT_SCHEMA = {
+  type: "object" as const,
   additionalProperties: false,
   required: ["query"],
   properties: {
@@ -75,10 +64,10 @@ export const SEARCH_MEMORY_INPUT_SCHEMA = {
     },
     limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
   },
-} as const;
+};
 
-export const GET_PROJECT_INPUT_SCHEMA = {
-  type: "object",
+const GET_PROJECT_INPUT_SCHEMA = {
+  type: "object" as const,
   additionalProperties: false,
   required: ["project"],
   properties: {
@@ -89,10 +78,10 @@ export const GET_PROJECT_INPUT_SCHEMA = {
     limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
     cursor: { type: "string" },
   },
-} as const;
+};
 
-export const LIST_MEMORIES_INPUT_SCHEMA = {
-  type: "object",
+const LIST_MEMORIES_INPUT_SCHEMA = {
+  type: "object" as const,
   additionalProperties: false,
   properties: {
     project: {
@@ -109,11 +98,9 @@ export const LIST_MEMORIES_INPUT_SCHEMA = {
     limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
     cursor: { type: "string" },
   },
-} as const;
+};
 
-export const TOOL_INPUT_SCHEMAS: Readonly<
-  Record<ToolName, Record<string, unknown>>
-> = {
+const TOOL_INPUT_SCHEMAS: Record<ToolName, Tool["inputSchema"]> = {
   save_memory: SAVE_MEMORY_INPUT_SCHEMA,
   search_memory: SEARCH_MEMORY_INPUT_SCHEMA,
   get_project: GET_PROJECT_INPUT_SCHEMA,
@@ -121,7 +108,7 @@ export const TOOL_INPUT_SCHEMAS: Readonly<
 };
 
 const MEMORY_RECORD_OUTPUT_SCHEMA = {
-  type: "object",
+  type: "object" as const,
   additionalProperties: false,
   required: [
     "id",
@@ -143,10 +130,10 @@ const MEMORY_RECORD_OUTPUT_SCHEMA = {
     flags: { type: "array", items: { type: "string" } },
     content: { type: "string" },
   },
-} as const;
+};
 
 const LIST_MEMORY_ITEM_OUTPUT_SCHEMA = {
-  type: "object",
+  type: "object" as const,
   additionalProperties: false,
   required: [
     "id",
@@ -168,10 +155,10 @@ const LIST_MEMORY_ITEM_OUTPUT_SCHEMA = {
     flags: { type: "array", items: { type: "string" } },
     preview: { type: "string" },
   },
-} as const;
+};
 
-export const SAVE_MEMORY_OUTPUT_SCHEMA = {
-  type: "object",
+const SAVE_MEMORY_OUTPUT_SCHEMA = {
+  type: "object" as const,
   additionalProperties: false,
   required: ["id", "project", "status", "flags", "searchable"],
   properties: {
@@ -183,27 +170,28 @@ export const SAVE_MEMORY_OUTPUT_SCHEMA = {
     commit: { type: "string" },
     warnings: {
       type: "array",
+      minItems: 1,
       items: {
         type: "string",
         enum: ["INDEX_STALE", "GIT_UNAVAILABLE", "DUPLICATE"],
       },
     },
   },
-} as const;
+};
 
-export const SEARCH_MEMORY_OUTPUT_SCHEMA = {
-  type: "object",
+const SEARCH_MEMORY_OUTPUT_SCHEMA = {
+  type: "object" as const,
   additionalProperties: false,
   required: ["notice", "results", "truncated"],
   properties: {
-    notice: { type: "string" },
+    notice: { type: "string", const: MEMORY_NOTICE },
     results: { type: "array", items: MEMORY_RECORD_OUTPUT_SCHEMA },
     truncated: { type: "boolean" },
   },
-} as const;
+};
 
-export const GET_PROJECT_OUTPUT_SCHEMA = {
-  type: "object",
+const GET_PROJECT_OUTPUT_SCHEMA = {
+  type: "object" as const,
   additionalProperties: false,
   required: [
     "notice",
@@ -215,10 +203,10 @@ export const GET_PROJECT_OUTPUT_SCHEMA = {
     "next_cursor",
   ],
   properties: {
-    notice: { type: "string" },
+    notice: { type: "string", const: MEMORY_NOTICE },
     project: { type: "string" },
     counts: {
-      type: "object",
+      type: "object" as const,
       additionalProperties: false,
       required: ["active", "flagged"],
       properties: {
@@ -231,188 +219,97 @@ export const GET_PROJECT_OUTPUT_SCHEMA = {
     memories: { type: "array", items: MEMORY_RECORD_OUTPUT_SCHEMA },
     next_cursor: { type: ["string", "null"] },
   },
-} as const;
+};
 
-export const LIST_MEMORIES_OUTPUT_SCHEMA = {
-  type: "object",
+const LIST_MEMORIES_OUTPUT_SCHEMA = {
+  type: "object" as const,
   additionalProperties: false,
   required: ["notice", "projects", "items", "next_cursor"],
   properties: {
-    notice: { type: "string" },
+    notice: { type: "string", const: MEMORY_NOTICE },
     projects: { type: "array", items: { type: "string" } },
     items: { type: "array", items: LIST_MEMORY_ITEM_OUTPUT_SCHEMA },
     next_cursor: { type: ["string", "null"] },
   },
-} as const;
+};
 
-export const TOOL_OUTPUT_SCHEMAS: Readonly<
-  Record<ToolName, Record<string, unknown>>
-> = {
+const TOOL_OUTPUT_SCHEMAS: Record<ToolName, Tool["inputSchema"]> = {
   save_memory: SAVE_MEMORY_OUTPUT_SCHEMA,
   search_memory: SEARCH_MEMORY_OUTPUT_SCHEMA,
   get_project: GET_PROJECT_OUTPUT_SCHEMA,
   list_memories: LIST_MEMORIES_OUTPUT_SCHEMA,
 };
 
-export interface ToolDefinition {
-  readonly name: ToolName;
-  readonly description: string;
-  readonly inputSchema: Record<string, unknown>;
-  readonly outputSchema: Record<string, unknown>;
-}
-
-export const TOOL_DEFINITIONS: readonly ToolDefinition[] = TOOL_NAMES.map(
-  (name) => ({
-    name,
-    description: TOOL_DESCRIPTIONS[name],
-    inputSchema: TOOL_INPUT_SCHEMAS[name],
-    outputSchema: TOOL_OUTPUT_SCHEMAS[name],
-  }),
-);
+export const TOOL_DEFINITIONS: Tool[] = names.map((name) => ({
+  name,
+  description: TOOL_DESCRIPTIONS[name],
+  inputSchema: TOOL_INPUT_SCHEMAS[name],
+  outputSchema: TOOL_OUTPUT_SCHEMAS[name],
+}));
 
 export interface SaveMemoryInput {
-  readonly content: string;
-  readonly project: string;
-  readonly tags?: readonly string[];
+  content: string;
+  project: string;
+  tags?: string[];
 }
 
 export interface SearchMemoryInput {
-  readonly query: string;
-  readonly project?: string;
-  readonly tags?: readonly string[];
-  readonly limit?: number;
+  query: string;
+  project?: string;
+  tags?: string[];
+  limit: number;
 }
 
 export interface GetProjectInput {
-  readonly project: string;
-  readonly limit?: number;
-  readonly cursor?: string;
+  project: string;
+  limit: number;
+  cursor?: string;
 }
 
 export interface ListMemoriesInput {
-  readonly project?: string;
-  readonly tags?: readonly string[];
-  readonly writer?: string;
-  readonly status?: "active" | "flagged";
-  readonly limit?: number;
-  readonly cursor?: string;
+  project?: string;
+  tags?: string[];
+  writer?: string;
+  status?: "active" | "flagged";
+  limit: number;
+  cursor?: string;
 }
 
-export interface ToolInputMap {
+export interface ToolInputs {
   save_memory: SaveMemoryInput;
   search_memory: SearchMemoryInput;
   get_project: GetProjectInput;
   list_memories: ListMemoriesInput;
 }
 
-export interface SaveMemoryOutput extends Record<string, unknown> {
-  readonly id: string;
-  readonly project: string;
-  readonly status: "active" | "flagged" | "review";
-  readonly flags: string[];
-  readonly searchable: boolean;
-  readonly commit?: string;
-  readonly warnings?: ToolWarningCode[];
-}
-
-export interface MemoryRecordOutput {
-  readonly id: string;
-  readonly project: string;
-  readonly tags: string[];
-  readonly writer: string;
-  readonly created: string;
-  readonly status: "active" | "flagged";
-  readonly flags: string[];
-  readonly content: string;
-}
-
-export interface SearchMemoryOutput extends Record<string, unknown> {
-  readonly notice: string;
-  readonly results: MemoryRecordOutput[];
-  readonly truncated: boolean;
-}
-
-export interface GetProjectOutput extends Record<string, unknown> {
-  readonly notice: string;
-  readonly project: string;
-  readonly counts: {
-    readonly active: number;
-    readonly flagged: number;
-  };
-  readonly writers: string[];
-  readonly tags: string[];
-  readonly memories: MemoryRecordOutput[];
-  readonly next_cursor: string | null;
-}
-
-export interface ListMemoryItem {
-  readonly id: string;
-  readonly project: string;
-  readonly tags: string[];
-  readonly writer: string;
-  readonly created: string;
-  readonly status: "active" | "flagged";
-  readonly flags: string[];
-  readonly preview: string;
-}
-
-export interface ListMemoriesOutput extends Record<string, unknown> {
-  readonly notice: string;
-  readonly projects: string[];
-  readonly items: ListMemoryItem[];
-  readonly next_cursor: string | null;
-}
-
-export const SEARCH_LIMIT_DEFAULT = 10;
-export const SEARCH_LIMIT_MAX = 50;
-export const GET_PROJECT_LIMIT_DEFAULT = 50;
-export const GET_PROJECT_LIMIT_MAX = 200;
-export const LIST_MEMORIES_LIMIT_DEFAULT = 50;
-export const LIST_MEMORIES_LIMIT_MAX = 200;
-
 const ajv = new Ajv({
   strict: true,
   coerceTypes: false,
-  useDefaults: false,
-  allErrors: false,
+  useDefaults: true,
+  ownProperties: true,
 });
-
-const inputValidators: Readonly<Record<ToolName, ValidateFunction>> = {
-  save_memory: ajv.compile(SAVE_MEMORY_INPUT_SCHEMA),
-  search_memory: ajv.compile(SEARCH_MEMORY_INPUT_SCHEMA),
-  get_project: ajv.compile(GET_PROJECT_INPUT_SCHEMA),
-  list_memories: ajv.compile(LIST_MEMORIES_INPUT_SCHEMA),
+const validators: { [Name in ToolName]: ValidateFunction<ToolInputs[Name]> } = {
+  save_memory: ajv.compile<SaveMemoryInput>(TOOL_INPUT_SCHEMAS.save_memory),
+  search_memory: ajv.compile<SearchMemoryInput>(
+    TOOL_INPUT_SCHEMAS.search_memory,
+  ),
+  get_project: ajv.compile<GetProjectInput>(TOOL_INPUT_SCHEMAS.get_project),
+  list_memories: ajv.compile<ListMemoriesInput>(
+    TOOL_INPUT_SCHEMAS.list_memories,
+  ),
 };
 
 export function validateToolInput<K extends ToolName>(
   name: K,
-  rawArguments: unknown,
-): ToolInputMap[K] {
-  const candidate = rawArguments === undefined ? {} : rawArguments;
-  const validator = inputValidators[name];
-  if (!validator(candidate)) {
-    throw new ToolError(TOOL_ERROR_CODES.INVALID_INPUT);
-  }
-
-  const validated = candidate as ToolInputMap[K];
-
-  if (
-    "project" in validated &&
-    typeof validated.project === "string" &&
-    WINDOWS_DEVICE_NAMES.has(validated.project)
-  ) {
-    throw new ToolError(
-      TOOL_ERROR_CODES.INVALID_INPUT,
-      INVALID_DEVICE_PROJECT_MESSAGE,
-    );
-  }
-
-  if (name === "save_memory") {
-    const saveInput = validated as SaveMemoryInput;
-    if (countCodePoints(saveInput.content) > MAX_BODY_CODE_POINTS) {
-      throw new ToolError(TOOL_ERROR_CODES.CONTENT_TOO_LARGE);
-    }
-  }
-
-  return validated;
+  raw: unknown,
+): ToolInputs[K] {
+  // SPEC defaults apply only to top-level properties.
+  const input =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? { ...raw }
+      : raw === undefined
+        ? {}
+        : raw;
+  if (!validators[name](input)) throw new ToolError("INVALID_INPUT");
+  return input;
 }

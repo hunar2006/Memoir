@@ -1,78 +1,35 @@
 import { readableProjects, type ToolContext } from "./context.js";
-import { toToolSuccessResult, type ToolCallResponse } from "./errors.js";
+import { toolSuccess } from "./errors.js";
 import {
   MEMORY_NOTICE,
-  buildMemoryPreview,
+  memoryPreview,
   renderMemoryRecords,
 } from "./render-memory.js";
-import {
-  LIST_MEMORIES_LIMIT_DEFAULT,
-  LIST_MEMORIES_LIMIT_MAX,
-  type ListMemoriesInput,
-  type ListMemoriesOutput,
-  type ListMemoryItem,
-} from "./schemas.js";
+import type { ListMemoriesInput } from "./schemas.js";
 
-export async function handleListMemories(
+export async function listMemories(
   context: ToolContext,
-  clientId: string,
+  client: string,
   input: ListMemoriesInput,
-): Promise<ToolCallResponse> {
-  const limit = Math.min(
-    input.limit ?? LIST_MEMORIES_LIMIT_DEFAULT,
-    LIST_MEMORIES_LIMIT_MAX,
-  );
-
-  const { projects, listResult } = await context.withReadIndex((index) => {
-    const allowedProjects = readableProjects(clientId, index);
-    const listedProjects = index.listProjects(allowedProjects);
-    const listed = index.list({
-      project: input.project,
-      projects: allowedProjects,
-      tags: input.tags,
-      writer: input.writer,
-      status: input.status,
-      limit,
-      cursor: input.cursor,
-    });
-    return { projects: listedProjects, listResult: listed };
+) {
+  const { projects, items, nextCursor } = await context.read((index) => {
+    const allowed = readableProjects(client, index);
+    return {
+      projects: index.listProjects(allowed),
+      ...index.list({ ...input, projects: allowed }),
+    };
   });
-
-  const items: ListMemoryItem[] = listResult.items.map((item) => ({
-    id: item.id,
-    project: item.project,
-    tags: item.tags,
-    writer: item.writer,
-    created: item.created,
-    status: item.status,
-    flags: item.flags,
-    preview: buildMemoryPreview(item.content),
+  const listed = items.map(({ content, ...item }) => ({
+    ...item,
+    preview: memoryPreview(content),
   }));
-
-  const output: ListMemoriesOutput = {
+  const text = renderMemoryRecords(
+    listed.map((item) => ({ ...item, content: item.preview })),
+  );
+  return toolSuccess(text, {
     notice: MEMORY_NOTICE,
     projects,
-    items,
-    next_cursor: listResult.nextCursor,
-  };
-
-  const renderedText = renderMemoryRecords(
-    items.map((item) => ({
-      id: item.id,
-      project: item.project,
-      writer: item.writer,
-      created: item.created,
-      status: item.status,
-      flags: item.flags,
-      content: item.preview,
-    })),
-  );
-
-  context.logEvent("list_memories", {
-    writer: clientId,
-    count: output.items.length,
-    projects: output.projects.length,
+    items: listed,
+    next_cursor: nextCursor,
   });
-
-  return toToolSuccessResult(renderedText, output);
 }
