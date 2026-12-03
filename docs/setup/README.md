@@ -41,6 +41,23 @@ On Windows `npx` is a batch file (`npx.cmd`). A program that starts it without a
 
 This is general Windows behavior, not something each client's docs state. Claude Desktop's official Windows example uses plain `npx`. The Claude Code, Cursor and Codex pages read on 2026-12-03 give no Windows rule (unverified for each; phase 5 tests it).
 
+## Optional instructions draft
+
+A neutral draft is in [skill/memoir-instructions.md](../../skill/memoir-instructions.md). It is separate from Memoir's tool descriptions. Read it before installing it and edit it so it matches how you want your AI tools to use memory.
+
+Do not put the file in an MCP server entry. MCP server registration starts Memoir; it does not load instruction text.
+
+The current guides establish MCP configuration only. They do not establish a skill, project instructions or rules-file loading step for this draft:
+
+| Client | Loading the draft |
+|---|---|
+| Claude Desktop | Unverified: loader not established by [claude-desktop.md](claude-desktop.md) |
+| Claude Code | Unverified: loader not established by [claude-code.md](claude-code.md) |
+| Cursor | Unverified: loader not established by [cursor.md](cursor.md) |
+| Codex | Unverified: loader not established by [codex.md](codex.md) |
+
+P5-04 checks each client on a real machine before any loader path or setting is documented.
+
 ## Not verified yet
 
 1. Every config here, on a real machine (no package to run yet).

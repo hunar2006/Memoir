@@ -47,3 +47,4 @@ A project scoped `.mcp.json` looks like this:
 
 1. Whether Claude Code needs `cmd /c` on Windows. Older guidance said it did; the pages read on 2026-12-03 did not confirm it.
 2. `claude mcp list` and the `/mcp` command for checking the server's status (not reread today).
+3. Unverified: how to load the optional memory instructions draft linked in [README](README.md#optional-instructions-draft); this guide covers MCP configuration only.
