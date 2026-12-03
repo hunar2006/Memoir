@@ -1,0 +1,275 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import {
+  permissionsFilePath,
+  serializePermissionsTemplate,
+  validateAndDeduplicateClientIds,
+} from "../permissions/index.js";
+import { projectsDir, resolveStorePath, reviewDir } from "../store/index.js";
+import { errorCode } from "../tools/errors.js";
+
+export const GITIGNORE_CONTENT = ".index/\n.write.lock\n";
+export const GITATTRIBUTES_CONTENT = "* text=auto eol=lf\n";
+
+export interface OutputStream {
+  write(chunk: string): unknown;
+}
+
+export interface InitOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly homeDir?: string;
+  readonly stdout?: OutputStream;
+  readonly stderr?: OutputStream;
+}
+
+function formatTomlString(value: string): string {
+  if (!value.includes("'") && !/[\x00-\x1f\x7f]/.test(value)) {
+    return `'${value}'`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Format an MCP client config snippet in the SPEC 5 npm form. */
+export function formatClientSnippet(
+  clientId: string,
+  memoirHome?: string,
+): string {
+  if (clientId === "codex") {
+    const envEntries = [`MEMOIR_CLIENT = ${JSON.stringify(clientId)}`];
+    if (memoirHome !== undefined) {
+      envEntries.push(`MEMOIR_HOME = ${formatTomlString(memoirHome)}`);
+    }
+    return [
+      "[mcp_servers.memoir]",
+      'command = "npx"',
+      'args = ["-y", "@hunar2006/memoir"]',
+      `env = { ${envEntries.join(", ")} }`,
+    ].join("\n");
+  }
+
+  const env: Record<string, string> = {
+    MEMOIR_CLIENT: clientId,
+  };
+  if (memoirHome !== undefined) {
+    env.MEMOIR_HOME = memoirHome;
+  }
+  return JSON.stringify(
+    {
+      mcpServers: {
+        memoir: {
+          command: "npx",
+          args: ["-y", "@hunar2006/memoir"],
+          env,
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+
+async function checkStoreTargetAvailable(storePath: string): Promise<boolean> {
+  try {
+    const stat = await fs.stat(storePath);
+    return stat.isDirectory();
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") {
+      return false;
+    }
+    // Distinguish a truly missing path from a dangling symlink at storePath.
+    try {
+      await fs.lstat(storePath);
+      return false;
+    } catch (lstatError) {
+      return errorCode(lstatError) === "ENOENT";
+    }
+  }
+}
+
+async function pathExists(targetPath: string): Promise<boolean | "error"> {
+  try {
+    await fs.lstat(targetPath);
+    return true;
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? false : "error";
+  }
+}
+
+async function writeExclusiveFile(
+  filePath: string,
+  content: string,
+): Promise<"created" | "exists"> {
+  let handle: fs.FileHandle;
+  try {
+    handle = await fs.open(filePath, "wx");
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "EEXIST" || code === "EISDIR") {
+      return "exists";
+    }
+    throw error;
+  }
+
+  let written = false;
+  try {
+    await handle.writeFile(content, "utf8");
+    await handle.sync();
+    written = true;
+    return "created";
+  } finally {
+    await handle.close().catch(() => {});
+    if (!written) {
+      await fs.rm(filePath, { force: true }).catch(() => {});
+    }
+  }
+}
+
+async function walkAncestorsForGit(startDir: string): Promise<string | null> {
+  let current = path.resolve(startDir);
+  while (true) {
+    try {
+      await fs.lstat(path.join(current, ".git"));
+      return current;
+    } catch {
+      // Ignore missing or inaccessible ancestor entries rather than failing init.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
+/** Detect whether `storePath` lies inside an existing git working tree. */
+export async function findGitWorkingTreeRoot(
+  storePath: string,
+): Promise<string | null> {
+  const resolved = path.resolve(storePath);
+  const direct = await walkAncestorsForGit(resolved);
+  if (direct !== null) {
+    return direct;
+  }
+  const real = await fs.realpath(resolved).catch(() => null);
+  if (real !== null && real !== resolved) {
+    return walkAncestorsForGit(real);
+  }
+  return null;
+}
+
+/** Run `memoir init` CLI command and return process exit code (0 or 1). */
+export async function runInit(
+  args: readonly string[],
+  options?: InitOptions,
+): Promise<number> {
+  const env = options?.env ?? process.env;
+  const homeDir = options?.homeDir ?? os.homedir();
+  const stdout = options?.stdout ?? process.stdout;
+  const stderr = options?.stderr ?? process.stderr;
+
+  let rawClients: string[];
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      options: {
+        client: {
+          type: "string",
+          multiple: true,
+        },
+      },
+      strict: true,
+      allowPositionals: false,
+    });
+    rawClients = parsed.values.client ?? [];
+  } catch (error) {
+    const firstLine =
+      error instanceof Error
+        ? error.message.split(/\r?\n/, 1)[0] || "Invalid arguments."
+        : "Invalid arguments.";
+    stderr.write(`[memoir] INVALID_INPUT: ${firstLine}\n`);
+    return 1;
+  }
+
+  const validated = validateAndDeduplicateClientIds(rawClients);
+  if (!validated.ok) {
+    stderr.write(`[memoir] INVALID_INPUT: ${validated.reason}\n`);
+    return 1;
+  }
+  const clientIds = validated.clientIds;
+
+  const storePath = resolveStorePath(env, homeDir);
+  const memoirHomeSet =
+    env.MEMOIR_HOME !== undefined && env.MEMOIR_HOME.trim() !== "";
+  const permPath = permissionsFilePath(storePath);
+
+  if (!(await checkStoreTargetAvailable(storePath))) {
+    stderr.write("[memoir] STORE_UNAVAILABLE\n");
+    return 1;
+  }
+
+  const permStatus = await pathExists(permPath);
+  if (permStatus === true) {
+    stderr.write(`[memoir] PERMISSIONS_EXISTS: ${permPath} was not changed\n`);
+    return 1;
+  }
+  if (permStatus === "error") {
+    stderr.write("[memoir] STORE_UNAVAILABLE\n");
+    return 1;
+  }
+
+  try {
+    await fs.mkdir(storePath, { recursive: true });
+    await fs.mkdir(projectsDir(storePath), { recursive: true });
+    await fs.mkdir(reviewDir(storePath), { recursive: true });
+    await writeExclusiveFile(
+      path.join(storePath, ".gitignore"),
+      GITIGNORE_CONTENT,
+    );
+    await writeExclusiveFile(
+      path.join(storePath, ".gitattributes"),
+      GITATTRIBUTES_CONTENT,
+    );
+  } catch {
+    stderr.write("[memoir] STORE_UNAVAILABLE\n");
+    return 1;
+  }
+
+  const permissionsContent = serializePermissionsTemplate(clientIds);
+  try {
+    const result = await writeExclusiveFile(permPath, permissionsContent);
+    if (result === "exists") {
+      stderr.write(
+        `[memoir] PERMISSIONS_EXISTS: ${permPath} was not changed\n`,
+      );
+      return 1;
+    }
+  } catch {
+    stderr.write("[memoir] STORE_UNAVAILABLE\n");
+    return 1;
+  }
+
+  const gitRoot = await findGitWorkingTreeRoot(storePath);
+  if (gitRoot !== null) {
+    stderr.write(
+      `[memoir] Warning: ${storePath} is inside a git working tree (${gitRoot}). Keep MEMOIR_HOME outside any folder a coding agent works in (SPEC 3 item 7).\n`,
+    );
+  }
+
+  if (clientIds.length === 0) {
+    stderr.write(
+      "[memoir] Note: no --client flags provided; every client is denied until permissions.yaml is edited or memoir init is rerun on a fresh store.\n",
+    );
+  }
+
+  stdout.write(`Created ${permPath}\n`);
+  const snippetHome = memoirHomeSet ? storePath : undefined;
+  for (const clientId of clientIds) {
+    const format = clientId === "codex" ? "TOML" : "JSON";
+    const snippet = formatClientSnippet(clientId, snippetHome);
+    stdout.write(`\n${clientId} (${format}):\n${snippet}\n`);
+  }
+
+  return 0;
+}

@@ -5,6 +5,7 @@ import { resolveStorePath } from "../store/index.js";
 import { withWriteLock } from "../store/lock.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { errorCode, failureCode, storeUnavailable } from "../tools/errors.js";
+import { runInit } from "./init.js";
 
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
@@ -22,8 +23,10 @@ try {
     process.stdout.write(
       `Indexed ${stats.indexed} memories. Skipped ${stats.skipped}.\n`,
     );
+  } else if (command === "init") {
+    process.exitCode = await runInit(args.slice(1));
   } else {
-    process.stderr.write("Usage: memoir [serve|reindex]\n");
+    process.stderr.write("Usage: memoir [serve|reindex|init]\n");
     process.exitCode = 1;
   }
 } catch (error) {
