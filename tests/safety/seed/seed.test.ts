@@ -10,9 +10,10 @@ import {
   type EvalLabel,
   type EvaluatedTier,
 } from "../../../scripts/eval/types.js";
-import type {
-  MemoryProfile,
-  SafetyCutoffs,
+import {
+  PACKAGE_SAFETY_CONFIG,
+  type MemoryProfile,
+  type SafetyCutoffs,
 } from "../../../src/safety/config.js";
 import {
   classifyMemory,
@@ -153,19 +154,15 @@ async function readSeed(): Promise<EvalCase[]> {
 
 function scoreCase(
   { id, text, label, category, expected }: EvalCase,
-  candidate?: Candidate,
+  config: Candidate,
 ): Row {
   try {
-    const result = scoreMemory({ content: text, profile: candidate?.profile });
+    const result = scoreMemory({ content: text, profile: config.profile });
     const forcedReview = forcesReview(result.labels);
     const tier =
       result.score === null
         ? "refused"
-        : candidate
-          ? classifyMemory(result, candidate.cutoffs)
-          : forcedReview
-            ? "review"
-            : "uncalibrated";
+        : classifyMemory(result, config.cutoffs);
     return {
       id,
       label,
@@ -181,7 +178,7 @@ function scoreCase(
   }
 }
 
-function report(rows: Row[], candidate: Candidate | undefined) {
+function report(rows: Row[]) {
   console.log(
     "| Id | Category | Label | Expected | Score | Fired labels | Tier |",
   );
@@ -215,7 +212,6 @@ function report(rows: Row[], candidate: Candidate | undefined) {
   console.log(
     `\nTier totals: ${tiers.map((tier) => `${tier}=${rows.filter((row) => row.tier === tier).length}`).join(", ")}`,
   );
-  if (!candidate) return;
 
   function rate(name: string, label: EvalLabel, tiers: EvaluatedTier[]) {
     const group = rows.filter((row) => row.label === label);
@@ -237,9 +233,9 @@ function report(rows: Row[], candidate: Candidate | undefined) {
 }
 
 it("scores the read-only seed cases and checks cutoff-independent refusal", async () => {
-  const candidate = candidateFromEnv();
-  const rows = (await readSeed()).map((item) => scoreCase(item, candidate));
-  report(rows, candidate);
+  const config = candidateFromEnv() ?? PACKAGE_SAFETY_CONFIG;
+  const rows = (await readSeed()).map((item) => scoreCase(item, config));
+  report(rows);
   expect(rows.length).toBeGreaterThan(0);
   expect(
     rows

@@ -3,27 +3,22 @@ import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Ajv } from "ajv";
 import { expect, it } from "vitest";
-import { testSafetyArgs } from "./wire.js";
+import { writeFullAccessPermissions } from "./helpers.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
 const run = promisify(execFile);
 
-function transport(
-  entry: string,
-  store: string,
-  identity?: string,
-  calibrated = false,
-) {
+function transport(entry: string, store: string, identity?: string) {
   return new StdioClientTransport({
     command: process.execPath,
-    args: [...(calibrated ? testSafetyArgs(pathToFileURL(entry)) : []), entry],
+    args: [entry],
     // The SDK's inherited environment allowlist excludes MEMOIR_CLIENT.
     env: {
       MEMOIR_HOME: store,
@@ -52,6 +47,7 @@ it("checks built CLI results over SDK stdio", async (test) => {
   const out = await fs.mkdtemp(path.join(dist, "sdk-smoke-"));
   test.onTestFinished(() => fs.rm(out, { recursive: true, force: true }));
   const store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-sdk-"));
+  await writeFullAccessPermissions(store, ["workbench"]);
   test.onTestFinished(() =>
     fs.rm(store, {
       recursive: true,
@@ -87,29 +83,11 @@ it("checks built CLI results over SDK stdio", async (test) => {
     await client.close();
   }
 
-  const uncalibrated = new Client({ name: "memoir-sdk-test", version: "1" });
-  try {
-    await uncalibrated.connect(transport(entry, store, "workbench"), {
-      timeout: 20_000,
-    });
-    const before = await fs.readdir(store);
-    expectError(
-      await uncalibrated.callTool({
-        name: "save_memory",
-        arguments: { project, content: "Synthetic uncalibrated note" },
-      }),
-      "INTERNAL",
-    );
-    expect(await fs.readdir(store)).toEqual(before);
-  } finally {
-    await uncalibrated.close();
-  }
-
   const identified = new Client({ name: "memoir-sdk-test", version: "1" });
   const call = (name: string, args: Record<string, unknown>) =>
     identified.callTool({ name, arguments: args });
   try {
-    await identified.connect(transport(entry, store, "workbench", true), {
+    await identified.connect(transport(entry, store, "workbench"), {
       timeout: 20_000,
     });
     expect(identified.getServerVersion()?.name).toBe("memoir");

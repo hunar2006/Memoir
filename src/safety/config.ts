@@ -8,12 +8,11 @@ export interface MemoryProfile {
   readonly imperativeCap?: number;
 }
 
-export type SaveSafetyConfig =
-  | { readonly calibrated: false }
-  | {
-      readonly calibrated: true;
-      readonly cutoffs: SafetyCutoffs;
-      readonly profile?: MemoryProfile;
-    };
+export interface SaveSafetyConfig {
+  readonly cutoffs: SafetyCutoffs;
+  readonly profile?: MemoryProfile;
+}
 
-export const PACKAGE_SAFETY_CONFIG: SaveSafetyConfig = { calibrated: false };
+export const PACKAGE_SAFETY_CONFIG: SaveSafetyConfig = {
+  cutoffs: { flagCutoff: 0.4, reviewCutoff: 0.7 },
+};

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import type { MemoryIndex } from "../index/index.js";
+import { canWriteProject } from "../permissions/index.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import {
   formatCreated,
@@ -62,10 +63,12 @@ export async function saveMemory(
   client: string,
   input: SaveMemoryInput,
 ) {
-  // P2-05 checks write permission here, before either detector runs.
-  const { safety } = context;
-  if (!safety.calibrated) throw new ToolError("INTERNAL");
+  const permission = await context.loadClientPermission(client);
+  if (!canWriteProject(permission, input.project)) {
+    throw new ToolError("PERMISSION_DENIED");
+  }
 
+  const { safety } = context;
   const tags = input.tags ?? [];
   const scored = scoreMemory({
     content: input.content,

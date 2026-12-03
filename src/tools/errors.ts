@@ -4,6 +4,8 @@ import { StoreFileError } from "../store/index.js";
 const messages = {
   INVALID_INPUT: "Invalid tool arguments.",
   CLIENT_UNIDENTIFIED: "Set MEMOIR_CLIENT to a valid, non-reserved client id.",
+  PERMISSION_DENIED:
+    "Permission denied. Check permissions.yaml or run memoir init.",
   NOT_FOUND: "Project not found.",
   CONTENT_TOO_LARGE: "Memory content exceeds 8,000 Unicode code points.",
   SECRET_DETECTED: "Memory contains a potential secret.",
