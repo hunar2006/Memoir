@@ -115,7 +115,7 @@ git config user.email "69245442+hunar2006@users.noreply.github.com"
 3. Line endings: `.gitattributes` forces LF. Code that writes files writes `\n` explicitly.
 4. Run `git config core.longpaths true` once on Windows.
 5. Avoid native modules when a built in exists. If one is unavoidable, it must ship prebuilt Windows binaries.
-6. npm scripts must not use POSIX only commands (`rm -rf`, `cp`, `&&` chains that assume bash, env var prefixes like `FOO=1 cmd`). Use Node scripts or cross platform tools.
+6. `package.json` scripts must not use POSIX only commands (`rm -rf`, `cp`, `&&` chains that assume bash, env var prefixes like `FOO=1 cmd`). Use Node scripts or cross platform tools.
 7. MCP clients on Windows sometimes need `cmd /c npx` instead of `npx`; setup guides must say which.
 8. CI runs on `windows-latest` and `ubuntu-latest`. A change is not done until Windows passes.
 
