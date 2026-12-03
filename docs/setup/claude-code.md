@@ -77,7 +77,7 @@ Do not rely on the default store for this local build. When `MEMOIR_HOME` is uns
 Use `user` scope so every project shares one memory. The command is the same in PowerShell and cmd:
 
 ```powershell
-claude mcp add --scope user --env MEMOIR_CLIENT=claude-code MEMOIR_HOME=C:\Users\you\MemoirTestStore --transport stdio memoir -- node C:\Users\you\code\Memoir\dist\cli\main.js
+claude mcp add --scope user --env MEMOIR_CLIENT=claude-code "MEMOIR_HOME=C:\Users\you\MemoirTestStore" --transport stdio memoir -- node "C:\Users\you\code\Memoir\dist\cli\main.js"
 ```
 
 1. Replace the example checkout path with the absolute path of your own clone.
@@ -157,10 +157,10 @@ On Windows `~/.claude.json` is `%USERPROFILE%\.claude.json`.
 Do not use this form before the package is published in P6-03. After P6-03, the npm command is the same in PowerShell and cmd:
 
 ```powershell
-claude mcp add --scope user --env MEMOIR_CLIENT=claude-code MEMOIR_HOME=C:\Users\you\Memoir --transport stdio memoir -- npx -y @hunar2006/memoir
+claude mcp add --scope user --env MEMOIR_CLIENT=claude-code "MEMOIR_HOME=C:\Users\you\Memoir" --transport stdio memoir -- npx -y @hunar2006/memoir
 ```
 
-Leave out `--env MEMOIR_HOME=...` to use the default store. Keep the store outside any folder a coding agent works in, which for Claude Code means outside every repo you open in it ([why](README.md#where-to-keep-the-store)).
+The quotes keep a path that contains spaces in one piece. To use the default store, remove only the `"MEMOIR_HOME=..."` value and keep `--env MEMOIR_CLIENT=claude-code`. Keep the store outside any folder a coding agent works in, which for Claude Code means outside every repo you open in it ([why](README.md#where-to-keep-the-store)).
 
 A project scoped `.mcp.json` looks like this:
 
