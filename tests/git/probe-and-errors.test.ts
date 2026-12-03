@@ -439,7 +439,7 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     }
   });
 
-  it("treats successful ref updates as committed on immediate successor or checkout, verifies original ref on ambiguous errors, and reports indexSyncError on post-update lock or staging races", async () => {
+  it("treats successful ref updates as committed on immediate plumbing successor or switch, verifies original ref on ambiguous errors, and reports indexSyncError on index publish rename failure", async () => {
     const actualChildProcess =
       await vi.importActual<typeof ChildProcessModule>("node:child_process");
 
@@ -447,11 +447,13 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       cwd: string,
       args: readonly string[],
       extraEnv: Record<string, string> = {},
+      input?: string,
     ): string => {
       const res = actualChildProcess.execFileSync("git", [...args], {
         cwd,
         encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
+        input,
+        stdio: [input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
         windowsHide: true,
         env: {
           ...process.env,
@@ -465,6 +467,19 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
         },
       });
       return res.trim();
+    };
+
+    const advanceRefPlumbing = (cwd: string, refName: string, msg: string): string => {
+      const parentOid = runRealGit(cwd, ["rev-parse", refName]);
+      const treeOid = runRealGit(cwd, ["rev-parse", `${parentOid}^{tree}`]);
+      const succOid = runRealGit(
+        cwd,
+        ["commit-tree", treeOid, "-p", parentOid],
+        {},
+        `${msg}\n`,
+      );
+      runRealGit(cwd, ["update-ref", refName, succOid, parentOid]);
+      return succOid;
     };
 
     const store = await fs.mkdtemp(
@@ -533,21 +548,13 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       );
     };
 
-    // 1. Blocker 1a: Successor commit lands immediately after a SUCCESSFUL update-ref -> MUST return committed!
+    // 1. Successor commit lands immediately after a SUCCESSFUL update-ref -> MUST return committed with our OID!
     const id1 = "01JF8ZQ3M4N5P6R7S8T9V0W1A1";
     const note1 = path.join(store, "projects", "alpha", `${id1}.md`);
     await fs.writeFile(note1, "Committed then successor.\n", "utf8");
     let successorSha = "";
     installPostUpdateHook(() => {
-      const succFile = path.join(store, "successor.txt");
-      actualChildProcess.execFileSync(
-        process.execPath,
-        ["-e", `require("node:fs").writeFileSync(${JSON.stringify(succFile)}, "s1\\n")`],
-        { windowsHide: true },
-      );
-      runRealGit(store, ["add", "--", "successor.txt"]);
-      runRealGit(store, ["commit", "--no-verify", "-m", "successor"]);
-      successorSha = runRealGit(store, ["rev-parse", "refs/heads/main"]);
+      successorSha = advanceRefPlumbing(store, "refs/heads/main", "successor");
     });
     const res1 = await git.commitSave(store, {
       filePath: note1,
@@ -562,16 +569,13 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     expect(runRealGit(store, ["rev-parse", `${successorSha}^`])).toBe(
       res1.commit,
     );
-    expect(res1.indexSyncError?.reason).toBe(
-      GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
-    );
 
-    // 2. Blocker 1b: Branch checkout happens immediately after a SUCCESSFUL update-ref -> MUST return committed!
+    // 2. Plumbing symbolic-ref switch happens immediately after a SUCCESSFUL update-ref -> MUST return committed!
     const id2 = "01JF8ZQ3M4N5P6R7S8T9V0W1A2";
     const note2 = path.join(store, "projects", "alpha", `${id2}.md`);
-    await fs.writeFile(note2, "Committed then checkout.\n", "utf8");
+    await fs.writeFile(note2, "Committed then switch.\n", "utf8");
     installPostUpdateHook(() => {
-      runRealGit(store, ["checkout", "-f", "other"]);
+      runRealGit(store, ["symbolic-ref", "HEAD", "refs/heads/other"]);
     });
     const res2 = await git.commitSave(store, {
       filePath: note2,
@@ -585,18 +589,16 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     expect(runRealGit(store, ["rev-parse", "refs/heads/main"])).toBe(
       res2.commit,
     );
-    expect(res2.indexSyncError?.reason).toBe(
-      GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
-    );
-    runRealGit(store, ["checkout", "-f", "main"]);
+    runRealGit(store, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    runRealGit(store, ["reset", "--mixed", "HEAD"]);
 
-    // 3. Blocker 1c: Ambiguous update-ref error + immediate checkout on symbolic branch -> verify original ref -> committed!
+    // 3. Ambiguous update-ref error + immediate symbolic-ref switch -> verify original ref -> committed!
     const id3 = "01JF8ZQ3M4N5P6R7S8T9V0W1A3";
     const note3 = path.join(store, "projects", "alpha", `${id3}.md`);
-    await fs.writeFile(note3, "Timeout then checkout.\n", "utf8");
+    await fs.writeFile(note3, "Timeout then switch.\n", "utf8");
     installPostUpdateHook(
       () => {
-        runRealGit(store, ["checkout", "-f", "other"]);
+        runRealGit(store, ["symbolic-ref", "HEAD", "refs/heads/other"]);
       },
       { simulateTimeout: true },
     );
@@ -612,22 +614,16 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     expect(runRealGit(store, ["rev-parse", "refs/heads/main"])).toBe(
       res3.commit,
     );
-    runRealGit(store, ["checkout", "-f", "main"]);
+    runRealGit(store, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    runRealGit(store, ["reset", "--mixed", "HEAD"]);
 
-    // 4. Blocker 1d: Ambiguous update-ref error + immediate successor on symbolic branch -> verify ancestor -> committed!
+    // 4. Ambiguous update-ref error + immediate plumbing successor -> verify ancestor -> committed + INDEX_SYNC_FAILED!
     const id4 = "01JF8ZQ3M4N5P6R7S8T9V0W1A4";
     const note4 = path.join(store, "projects", "alpha", `${id4}.md`);
     await fs.writeFile(note4, "Timeout then successor.\n", "utf8");
     installPostUpdateHook(
       () => {
-        const succFile = path.join(store, "successor2.txt");
-        actualChildProcess.execFileSync(
-          process.execPath,
-          ["-e", `require("node:fs").writeFileSync(${JSON.stringify(succFile)}, "s2\\n")`],
-          { windowsHide: true },
-        );
-        runRealGit(store, ["add", "--", "successor2.txt"]);
-        runRealGit(store, ["commit", "--no-verify", "-m", "successor2"]);
+        advanceRefPlumbing(store, "refs/heads/main", "successor2");
       },
       { simulateTimeout: true },
     );
@@ -642,15 +638,19 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     if (res4.status !== "committed") return;
     const tip4 = runRealGit(store, ["rev-parse", "refs/heads/main"]);
     expect(runRealGit(store, ["rev-parse", `${tip4}^`])).toBe(res4.commit);
+    expect(res4.indexSyncError?.reason).toBe(
+      GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+    );
+    runRealGit(store, ["reset", "--mixed", "HEAD"]);
 
-    // 5. Blocker 1e: Ambiguous update-ref error on detached HEAD + immediate checkout -> non-application cannot be proved -> OUTCOME_INDETERMINATE!
+    // 5. Ambiguous update-ref error on detached HEAD + immediate symbolic-ref switch -> OUTCOME_INDETERMINATE!
     runRealGit(store, ["checkout", "--detach", "HEAD"]);
     const id5 = "01JF8ZQ3M4N5P6R7S8T9V0W1A5";
     const note5 = path.join(store, "projects", "alpha", `${id5}.md`);
-    await fs.writeFile(note5, "Detached timeout then checkout.\n", "utf8");
+    await fs.writeFile(note5, "Detached timeout then switch.\n", "utf8");
     installPostUpdateHook(
       () => {
-        runRealGit(store, ["checkout", "-f", "other"]);
+        runRealGit(store, ["symbolic-ref", "HEAD", "refs/heads/other"]);
       },
       { simulateTimeout: true },
     );
@@ -665,9 +665,10 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     if (res5.status === "failed") {
       expect(res5.error.reason).toBe(GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE);
     }
-    runRealGit(store, ["checkout", "-f", "main"]);
+    runRealGit(store, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    runRealGit(store, ["reset", "--mixed", "HEAD"]);
 
-    // 6. Blocker 1f: Ambiguous update-ref timeout where ref did not move -> still OUTCOME_INDETERMINATE!
+    // 6. Ambiguous update-ref timeout where ref did not move -> still OUTCOME_INDETERMINATE!
     const id6 = "01JF8ZQ3M4N5P6R7S8T9V0W1A6";
     const note6 = path.join(store, "projects", "alpha", `${id6}.md`);
     await fs.writeFile(note6, "Timeout without apply.\n", "utf8");
@@ -684,27 +685,28 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       expect(res6.error.reason).toBe(GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE);
     }
 
-    // 7. Blocker 3a: Holding .git/index.lock immediately after update-ref -> committed WITH explicit indexSyncError!
+    // 7. Rename failure publishing .git/index.lock -> .git/index after a successful update-ref -> committed WITH INDEX_SYNC_FAILED and lock cleaned up!
     const id7 = "01JF8ZQ3M4N5P6R7S8T9V0W1A7";
     const note7 = path.join(store, "projects", "alpha", `${id7}.md`);
-    await fs.writeFile(note7, "Lock held after update-ref.\n", "utf8");
-    const indexLockPath = path.join(store, ".git", "index.lock");
-    installPostUpdateHook(() => {
-      actualChildProcess.execFileSync(
-        process.execPath,
-        ["-e", `require("node:fs").writeFileSync(${JSON.stringify(indexLockPath)}, "held\\n")`],
-        { windowsHide: true },
-      );
-    });
-    const res7 = await git.commitSave(store, {
-      filePath: note7,
-      writer: "claude-code",
-      id: id7,
-      project: "alpha",
-      status: "active",
-    });
-    await expect(fs.access(indexLockPath)).resolves.toBeUndefined();
-    await fs.rm(indexLockPath, { force: true });
+    await fs.writeFile(note7, "Rename failure after update-ref.\n", "utf8");
+    execFileMock.mockImplementation(
+      actualChildProcess.execFile as unknown as typeof execFileMock,
+    );
+    const renameSpy = vi
+      .spyOn(fs, "rename")
+      .mockRejectedValueOnce(Object.assign(new Error("EIO"), { code: "EIO" }));
+    let res7: Awaited<ReturnType<typeof git.commitSave>>;
+    try {
+      res7 = await git.commitSave(store, {
+        filePath: note7,
+        writer: "claude-code",
+        id: id7,
+        project: "alpha",
+        status: "active",
+      });
+    } finally {
+      renameSpy.mockRestore();
+    }
     expect(res7.status).toBe("committed");
     if (res7.status !== "committed") return;
     expect(runRealGit(store, ["rev-parse", "refs/heads/main"])).toBe(
@@ -715,51 +717,267 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     expect(res7.indexSyncError?.reason).toBe(
       GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
     );
+    await expect(
+      fs.access(path.join(store, ".git", "index.lock")),
+    ).rejects.toThrow();
+  }, 20_000);
 
-    // Clean index for next test
-    runRealGit(store, ["reset", "--mixed", "HEAD"]);
+  it("refuses concurrent git switch while index.lock is held so detached save cannot undo a checkout", async () => {
+    const actualChildProcess =
+      await vi.importActual<typeof ChildProcessModule>("node:child_process");
 
-    // 8. Blocker 3b: User stages distinct target bytes immediately after update-ref -> committed WITH indexSyncError and user staging preserved!
-    const id8 = "01JF8ZQ3M4N5P6R7S8T9V0W1A8";
-    const rel8 = `projects/alpha/${id8}.md`;
-    const note8 = path.join(store, "projects", "alpha", `${id8}.md`);
-    await fs.writeFile(note8, "Original committed bytes.\n", "utf8");
-    let userStagedOid = "";
-    installPostUpdateHook(() => {
-      actualChildProcess.execFileSync(
-        process.execPath,
-        [
-          "-e",
-          `require("node:fs").writeFileSync(${JSON.stringify(note8)}, "User staged bytes!\\n")`,
-        ],
-        { windowsHide: true },
-      );
-      runRealGit(store, ["add", "--", rel8]);
-      userStagedOid = runRealGit(store, ["ls-files", "--stage", "--", rel8]);
-      actualChildProcess.execFileSync(
-        process.execPath,
-        [
-          "-e",
-          `require("node:fs").writeFileSync(${JSON.stringify(note8)}, "Original committed bytes.\\n")`,
-        ],
-        { windowsHide: true },
-      );
-    });
-    const res8 = await git.commitSave(store, {
-      filePath: note8,
+    const tryRealGit = (
+      cwd: string,
+      args: readonly string[],
+    ): { readonly ok: boolean; readonly stdout: string; readonly stderr: string } => {
+      try {
+        const stdout = actualChildProcess.execFileSync("git", [...args], {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          env: {
+            ...process.env,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+            GIT_AUTHOR_NAME: "rival",
+            GIT_AUTHOR_EMAIL: "rival@memoir.invalid",
+            GIT_COMMITTER_NAME: "rival",
+            GIT_COMMITTER_EMAIL: "rival@memoir.invalid",
+          },
+        });
+        return { ok: true, stdout: stdout.trim(), stderr: "" };
+      } catch (err) {
+        const e = err as { stdout?: string | Buffer; stderr?: string | Buffer };
+        return {
+          ok: false,
+          stdout: String(e.stdout ?? "").trim(),
+          stderr: String(e.stderr ?? "").trim(),
+        };
+      }
+    };
+
+    const store = await fs.mkdtemp(
+      path.join(os.tmpdir(), "memoir-git-blocker1-switch-"),
+    );
+    tempDirs.push(store);
+
+    expect(
+      tryRealGit(store, ["-c", "init.defaultBranch=main", "init", "--template="])
+        .ok,
+    ).toBe(true);
+    await fs.mkdir(path.join(store, "projects", "alpha"), { recursive: true });
+    await fs.writeFile(path.join(store, "seed.txt"), "seed\n", "utf8");
+    expect(tryRealGit(store, ["add", "--", "seed.txt"]).ok).toBe(true);
+    expect(
+      tryRealGit(store, ["commit", "--no-verify", "-m", "seed"]).ok,
+    ).toBe(true);
+    const seedSha = tryRealGit(store, ["rev-parse", "HEAD"]).stdout;
+    expect(tryRealGit(store, ["branch", "other", seedSha]).ok).toBe(true);
+    expect(tryRealGit(store, ["checkout", "--detach", seedSha]).ok).toBe(true);
+
+    const noteId = "01JF8ZQ3M4N5P6R7S8T9V0W1B1";
+    const notePath = path.join(store, "projects", "alpha", `${noteId}.md`);
+    await fs.writeFile(notePath, "Detached note under lock.\n", "utf8");
+
+    let switchDuringBeforeCommit:
+      | { readonly ok: boolean; readonly stderr: string }
+      | undefined;
+    let switchBeforeUpdateRef:
+      | { readonly ok: boolean; readonly stderr: string }
+      | undefined;
+
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        if (args.includes("update-ref") && switchBeforeUpdateRef === undefined) {
+          switchBeforeUpdateRef = tryRealGit(store, ["switch", "other"]);
+        }
+        return actualChildProcess.execFile(file, args, execOpts, callback);
+      },
+    );
+
+    const git = createStoreGit({ processState: createGitProcessState() });
+    const res = await git.commitSave(store, {
+      filePath: notePath,
       writer: "claude-code",
-      id: id8,
+      id: noteId,
       project: "alpha",
       status: "active",
+      beforeCommit: () => {
+        switchDuringBeforeCommit = tryRealGit(store, ["switch", "other"]);
+      },
     });
-    expect(res8.status).toBe("committed");
-    if (res8.status !== "committed") return;
-    expect(res8.indexSyncError).toBeInstanceOf(GitError);
-    expect(res8.indexSyncError?.reason).toBe(
-      GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
+
+    expect(switchDuringBeforeCommit?.ok).toBe(false);
+    expect(switchDuringBeforeCommit?.stderr).toContain("index.lock");
+    expect(switchBeforeUpdateRef?.ok).toBe(false);
+    expect(switchBeforeUpdateRef?.stderr).toContain("index.lock");
+
+    expect(res.status).toBe("committed");
+    if (res.status !== "committed") return;
+    expect(res.indexSyncError).toBeUndefined();
+    expect(tryRealGit(store, ["symbolic-ref", "--quiet", "HEAD"]).ok).toBe(
+      false,
     );
-    expect(runRealGit(store, ["ls-files", "--stage", "--", rel8])).toBe(
-      userStagedOid,
+    expect(tryRealGit(store, ["rev-parse", "HEAD"]).stdout).toBe(res.commit);
+    expect(tryRealGit(store, ["rev-parse", "refs/heads/other"]).stdout).toBe(
+      seedSha,
     );
-  }, 20_000);
+    await expect(
+      fs.access(path.join(store, ".git", "index.lock")),
+    ).rejects.toThrow();
+  }, 15_000);
+
+  it("refuses concurrent plain git commit while index.lock is held so the new note cannot be deleted by a successor commit", async () => {
+    const actualChildProcess =
+      await vi.importActual<typeof ChildProcessModule>("node:child_process");
+
+    const tryRealGit = (
+      cwd: string,
+      args: readonly string[],
+    ): { readonly ok: boolean; readonly stdout: string; readonly stderr: string } => {
+      try {
+        const stdout = actualChildProcess.execFileSync("git", [...args], {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          env: {
+            ...process.env,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+            GIT_AUTHOR_NAME: "rival",
+            GIT_AUTHOR_EMAIL: "rival@memoir.invalid",
+            GIT_COMMITTER_NAME: "rival",
+            GIT_COMMITTER_EMAIL: "rival@memoir.invalid",
+          },
+        });
+        return { ok: true, stdout: stdout.trim(), stderr: "" };
+      } catch (err) {
+        const e = err as { stdout?: string | Buffer; stderr?: string | Buffer };
+        return {
+          ok: false,
+          stdout: String(e.stdout ?? "").trim(),
+          stderr: String(e.stderr ?? "").trim(),
+        };
+      }
+    };
+
+    const store = await fs.mkdtemp(
+      path.join(os.tmpdir(), "memoir-git-blocker3-commit-"),
+    );
+    tempDirs.push(store);
+
+    expect(
+      tryRealGit(store, ["-c", "init.defaultBranch=main", "init", "--template="])
+        .ok,
+    ).toBe(true);
+    await fs.mkdir(path.join(store, "projects", "alpha"), { recursive: true });
+    await fs.writeFile(path.join(store, "seed.txt"), "seed\n", "utf8");
+    expect(tryRealGit(store, ["add", "--", "seed.txt"]).ok).toBe(true);
+    expect(
+      tryRealGit(store, ["commit", "--no-verify", "-m", "seed"]).ok,
+    ).toBe(true);
+
+    // Stage an unrelated file before Memoir's save.
+    await fs.writeFile(path.join(store, "unrelated.txt"), "unrelated\n", "utf8");
+    expect(tryRealGit(store, ["add", "--", "unrelated.txt"]).ok).toBe(true);
+
+    const noteId = "01JF8ZQ3M4N5P6R7S8T9V0W1B3";
+    const noteRel = `projects/alpha/${noteId}.md`;
+    const notePath = path.join(store, "projects", "alpha", `${noteId}.md`);
+    await fs.writeFile(notePath, "Protected note under lock.\n", "utf8");
+
+    let commitDuringBeforeCommit:
+      | { readonly ok: boolean; readonly stderr: string }
+      | undefined;
+    let commitAfterUpdateRef:
+      | { readonly ok: boolean; readonly stderr: string }
+      | undefined;
+
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        const isUpdateRef = args.includes("update-ref");
+        return actualChildProcess.execFile(
+          file,
+          args,
+          execOpts,
+          (err, stdout, stderr) => {
+            if (
+              isUpdateRef &&
+              err === null &&
+              commitAfterUpdateRef === undefined
+            ) {
+              commitAfterUpdateRef = tryRealGit(store, [
+                "commit",
+                "--no-verify",
+                "-m",
+                "concurrent unrelated commit",
+              ]);
+            }
+            callback(err, stdout, stderr);
+          },
+        );
+      },
+    );
+
+    const git = createStoreGit({ processState: createGitProcessState() });
+    const res = await git.commitSave(store, {
+      filePath: notePath,
+      writer: "claude-code",
+      id: noteId,
+      project: "alpha",
+      status: "active",
+      beforeCommit: () => {
+        commitDuringBeforeCommit = tryRealGit(store, [
+          "commit",
+          "--no-verify",
+          "-m",
+          "concurrent beforeCommit commit",
+        ]);
+      },
+    });
+
+    expect(commitDuringBeforeCommit?.ok).toBe(false);
+    expect(commitDuringBeforeCommit?.stderr).toContain("index.lock");
+    expect(commitAfterUpdateRef?.ok).toBe(false);
+    expect(commitAfterUpdateRef?.stderr).toContain("index.lock");
+
+    expect(res.status).toBe("committed");
+    if (res.status !== "committed") return;
+    expect(res.indexSyncError).toBeUndefined();
+    expect(tryRealGit(store, ["rev-parse", "refs/heads/main"]).stdout).toBe(
+      res.commit,
+    );
+
+    // After Memoir releases the lock, committing unrelated.txt must NOT record deletion of the new note.
+    const followUp = tryRealGit(store, [
+      "commit",
+      "--no-verify",
+      "-m",
+      "commit unrelated after save",
+    ]);
+    expect(followUp.ok).toBe(true);
+    const followUpDiff = tryRealGit(store, [
+      "diff-tree",
+      "--no-commit-id",
+      "--name-status",
+      "-r",
+      "HEAD",
+    ]).stdout;
+    expect(followUpDiff).toBe("A\tunrelated.txt");
+    expect(
+      tryRealGit(store, ["ls-tree", "-r", "--name-only", "HEAD"]).stdout,
+    ).toContain(noteRel);
+  }, 15_000);
 });

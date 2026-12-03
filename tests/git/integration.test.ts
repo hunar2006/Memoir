@@ -1411,7 +1411,7 @@ describe("StoreGit real temporary-repository integration", () => {
     await expect(fs.access(markerFile)).rejects.toThrow();
   }, 15_000);
 
-  it("preserves real index on post-stage lock, merge conflicts, in-progress ops, assume-unchanged, and conflicting staged content", async () => {
+  it("preserves real index on lock contention, merge conflicts, in-progress ops, assume-unchanged, and conflicting staged content", async () => {
     const store = await makeTempDir("memoir-git-tx-integrity-");
     const git = createStoreGit();
 
@@ -1435,45 +1435,70 @@ describe("StoreGit real temporary-repository integration", () => {
       args: ["add", "--", "unrelated-staged.txt"],
     });
 
-    // 1. Post-stage .git/index.lock acquired in beforeCommit must leave HEAD unchanged and new note unstaged.
+    // 1. Pre-existing .git/index.lock must fail immediately with INDEX_LOCKED and leave HEAD, new note, unrelated staged work, and lock untouched;
+    // while active, Memoir holds .git/index.lock exclusively so concurrent wx open fails with EEXIST.
     const lockId = generateId();
     const lockRel = `projects/alpha/${lockId}.md`;
     const lockNotePath = await writeNoteFile(
       store,
       lockRel,
-      "Post-stage lock test.\n",
+      "Lock contention test.\n",
     );
     const indexLockPath = path.join(store, ".git", "index.lock");
-    const postStageLockRes = await git.commitSave(store, {
+    await fs.writeFile(indexLockPath, "pre-existing lock\n", "utf8");
+    const preLockedRes = await git.commitSave(store, {
       filePath: lockNotePath,
       writer: "claude-code",
       id: lockId,
       project: "alpha",
       status: "active",
-      beforeCommit: async () => {
-        await fs.writeFile(indexLockPath, "locked after staging\n", "utf8");
-      },
     });
+    expect(await fs.readFile(indexLockPath, "utf8")).toBe(
+      "pre-existing lock\n",
+    );
     await fs.rm(indexLockPath, { force: true });
 
-    expect(postStageLockRes.status).toBe("failed");
-    if (postStageLockRes.status === "failed") {
-      expect(postStageLockRes.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
-      expect(postStageLockRes.error.reason).toBe(
+    expect(preLockedRes.status).toBe("failed");
+    if (preLockedRes.status === "failed") {
+      expect(preLockedRes.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
+      expect(preLockedRes.error.reason).toBe(
         GIT_FAILURE_REASONS.INDEX_LOCKED,
       );
     }
     expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
       headBefore,
     );
-    const statusAfterPostLock = await gitInspect(store, [
+    const statusAfterPreLock = await gitInspect(store, [
       "status",
       "--porcelain=v1",
       "--untracked-files=all",
     ]);
-    expect(statusAfterPostLock).toContain(`?? ${lockRel}`);
-    expect(statusAfterPostLock).not.toContain(`A  ${lockRel}`);
-    expect(statusAfterPostLock).toContain("A  unrelated-staged.txt");
+    expect(statusAfterPreLock).toContain(`?? ${lockRel}`);
+    expect(statusAfterPreLock).not.toContain(`A  ${lockRel}`);
+    expect(statusAfterPreLock).toContain("A  unrelated-staged.txt");
+
+    let lockExistedDuringCommit = false;
+    const lockedAbortRes = await git.commitSave(store, {
+      filePath: lockNotePath,
+      writer: "claude-code",
+      id: lockId,
+      project: "alpha",
+      status: "active",
+      beforeCommit: async () => {
+        try {
+          const handle = await fs.open(indexLockPath, "wx");
+          await handle.close();
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+            lockExistedDuringCommit = true;
+          }
+        }
+        throw new Error("abort to verify lock release");
+      },
+    });
+    expect(lockExistedDuringCommit).toBe(true);
+    expect(lockedAbortRes.status).toBe("failed");
+    await expect(fs.access(indexLockPath)).rejects.toThrow();
 
     // 2. assume-unchanged bit must be preserved across a failed commit on that file and a successful commit on another file.
     await runHermeticGit({
@@ -1881,7 +1906,8 @@ describe("StoreGit real temporary-repository integration", () => {
       ]),
     ).toContain(`?? ${tinyRel}`);
 
-    // 3. Competing writer advances HEAD during beforeCommit -> must fail with CONCURRENT_HEAD_CHANGE and never return competing OID.
+    // 3. Competing Memoir commit during beforeCommit is blocked by index.lock (INDEX_LOCKED),
+    // and a plumbing ref advance during beforeCommit fails with CONCURRENT_HEAD_CHANGE without returning the competing OID.
     const git = createStoreGit();
     const oursId = generateId();
     const oursRel = `projects/${project}/${oursId}.md`;
@@ -1890,6 +1916,7 @@ describe("StoreGit real temporary-repository integration", () => {
     const rivalRel = `projects/${project}/${rivalId}.md`;
     const rivalPath = await writeNoteFile(store, rivalRel, "Rival note.\n");
     let rivalCommitOid = "";
+    let competingSaveReason: string | undefined;
 
     const racedRes = await git.commitSave(store, {
       filePath: oursPath,
@@ -1905,13 +1932,33 @@ describe("StoreGit real temporary-repository integration", () => {
           project,
           status: "active",
         });
-        expect(rivalRes.status).toBe("committed");
-        if (rivalRes.status === "committed") {
-          rivalCommitOid = rivalRes.commit;
+        expect(rivalRes.status).toBe("failed");
+        if (rivalRes.status === "failed") {
+          competingSaveReason = rivalRes.error.reason;
+        }
+        const curHead = (await gitInspect(store, ["rev-parse", "HEAD"])).trim();
+        const curTree = (
+          await gitInspect(store, ["rev-parse", `${curHead}^{tree}`])
+        ).trim();
+        const plumbingCommit = await runHermeticGit({
+          cwd: store,
+          args: ["commit-tree", curTree, "-p", curHead],
+          stdin: "plumbing rival commit\n",
+          identity: { name: "cursor", email: "cursor@memoir.invalid" },
+        });
+        expect(plumbingCommit.ok).toBe(true);
+        if (plumbingCommit.ok) {
+          rivalCommitOid = plumbingCommit.stdout.trim();
+          const upd = await runHermeticGit({
+            cwd: store,
+            args: ["update-ref", "refs/heads/main", rivalCommitOid, curHead],
+          });
+          expect(upd.ok).toBe(true);
         }
       },
     });
 
+    expect(competingSaveReason).toBe(GIT_FAILURE_REASONS.INDEX_LOCKED);
     expect(racedRes.status).toBe("failed");
     if (racedRes.status === "failed") {
       expect(racedRes.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
@@ -2336,7 +2383,8 @@ describe("StoreGit real temporary-repository integration", () => {
       (await gitInspect(store, ["rev-parse", "refs/heads/main"])).trim(),
     ).toBe(r2.commit);
 
-    // 3. Same-OID branch switch main -> other during beforeCommit must refuse and advance NEITHER branch!
+    // 3. Same-OID branch switch main -> other during beforeCommit:
+    // ordinary git checkout/switch is refused by index.lock, and plumbing symbolic-ref switch is refused with CONCURRENT_HEAD_CHANGE!
     await runHermeticGit({ cwd: store, args: ["branch", "other", r2.commit] });
     const id3 = generateId();
     const note3 = await writeNoteFile(
@@ -2351,11 +2399,16 @@ describe("StoreGit real temporary-repository integration", () => {
       project: "alpha",
       status: "active",
       beforeCommit: async () => {
-        const sw = await runHermeticGit({
+        const blockedSwitch = await runHermeticGit({
           cwd: store,
-          args: ["checkout", "other"],
+          args: ["switch", "other"],
         });
-        expect(sw.ok).toBe(true);
+        expect(blockedSwitch.ok).toBe(false);
+        const plumbingSw = await runHermeticGit({
+          cwd: store,
+          args: ["symbolic-ref", "HEAD", "refs/heads/other"],
+        });
+        expect(plumbingSw.ok).toBe(true);
       },
     });
     expect(r3.status).toBe("failed");
@@ -2372,7 +2425,8 @@ describe("StoreGit real temporary-repository integration", () => {
       "refs/heads/other",
     );
 
-    // 4. Same-OID switch symbolic -> detached during beforeCommit must refuse!
+    // 4. Same-OID switch symbolic -> detached during beforeCommit:
+    // ordinary git checkout --detach is refused by index.lock, and plumbing detach is refused with CONCURRENT_HEAD_CHANGE!
     await runHermeticGit({ cwd: store, args: ["checkout", "main"] });
     const id4 = generateId();
     const note4 = await writeNoteFile(
@@ -2387,11 +2441,16 @@ describe("StoreGit real temporary-repository integration", () => {
       project: "alpha",
       status: "active",
       beforeCommit: async () => {
-        const det = await runHermeticGit({
+        const blockedDet = await runHermeticGit({
           cwd: store,
           args: ["checkout", "--detach", "HEAD"],
         });
-        expect(det.ok).toBe(true);
+        expect(blockedDet.ok).toBe(false);
+        const plumbingDet = await runHermeticGit({
+          cwd: store,
+          args: ["update-ref", "--no-deref", "HEAD", r2.commit],
+        });
+        expect(plumbingDet.ok).toBe(true);
       },
     });
     expect(r4.status).toBe("failed");
@@ -2430,7 +2489,8 @@ describe("StoreGit real temporary-repository integration", () => {
       (await gitInspect(store, ["rev-parse", "refs/heads/main"])).trim(),
     ).toBe(r2.commit);
 
-    // 6. Same-OID switch detached HEAD -> symbolic branch during beforeCommit must refuse!
+    // 6. Same-OID switch detached HEAD -> symbolic branch during beforeCommit:
+    // ordinary git switch is refused by index.lock, and plumbing symbolic-ref is refused with CONCURRENT_HEAD_CHANGE!
     await runHermeticGit({
       cwd: store,
       args: ["branch", "detached-target", r5.commit],
@@ -2448,11 +2508,16 @@ describe("StoreGit real temporary-repository integration", () => {
       project: "alpha",
       status: "active",
       beforeCommit: async () => {
-        const sw = await runHermeticGit({
+        const blockedSw = await runHermeticGit({
           cwd: store,
-          args: ["checkout", "detached-target"],
+          args: ["switch", "detached-target"],
         });
-        expect(sw.ok).toBe(true);
+        expect(blockedSw.ok).toBe(false);
+        const plumbingSw = await runHermeticGit({
+          cwd: store,
+          args: ["symbolic-ref", "HEAD", "refs/heads/detached-target"],
+        });
+        expect(plumbingSw.ok).toBe(true);
       },
     });
     expect(r6.status).toBe("failed");
@@ -2468,74 +2533,6 @@ describe("StoreGit real temporary-repository integration", () => {
       "refs/heads/detached-target",
     );
   }, 20_000);
-
-  it("rechecks real index after beforeCommit so staging distinct target bytes and restoring working bytes does not overwrite user staging", async () => {
-    const store = await makeTempDir("memoir-git-beforecommit-stage-");
-    const git = createStoreGit();
-
-    const seedId = generateId();
-    const seedPath = await writeNoteFile(
-      store,
-      `projects/alpha/${seedId}.md`,
-      "Seed.\n",
-    );
-    expect(
-      (
-        await git.commitSave(store, {
-          filePath: seedPath,
-          writer: "claude-code",
-          id: seedId,
-          project: "alpha",
-          status: "active",
-        })
-      ).status,
-    ).toBe("committed");
-    const headBefore = (await gitInspect(store, ["rev-parse", "HEAD"])).trim();
-
-    const targetId = generateId();
-    const targetRel = `projects/alpha/${targetId}.md`;
-    const targetPath = await writeNoteFile(
-      store,
-      targetRel,
-      "Original note bytes.\n",
-    );
-    let userStagedEntry = "";
-
-    const res = await git.commitSave(store, {
-      filePath: targetPath,
-      writer: "claude-code",
-      id: targetId,
-      project: "alpha",
-      status: "active",
-      beforeCommit: async () => {
-        await fs.writeFile(targetPath, "Distinct user staged bytes!\n", "utf8");
-        const addRes = await runHermeticGit({
-          cwd: store,
-          args: ["add", "--", targetRel],
-        });
-        expect(addRes.ok).toBe(true);
-        userStagedEntry = (
-          await gitInspect(store, ["ls-files", "--stage", "--", targetRel])
-        ).trim();
-        await fs.writeFile(targetPath, "Original note bytes.\n", "utf8");
-      },
-    });
-
-    expect(res.status).toBe("failed");
-    if (res.status === "failed") {
-      expect(res.error.reason).toBe(
-        GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
-      );
-    }
-    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
-      headBefore,
-    );
-    expect(
-      (
-        await gitInspect(store, ["ls-files", "--stage", "--", targetRel])
-      ).trim(),
-    ).toBe(userStagedEntry);
-  }, 15_000);
 
   it("rejects D/F conflicts, nested .git paths, and case-mismatched tracked paths without dropping unrequested entries or omitting requested ones", async () => {
     const store = await makeTempDir("memoir-git-tree-delta-");
@@ -3048,5 +3045,170 @@ describe("StoreGit real temporary-repository integration", () => {
         );
       }
     }
+  }, 20_000);
+
+  it("refuses staged ancestor, staged descendant, and staged case-insensitive alias without discarding staged entries", async () => {
+    const store = await makeTempDir("memoir-git-blocker2-staged-df-");
+    const git = createStoreGit();
+
+    const seedId = generateId();
+    const seedPath = await writeNoteFile(
+      store,
+      `projects/seed/${seedId}.md`,
+      "Seed note.\n",
+    );
+    const seedRes = await git.commitSave(store, {
+      filePath: seedPath,
+      writer: "claude-code",
+      id: seedId,
+      project: "seed",
+      status: "active",
+    });
+    expect(seedRes.status).toBe("committed");
+    const headBefore = (await gitInspect(store, ["rev-parse", "HEAD"])).trim();
+
+    // 1. Staged ancestor file at projects/alpha replaced in worktree by directory projects/alpha/<id>.md.
+    const stagedAncPath = await writeNoteFile(
+      store,
+      "projects/alpha",
+      "staged ancestor file\n",
+    );
+    const addAnc = await runHermeticGit({
+      cwd: store,
+      args: ["add", "--", "projects/alpha"],
+    });
+    expect(addAnc.ok).toBe(true);
+    const ancEntryBefore = (
+      await gitInspect(store, ["ls-files", "--stage", "--", "projects/alpha"])
+    ).trim();
+    expect(ancEntryBefore).toContain("\tprojects/alpha");
+
+    await fs.rm(stagedAncPath, { force: true });
+    const noteUnderAncId = generateId();
+    const noteUnderAncPath = await writeNoteFile(
+      store,
+      `projects/alpha/${noteUnderAncId}.md`,
+      "Note below staged ancestor.\n",
+    );
+    const ancRes = await git.commitSave(store, {
+      filePath: noteUnderAncPath,
+      writer: "claude-code",
+      id: noteUnderAncId,
+      project: "alpha",
+      status: "active",
+    });
+    expect(ancRes.status).toBe("failed");
+    if (ancRes.status === "failed") {
+      expect(ancRes.error.reason).toBe(
+        GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+      );
+    }
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBefore,
+    );
+    expect(
+      (
+        await gitInspect(store, ["ls-files", "--stage", "--", "projects/alpha"])
+      ).trim(),
+    ).toBe(ancEntryBefore);
+
+    // 2. Staged descendant file below projects/beta/sub replaced in worktree by regular file projects/beta/sub.
+    const stagedDescPath = await writeNoteFile(
+      store,
+      "projects/beta/sub/child.md",
+      "staged descendant file\n",
+    );
+    const addDesc = await runHermeticGit({
+      cwd: store,
+      args: ["add", "--", "projects/beta/sub/child.md"],
+    });
+    expect(addDesc.ok).toBe(true);
+    const descEntryBefore = (
+      await gitInspect(store, [
+        "ls-files",
+        "--stage",
+        "--",
+        "projects/beta/sub/child.md",
+      ])
+    ).trim();
+    expect(descEntryBefore).toContain("\tprojects/beta/sub/child.md");
+
+    await fs.rm(path.dirname(stagedDescPath), { recursive: true, force: true });
+    const fileAtSubPath = await writeNoteFile(
+      store,
+      "projects/beta/sub",
+      "Regular file replacing staged descendant dir.\n",
+    );
+    const descRes = await git.commitSave(store, {
+      filePath: fileAtSubPath,
+      writer: "claude-code",
+      id: generateId(),
+      project: "beta",
+      status: "active",
+    });
+    expect(descRes.status).toBe("failed");
+    if (descRes.status === "failed") {
+      expect(descRes.error.reason).toBe(
+        GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+      );
+    }
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBefore,
+    );
+    expect(
+      (
+        await gitInspect(store, [
+          "ls-files",
+          "--stage",
+          "--",
+          "projects/beta/sub/child.md",
+        ])
+      ).trim(),
+    ).toBe(descEntryBefore);
+
+    // 3. Staged case-insensitive alias when core.ignorecase is true must be refused without creating duplicate index entries.
+    const setIgnoreCase = await runHermeticGit({
+      cwd: store,
+      args: ["config", "core.ignorecase", "true"],
+    });
+    expect(setIgnoreCase.ok).toBe(true);
+
+    const upperRel = "projects/gamma/CaseNote.md";
+    const upperPath = await writeNoteFile(store, upperRel, "Staged upper.\n");
+    const addUpper = await runHermeticGit({
+      cwd: store,
+      args: ["add", "--", upperRel],
+    });
+    expect(addUpper.ok).toBe(true);
+    const upperEntryBefore = (
+      await gitInspect(store, ["ls-files", "--stage", "--", upperRel])
+    ).trim();
+
+    await fs.rm(upperPath, { force: true });
+    const lowerRel = "projects/gamma/casenote.md";
+    const lowerPath = await writeNoteFile(store, lowerRel, "Lowercase disk.\n");
+    const aliasRes = await git.commitSave(store, {
+      filePath: lowerPath,
+      writer: "claude-code",
+      id: generateId(),
+      project: "gamma",
+      status: "active",
+    });
+    expect(aliasRes.status).toBe("failed");
+    if (aliasRes.status === "failed") {
+      expect(aliasRes.error.reason).toBe(
+        GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+      );
+    }
+    expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+      headBefore,
+    );
+    const gammaIndexLines = (
+      await gitInspect(store, ["ls-files", "--stage", "--", "projects/gamma"])
+    )
+      .trim()
+      .split(/\r?\n/)
+      .filter((line) => line.length > 0);
+    expect(gammaIndexLines).toEqual([upperEntryBefore]);
   }, 20_000);
 });

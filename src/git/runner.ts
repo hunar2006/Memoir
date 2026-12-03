@@ -36,7 +36,6 @@ export interface TempGitWorkspace {
   readonly emptyExcludesFile: string;
   readonly emptyAttributesFile: string;
   readonly tempIndexFile: string;
-  readonly syncIndexFile: string;
 }
 
 export interface HermeticGitArgsOptions {
@@ -259,7 +258,6 @@ export async function withTempWorkspace<T>(
     const emptyExcludesFile = path.join(rootDir, "empty-excludes");
     const emptyAttributesFile = path.join(rootDir, "empty-attributes");
     const tempIndexFile = path.join(rootDir, "index");
-    const syncIndexFile = path.join(rootDir, "sync-index");
 
     await fs.mkdir(hooksDir);
     await fs.writeFile(emptyExcludesFile, "", "utf8");
@@ -271,7 +269,6 @@ export async function withTempWorkspace<T>(
       emptyExcludesFile,
       emptyAttributesFile,
       tempIndexFile,
-      syncIndexFile,
     };
   } catch {
     if (rootDir !== undefined) {
