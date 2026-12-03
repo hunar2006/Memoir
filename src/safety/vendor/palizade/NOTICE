@@ -1,0 +1,119 @@
+Palizade Pattern Detectors (vendored in Memoir)
+Copyright 2026 Palizade contributors
+
+Upstream repository: https://github.com/hunar2006/palizade
+Upstream license: Apache License, Version 2.0 (copied verbatim to LICENSE in this directory)
+Upstream NOTICE file: none present at the copied revision
+Upstream branch and commit copied: main @ b3518fc3c4158d42428db0aa5a994715a804f202
+Prior P0-03 checked commit: 4c0e97fea46315006bbad7a6efeb57b47ce97012
+  (packages/detectors/ and LICENSE are byte-for-byte identical between 4c0e97f and b3518fc)
+Date copied: 2026-12-03
+
+Files copied
+------------
+Source files (in src/safety/vendor/palizade/):
+- packages/detectors/src/types.ts       -> src/safety/vendor/palizade/types.ts
+- packages/detectors/src/heuristic.ts   -> src/safety/vendor/palizade/heuristic.ts
+- packages/detectors/src/metadata.ts    -> src/safety/vendor/palizade/metadata.ts
+- packages/detectors/src/sensitive.ts   -> src/safety/vendor/palizade/sensitive.ts
+- LICENSE                               -> src/safety/vendor/palizade/LICENSE (byte-for-byte copy)
+
+Test files (in tests/safety/vendor/):
+- packages/detectors/src/heuristic.test.ts      -> tests/safety/vendor/heuristic.test.ts
+- packages/detectors/src/hidden-unicode.test.ts -> tests/safety/vendor/hidden-unicode.test.ts
+- packages/detectors/src/metadata.test.ts       -> tests/safety/vendor/metadata.test.ts
+- packages/detectors/src/sensitive.test.ts      -> tests/safety/vendor/sensitive.test.ts
+
+Local modifications by Memoir
+-----------------------------
+All eight TypeScript files carried no license header upstream at commit
+b3518fc3c4158d42428db0aa5a994715a804f202. Memoir added an Apache 2.0 provenance
+header block at the top of each file, using the copyright line from the
+upstream LICENSE (pending Head confirmation of exact wording under D-46) and formatted all eight files with Prettier without
+changing code tokens, regexes, weights, labels, or scoring.
+
+1. src/safety/vendor/palizade/types.ts
+   - Added Apache 2.0 provenance header block.
+   - Formatted with Prettier.
+   - No code or behavior changes.
+
+2. src/safety/vendor/palizade/heuristic.ts
+   - Added Apache 2.0 provenance header block.
+   - Formatted with Prettier.
+   - No code, regex, weight, label, or scoring changes.
+
+3. src/safety/vendor/palizade/metadata.ts
+   - Added Apache 2.0 provenance header block.
+   - Removed findDangerousDefaults and its exclusive type and constants per
+     SPEC 9 and D-13:
+     - interface DangerousDefaultFinding
+     - const DEFAULT_DANGEROUS_PATTERNS
+     - const DANGEROUS_BOOLEAN_KEYS
+     - function findDangerousDefaults
+   - Retained HiddenUnicodeFinding, isHiddenCodePoint, findHiddenUnicode,
+     stripHiddenUnicode, formatCodePoint, and escapeNonPrinting unchanged in
+     behavior.
+   - Formatted with Prettier.
+
+4. src/safety/vendor/palizade/sensitive.ts
+   - Added Apache 2.0 provenance header block.
+   - Removed PII-only rules, types, options, dispatch, label helpers, and Luhn
+     helper per SPEC 9, SPEC 9.6, and D-48:
+     - interface PiiFamilyOptions
+     - SensitiveDetectorOptions.pii property
+     - MatchRule union members for PII (removed | keyof PiiFamilyOptions from
+       family and | "pii" from kind)
+     - const PII_RULES (pii:email, pii:ssn, pii:credit-card, pii:phone)
+     - SensitiveDataDetector.options.pii field and constructor initialization
+     - SensitiveDataDetector.detect PII dispatch branch
+     - SensitiveDataDetector.applyRules options union member | PiiFamilyOptions
+     - function isPiiLabel
+     - function hasPiiLabel
+     - maskKnownSensitiveText option pii: { enabled: true }
+     - function luhn
+   - Added `// eslint-disable-next-line @typescript-eslint/no-unused-vars` above
+     SensitiveDataDetector.detect to satisfy Memoir's ESLint config for the
+     unused `_ctx` parameter without altering the upstream method signature.
+   - Retained all secret rules, base64/URL secret scanners, entropy/placeholder
+     helpers, secret label helpers, and masking helpers unchanged in behavior.
+   - Formatted with Prettier.
+
+5. tests/safety/vendor/heuristic.test.ts
+   - Added Apache 2.0 provenance header block.
+   - Updated import path from "./heuristic.js" to
+     "../../../src/safety/vendor/palizade/heuristic.js".
+   - Formatted with Prettier.
+
+6. tests/safety/vendor/hidden-unicode.test.ts
+   - Added Apache 2.0 provenance header block.
+   - Updated import path from "./heuristic.js" to
+     "../../../src/safety/vendor/palizade/heuristic.js".
+   - Formatted with Prettier.
+
+7. tests/safety/vendor/metadata.test.ts
+   - Added Apache 2.0 provenance header block.
+   - Updated import path from "./metadata.js" to
+     "../../../src/safety/vendor/palizade/metadata.js" and removed
+     findDangerousDefaults from the import list.
+   - Removed the test case "flags dangerous defaults but not descriptions that
+     mention them" (exclusive to removed findDangerousDefaults).
+   - Formatted with Prettier.
+
+8. tests/safety/vendor/sensitive.test.ts
+   - Added Apache 2.0 provenance header block.
+   - Updated import path from "./sensitive.js" to
+     "../../../src/safety/vendor/palizade/sensitive.js" and removed
+     hasPiiLabel from the import list.
+   - Removed PII options, PII inputs, and PII-only assertions from the first
+     three tests (removed `pii` options, `hasPiiLabel` assertion, SSN masking
+     check replaced with masking check on the synthetic `sk-` secret, `pii:email`
+     assertion, and invalid Luhn credit-card assertion).
+   - Renamed the two test titles that mentioned PII so they describe the
+     retained secret only behavior (found in review; titles only, the
+     assertions are as listed above).
+   - Split every synthetic test token so it is assembled at runtime while
+     producing the exact upstream value (AGENTS.md section 6 item 6):
+     - synthetic `sk-` token in tests 1 and 2 joined from pieces
+     - synthetic `AKIA` key in base64 test 4 joined from pieces before encoding
+     - synthetic `sk-` query parameter token in URL test 5 joined from pieces
+   - Formatted with Prettier.
