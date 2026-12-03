@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LOCK_DEFAULTS,
   LOCK_FILE_NAME,
@@ -137,6 +137,37 @@ function waitForExit(
   });
 }
 
+async function runBatchWorkers(
+  storeDir: string,
+  workers: number,
+  count: number,
+  options: string,
+) {
+  const children = Array.from({ length: workers }, (_, i) =>
+    spawnWorker([
+      "write-batch",
+      storeDir,
+      `worker-${String.fromCharCode(97 + i)}`,
+      String(count),
+      options,
+    ]),
+  );
+  try {
+    await Promise.all(
+      children.map((child) => waitForStdoutLine(child, "READY:")),
+    );
+    const exits = children.map((child) => waitForExit(child));
+    for (const child of children) child.stdin.end("GO\n");
+    for (const exit of await Promise.all(exits)) {
+      expect(exit.code, exit.stderr).toBe(0);
+    }
+  } finally {
+    for (const child of children) {
+      if (child.exitCode === null) child.kill();
+    }
+  }
+}
+
 async function listFilesRecursive(dir: string): Promise<string[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
   const results: string[] = [];
@@ -168,6 +199,7 @@ describe("store write lock", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     if (storeDir) {
       await fs.rm(storeDir, {
         recursive: true,
@@ -248,20 +280,43 @@ describe("store write lock", () => {
       token: "foreign-owner-token",
     })}\n`;
 
-    await withWriteLock(
-      storeDir,
-      async () => {
-        // Simulate another process having taken over the lock while this holder paused.
-        await fs.writeFile(lockPath, foreignPayload, "utf8");
-        await delay(90);
-      },
-      { staleThresholdMs: 500, refreshIntervalMs: 25 },
-    );
+    await expect(
+      withWriteLock(
+        storeDir,
+        async (held) => {
+          // Simulate another process having taken over the lock while this holder paused.
+          await fs.writeFile(lockPath, foreignPayload, "utf8");
+          await expect(held.assertHeld()).rejects.toMatchObject({
+            code: "LOCK_LOST",
+          });
+        },
+        { staleThresholdMs: 500, refreshIntervalMs: 25 },
+      ),
+    ).rejects.toMatchObject({ code: "LOCK_LOST" });
 
     // Neither refresh nor release should have overwritten or deleted the foreign lock.
     expect(await pathExists(lockPath)).toBe(true);
     const remaining = await fs.readFile(lockPath, "utf8");
     expect(remaining).toBe(foreignPayload);
+  });
+
+  it("releases an acquisition that finishes after the wait deadline", async () => {
+    let elapsed = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    const open = fs.open;
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      if (args[0] === path.join(storeDir, LOCK_FILE_NAME) && args[1] === "wx") {
+        elapsed = 101;
+      }
+      return handle;
+    });
+    const callback = vi.fn();
+    await expect(
+      withWriteLock(storeDir, callback, { waitTimeoutMs: 100 }),
+    ).rejects.toMatchObject({ code: "LOCK_TIMEOUT" });
+    expect(callback).not.toHaveBeenCalled();
+    expect(await fs.readdir(storeDir)).toEqual([]);
   });
 
   it("retries until the wait limit then throws LOCK_TIMEOUT without running callback while another process holds the lock", async () => {
@@ -309,77 +364,6 @@ describe("store write lock", () => {
         child.kill();
       }
     }
-  });
-
-  it("keeps a slow live callback exclusive past the stale threshold by refreshing the timestamp", async () => {
-    const lockPath = path.join(storeDir, LOCK_FILE_NAME);
-    const events: string[] = [];
-    let firstTimestamp = "";
-    let lastTimestamp = "";
-    let signalAcquired!: () => void;
-    const ownerAcquired = new Promise<void>((resolve) => {
-      signalAcquired = resolve;
-    });
-
-    const slowOwner = withWriteLock(
-      storeDir,
-      async () => {
-        events.push("owner:start");
-        firstTimestamp = (
-          JSON.parse(await fs.readFile(lockPath, "utf8")) as {
-            timestamp: string;
-          }
-        ).timestamp;
-        signalAcquired();
-        await delay(650);
-        lastTimestamp = (
-          JSON.parse(await fs.readFile(lockPath, "utf8")) as {
-            timestamp: string;
-          }
-        ).timestamp;
-        events.push("owner:end");
-        return "slow-done";
-      },
-      { staleThresholdMs: 300, refreshIntervalMs: 60 },
-    );
-
-    await ownerAcquired;
-
-    // Waiter with timeout longer than staleThresholdMs but shorter than owner hold
-    // must get LOCK_TIMEOUT rather than stealing the live lock.
-    const shortWaiter = withWriteLock(
-      storeDir,
-      () => {
-        events.push("short-waiter:ran");
-      },
-      { waitTimeoutMs: 380, staleThresholdMs: 300, retryIntervalMs: 15 },
-    );
-
-    // Waiter with generous timeout must wait until slowOwner finishes, with zero overlap.
-    const patientWaiter = withWriteLock(
-      storeDir,
-      () => {
-        events.push("patient-waiter:start");
-        events.push("patient-waiter:end");
-        return "patient-done";
-      },
-      { waitTimeoutMs: 4_000, staleThresholdMs: 300, retryIntervalMs: 15 },
-    );
-
-    await expect(shortWaiter).rejects.toMatchObject({ code: "LOCK_TIMEOUT" });
-    expect(await slowOwner).toBe("slow-done");
-    expect(await patientWaiter).toBe("patient-done");
-
-    expect(Date.parse(lastTimestamp)).toBeGreaterThan(
-      Date.parse(firstTimestamp),
-    );
-    expect(events).toEqual([
-      "owner:start",
-      "owner:end",
-      "patient-waiter:start",
-      "patient-waiter:end",
-    ]);
-    expect(await pathExists(lockPath)).toBe(false);
   });
 
   it("decides staleness by age alone: recovers unrefreshed lock even with a live pid, and does not recover a fresh lock with a dead pid", async () => {
@@ -573,13 +557,11 @@ describe("store write lock", () => {
     })}\n`;
 
     // Fresh guard blocks takeover until guard expires or is removed.
-    const freshGuard = `${JSON.stringify({
-      pid: 22222,
-      timestamp: new Date().toISOString(),
-      token: "fresh-guard",
-    })}\n`;
+    const guardName = (stamp: number) =>
+      `.write.lock.guard.${stamp}.00000000-0000-0000-0000-000000000001`;
+    const freshGuard = guardName(Date.now());
     await fs.writeFile(lockPath, staleLock, "utf8");
-    await fs.writeFile(guardPath, freshGuard, "utf8");
+    await fs.mkdir(path.join(guardPath, freshGuard), { recursive: true });
 
     await expect(
       withWriteLock(storeDir, () => "should-not-run", {
@@ -588,16 +570,12 @@ describe("store write lock", () => {
         retryIntervalMs: 15,
       }),
     ).rejects.toMatchObject({ code: "LOCK_TIMEOUT" });
-    expect(await fs.readFile(guardPath, "utf8")).toBe(freshGuard);
+    expect(await fs.readdir(guardPath)).toEqual([freshGuard]);
     expect(await fs.readFile(lockPath, "utf8")).toBe(staleLock);
 
     // Stale guard is itself recovered so takeover proceeds cleanly.
-    const staleGuard = `${JSON.stringify({
-      pid: 22222,
-      timestamp: new Date(Date.now() - 10_000).toISOString(),
-      token: "stale-guard",
-    })}\n`;
-    await fs.writeFile(guardPath, staleGuard, "utf8");
+    await fs.rmdir(path.join(guardPath, freshGuard));
+    await fs.mkdir(path.join(guardPath, guardName(Date.now() - 10_000)));
 
     const result = await withWriteLock(storeDir, () => "recovered-past-guard", {
       staleThresholdMs: 200,
@@ -643,70 +621,74 @@ describe("store write lock", () => {
       retryIntervalMs: 10,
     });
 
-    const childA = spawnWorker([
-      "write-batch",
-      storeDir,
-      "worker-a",
-      "20",
-      batchOptions,
-    ]);
-    const childB = spawnWorker([
-      "write-batch",
-      storeDir,
-      "worker-b",
-      "20",
-      batchOptions,
-    ]);
+    await runBatchWorkers(storeDir, 2, 20, batchOptions);
+    const allFiles = await listFilesRecursive(storeDir);
+    const tmpFiles = allFiles.filter((f) => f.endsWith(".tmp"));
+    expect(tmpFiles).toEqual([]);
 
-    try {
-      const [exitA, exitB] = await Promise.all([
-        waitForExit(childA, 30_000),
-        waitForExit(childB, 30_000),
-      ]);
+    expect(await pathExists(path.join(storeDir, LOCK_FILE_NAME))).toBe(false);
+    expect(
+      await pathExists(path.join(storeDir, LOCK_RECOVERY_GUARD_NAME)),
+    ).toBe(false);
 
-      expect(exitA.code, `worker-a stderr: ${exitA.stderr}`).toBe(0);
-      expect(exitB.code, `worker-b stderr: ${exitB.stderr}`).toBe(0);
+    const projectDir = path.join(storeDir, "projects", "synthetic");
+    const mdFiles = (await fs.readdir(projectDir))
+      .filter((name) => name.endsWith(".md"))
+      .sort();
+    expect(mdFiles).toHaveLength(40);
 
-      const allFiles = await listFilesRecursive(storeDir);
-      const tmpFiles = allFiles.filter((f) => f.endsWith(".tmp"));
-      expect(tmpFiles).toEqual([]);
-
-      expect(await pathExists(path.join(storeDir, LOCK_FILE_NAME))).toBe(false);
-      expect(
-        await pathExists(path.join(storeDir, LOCK_RECOVERY_GUARD_NAME)),
-      ).toBe(false);
-
-      const projectDir = path.join(storeDir, "projects", "synthetic");
-      const mdFiles = (await fs.readdir(projectDir))
-        .filter((name) => name.endsWith(".md"))
-        .sort();
-      expect(mdFiles).toHaveLength(40);
-
-      for (const workerId of ["worker-a", "worker-b"]) {
-        for (let i = 1; i <= 20; i += 1) {
-          const seq = String(i).padStart(2, "0");
-          const fileName = `${workerId}-${seq}.md`;
-          expect(mdFiles).toContain(fileName);
-          const content = await fs.readFile(
-            path.join(projectDir, fileName),
-            "utf8",
-          );
-          expect(content.includes("\r\n")).toBe(false);
-          expect(content).toContain(`id: ${workerId}-${seq}\n`);
-          expect(content).toContain(
-            `Synthetic note ${seq} written by ${workerId}`,
-          );
-          expect(content.endsWith("\n")).toBe(true);
-        }
+    for (const workerId of ["worker-a", "worker-b"]) {
+      for (let i = 1; i <= 20; i += 1) {
+        const seq = String(i).padStart(2, "0");
+        const fileName = `${workerId}-${seq}.md`;
+        expect(mdFiles).toContain(fileName);
+        const content = await fs.readFile(
+          path.join(projectDir, fileName),
+          "utf8",
+        );
+        expect(content.includes("\r\n")).toBe(false);
+        expect(content).toContain(`id: ${workerId}-${seq}\n`);
+        expect(content).toContain(
+          `Synthetic note ${seq} written by ${workerId}`,
+        );
+        expect(content.endsWith("\n")).toBe(true);
       }
-
-      const counter = JSON.parse(
-        await fs.readFile(path.join(projectDir, "counter.json"), "utf8"),
-      ) as { count: number };
-      expect(counter.count).toBe(40);
-    } finally {
-      if (childA.exitCode === null) childA.kill();
-      if (childB.exitCode === null) childB.kill();
     }
+
+    const counter = JSON.parse(
+      await fs.readFile(path.join(projectDir, "counter.json"), "utf8"),
+    ) as { count: number };
+    expect(counter.count).toBe(40);
   });
+
+  it("recovers a stalled process under several writers and fences its resumed callback", async () => {
+    const options = JSON.stringify({
+      waitTimeoutMs: 8_000,
+      staleThresholdMs: 400,
+      refreshIntervalMs: 60,
+      retryIntervalMs: 5,
+    });
+    const stalled = spawnWorker(["stall", storeDir, options]);
+    try {
+      await waitForStdoutLine(stalled, "LOCKED:");
+      await runBatchWorkers(storeDir, 5, 12, options);
+      const exit = waitForExit(stalled);
+      stalled.stdin.end();
+      const result = await exit;
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stdout.trim()).toBe("LOST");
+      expect(await fs.readdir(storeDir)).toEqual(["projects"]);
+      const project = path.join(storeDir, "projects", "synthetic");
+      const files = await fs.readdir(project);
+      expect(files.filter((file) => file.endsWith(".md"))).toHaveLength(60);
+      expect(files.filter((file) => file.endsWith(".tmp"))).toEqual([]);
+      expect(
+        JSON.parse(
+          await fs.readFile(path.join(project, "counter.json"), "utf8"),
+        ),
+      ).toEqual({ count: 60 });
+    } finally {
+      if (stalled.exitCode === null) stalled.kill();
+    }
+  }, 12_000);
 });

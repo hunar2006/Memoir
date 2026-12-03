@@ -45,7 +45,24 @@ async function runHold(storeDir, options) {
   process.stdout.write("RELEASED\n");
 }
 
+async function afterBarrier() {
+  process.stdout.write(`READY:${process.pid}\n`);
+  if ((await waitForStdinLine()) !== "GO") throw new Error("Missing GO");
+}
+
+async function withMarker(storeDir, callback) {
+  const marker = path.join(storeDir, "active-callback.marker");
+  const handle = await fs.open(marker, "wx");
+  try {
+    await handle.close();
+    return await callback();
+  } finally {
+    await fs.unlink(marker);
+  }
+}
+
 async function runWriteBatch(storeDir, workerId, count, options) {
+  await afterBarrier();
   const projectDir = path.join(storeDir, "projects", "synthetic");
   const counterPath = path.join(projectDir, "counter.json");
 
@@ -56,39 +73,41 @@ async function runWriteBatch(storeDir, workerId, count, options) {
 
     await withWriteLock(
       storeDir,
-      async () => {
-        const noteBody = [
-          "---",
-          `id: ${noteId}`,
-          "project: synthetic",
-          `writer: ${workerId}`,
-          "status: active",
-          "---",
-          `Synthetic note ${seq} written by ${workerId} (pid ${process.pid}).`,
-          "",
-        ].join("\n");
+      () =>
+        withMarker(storeDir, async () => {
+          await delay(3);
+          const noteBody = [
+            "---",
+            `id: ${noteId}`,
+            "project: synthetic",
+            `writer: ${workerId}`,
+            "status: active",
+            "---",
+            `Synthetic note ${seq} written by ${workerId} (pid ${process.pid}).`,
+            "",
+          ].join("\n");
 
-        await writeFileAtomically(notePath, noteBody);
+          await writeFileAtomically(notePath, noteBody);
 
-        let current = 0;
-        try {
-          const raw = await fs.readFile(counterPath, "utf8");
-          current = JSON.parse(raw).count;
-        } catch (err) {
-          if (!(
-            typeof err === "object" &&
-            err !== null &&
-            "code" in err &&
-            err.code === "ENOENT"
-          )) {
-            throw err;
+          let current = 0;
+          try {
+            const raw = await fs.readFile(counterPath, "utf8");
+            current = JSON.parse(raw).count;
+          } catch (err) {
+            if (!(
+              typeof err === "object" &&
+              err !== null &&
+              "code" in err &&
+              err.code === "ENOENT"
+            )) {
+              throw err;
+            }
           }
-        }
-        await writeFileAtomically(
-          counterPath,
-          `${JSON.stringify({ count: current + 1 })}\n`,
-        );
-      },
+          await writeFileAtomically(
+            counterPath,
+            `${JSON.stringify({ count: current + 1 })}\n`,
+          );
+        }),
       options,
     );
   }
@@ -97,17 +116,13 @@ async function runWriteBatch(storeDir, workerId, count, options) {
 }
 
 async function runRace(storeDir, holdMs, options) {
-  process.stdout.write(`READY:${process.pid}\n`);
-  await waitForStdinLine();
+  await afterBarrier();
 
   const lockPath = path.join(storeDir, LOCK_FILE_NAME);
-  const activeMarkerPath = path.join(storeDir, "active-callback.marker");
   const result = await withWriteLock(
     storeDir,
-    async () => {
-      const markerHandle = await fs.open(activeMarkerPath, "wx");
-      await markerHandle.close();
-      try {
+    () =>
+      withMarker(storeDir, async () => {
         const startedAt = Date.now();
         const before = JSON.parse(await fs.readFile(lockPath, "utf8"));
         await delay(holdMs);
@@ -123,14 +138,26 @@ async function runRace(storeDir, holdMs, options) {
             typeof before.token === "string" &&
             before.token === after.token,
         };
-      } finally {
-        await fs.unlink(activeMarkerPath);
-      }
-    },
+      }),
     options,
   );
 
   process.stdout.write(`RESULT:${JSON.stringify(result)}\n`);
+}
+
+async function runStalled(storeDir, options) {
+  const schedule = globalThis.setInterval;
+  // Model a stopped heartbeat while keeping stdin available to resume the callback.
+  globalThis.setInterval = (fn) => schedule(fn, 60_000);
+  try {
+    await runHold(storeDir, options);
+    throw new Error("Stalled owner reported success after takeover.");
+  } catch (error) {
+    if (error.code !== "LOCK_LOST") throw error;
+    process.stdout.write("LOST\n");
+  } finally {
+    globalThis.setInterval = schedule;
+  }
 }
 
 async function runUnrefCheck(storeDir) {
@@ -150,6 +177,8 @@ async function main() {
   if (mode === "hold") {
     const options = rest[0] ? JSON.parse(rest[0]) : {};
     await runHold(storeDir, options);
+  } else if (mode === "stall") {
+    await runStalled(storeDir, JSON.parse(rest[0]));
   } else if (mode === "write-batch") {
     const workerId = rest[0];
     const count = Number(rest[1]);
