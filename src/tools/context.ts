@@ -1,6 +1,4 @@
-import { constants } from "node:fs";
 import fs from "node:fs/promises";
-import path from "node:path";
 import {
   indexFilePath,
   openIndex,
@@ -14,15 +12,6 @@ export async function assertStoreAvailable(storePath: string): Promise<void> {
   try {
     if (!(await fs.stat(storePath)).isDirectory())
       throw new ToolError("STORE_UNAVAILABLE");
-    await fs.access(
-      storePath,
-      constants.R_OK | constants.W_OK | constants.X_OK,
-    );
-    // Windows access() ignores ACLs. Test directory creation, which the write lock also needs.
-    if (process.platform === "win32") {
-      const probe = await fs.mkdtemp(path.join(storePath, ".memoir-access-"));
-      await fs.rmdir(probe);
-    }
   } catch {
     throw new ToolError("STORE_UNAVAILABLE");
   }

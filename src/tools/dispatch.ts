@@ -16,6 +16,7 @@ import { listMemories } from "./list-memories.js";
 import { saveMemory } from "./save-memory.js";
 import {
   validateToolInput,
+  validateToolSuccess,
   type ToolInputs,
   type ToolName,
 } from "./schemas.js";
@@ -54,7 +55,9 @@ export async function dispatchToolCall<Name extends ToolName>(
       }
       await assertStoreAvailable(context.storePath);
 
-      return handlers[name](context, client, input);
+      const result = await handlers[name](context, client, input);
+      validateToolSuccess(name, result.structuredContent);
+      return result;
     });
   } catch (error) {
     return toolFailure(failureCode(error));

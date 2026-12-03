@@ -233,18 +233,35 @@ const LIST_MEMORIES_OUTPUT_SCHEMA = {
   },
 };
 
-const TOOL_OUTPUT_SCHEMAS: Record<ToolName, Tool["inputSchema"]> = {
+const TOOL_SUCCESS_SCHEMAS: Record<ToolName, Tool["inputSchema"]> = {
   save_memory: SAVE_MEMORY_OUTPUT_SCHEMA,
   search_memory: SEARCH_MEMORY_OUTPUT_SCHEMA,
   get_project: GET_PROJECT_OUTPUT_SCHEMA,
   list_memories: LIST_MEMORIES_OUTPUT_SCHEMA,
 };
 
+const TOOL_ERROR_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["error"],
+  properties: {
+    error: {
+      type: "object",
+      additionalProperties: false,
+      required: ["code", "message"],
+      properties: { code: { type: "string" }, message: { type: "string" } },
+    },
+  },
+};
+
 export const TOOL_DEFINITIONS: Tool[] = names.map((name) => ({
   name,
   description: TOOL_DESCRIPTIONS[name],
   inputSchema: TOOL_INPUT_SCHEMAS[name],
-  outputSchema: TOOL_OUTPUT_SCHEMAS[name],
+  outputSchema: {
+    type: "object",
+    anyOf: [TOOL_SUCCESS_SCHEMAS[name], TOOL_ERROR_SCHEMA],
+  },
 }));
 
 export interface SaveMemoryInput {
@@ -298,6 +315,13 @@ const validators: { [Name in ToolName]: ValidateFunction<ToolInputs[Name]> } = {
     TOOL_INPUT_SCHEMAS.list_memories,
   ),
 };
+const successValidators = new Map(
+  names.map((name) => [name, ajv.compile(TOOL_SUCCESS_SCHEMAS[name])]),
+);
+
+export function validateToolSuccess(name: ToolName, output: unknown): void {
+  if (!successValidators.get(name)!(output)) throw new ToolError("INTERNAL");
+}
 
 export function validateToolInput<K extends ToolName>(
   name: K,

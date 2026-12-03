@@ -6,7 +6,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { indexDir, indexFilePath } from "../../src/index/index.js";
 import {
   generateId,
@@ -15,6 +15,10 @@ import {
   writeMemoryFile,
   type MemoryFile,
 } from "../../src/store/index.js";
+import { LOCK_FILE_NAME } from "../../src/store/lock.js";
+import { ToolContext } from "../../src/tools/context.js";
+import { dispatchToolCall } from "../../src/tools/dispatch.js";
+import { saveMemory } from "../../src/tools/save-memory.js";
 import { validateToolInput } from "../../src/tools/schemas.js";
 import {
   Child,
@@ -117,6 +121,27 @@ describe("MCP stdio", () => {
       })),
     ).toEqual(expected);
   }, 30_000);
+
+  it("rejects malformed success data before returning the tool result", async () => {
+    const context = new ToolContext(store);
+    const read = vi.spyOn(context, "read").mockResolvedValue({
+      projects: [42],
+      items: [],
+      nextCursor: null,
+    });
+    vi.stubEnv("MEMOIR_CLIENT", "workbench");
+    try {
+      const result = await dispatchToolCall(context, "list_memories", {});
+      expect(read).toHaveBeenCalledOnce();
+      expect(result).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "INTERNAL" } },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await context.close();
+    }
+  });
 
   it.each([
     undefined,
@@ -288,12 +313,12 @@ describe("MCP stdio", () => {
   }, 30_000);
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-    "rejects an unwritable directory before any read or write",
+    "keeps an unwritable store without an index empty",
     async () => {
       await fs.chmod(store, 0o555);
       try {
         const rpc = await server("workbench");
-        expectError(await rpc.call("list_memories"), "STORE_UNAVAILABLE");
+        expectError(await rpc.call("list_memories"), "INDEX_FAILED");
         expectError(
           await rpc.call("save_memory", requests.save_memory),
           "STORE_UNAVAILABLE",
@@ -307,20 +332,34 @@ describe("MCP stdio", () => {
   );
 
   it.runIf(process.platform === "win32")(
-    "returns STORE_UNAVAILABLE when a Windows ACL denies writes to the store",
+    "reads an existing index when a Windows ACL denies writes to the store",
     async () => {
-      const account = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], {
-        encoding: "utf8",
-        windowsHide: true,
-      });
+      const system32 = path.join(process.env.SystemRoot!, "System32");
+      const account = execFileSync(
+        path.join(system32, "whoami.exe"),
+        ["/user", "/fo", "csv", "/nh"],
+        { encoding: "utf8", windowsHide: true },
+      );
       const sid = account.match(/S-1-(?:\d+-)*\d+/)?.[0];
       expect(sid).toBeDefined();
       const acl = (...args: string[]) =>
-        execFileSync("icacls", [store, ...args], { windowsHide: true });
+        execFileSync(path.join(system32, "icacls.exe"), [store, ...args], {
+          windowsHide: true,
+        });
+      const record = await seed({ project: "orchard", body: "orchard maple" });
       const rpc = await server("workbench");
       acl("/deny", `*${sid}:(AD)`);
       try {
-        expectError(await rpc.call("list_memories"), "STORE_UNAVAILABLE");
+        expect(success(await rpc.call("list_memories")).projects).toEqual([
+          "orchard",
+        ]);
+        expect(
+          success(await rpc.call("search_memory", { query: "maple" })).results,
+        ).toEqual([record]);
+        expect(
+          success(await rpc.call("get_project", { project: "orchard" }))
+            .memories,
+        ).toEqual([record]);
         expectError(
           await rpc.call("save_memory", requests.save_memory),
           "STORE_UNAVAILABLE",
@@ -659,6 +698,41 @@ describe("Index and lock lifecycle", () => {
     }
     success(await rpc.call("save_memory", requests.save_memory));
   }, 40_000);
+
+  it("preserves a completed save if releasing the write lock fails", async () => {
+    const context = new ToolContext(store);
+    await context.start();
+    const rename = fs.rename;
+    const release = vi.spyOn(fs, "rename").mockImplementation((from, to) => {
+      if (from === path.join(store, LOCK_FILE_NAME)) {
+        return Promise.reject(new Error("synthetic release failure"));
+      }
+      return rename(from, to);
+    });
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      const saved = await saveMemory(
+        context,
+        "workbench",
+        requests.save_memory,
+      );
+      expect(saved.structuredContent).toMatchObject({ searchable: true });
+      expect(saved.structuredContent.warnings).toBeUndefined();
+      expect(await fs.readdir(projectDir(store, "garden"))).toEqual([
+        `${saved.structuredContent.id}.md`,
+      ]);
+      expect(
+        await context.read((index) =>
+          index.findDuplicate("garden", requests.save_memory.content, []),
+        ),
+      ).toMatchObject({ id: saved.structuredContent.id });
+      expect(stderr.mock.calls).toEqual([["[memoir] LOCK_RELEASE_FAILED\n"]]);
+    } finally {
+      stderr.mockRestore();
+      release.mockRestore();
+      await context.close();
+    }
+  }, 30_000);
 
   it("returns INDEX_STALE without losing the file on a real incremental insert failure", async () => {
     const rpc = await server("workbench");

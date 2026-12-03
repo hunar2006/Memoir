@@ -63,6 +63,7 @@ export async function saveMemory(
 ) {
   // P2-03 applies the save safety pipeline here before taking the write lock.
   let written: MemoryFile | undefined;
+  let completed: ReturnType<typeof saveResult> | undefined;
   try {
     return await withWriteLock(context.storePath, async (lock) => {
       const body = Buffer.from(
@@ -89,7 +90,7 @@ export async function saveMemory(
 
       if (existing) {
         await lock.assertHeld();
-        return saveResult(existing, "DUPLICATE");
+        return (completed = saveResult(existing, "DUPLICATE"));
       }
 
       const memory: MemoryFile = {
@@ -109,12 +110,16 @@ export async function saveMemory(
       });
       written = memory;
 
-      if (!index) return staleSave(memory);
+      if (!index) return (completed = staleSave(memory));
       await lock.assertHeld();
       await index.addMemory(memory.project, memory.id);
-      return saveResult(memory);
+      return (completed = saveResult(memory));
     });
   } catch (error) {
+    if (completed) {
+      process.stderr.write("[memoir] LOCK_RELEASE_FAILED\n");
+      return completed;
+    }
     if (written) {
       context.invalidateIndex();
       return staleSave(written);
