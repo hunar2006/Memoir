@@ -1,5 +1,7 @@
+import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import {
+  indexDir,
   indexFilePath,
   openIndex,
   startIndex,
@@ -15,6 +17,35 @@ export async function assertStoreAvailable(storePath: string): Promise<void> {
   } catch {
     throw new ToolError("STORE_UNAVAILABLE");
   }
+}
+
+async function classifyIndexFailure(
+  storePath: string,
+  error: unknown,
+): Promise<never> {
+  if (errorCode(error) !== "INDEX_FAILED") throw error;
+
+  // The index wraps filesystem errors. Recheck access without creating anything.
+  await assertStoreAvailable(storePath);
+  const database = indexFilePath(storePath);
+  for (const target of [storePath, indexDir(storePath), database]) {
+    try {
+      if (process.platform === "win32") {
+        // W_OK ignores Windows ACLs. An existing-path open checks them.
+        const handle = await fs.open(target, "r+");
+        await handle.close();
+      } else {
+        const mode = target === database ? constants.R_OK : constants.X_OK;
+        await fs.access(target, constants.W_OK | mode);
+      }
+    } catch (accessError) {
+      const code = errorCode(accessError);
+      if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+        throw new ToolError("STORE_UNAVAILABLE");
+      }
+    }
+  }
+  throw error;
 }
 
 async function indexIdentity(storePath: string): Promise<string | null> {
@@ -51,7 +82,7 @@ export class ToolContext {
   async start(): Promise<void> {
     try {
       await assertStoreAvailable(this.storePath);
-      await withWriteLock(this.storePath, (lock) => this.openForWrite(lock));
+      await withWriteLock(this.storePath, (lock) => this.writableIndex(lock));
     } catch (error) {
       this.invalidateIndex();
       const unavailable =
@@ -112,23 +143,34 @@ export class ToolContext {
   }
 
   async writableIndex(lock: WriteLock): Promise<MemoryIndex> {
-    const index = this.currentIndex(await indexIdentity(this.storePath));
-    return index && !index.isReadOnly ? index : this.openForWrite(lock);
+    try {
+      if (this.index && !this.index.isReadOnly) {
+        const index = this.currentIndex(await indexIdentity(this.storePath));
+        if (index) return index;
+      }
+      return await this.openForWrite(lock);
+    } catch (error) {
+      return classifyIndexFailure(this.storePath, error);
+    }
   }
 
   private async readIndex(): Promise<MemoryIndex> {
-    const before = await indexIdentity(this.storePath);
-    const current = this.currentIndex(before);
-    if (current) return current;
-    if (before === null) throw new ToolError("INDEX_FAILED");
-    const index = await openIndex(this.storePath, { mode: "readonly" });
-    this.index = index;
-    this.identity = await indexIdentity(this.storePath);
-    if (this.identity === null || this.identity !== before) {
-      this.invalidateIndex();
-      throw new ToolError("INDEX_FAILED");
+    try {
+      const before = await indexIdentity(this.storePath);
+      const current = this.currentIndex(before);
+      if (current) return current;
+      if (before === null) throw new ToolError("INDEX_FAILED");
+      const index = await openIndex(this.storePath, { mode: "readonly" });
+      this.index = index;
+      this.identity = await indexIdentity(this.storePath);
+      if (this.identity === null || this.identity !== before) {
+        this.invalidateIndex();
+        throw new ToolError("INDEX_FAILED");
+      }
+      return index;
+    } catch (error) {
+      return classifyIndexFailure(this.storePath, error);
     }
-    return index;
   }
 
   async read<T>(read: (index: MemoryIndex) => T): Promise<T> {
@@ -141,6 +183,7 @@ export class ToolContext {
         return read(await this.readIndex());
       } catch (retryError) {
         this.invalidateIndexOnFailure(retryError);
+        if (errorCode(retryError) === "STORE_UNAVAILABLE") throw retryError;
         throw new ToolError("INTERNAL");
       }
     }
@@ -148,7 +191,11 @@ export class ToolContext {
 
   private invalidateIndexOnFailure(error: unknown): void {
     const code = errorCode(error);
-    if (code === "INDEX_CLOSED" || code === "INDEX_FAILED")
+    if (
+      code === "INDEX_CLOSED" ||
+      code === "INDEX_FAILED" ||
+      code === "STORE_UNAVAILABLE"
+    )
       this.invalidateIndex();
   }
 }

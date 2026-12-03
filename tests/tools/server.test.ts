@@ -70,6 +70,23 @@ function server(client?: string, root = store, args?: string[]) {
   return rpc.initialize();
 }
 
+function windowsStoreAcl() {
+  const system32 = path.join(process.env.SystemRoot!, "System32");
+  const account = execFileSync(
+    path.join(system32, "whoami.exe"),
+    ["/user", "/fo", "csv", "/nh"],
+    { encoding: "utf8", windowsHide: true },
+  );
+  const sid = account.match(/S-1-(?:\d+-)*\d+/)?.[0];
+  expect(sid).toBeDefined();
+  return (action: string, rights = "") =>
+    execFileSync(
+      path.join(system32, "icacls.exe"),
+      [store, action, `*${sid}${rights}`],
+      { windowsHide: true },
+    );
+}
+
 async function seed(fields: Partial<MemoryFile> = {}, root = store) {
   const memory: MemoryFile = {
     id: generateId(),
@@ -318,7 +335,7 @@ describe("MCP stdio", () => {
       await fs.chmod(store, 0o555);
       try {
         const rpc = await server("workbench");
-        expectError(await rpc.call("list_memories"), "INDEX_FAILED");
+        expectError(await rpc.call("list_memories"), "STORE_UNAVAILABLE");
         expectError(
           await rpc.call("save_memory", requests.save_memory),
           "STORE_UNAVAILABLE",
@@ -332,24 +349,43 @@ describe("MCP stdio", () => {
   );
 
   it.runIf(process.platform === "win32")(
+    "returns STORE_UNAVAILABLE for all tools when the Windows store is read-only at startup",
+    async () => {
+      const acl = windowsStoreAcl();
+      let rpc: Rpc;
+      try {
+        acl("/deny", ":(W)");
+        rpc = await server("workbench");
+        for (const name of Object.keys(requests) as (keyof typeof requests)[]) {
+          expectError(
+            await rpc.call(name, requests[name]),
+            "STORE_UNAVAILABLE",
+          );
+        }
+      } finally {
+        acl("/remove:d");
+      }
+      expect(await fs.readdir(store)).toEqual([]);
+      expectError(await rpc.call("list_memories"), "INDEX_FAILED");
+      const saved = success(
+        await rpc.call("save_memory", requests.save_memory),
+      );
+      expect(
+        success(await rpc.call("search_memory", requests.search_memory))
+          .results,
+      ).toEqual([expect.objectContaining({ id: saved.id })]);
+    },
+    30_000,
+  );
+
+  it.runIf(process.platform === "win32")(
     "reads an existing index when a Windows ACL denies writes to the store",
     async () => {
-      const system32 = path.join(process.env.SystemRoot!, "System32");
-      const account = execFileSync(
-        path.join(system32, "whoami.exe"),
-        ["/user", "/fo", "csv", "/nh"],
-        { encoding: "utf8", windowsHide: true },
-      );
-      const sid = account.match(/S-1-(?:\d+-)*\d+/)?.[0];
-      expect(sid).toBeDefined();
-      const acl = (...args: string[]) =>
-        execFileSync(path.join(system32, "icacls.exe"), [store, ...args], {
-          windowsHide: true,
-        });
+      const acl = windowsStoreAcl();
       const record = await seed({ project: "orchard", body: "orchard maple" });
       const rpc = await server("workbench");
-      acl("/deny", `*${sid}:(AD)`);
       try {
+        acl("/deny", ":(AD)");
         expect(success(await rpc.call("list_memories")).projects).toEqual([
           "orchard",
         ]);
@@ -368,7 +404,7 @@ describe("MCP stdio", () => {
           fs.stat(projectDir(store, "garden")),
         ).rejects.toMatchObject({ code: "ENOENT" });
       } finally {
-        acl("/remove:d", `*${sid}`);
+        acl("/remove:d");
       }
       success(await rpc.call("save_memory", requests.save_memory));
     },

@@ -83,8 +83,9 @@ export async function saveMemory(
           index = await context.writableIndex(lock);
           existing = index.findDuplicate(input.project, body, tags);
         }
-      } catch {
+      } catch (error) {
         context.invalidateIndex();
+        if (errorCode(error) === "STORE_UNAVAILABLE") throw error;
         index = undefined;
       }
 
