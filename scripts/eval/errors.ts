@@ -1,4 +1,4 @@
-import type { CaseRecordField } from "./types.js";
+import { CASE_RECORD_FIELDS, type CaseRecordField } from "./types.js";
 
 export const EVAL_ERROR_CODES = {
   INVALID_ARGS: "INVALID_ARGS",
@@ -51,6 +51,9 @@ export interface EvalErrorInfo {
 }
 
 const OS_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
+const SAFE_FILE_REF_PATTERN = /^(?:seed|tuning|heldout)(?:#[1-9]\d*)?$/;
+const SAFE_CASE_ID_PATTERN = /^(?:seed|tune|held)-\d{4,6}$/;
+const ALLOWED_RECORD_FIELDS: ReadonlySet<string> = new Set(CASE_RECORD_FIELDS);
 
 export function extractSafeOsCode(error: unknown): string | undefined {
   if (
@@ -68,15 +71,40 @@ export function extractSafeOsCode(error: unknown): string | undefined {
 }
 
 export function createEvalErrorInfo(info: EvalErrorInfo): EvalErrorInfo {
+  const safeFile =
+    info.file !== undefined && SAFE_FILE_REF_PATTERN.test(info.file)
+      ? info.file
+      : undefined;
+  const safeLine =
+    info.line !== undefined && Number.isSafeInteger(info.line) && info.line >= 1
+      ? info.line
+      : undefined;
+  const safeRow =
+    info.row !== undefined && Number.isSafeInteger(info.row) && info.row >= 1
+      ? info.row
+      : undefined;
+  const safeField =
+    info.field !== undefined && ALLOWED_RECORD_FIELDS.has(info.field)
+      ? info.field
+      : undefined;
+  const safeCaseId =
+    info.caseId !== undefined && SAFE_CASE_ID_PATTERN.test(info.caseId)
+      ? info.caseId
+      : undefined;
+  const safeOsCode =
+    info.osCode !== undefined && OS_CODE_PATTERN.test(info.osCode)
+      ? info.osCode
+      : undefined;
+
   return {
     code: info.code,
     message: info.message,
-    ...(info.file !== undefined ? { file: info.file } : {}),
-    ...(info.line !== undefined ? { line: info.line } : {}),
-    ...(info.row !== undefined ? { row: info.row } : {}),
-    ...(info.field !== undefined ? { field: info.field } : {}),
-    ...(info.caseId !== undefined ? { caseId: info.caseId } : {}),
-    ...(info.osCode !== undefined ? { osCode: info.osCode } : {}),
+    ...(safeFile !== undefined ? { file: safeFile } : {}),
+    ...(safeLine !== undefined ? { line: safeLine } : {}),
+    ...(safeRow !== undefined ? { row: safeRow } : {}),
+    ...(safeField !== undefined ? { field: safeField } : {}),
+    ...(safeCaseId !== undefined ? { caseId: safeCaseId } : {}),
+    ...(safeOsCode !== undefined ? { osCode: safeOsCode } : {}),
   };
 }
 

@@ -1,3 +1,4 @@
+import { isSecretLabel } from "../../src/safety/vendor/palizade/sensitive.js";
 import {
   classifyScoreResult,
   validateCutoffs,
@@ -142,13 +143,18 @@ export function computeScoreDistribution(
   const scores: number[] = [];
 
   for (const item of cases) {
-    if (item.secretLabels.length > 0) {
+    const isRefused =
+      item.tier === "refused" ||
+      item.secretLabels.length > 0 ||
+      item.labels.some((label) => isSecretLabel(label));
+    if (isRefused) {
       refusedCount += 1;
+      continue;
     }
     if (item.forcedReview) {
       forcedReviewCount += 1;
     }
-    if (item.score !== null) {
+    if (item.score !== null && Number.isFinite(item.score)) {
       scores.push(item.score);
     }
   }
@@ -228,9 +234,13 @@ export function evaluateSplits(options: EvaluateSplitsOptions): EvalReport {
           error instanceof EvalError &&
           error.code === EVAL_ERROR_CODES.PROFILE_UNSUPPORTED
         ) {
-          throw error;
+          // Always reconstruct from fixed message/code so adapter exceptions cannot leak text.
+          throw new EvalError({
+            code: EVAL_ERROR_CODES.PROFILE_UNSUPPORTED,
+            message: "Selected scorer adapter does not support memory profiles",
+          });
         }
-        // Discard any raw error message or cause so case text/secrets cannot leak.
+        // Discard any raw error message, stack, properties, or cause so case text/secrets cannot leak.
         throw new EvalError({
           code: EVAL_ERROR_CODES.SCORER_FAILED,
           file: evalCase.sourceFile,

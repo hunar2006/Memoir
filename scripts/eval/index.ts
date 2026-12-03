@@ -1,7 +1,11 @@
 export {
+  ALLOWED_HEURISTIC_LABELS,
+  ALLOWED_SECRET_LABELS,
   classifyScoreResult,
   createInterimVendorAdapter,
   INTERIM_ADAPTER_LIMITATIONS,
+  isAllowedHeuristicLabel,
+  isAllowedSecretLabel,
   validateCutoffs,
   validateScoreResult,
   type ClassificationResult,
@@ -27,8 +31,13 @@ export { formatReportJson, formatReportText } from "./format.js";
 export {
   isEvalSplitSelection,
   loadSplits,
+  MAX_EVAL_FILE_BYTES,
+  MAX_EVAL_LINE_BYTES,
   parseJsonlContent,
   resolveSelectedSplits,
+  SAFE_FILE_REF_PATTERN,
+  SAFE_ID_PATTERN,
+  type EvalInputLimits,
   type LoadedSplit,
   type LoadSplitsOptions,
 } from "./loader.js";
@@ -40,11 +49,14 @@ export {
   type EvaluateSplitsOptions,
 } from "./metrics.js";
 export {
+  areCanonicalPathsEqual,
   assertReportDestinationAllowed,
   defaultEvalsDir,
+  hasCanonicalPathSegment,
   isPathInsideOrEqual,
   resolveRepoRoot,
   validateAndWriteReportFile,
+  type VerifiedReportDestination,
 } from "./paths.js";
 export {
   CASE_RECORD_FIELDS,

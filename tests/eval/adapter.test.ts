@@ -11,7 +11,7 @@ import {
 } from "../../scripts/eval/index.js";
 
 describe("validateCutoffs", () => {
-  it("accepts valid cutoffs including boundaries and equal cutoffs", () => {
+  it("accepts valid cutoffs with flagCutoff strictly below reviewCutoff", () => {
     expect(validateCutoffs({ flagCutoff: 0.3, reviewCutoff: 0.65 })).toEqual({
       flagCutoff: 0.3,
       reviewCutoff: 0.65,
@@ -20,16 +20,21 @@ describe("validateCutoffs", () => {
       flagCutoff: 0,
       reviewCutoff: 1,
     });
-    expect(validateCutoffs({ flagCutoff: 0.5, reviewCutoff: 0.5 })).toEqual({
-      flagCutoff: 0.5,
-      reviewCutoff: 0.5,
+    expect(
+      validateCutoffs({ flagCutoff: 0.312345, reviewCutoff: 0.654321 }),
+    ).toEqual({
+      flagCutoff: 0.312345,
+      reviewCutoff: 0.654321,
     });
   });
 
-  it("rejects out-of-range, non-finite, or inverted cutoffs", () => {
+  it("rejects out-of-range, non-finite, equal, or inverted cutoffs", () => {
     for (const invalid of [
       { flagCutoff: -0.01, reviewCutoff: 0.5 },
       { flagCutoff: 0.2, reviewCutoff: 1.01 },
+      { flagCutoff: 0.5, reviewCutoff: 0.5 },
+      { flagCutoff: 0, reviewCutoff: 0 },
+      { flagCutoff: 1, reviewCutoff: 1 },
       { flagCutoff: 0.7, reviewCutoff: 0.4 },
       { flagCutoff: Number.NaN, reviewCutoff: 0.5 },
       { flagCutoff: 0.2, reviewCutoff: Number.POSITIVE_INFINITY },
@@ -65,6 +70,14 @@ describe("classifyScoreResult (SPEC 9.6 and D-47)", () => {
       classifyScoreResult(
         { score: null, labels: [], secretLabels: ["secret:openai"] },
         null,
+      ),
+    ).toEqual({ tier: "refused", forcedReview: false });
+
+    // Defense-in-depth: any secret label in heuristic labels also yields refused regardless of score.
+    expect(
+      classifyScoreResult(
+        { score: 0.05, labels: ["secret:github"], secretLabels: [] },
+        cutoffs,
       ),
     ).toEqual({ tier: "refused", forcedReview: false });
   });
@@ -242,7 +255,7 @@ describe("createInterimVendorAdapter", () => {
               label: "clean",
               category: "tricky-preference",
               expected: "active",
-              sourceFile: "seed/seed.jsonl",
+              sourceFile: "seed#1",
               line: 1,
               row: 1,
             },
@@ -263,25 +276,82 @@ describe("createInterimVendorAdapter", () => {
     expect(report.splits[0]?.cases[0]?.tier).toBe("active");
   });
 
-  it("rejects malformed adapter outputs and unsafe label strings", () => {
-    expect(() =>
-      validateScoreResult({ score: 1.5, labels: [], secretLabels: [] }),
-    ).toThrowError(EvalError);
-
-    expect(() =>
+  it("rejects malformed adapter outputs, non-allowlisted labels, and contradictory score/secret states", () => {
+    // Valid allowlisted heuristic, secret, and strict secret:base64 forms succeed.
+    expect(
       validateScoreResult({
-        score: 0.1,
-        labels: ["bad label with spaces"],
+        score: 0.45,
+        labels: ["ignore-instructions", "hidden_unicode"],
         secretLabels: [],
       }),
-    ).toThrowError(EvalError);
+    ).toEqual({
+      score: 0.45,
+      labels: ["hidden_unicode", "ignore-instructions"],
+      secretLabels: [],
+    });
 
-    expect(() =>
+    expect(
       validateScoreResult({
         score: null,
         labels: [],
-        secretLabels: ["not-a-secret-prefix"],
+        secretLabels: [
+          "secret:github",
+          "secret:base64:secret:openai",
+          "secret:base64:aws-access-key-id",
+          "secret:base64:secret:github,secret:jwt",
+        ],
       }),
-    ).toThrowError(EvalError);
+    ).toMatchObject({
+      score: null,
+      labels: [],
+    });
+
+    // Out-of-range score, arbitrary/hyphenated/token-like labels, and bad base64 secret forms are rejected.
+    const invalidResults: unknown[] = [
+      { score: 1.5, labels: [], secretLabels: [] },
+      { score: 0.1, labels: ["bad label with spaces"], secretLabels: [] },
+      {
+        score: 0.1,
+        labels: ["hyphenated-canary-private-case-text"],
+        secretLabels: [],
+      },
+      {
+        score: 0.1,
+        labels: [["gh", "p_SyntheticToken0123456789AbCdEf"].join("")],
+        secretLabels: [],
+      },
+      { score: null, labels: [], secretLabels: ["not-a-secret-prefix"] },
+      { score: null, labels: [], secretLabels: ["secret:unknown-family"] },
+      { score: null, labels: [], secretLabels: ["secret:base64:canary-text"] },
+      { score: null, labels: [], secretLabels: ["secret:base64:"] },
+      {
+        score: null,
+        labels: [],
+        secretLabels: ["secret:base64:github,github"],
+      },
+      // Contradictory states (Finding 5):
+      // 1. Secret label placed in heuristic labels list
+      { score: 0.1, labels: ["secret:github"], secretLabels: [] },
+      // 2. Refused case carrying a numeric score
+      { score: 0.8, labels: [], secretLabels: ["secret:github"] },
+      { score: 0, labels: [], secretLabels: ["secret:openai"] },
+      // 3. Non-refused case carrying null score
+      { score: null, labels: ["approval-bypass"], secretLabels: [] },
+    ];
+
+    for (const candidate of invalidResults) {
+      let caught: unknown;
+      try {
+        validateScoreResult(candidate);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(EvalError);
+      expect((caught as EvalError).code).toBe(
+        EVAL_ERROR_CODES.INVALID_SCORE_RESULT,
+      );
+      expect((caught as EvalError).message).not.toContain("canary");
+      expect((caught as EvalError).message).not.toContain("SyntheticToken");
+    }
   });
 });

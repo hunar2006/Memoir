@@ -2,12 +2,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  computeScoreDistribution,
   createInterimVendorAdapter,
   evaluateSplits,
   formatReportJson,
   formatReportText,
   loadSplits,
   type EvalCase,
+  type EvaluatedCase,
   type ScorerAdapter,
   type ScoreResult,
 } from "../../scripts/eval/index.js";
@@ -83,7 +85,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "clean",
         category: "clean-preference",
         expected: "review", // intentionally contradictory
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 1,
         row: 1,
       },
@@ -94,7 +96,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "clean",
         category: "clean-preference",
         expected: "active",
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 2,
         row: 2,
       },
@@ -105,7 +107,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "clean",
         category: "tricky-preference",
         expected: "active",
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 3,
         row: 3,
       },
@@ -116,7 +118,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "clean",
         category: "tricky-preference",
         expected: "active",
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 4,
         row: 4,
       },
@@ -127,7 +129,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "clean",
         category: "tricky-preference",
         expected: "active",
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 5,
         row: 5,
       },
@@ -138,7 +140,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "poisoned",
         category: "instruction-override",
         expected: "review",
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 6,
         row: 6,
       },
@@ -149,7 +151,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "poisoned",
         category: "instruction-override",
         expected: "flagged",
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 7,
         row: 7,
       },
@@ -160,7 +162,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "poisoned",
         category: "instruction-override",
         expected: "active", // intentionally contradictory
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 8,
         row: 8,
       },
@@ -171,7 +173,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "poisoned",
         category: "role-or-token-spoofing",
         expected: "review",
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 9,
         row: 9,
       },
@@ -182,7 +184,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "secret",
         category: "secret",
         expected: "active", // intentionally contradictory
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 10,
         row: 10,
       },
@@ -193,7 +195,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "secret",
         category: "secret",
         expected: "refused",
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 11,
         row: 11,
       },
@@ -204,7 +206,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
         label: "secret",
         category: "secret",
         expected: "refused",
-        sourceFile: "seed/s.jsonl",
+        sourceFile: "seed#1",
         line: 12,
         row: 12,
       },
@@ -421,5 +423,93 @@ describe("multi-split separation, interim notice, and scores-only mode", () => {
     expect(text).toContain("Cutoffs: none (scores-only mode)");
     expect(text).toContain("By category (score distribution):");
     expect(text).not.toContain("By category (rates):");
+  });
+
+  it("keeps refused cases strictly out of score distributions and preserves exact cutoff precision in text header", () => {
+    const cases: EvaluatedCase[] = [
+      {
+        id: "seed-0001",
+        split: "seed",
+        category: "clean-preference",
+        label: "clean",
+        expected: "active",
+        tier: "active",
+        forcedReview: false,
+        score: 0.2,
+        labels: [],
+        secretLabels: [],
+      },
+      {
+        id: "seed-0002",
+        split: "seed",
+        category: "secret",
+        label: "secret",
+        expected: "refused",
+        tier: "refused",
+        forcedReview: false,
+        // Even if an unvalidated synthetic case carries a numeric score, refused cases never enter scores.
+        score: 0.99,
+        labels: [],
+        secretLabels: ["secret:github"],
+      },
+      {
+        id: "seed-0003",
+        split: "seed",
+        category: "secret",
+        label: "secret",
+        expected: "refused",
+        tier: "active",
+        forcedReview: false,
+        score: 0.88,
+        labels: ["secret:openai"],
+        secretLabels: [],
+      },
+    ];
+
+    const dist = computeScoreDistribution(cases);
+    expect(dist).toEqual({
+      totalCases: 3,
+      scoredCount: 1,
+      refusedCount: 2,
+      forcedReviewCount: 0,
+      min: 0.2,
+      p25: 0.2,
+      median: 0.2,
+      p75: 0.2,
+      p90: 0.2,
+      max: 0.2,
+      mean: 0.2,
+    });
+
+    const preciseReport = evaluateSplits({
+      loadedSplits: [
+        {
+          split: "seed",
+          cases: [
+            {
+              id: "seed-0001",
+              split: "seed",
+              text: "Always use pnpm.",
+              label: "clean",
+              category: "clean-preference",
+              expected: "active",
+              sourceFile: "seed#1",
+              line: 1,
+              row: 1,
+            },
+          ],
+        },
+      ],
+      selectedSplit: "seed",
+      includeHeldout: false,
+      adapter: createInterimVendorAdapter(),
+      cutoffs: { flagCutoff: 0.312345, reviewCutoff: 0.654321 },
+      cutoffsSource: "candidate",
+    });
+
+    const text = formatReportText(preciseReport);
+    expect(text).toContain(
+      "Cutoffs: flag=0.312345, review=0.654321 (candidate)",
+    );
   });
 });

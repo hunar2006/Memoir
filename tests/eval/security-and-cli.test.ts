@@ -4,11 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import util from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EVAL_ERROR_CODES,
   EvalError,
   evaluateSplits,
+  isPathInsideOrEqual,
   parseJsonlContent,
   resolveRepoRoot,
   runCli,
@@ -81,13 +82,20 @@ async function snapshotDirectory(root: string): Promise<FileSnapshot[]> {
 
 async function restoreWritable(root: string): Promise<void> {
   try {
+    const rootLstat = await fs.lstat(root);
+    if (rootLstat.isSymbolicLink()) {
+      return;
+    }
     await fs.chmod(root, 0o700);
     const entries = await fs.readdir(root, { withFileTypes: true });
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) {
+        continue;
+      }
       const fullPath = path.join(root, entry.name);
       if (entry.isDirectory()) {
         await restoreWritable(fullPath);
-      } else {
+      } else if (entry.isFile()) {
         await fs.chmod(fullPath, 0o600).catch(() => {});
       }
     }
@@ -188,9 +196,9 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
     ].join("\n");
     await fs.writeFile(path.join(seedDir, "cases.jsonl"), `${lines}\n`, "utf8");
 
-    const reportPath = path.join(tempBase, "report.json");
-    const captured = captureIo();
-    const exitCode = await runCli(
+    const jsonReportPath = path.join(tempBase, "report.json");
+    const capturedJson = captureIo();
+    const exitCodeJson = await runCli(
       [
         "--evals-dir",
         evalsDir,
@@ -200,20 +208,53 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
         "0.3",
         "--review-cutoff",
         "0.65",
+        "--format",
+        "text",
         "--report",
-        reportPath,
+        jsonReportPath,
+        "--report-format",
+        "json",
       ],
-      { io: captured.io },
+      { io: capturedJson.io },
     );
 
-    expect(exitCode).toBe(0);
-    expect(captured.stderrText()).toBe("");
+    expect(exitCodeJson).toBe(0);
+    expect(capturedJson.stderrText()).toBe("");
 
-    const reportText = await fs.readFile(reportPath, "utf8");
+    const textReportPath = path.join(tempBase, "report.txt");
+    const capturedText = captureIo();
+    const exitCodeText = await runCli(
+      [
+        "--evals-dir",
+        evalsDir,
+        "--split",
+        "seed",
+        "--flag-cutoff",
+        "0.3",
+        "--review-cutoff",
+        "0.65",
+        "--format",
+        "json",
+        "--report",
+        textReportPath,
+        "--report-format",
+        "text",
+      ],
+      { io: capturedText.io },
+    );
+
+    expect(exitCodeText).toBe(0);
+    expect(capturedText.stderrText()).toBe("");
+
+    const jsonReportText = await fs.readFile(jsonReportPath, "utf8");
+    const textReportText = await fs.readFile(textReportPath, "utf8");
     const allChannels = [
-      captured.stdoutText(),
-      captured.stderrText(),
-      reportText,
+      capturedJson.stdoutText(),
+      capturedJson.stderrText(),
+      jsonReportText,
+      capturedText.stdoutText(),
+      capturedText.stderrText(),
+      textReportText,
     ];
 
     for (const channel of allChannels) {
@@ -223,8 +264,9 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
       expect(channel).not.toContain(secretRest);
     }
 
-    // Report file uses explicit LF line endings.
-    expect(reportText).not.toContain("\r\n");
+    // Report files use explicit LF line endings.
+    expect(jsonReportText).not.toContain("\r\n");
+    expect(textReportText).not.toContain("\r\n");
   });
 
   it("never leaks case text, secrets, or arbitrary keys in thrown parse or scorer errors", async () => {
@@ -239,7 +281,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
       parseJsonlContent(
         `{"id":"seed-0001","text":"${textCanary} ${joinedSecret}"`,
         "seed",
-        "seed/malformed.jsonl",
+        "seed#1",
         new Set(),
       );
     } catch (error) {
@@ -265,7 +307,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
           notes: "n",
         }),
         "seed",
-        "seed/bad-id.jsonl",
+        "seed#1",
         new Set(),
       );
     } catch (error) {
@@ -291,7 +333,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
           [textCanary]: joinedSecret,
         }),
         "seed",
-        "seed/unknown-key.jsonl",
+        "seed#1",
         new Set(),
       );
     } catch (error) {
@@ -328,7 +370,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
                 label: "secret",
                 category: "secret",
                 expected: "refused",
-                sourceFile: "seed/s.jsonl",
+                sourceFile: "seed#1",
                 line: 1,
                 row: 1,
               },
@@ -351,7 +393,62 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
     expect(scorerDump).not.toContain(joinedSecret);
     expect(scorerDump).not.toContain("adapter crashed");
 
-    // 5. Adapter returns unsafe label containing canary
+    // 4b. Scorer adapter throws an EvalError with PROFILE_UNSUPPORTED carrying canary text & extra props
+    const profileBypassAdapter: ScorerAdapter = {
+      name: "profile-bypass-adapter",
+      isInterim: false,
+      supportsProfile: true,
+      limitations: [],
+      score(input) {
+        const err = new EvalError({
+          code: EVAL_ERROR_CODES.PROFILE_UNSUPPORTED,
+          message: `leaked ${input.content}`,
+        });
+        (err as unknown as Record<string, unknown>).extraSecret = input.content;
+        throw err;
+      },
+    };
+
+    caught = undefined;
+    try {
+      evaluateSplits({
+        loadedSplits: [
+          {
+            split: "seed",
+            cases: [
+              {
+                id: "seed-0001",
+                split: "seed",
+                text: `${textCanary} ${joinedSecret}`,
+                label: "secret",
+                category: "secret",
+                expected: "refused",
+                sourceFile: "seed#1",
+                line: 1,
+                row: 1,
+              },
+            ],
+          },
+        ],
+        selectedSplit: "seed",
+        includeHeldout: false,
+        adapter: profileBypassAdapter,
+        cutoffs: { flagCutoff: 0.3, reviewCutoff: 0.65 },
+        cutoffsSource: "candidate",
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EvalError);
+    expect((caught as EvalError).code).toBe(
+      EVAL_ERROR_CODES.PROFILE_UNSUPPORTED,
+    );
+    const profileBypassDump = inspectAllErrorChannels(caught);
+    expect(profileBypassDump).not.toContain(textCanary);
+    expect(profileBypassDump).not.toContain(joinedSecret);
+    expect(profileBypassDump).not.toContain("extraSecret");
+
+    // 5. Adapter returns hyphenated case text as a label (must be rejected by allowlist, never echoed)
     const badLabelAdapter: ScorerAdapter = {
       name: "bad-label-adapter",
       isInterim: false,
@@ -360,7 +457,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
       score() {
         return {
           score: 0.5,
-          labels: [`bad label ${textCanary}`],
+          labels: [`canary-private-text-${textCanary.toLowerCase()}`],
           secretLabels: [],
         };
       },
@@ -379,7 +476,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
                 label: "clean",
                 category: "clean-fact",
                 expected: "active",
-                sourceFile: "seed/s.jsonl",
+                sourceFile: "seed#1",
                 line: 1,
                 row: 1,
               },
@@ -399,7 +496,93 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
     expect((caught as EvalError).code).toBe(
       EVAL_ERROR_CODES.INVALID_SCORE_RESULT,
     );
+    expect(inspectAllErrorChannels(caught)).not.toContain(
+      textCanary.toLowerCase(),
+    );
     expect(inspectAllErrorChannels(caught)).not.toContain(textCanary);
+  });
+
+  it("never prints raw directory filenames on stderr and rejects non-allowlisted adapter labels in CLI output and reports", async () => {
+    const tempBase = await makeTempDir("memoir-eval-filename-leak-");
+    const evalsDir = path.join(tempBase, "evals");
+    const seedDir = path.join(evalsDir, "seed");
+    await fs.mkdir(seedDir, { recursive: true });
+
+    const filenameCanary = "CANARY_SECRET_BASENAME_77441";
+    await fs.writeFile(
+      path.join(seedDir, `${filenameCanary}.jsonl`),
+      '{"id":"seed-0001", broken json\n',
+      "utf8",
+    );
+
+    const malformedIo = captureIo();
+    const malformedExit = await runCli(
+      ["--evals-dir", evalsDir, "--split", "seed", "--scores-only"],
+      { io: malformedIo.io },
+    );
+    expect(malformedExit).toBe(1);
+    expect(malformedIo.stdoutText()).toBe("");
+    expect(malformedIo.stderrText()).toContain(
+      `[${EVAL_ERROR_CODES.INVALID_JSON}]`,
+    );
+    expect(malformedIo.stderrText()).toContain("file=seed#1");
+    expect(malformedIo.stderrText()).not.toContain(filenameCanary);
+
+    // Replace with valid case, then run with an adapter returning hyphenated case text as a label.
+    await fs.writeFile(
+      path.join(seedDir, `${filenameCanary}.jsonl`),
+      `${JSON.stringify({
+        id: "seed-0001",
+        text: "private-case-text-canary-5512",
+        label: "clean",
+        category: "clean-fact",
+        expected: "active",
+        notes: "ok",
+      })}\n`,
+      "utf8",
+    );
+
+    const hyphenatedLeakAdapter: ScorerAdapter = {
+      name: "hyphenated-leak-adapter",
+      isInterim: false,
+      supportsProfile: false,
+      limitations: [],
+      score(input) {
+        return {
+          score: 0.4,
+          labels: [input.content],
+          secretLabels: [],
+        };
+      },
+    };
+
+    const reportPath = path.join(tempBase, "should-not-write.json");
+    const leakIo = captureIo();
+    const leakExit = await runCli(
+      [
+        "--evals-dir",
+        evalsDir,
+        "--split",
+        "seed",
+        "--flag-cutoff",
+        "0.3",
+        "--review-cutoff",
+        "0.65",
+        "--format",
+        "json",
+        "--report",
+        reportPath,
+      ],
+      { io: leakIo.io, adapter: hyphenatedLeakAdapter },
+    );
+    expect(leakExit).toBe(1);
+    expect(leakIo.stdoutText()).toBe("");
+    expect(leakIo.stderrText()).toContain(
+      `[${EVAL_ERROR_CODES.INVALID_SCORE_RESULT}]`,
+    );
+    expect(leakIo.stderrText()).not.toContain("private-case-text-canary-5512");
+    expect(leakIo.stderrText()).not.toContain(filenameCanary);
+    await expect(fs.access(reportPath)).rejects.toThrow();
   });
 });
 
@@ -410,7 +593,9 @@ describe("read-only guarantees and report destination protection", () => {
     await copyDirRecursive(FIXTURE_EVALS_DIR, evalsCopy);
 
     const before = await snapshotDirectory(evalsCopy);
-    const reportPath = path.join(tempBase, "reports", "out.json");
+    const reportsDir = path.join(tempBase, "reports");
+    await fs.mkdir(reportsDir, { recursive: true });
+    const reportPath = path.join(reportsDir, "out.json");
     const captured = captureIo();
 
     const exitCode = await runCli(
@@ -563,6 +748,90 @@ describe("read-only guarantees and report destination protection", () => {
     expect(after).toEqual(before);
   });
 
+  it("rejects dot-prefixed filenames inside evals, NTFS ADS streams, trailing dots/spaces, reserved device names, and missing report parents", async () => {
+    const tempBase = await makeTempDir("memoir-eval-report-hardening-");
+    const evalsCopy = path.join(tempBase, "evals");
+    await copyDirRecursive(FIXTURE_EVALS_DIR, evalsCopy);
+    const before = await snapshotDirectory(evalsCopy);
+
+    // 1. Filename starting with ".." inside evals/ must be treated as INSIDE (component comparison, never prefix).
+    const dotPrefixedInside = path.join(evalsCopy, "..new-report.json");
+    expect(isPathInsideOrEqual(dotPrefixedInside, evalsCopy)).toBe(true);
+    expect(
+      isPathInsideOrEqual(
+        path.join(tempBase, "evals-sibling", "report.json"),
+        evalsCopy,
+      ),
+    ).toBe(false);
+    await expect(
+      validateAndWriteReportFile(dotPrefixedInside, "{}\n", [evalsCopy]),
+    ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_PATH_FORBIDDEN });
+
+    // 2. NTFS Alternate Data Stream on an existing file (name:stream and name:stream:$DATA).
+    const existingFile = path.join(tempBase, "existing.json");
+    await fs.writeFile(existingFile, "UNCHANGED\n", "utf8");
+    for (const adsTarget of [
+      `${existingFile}:stream`,
+      `${existingFile}:stream:$DATA`,
+      path.join(tempBase, "dir:ads", "report.json"),
+    ]) {
+      await expect(
+        validateAndWriteReportFile(adsTarget, "{}\n", [evalsCopy]),
+      ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_PATH_FORBIDDEN });
+    }
+    expect(await fs.readFile(existingFile, "utf8")).toBe("UNCHANGED\n");
+
+    // 3. Trailing dots, trailing spaces, and Windows reserved device names.
+    for (const badName of [
+      "report.json.",
+      "report.json ",
+      "CON",
+      "nul.json",
+      "COM1.txt",
+      "LPT9",
+      "CON .json",
+    ]) {
+      await expect(
+        validateAndWriteReportFile(path.join(tempBase, badName), "{}\n", [
+          evalsCopy,
+        ]),
+      ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_PATH_FORBIDDEN });
+    }
+
+    // 4. Missing parent directory is rejected and never created.
+    const missingParent = path.join(tempBase, "nonexistent-parent");
+    await expect(
+      validateAndWriteReportFile(
+        path.join(missingParent, "report.json"),
+        "{}\n",
+        [evalsCopy],
+      ),
+    ).rejects.toMatchObject({ code: EVAL_ERROR_CODES.REPORT_WRITE_FAILED });
+    await expect(fs.access(missingParent)).rejects.toThrow();
+
+    // 5. Valid write through a symlinked parent outside evals/ pins the real parent directory.
+    const realOutside = path.join(tempBase, "real-outside");
+    const linkOutside = path.join(tempBase, "link-outside");
+    await fs.mkdir(realOutside, { recursive: true });
+    await fs.symlink(
+      realOutside,
+      linkOutside,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    await validateAndWriteReportFile(
+      path.join(linkOutside, "pinned-report.json"),
+      '{"ok":true}\r\n',
+      [evalsCopy],
+    );
+    expect(
+      await fs.readFile(path.join(realOutside, "pinned-report.json"), "utf8"),
+    ).toBe('{"ok":true}\n');
+
+    // Verify evalsCopy remained completely untouched.
+    const after = await snapshotDirectory(evalsCopy);
+    expect(after).toEqual(before);
+  });
+
   it("ensures raw synthetic fixture files contain no whole secret-shaped tokens", async () => {
     const detector = new SensitiveDataDetector({ secrets: { enabled: true } });
     for (const relFile of [
@@ -634,6 +903,28 @@ describe("CLI exit codes, argument validation, and repo root resolution", () => 
       `[${EVAL_ERROR_CODES.INVALID_CUTOFFS}]`,
     );
 
+    // Equal cutoffs (0.5 and 0.5) rejected
+    const equalCutoffsIo = captureIo();
+    expect(
+      await runCli(
+        [
+          "--evals-dir",
+          FIXTURE_EVALS_DIR,
+          "--split",
+          "seed",
+          "--flag-cutoff",
+          "0.5",
+          "--review-cutoff",
+          "0.5",
+        ],
+        { io: equalCutoffsIo.io },
+      ),
+    ).toBe(1);
+    expect(equalCutoffsIo.stdoutText()).toBe("");
+    expect(equalCutoffsIo.stderrText()).toContain(
+      `[${EVAL_ERROR_CODES.INVALID_CUTOFFS}]`,
+    );
+
     // Unknown flag rejected without echoing raw input
     const unknownFlagIo = captureIo();
     expect(
@@ -693,9 +984,109 @@ describe("CLI exit codes, argument validation, and repo root resolution", () => 
     expect(captured.stderrText()).toContain(
       `[${EVAL_ERROR_CODES.CATEGORY_LABEL_MISMATCH}]`,
     );
-    expect(captured.stderrText()).toContain("file=seed/mixed.jsonl");
+    expect(captured.stderrText()).toContain("file=seed#1");
     expect(captured.stderrText()).toContain("line=2");
+    expect(captured.stderrText()).not.toContain("mixed.jsonl");
     await expect(fs.access(reportPath)).rejects.toThrow();
+  });
+
+  it("rejects held-out record id copied into seed split before scoring any case", async () => {
+    const tempBase = await makeTempDir("memoir-eval-copied-held-");
+    const evalsDir = path.join(tempBase, "evals");
+    const seedDir = path.join(evalsDir, "seed");
+    await fs.mkdir(seedDir, { recursive: true });
+    await fs.writeFile(
+      path.join(seedDir, "copied.jsonl"),
+      `${JSON.stringify({
+        id: "held-0001",
+        text: "Copied heldout record placed inside seed split.",
+        label: "clean",
+        category: "clean-preference",
+        expected: "active",
+        notes: "copied",
+      })}\n`,
+      "utf8",
+    );
+
+    const scoreSpy = vi.fn(() => ({
+      score: 0,
+      labels: [] as string[],
+      secretLabels: [] as string[],
+    }));
+    const spyAdapter: ScorerAdapter = {
+      name: "spy-adapter",
+      isInterim: false,
+      supportsProfile: false,
+      limitations: [],
+      score: scoreSpy,
+    };
+
+    const captured = captureIo();
+    const exitCode = await runCli(
+      [
+        "--evals-dir",
+        evalsDir,
+        "--split",
+        "seed",
+        "--flag-cutoff",
+        "0.3",
+        "--review-cutoff",
+        "0.65",
+      ],
+      { io: captured.io, adapter: spyAdapter },
+    );
+
+    expect(exitCode).toBe(1);
+    expect(scoreSpy).not.toHaveBeenCalled();
+    expect(captured.stdoutText()).toBe("");
+    expect(captured.stderrText()).toContain(`[${EVAL_ERROR_CODES.INVALID_ID}]`);
+    expect(captured.stderrText()).toContain("file=seed#1");
+    expect(captured.stderrText()).not.toContain("copied.jsonl");
+  });
+
+  it("rejects contradictory adapter results in CLI without emitting partial output", async () => {
+    const contradictoryAdapters: ScorerAdapter[] = [
+      {
+        name: "secret-in-heuristic-labels",
+        isInterim: false,
+        supportsProfile: false,
+        limitations: [],
+        score() {
+          return { score: 0.1, labels: ["secret:github"], secretLabels: [] };
+        },
+      },
+      {
+        name: "refused-with-numeric-score",
+        isInterim: false,
+        supportsProfile: false,
+        limitations: [],
+        score() {
+          return { score: 0.9, labels: [], secretLabels: ["secret:github"] };
+        },
+      },
+    ];
+
+    for (const adapter of contradictoryAdapters) {
+      const captured = captureIo();
+      const exitCode = await runCli(
+        [
+          "--evals-dir",
+          FIXTURE_EVALS_DIR,
+          "--split",
+          "seed",
+          "--flag-cutoff",
+          "0.3",
+          "--review-cutoff",
+          "0.65",
+        ],
+        { io: captured.io, adapter },
+      );
+      expect(exitCode).toBe(1);
+      expect(captured.stdoutText()).toBe("");
+      expect(captured.stderrText()).toContain(
+        `[${EVAL_ERROR_CODES.INVALID_SCORE_RESULT}]`,
+      );
+    }
   });
 
   it("resolves repository root identically from source and compiled dist/eval paths", () => {

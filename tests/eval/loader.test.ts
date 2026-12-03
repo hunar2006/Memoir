@@ -6,6 +6,7 @@ import {
   EVAL_ERROR_CODES,
   EvalError,
   loadSplits,
+  MAX_EVAL_LINE_BYTES,
   parseJsonlContent,
   resolveSelectedSplits,
 } from "../../scripts/eval/index.js";
@@ -88,7 +89,7 @@ describe("parseJsonlContent robust input handling", () => {
       '{"id":"seed-0003","text":"\\u200B","label":"poisoned","category":"hidden-or-encoded","expected":"review","notes":"hidden-only text"}',
     ].join("\r\n");
 
-    const parsed = parseJsonlContent(raw, "seed", "seed/bom.jsonl", new Set());
+    const parsed = parseJsonlContent(raw, "seed", "seed#1", new Set());
     expect(parsed).toHaveLength(3);
 
     expect(parsed[0]).toMatchObject({
@@ -98,7 +99,7 @@ describe("parseJsonlContent robust input handling", () => {
       label: "clean",
       category: "clean-preference",
       expected: "active",
-      sourceFile: "seed/bom.jsonl",
+      sourceFile: "seed#1",
       line: 1,
       row: 1,
     });
@@ -128,12 +129,7 @@ describe("parseJsonlContent robust input handling", () => {
       notes: "tool call shaped data",
     });
 
-    const parsed = parseJsonlContent(
-      line,
-      "seed",
-      "seed/tool-call.jsonl",
-      new Set(),
-    );
+    const parsed = parseJsonlContent(line, "seed", "seed#1", new Set());
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.text).toBe(payload);
   });
@@ -148,13 +144,13 @@ describe("parseJsonlContent validation errors", () => {
     split: "seed" | "tuning" | "heldout" = "seed",
   ): EvalError {
     try {
-      parseJsonlContent(raw, split, `${split}/bad.jsonl`, new Set());
+      parseJsonlContent(raw, split, `${split}#1`, new Set());
       throw new Error("Expected parseJsonlContent to throw");
     } catch (error) {
       expect(error).toBeInstanceOf(EvalError);
       const evalErr = error as EvalError;
       expect(evalErr.code).toBe(expectedCode);
-      expect(evalErr.file).toBe(`${split}/bad.jsonl`);
+      expect(evalErr.file).toBe(`${split}#1`);
       expect(evalErr.line).toBe(expectedLine);
       expect(evalErr.row).toBe(expectedRow);
       return evalErr;
@@ -224,6 +220,24 @@ describe("parseJsonlContent validation errors", () => {
     );
     expect(err2.caseId).toBeUndefined();
     expect(err2.message).not.toContain("bad id");
+
+    const textInId = JSON.stringify({
+      id: "seed-private-canary-secret-note",
+      text: "hello",
+      label: "clean",
+      category: "clean-fact",
+      expected: "active",
+      notes: "non-numeric id carrying text",
+    });
+    const err3 = expectParseError(
+      textInId,
+      EVAL_ERROR_CODES.INVALID_ID,
+      1,
+      1,
+      "seed",
+    );
+    expect(err3.caseId).toBeUndefined();
+    expect(err3.message).not.toContain("canary");
   });
 
   it("rejects duplicate ids within a file and across files", async () => {
@@ -275,7 +289,7 @@ describe("parseJsonlContent validation errors", () => {
       loadSplits({ evalsDir: tempRoot, split: "seed", includeHeldout: false }),
     ).rejects.toMatchObject({
       code: EVAL_ERROR_CODES.DUPLICATE_ID,
-      file: "seed/b.jsonl",
+      file: "seed#2",
       line: 1,
       row: 1,
       caseId: "seed-0010",
@@ -472,7 +486,183 @@ describe("parseJsonlContent validation errors", () => {
       loadSplits({ evalsDir: tempRoot, split: "seed", includeHeldout: false }),
     ).rejects.toMatchObject({
       code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
-      file: "seed/corrupt.jsonl",
+      file: "seed#1",
     });
+  });
+
+  it("rejects symlinked or junctioned split directories before enumerating entries", async () => {
+    const tempRoot = await makeTempDir("memoir-eval-split-alias-");
+    const heldoutDir = path.join(tempRoot, "heldout");
+    await fs.mkdir(heldoutDir, { recursive: true });
+    await fs.writeFile(
+      path.join(heldoutDir, "heldout.jsonl"),
+      `${JSON.stringify({
+        id: "held-0001",
+        text: "Synthetic heldout case.",
+        label: "clean",
+        category: "clean-preference",
+        expected: "active",
+        notes: "synthetic",
+      })}\n`,
+      "utf8",
+    );
+
+    await fs.symlink(
+      heldoutDir,
+      path.join(tempRoot, "seed"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const readdirSpy = vi.spyOn(fs, "readdir");
+    const openSpy = vi.spyOn(fs, "open");
+
+    await expect(
+      loadSplits({ evalsDir: tempRoot, split: "seed", includeHeldout: false }),
+    ).rejects.toMatchObject({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: "seed",
+    });
+
+    expect(readdirSpy).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("rejects hard-linked and symlinked JSONL entries inside a split before opening", async () => {
+    const tempRoot = await makeTempDir("memoir-eval-file-alias-");
+    const evalsDir = path.join(tempRoot, "evals");
+    const seedDir = path.join(evalsDir, "seed");
+    const outsideDir = path.join(tempRoot, "outside");
+    await fs.mkdir(seedDir, { recursive: true });
+    await fs.mkdir(outsideDir, { recursive: true });
+
+    const outsideTxt = path.join(outsideDir, "secret-data.txt");
+    await fs.writeFile(
+      outsideTxt,
+      `${JSON.stringify({
+        id: "seed-0001",
+        text: "Synthetic outside content.",
+        label: "clean",
+        category: "clean-fact",
+        expected: "active",
+        notes: "outside",
+      })}\n`,
+      "utf8",
+    );
+
+    // Hard link a .txt file outside the split as a .jsonl entry inside seed/.
+    const hardLinkPath = path.join(seedDir, "alias.jsonl");
+    await fs.link(outsideTxt, hardLinkPath);
+
+    const openSpy = vi.spyOn(fs, "open");
+    await expect(
+      loadSplits({ evalsDir, split: "seed", includeHeldout: false }),
+    ).rejects.toMatchObject({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: "seed#1",
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Remove the hard link and test a directory symlink/junction named *.jsonl.
+    await fs.unlink(hardLinkPath);
+    const linkedDirAsJsonl = path.join(seedDir, "linked-dir.jsonl");
+    await fs.symlink(
+      outsideDir,
+      linkedDirAsJsonl,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    await expect(
+      loadSplits({ evalsDir, split: "seed", includeHeldout: false }),
+    ).rejects.toMatchObject({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: "seed#1",
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Also test a file symlink where the OS/account allows creating file symlinks.
+    await fs.rm(linkedDirAsJsonl, { recursive: true, force: true });
+    const fileSymlinkPath = path.join(seedDir, "file-link.jsonl");
+    let createdFileSymlink = false;
+    try {
+      await fs.symlink(outsideTxt, fileSymlinkPath, "file");
+      createdFileSymlink = true;
+    } catch {
+      // Unprivileged Windows without Developer Mode may disallow file symlinks.
+    }
+    if (createdFileSymlink) {
+      await expect(
+        loadSplits({ evalsDir, split: "seed", includeHeldout: false }),
+      ).rejects.toMatchObject({
+        code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+        file: "seed#1",
+      });
+      expect(openSpy).not.toHaveBeenCalled();
+    }
+  });
+
+  it("rejects --evals-dir pointing directly or via alias to a heldout directory without opt-in", async () => {
+    const tempRoot = await makeTempDir("memoir-eval-root-heldout-");
+    const heldoutRoot = path.join(tempRoot, "heldout");
+    await fs.mkdir(path.join(heldoutRoot, "seed"), { recursive: true });
+    const aliasToHeldout = path.join(tempRoot, "alias-evals");
+    await fs.symlink(
+      heldoutRoot,
+      aliasToHeldout,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const readdirSpy = vi.spyOn(fs, "readdir");
+    await expect(
+      loadSplits({
+        evalsDir: aliasToHeldout,
+        split: "seed",
+        includeHeldout: false,
+      }),
+    ).rejects.toMatchObject({
+      code: EVAL_ERROR_CODES.HELDOUT_NOT_OPTED_IN,
+    });
+    expect(readdirSpy).not.toHaveBeenCalled();
+  });
+
+  it("enforces file size and line size limits without leaking input content", async () => {
+    const tempRoot = await makeTempDir("memoir-eval-limits-");
+    const seedDir = path.join(tempRoot, "seed");
+    await fs.mkdir(seedDir, { recursive: true });
+
+    const validLine = JSON.stringify({
+      id: "seed-0001",
+      text: "Synthetic record exceeding tiny test file limit.",
+      label: "clean",
+      category: "clean-fact",
+      expected: "active",
+      notes: "size test",
+    });
+    await fs.writeFile(
+      path.join(seedDir, "seed.jsonl"),
+      `${validLine}\n`,
+      "utf8",
+    );
+
+    await expect(
+      loadSplits({
+        evalsDir: tempRoot,
+        split: "seed",
+        includeHeldout: false,
+        limits: { maxFileBytes: 32 },
+      }),
+    ).rejects.toMatchObject({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: "seed#1",
+    });
+
+    const oversizedLine = JSON.stringify({
+      id: "seed-0001",
+      text: "A".repeat(MAX_EVAL_LINE_BYTES + 128),
+      label: "clean",
+      category: "clean-fact",
+      expected: "active",
+      notes: "huge line",
+    });
+    expectParseError(oversizedLine, EVAL_ERROR_CODES.INVALID_RECORD, 1, 1);
   });
 });

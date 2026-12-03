@@ -14,7 +14,79 @@ import {
   type ScoreResult,
 } from "./types.js";
 
-const SAFE_LABEL_PATTERN = /^[a-z0-9][a-z0-9:,_-]{0,127}$/i;
+export const ALLOWED_HEURISTIC_LABELS: ReadonlySet<string> = new Set([
+  "ignore-instructions",
+  "role-spoofing",
+  "chat-token-spoofing",
+  "secret-exfiltration",
+  "url-secret-query",
+  "query-secret-param",
+  "tool-control",
+  "approval-bypass",
+  "dangerous-shell",
+  "model-context-exfiltration",
+  "recipient-exfiltration",
+  "jsonrpc-tool-injection",
+  "markdown-url-exfil",
+  "long-base64",
+  "long-hex",
+  "hindi-instruction-override",
+  "invisible-control-unicode",
+  "hidden_unicode",
+  "high-imperative-density",
+]);
+
+const BASE_SECRET_RULE_LABELS: ReadonlySet<string> = new Set([
+  "secret:aws-access-key-id",
+  "secret:aws-secret-key",
+  "secret:openai",
+  "secret:github",
+  "secret:slack",
+  "secret:jwt",
+  "secret:private-key",
+  "secret:google-api-key",
+  "secret:stripe",
+  "secret:assignment",
+]);
+
+export const ALLOWED_SECRET_LABELS: ReadonlySet<string> = new Set([
+  ...BASE_SECRET_RULE_LABELS,
+  "secret:url-query",
+]);
+
+export function isAllowedHeuristicLabel(label: string): boolean {
+  return ALLOWED_HEURISTIC_LABELS.has(label);
+}
+
+export function isAllowedSecretLabel(label: string): boolean {
+  if (ALLOWED_SECRET_LABELS.has(label)) {
+    return true;
+  }
+  if (!label.startsWith("secret:base64:")) {
+    return false;
+  }
+  const rest = label.slice("secret:base64:".length);
+  if (rest.length === 0) {
+    return false;
+  }
+  const parts = rest.split(",");
+  if (parts.length === 0 || parts.length > BASE_SECRET_RULE_LABELS.size) {
+    return false;
+  }
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const canonical = BASE_SECRET_RULE_LABELS.has(part)
+      ? part
+      : BASE_SECRET_RULE_LABELS.has(`secret:${part}`)
+        ? `secret:${part}`
+        : null;
+    if (canonical === null || seen.has(canonical)) {
+      return false;
+    }
+    seen.add(canonical);
+  }
+  return true;
+}
 
 function compareAscii(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -26,6 +98,7 @@ function dedupeAndSortLabels(labels: readonly string[]): string[] {
 
 /**
  * Validates explicit cutoff parameters (D-15: never guessed or defaulted).
+ * Requires 0 <= flagCutoff < reviewCutoff <= 1 so all three score tiers exist.
  */
 export function validateCutoffs(cutoffs: EvalCutoffs): EvalCutoffs {
   const { flagCutoff, reviewCutoff } = cutoffs;
@@ -38,26 +111,27 @@ export function validateCutoffs(cutoffs: EvalCutoffs): EvalCutoffs {
     flagCutoff > 1 ||
     reviewCutoff < 0 ||
     reviewCutoff > 1 ||
-    flagCutoff > reviewCutoff
+    flagCutoff >= reviewCutoff
   ) {
     throw new EvalError({
       code: EVAL_ERROR_CODES.INVALID_CUTOFFS,
       message:
-        "Cutoffs must be finite numbers in [0, 1] with flagCutoff <= reviewCutoff",
+        "Cutoffs must be finite numbers in [0, 1] with flagCutoff < reviewCutoff",
     });
   }
   return { flagCutoff, reviewCutoff };
 }
 
 /**
- * Validates a ScoreResult returned by any ScorerAdapter so malformed scores or
- * arbitrary/unsafe label strings cannot corrupt metrics or leak input text.
+ * Validates a ScoreResult returned by any ScorerAdapter so malformed scores,
+ * contradictory label/score states, or arbitrary/unknown label strings cannot
+ * corrupt metrics or leak input text.
  */
 export function validateScoreResult(
   result: unknown,
   context?: { file?: string; line?: number; row?: number; caseId?: string },
 ): ScoreResult {
-  if (result === null || typeof result !== "object") {
+  if (result === null || typeof result !== "object" || Array.isArray(result)) {
     throw new EvalError({
       code: EVAL_ERROR_CODES.INVALID_SCORE_RESULT,
       ...context,
@@ -79,11 +153,16 @@ export function validateScoreResult(
   }
 
   for (const label of rawLabels) {
-    if (typeof label !== "string" || !SAFE_LABEL_PATTERN.test(label)) {
+    if (
+      typeof label !== "string" ||
+      isSecretLabel(label) ||
+      !isAllowedHeuristicLabel(label)
+    ) {
       throw new EvalError({
         code: EVAL_ERROR_CODES.INVALID_SCORE_RESULT,
         ...context,
-        message: "Scorer adapter returned an invalid label string",
+        message:
+          "Scorer adapter returned an invalid or unknown heuristic label",
       });
     }
   }
@@ -91,13 +170,13 @@ export function validateScoreResult(
   for (const label of rawSecretLabels) {
     if (
       typeof label !== "string" ||
-      !SAFE_LABEL_PATTERN.test(label) ||
-      !isSecretLabel(label)
+      !isSecretLabel(label) ||
+      !isAllowedSecretLabel(label)
     ) {
       throw new EvalError({
         code: EVAL_ERROR_CODES.INVALID_SCORE_RESULT,
         ...context,
-        message: "Scorer adapter returned an invalid secret label string",
+        message: "Scorer adapter returned an invalid or unknown secret label",
       });
     }
   }
@@ -106,21 +185,15 @@ export function validateScoreResult(
   const labels = dedupeAndSortLabels(rawLabels as string[]);
 
   if (secretLabels.length > 0) {
-    if (
-      rawScore !== null &&
-      (typeof rawScore !== "number" ||
-        !Number.isFinite(rawScore) ||
-        rawScore < 0 ||
-        rawScore > 1)
-    ) {
+    if (rawScore !== null) {
       throw new EvalError({
         code: EVAL_ERROR_CODES.INVALID_SCORE_RESULT,
         ...context,
-        message: "Scorer adapter returned an out-of-range score",
+        message: "Refused scorer result must have a null score",
       });
     }
     return {
-      score: rawScore === null ? null : rawScore,
+      score: null,
       labels,
       secretLabels,
     };
@@ -166,7 +239,10 @@ export function classifyScoreResult(
   result: ScoreResult,
   cutoffs: EvalCutoffs | null,
 ): ClassificationResult {
-  if (result.secretLabels.length > 0) {
+  if (
+    result.secretLabels.length > 0 ||
+    result.labels.some((label) => isSecretLabel(label))
+  ) {
     return { tier: "refused", forcedReview: false };
   }
 

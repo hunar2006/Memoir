@@ -9,6 +9,10 @@ function formatFixedScore(value: number | null): string {
   return value === null ? "N/A" : value.toFixed(4);
 }
 
+function formatCutoffValue(value: number): string {
+  return String(value);
+}
+
 function renderTable(
   headers: readonly string[],
   rows: readonly (readonly string[])[],
@@ -281,7 +285,7 @@ export function formatReportText(report: EvalReport): string {
   );
   if (report.cutoffs !== null) {
     lines.push(
-      `Cutoffs: flag=${report.cutoffs.flagCutoff.toFixed(4)}, review=${report.cutoffs.reviewCutoff.toFixed(4)} (${report.cutoffsSource ?? "candidate"})`,
+      `Cutoffs: flag=${formatCutoffValue(report.cutoffs.flagCutoff)}, review=${formatCutoffValue(report.cutoffs.reviewCutoff)} (${report.cutoffsSource ?? "candidate"})`,
     );
   } else {
     lines.push("Cutoffs: none (scores-only mode)");

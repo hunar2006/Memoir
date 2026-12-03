@@ -2,6 +2,7 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { EVAL_ERROR_CODES, EvalError, extractSafeOsCode } from "./errors.js";
+import { areCanonicalPathsEqual, hasCanonicalPathSegment } from "./paths.js";
 import {
   CASE_RECORD_FIELDS,
   CATEGORY_TO_LABEL,
@@ -27,7 +28,10 @@ const VALID_LABELS: ReadonlySet<string> = new Set(EVAL_LABELS);
 const VALID_CATEGORIES: ReadonlySet<string> = new Set(EVAL_CATEGORIES);
 const VALID_TIERS: ReadonlySet<string> = new Set(EVAL_TIERS);
 
-const SAFE_ID_PATTERN = /^(?:seed|tune|held)-[a-z0-9][a-z0-9-]{0,58}$/;
+export const SAFE_ID_PATTERN = /^(?:seed|tune|held)-\d{4,6}$/;
+export const SAFE_FILE_REF_PATTERN = /^(?:seed|tuning|heldout)#[1-9]\d*$/;
+export const MAX_EVAL_FILE_BYTES = 16 * 1024 * 1024;
+export const MAX_EVAL_LINE_BYTES = 256 * 1024;
 
 function compareAscii(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -73,27 +77,40 @@ export interface LoadedSplit {
   readonly cases: readonly EvalCase[];
 }
 
+export interface EvalInputLimits {
+  readonly maxFileBytes?: number;
+  readonly maxLineBytes?: number;
+}
+
 export interface LoadSplitsOptions {
   readonly evalsDir: string;
   readonly split: EvalSplitSelection;
   readonly includeHeldout: boolean;
+  readonly limits?: EvalInputLimits;
 }
 
 function hasOwn(obj: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
+function sanitizeFileRef(split: EvalSplit, fileRef: string): string {
+  return SAFE_FILE_REF_PATTERN.test(fileRef) ? fileRef : `${split}#1`;
+}
+
 /**
  * Parses and validates one UTF-8 JSONL string for a split.
  * Never includes raw line content, raw JSON parse messages, unvalidated field values,
- * or joined secrets in any thrown error.
+ * directory filenames, or joined secrets in any thrown error.
  */
 export function parseJsonlContent(
   rawContent: string,
   split: EvalSplit,
-  safeFile: string,
+  fileRef: string,
   seenIds: Set<string>,
+  limits?: { readonly maxLineBytes?: number },
 ): EvalCase[] {
+  const safeFile = sanitizeFileRef(split, fileRef);
+  const maxLineBytes = limits?.maxLineBytes ?? MAX_EVAL_LINE_BYTES;
   const withoutBom = rawContent.startsWith("\uFEFF")
     ? rawContent.slice(1)
     : rawContent;
@@ -110,6 +127,16 @@ export function parseJsonlContent(
     }
 
     rowOrdinal += 1;
+
+    if (Buffer.byteLength(rawLine, "utf8") > maxLineBytes) {
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.INVALID_RECORD,
+        file: safeFile,
+        line: lineNumber,
+        row: rowOrdinal,
+        message: "Evaluation case record exceeds maximum allowed line size",
+      });
+    }
 
     let parsed: unknown;
     try {
@@ -398,13 +425,78 @@ export function parseJsonlContent(
   return cases;
 }
 
-async function readFileReadOnlyUtf8(
+async function readVerifiedRegularFileUtf8(
   filePath: string,
   safeFile: string,
+  maxFileBytes: number,
 ): Promise<string> {
+  // 1. Inspect via lstat BEFORE opening: reject symlinks, junctions, non-regular files, and hard links.
+  let entryLstat: Awaited<ReturnType<typeof fs.lstat>>;
+  try {
+    entryLstat = await fs.lstat(filePath, { bigint: true });
+  } catch (error) {
+    const osCode = extractSafeOsCode(error);
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: safeFile,
+      ...(osCode !== undefined ? { osCode } : {}),
+      message: "Failed to inspect evaluation file",
+    });
+  }
+
+  if (entryLstat.isSymbolicLink() || !entryLstat.isFile()) {
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: safeFile,
+      message: "Evaluation entry must be a regular non-linked file",
+    });
+  }
+
+  if (entryLstat.nlink !== 1n) {
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: safeFile,
+      message: "Evaluation file must not be a hard link",
+    });
+  }
+
+  // 2. Confirm canonical realpath matches the exact path inside the verified split directory
+  //    (catches reparse points or aliases not reported as POSIX symlinks).
+  let realFilePath: string;
+  try {
+    realFilePath = await fs.realpath(filePath);
+  } catch (error) {
+    const osCode = extractSafeOsCode(error);
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: safeFile,
+      ...(osCode !== undefined ? { osCode } : {}),
+      message: "Failed to resolve evaluation file path",
+    });
+  }
+
+  if (!areCanonicalPathsEqual(realFilePath, filePath)) {
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: safeFile,
+      message: "Evaluation file resolves outside its split directory",
+    });
+  }
+
+  if (entryLstat.size > BigInt(maxFileBytes)) {
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: safeFile,
+      message: "Evaluation file exceeds maximum allowed size",
+    });
+  }
+
+  // 3. Open read-only without following symlinks, then fstat the handle to confirm
+  //    the opened descriptor is the exact same regular, non-hard-linked file.
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
   let handle: fs.FileHandle;
   try {
-    handle = await fs.open(filePath, fsConstants.O_RDONLY);
+    handle = await fs.open(filePath, openFlags);
   } catch (error) {
     const osCode = extractSafeOsCode(error);
     throw new EvalError({
@@ -416,15 +508,38 @@ async function readFileReadOnlyUtf8(
   }
 
   try {
-    const stats = await handle.stat();
-    if (!stats.isFile()) {
+    const fdStat = await handle.stat({ bigint: true });
+    if (
+      fdStat.isSymbolicLink() ||
+      !fdStat.isFile() ||
+      fdStat.nlink !== 1n ||
+      fdStat.dev !== entryLstat.dev ||
+      fdStat.ino !== entryLstat.ino
+    ) {
       throw new EvalError({
         code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
         file: safeFile,
-        message: "Evaluation entry is not a regular file",
+        message: "Opened evaluation file failed identity verification",
       });
     }
+
+    if (fdStat.size > BigInt(maxFileBytes)) {
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+        file: safeFile,
+        message: "Evaluation file exceeds maximum allowed size",
+      });
+    }
+
     const rawBytes = await handle.readFile();
+    if (rawBytes.byteLength > maxFileBytes) {
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+        file: safeFile,
+        message: "Evaluation file exceeds maximum allowed size",
+      });
+    }
+
     try {
       return new TextDecoder("utf-8", {
         fatal: true,
@@ -456,23 +571,136 @@ async function readFileReadOnlyUtf8(
 export async function loadSplits(
   options: LoadSplitsOptions,
 ): Promise<LoadedSplit[]> {
-  // Gate held-out access before touching the filesystem.
+  // Gate held-out access strictly before touching the filesystem.
   const splits = resolveSelectedSplits(options.split, options.includeHeldout);
+  const maxFileBytes = options.limits?.maxFileBytes ?? MAX_EVAL_FILE_BYTES;
+  const maxLineBytes = options.limits?.maxLineBytes ?? MAX_EVAL_LINE_BYTES;
+
+  // Resolve evals root canonically before inspecting any split directory.
+  const resolvedEvalsDir = path.resolve(options.evalsDir);
+  let realEvalsRoot: string;
+  try {
+    realEvalsRoot = await fs.realpath(resolvedEvalsDir);
+  } catch (error) {
+    const osCode = extractSafeOsCode(error);
+    if (osCode === "ENOENT" || osCode === "ENOTDIR") {
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.EVAL_DIR_NOT_FOUND,
+        file: splits[0],
+        osCode,
+        message: "Evaluation root directory not found",
+      });
+    }
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: splits[0],
+      ...(osCode !== undefined ? { osCode } : {}),
+      message: "Failed to resolve evaluation root directory",
+    });
+  }
+
+  let rootStat: Awaited<ReturnType<typeof fs.stat>>;
+  try {
+    rootStat = await fs.stat(realEvalsRoot);
+  } catch (error) {
+    const osCode = extractSafeOsCode(error);
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+      file: splits[0],
+      ...(osCode !== undefined ? { osCode } : {}),
+      message: "Failed to inspect evaluation root directory",
+    });
+  }
+
+  if (!rootStat.isDirectory()) {
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.EVAL_DIR_NOT_FOUND,
+      file: splits[0],
+      message: "Evaluation root path is not a directory",
+    });
+  }
+
+  if (
+    !options.includeHeldout &&
+    hasCanonicalPathSegment(realEvalsRoot, "heldout")
+  ) {
+    throw new EvalError({
+      code: EVAL_ERROR_CODES.HELDOUT_NOT_OPTED_IN,
+      message:
+        "Reading held-out cases requires passing --include-heldout explicitly",
+    });
+  }
+
   const seenIds = new Set<string>();
   const loaded: LoadedSplit[] = [];
 
   for (const split of splits) {
-    const splitDir = path.join(options.evalsDir, split);
-    let entries: string[];
+    const expectedSplitDir = path.join(realEvalsRoot, split);
+
+    // Verify split directory via lstat + realpath BEFORE enumerating its entries.
+    let splitLstat: Awaited<ReturnType<typeof fs.lstat>>;
     try {
-      const dirEntries = await fs.readdir(splitDir, { withFileTypes: true });
+      splitLstat = await fs.lstat(expectedSplitDir);
+    } catch (error) {
+      const osCode = extractSafeOsCode(error);
+      if (osCode === "ENOENT" || osCode === "ENOTDIR") {
+        throw new EvalError({
+          code: EVAL_ERROR_CODES.EVAL_DIR_NOT_FOUND,
+          file: split,
+          osCode,
+          message: "Evaluation split directory not found",
+        });
+      }
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+        file: split,
+        ...(osCode !== undefined ? { osCode } : {}),
+        message: "Failed to inspect evaluation split directory",
+      });
+    }
+
+    if (splitLstat.isSymbolicLink() || !splitLstat.isDirectory()) {
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+        file: split,
+        message:
+          "Evaluation split directory must be a direct non-linked directory",
+      });
+    }
+
+    let realSplitDir: string;
+    try {
+      realSplitDir = await fs.realpath(expectedSplitDir);
+    } catch (error) {
+      const osCode = extractSafeOsCode(error);
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+        file: split,
+        ...(osCode !== undefined ? { osCode } : {}),
+        message: "Failed to resolve evaluation split directory",
+      });
+    }
+
+    if (!areCanonicalPathsEqual(realSplitDir, expectedSplitDir)) {
+      throw new EvalError({
+        code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+        file: split,
+        message: "Evaluation split directory resolves outside the evals root",
+      });
+    }
+
+    let entries: { readonly name: string; readonly isSymlink: boolean }[];
+    try {
+      const dirEntries = await fs.readdir(realSplitDir, {
+        withFileTypes: true,
+      });
       entries = dirEntries
-        .filter(
-          (entry) =>
-            !entry.isDirectory() && entry.name.toLowerCase().endsWith(".jsonl"),
-        )
-        .map((entry) => entry.name)
-        .sort(compareAscii);
+        .filter((entry) => entry.name.toLowerCase().endsWith(".jsonl"))
+        .sort((left, right) => compareAscii(left.name, right.name))
+        .map((entry) => ({
+          name: entry.name,
+          isSymlink: entry.isSymbolicLink(),
+        }));
     } catch (error) {
       const osCode = extractSafeOsCode(error);
       if (osCode === "ENOENT" || osCode === "ENOTDIR") {
@@ -500,12 +728,28 @@ export async function loadSplits(
     }
 
     const splitCases: EvalCase[] = [];
-    for (const fileName of entries) {
-      const safeFile = `${split}/${fileName}`;
-      const fullPath = path.join(splitDir, fileName);
-      const raw = await readFileReadOnlyUtf8(fullPath, safeFile);
-      const parsed = parseJsonlContent(raw, split, safeFile, seenIds);
-      splitCases.push(...parsed);
+    for (let fileIndex = 0; fileIndex < entries.length; fileIndex += 1) {
+      const entry = entries[fileIndex]!;
+      const safeFile = `${split}#${fileIndex + 1}`;
+      if (entry.isSymlink) {
+        throw new EvalError({
+          code: EVAL_ERROR_CODES.EVAL_READ_FAILED,
+          file: safeFile,
+          message: "Evaluation entry must be a regular non-linked file",
+        });
+      }
+      const fullPath = path.join(realSplitDir, entry.name);
+      const raw = await readVerifiedRegularFileUtf8(
+        fullPath,
+        safeFile,
+        maxFileBytes,
+      );
+      const parsed = parseJsonlContent(raw, split, safeFile, seenIds, {
+        maxLineBytes,
+      });
+      for (const item of parsed) {
+        splitCases.push(item);
+      }
     }
 
     loaded.push({ split, cases: splitCases });
