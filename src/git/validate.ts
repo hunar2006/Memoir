@@ -238,7 +238,9 @@ export function assertValidStorePath(storePath: unknown): string {
 
 function normalizePathForCompare(value: string): string {
   const resolved = path.resolve(value);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  return process.platform === "win32" || process.platform === "darwin"
+    ? resolved.toLowerCase()
+    : resolved;
 }
 
 export function isPathInsideRoot(

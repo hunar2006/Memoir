@@ -3210,5 +3210,59 @@ describe("StoreGit real temporary-repository integration", () => {
       .split(/\r?\n/)
       .filter((line) => line.length > 0);
     expect(gammaIndexLines).toEqual([upperEntryBefore]);
+
+    // 4. On win32/darwin, treat the filesystem as case-insensitive even if core.ignorecase is explicitly false.
+    if (process.platform === "win32" || process.platform === "darwin") {
+      const clearIgnoreCase = await runHermeticGit({
+        cwd: store,
+        args: ["config", "core.ignorecase", "false"],
+      });
+      expect(clearIgnoreCase.ok).toBe(true);
+
+      const deltaUpperRel = "projects/delta/PlatformCase.md";
+      const deltaUpperPath = await writeNoteFile(
+        store,
+        deltaUpperRel,
+        "Staged platform case upper.\n",
+      );
+      const addDeltaUpper = await runHermeticGit({
+        cwd: store,
+        args: ["add", "--", deltaUpperRel],
+      });
+      expect(addDeltaUpper.ok).toBe(true);
+      const deltaEntryBefore = (
+        await gitInspect(store, ["ls-files", "--stage", "--", deltaUpperRel])
+      ).trim();
+
+      await fs.rm(deltaUpperPath, { force: true });
+      const deltaLowerPath = await writeNoteFile(
+        store,
+        "projects/delta/platformcase.md",
+        "Lowercase disk with core.ignorecase=false.\n",
+      );
+      const deltaRes = await git.commitSave(store, {
+        filePath: deltaLowerPath,
+        writer: "claude-code",
+        id: generateId(),
+        project: "delta",
+        status: "active",
+      });
+      expect(deltaRes.status).toBe("failed");
+      if (deltaRes.status === "failed") {
+        expect(deltaRes.error.reason).toBe(
+          GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+        );
+      }
+      expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
+        headBefore,
+      );
+      const deltaIndexLines = (
+        await gitInspect(store, ["ls-files", "--stage", "--", "projects/delta"])
+      )
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.length > 0);
+      expect(deltaIndexLines).toEqual([deltaEntryBefore]);
+    }
   }, 20_000);
 });

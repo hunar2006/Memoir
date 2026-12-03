@@ -685,12 +685,151 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
       expect(res6.error.reason).toBe(GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE);
     }
 
-    // 7. Rename failure publishing .git/index.lock -> .git/index after a successful update-ref -> committed WITH INDEX_SYNC_FAILED and lock cleaned up!
+    // 7a. Transient EPERM/EBUSY on .git/index.lock -> .git/index rename succeeds via retry without fallback.
+    const id7a = "01JF8ZQ3M4N5P6R7S8T9V0W1A8";
+    const note7aRel = `projects/alpha/${id7a}.md`;
+    const note7a = path.join(store, "projects", "alpha", `${id7a}.md`);
+    await fs.writeFile(note7a, "Transient rename retry.\n", "utf8");
+    let realIndexFallbackCalls7a = 0;
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        if (
+          args.includes("update-index") &&
+          execOpts.env?.GIT_INDEX_FILE === undefined
+        ) {
+          realIndexFallbackCalls7a += 1;
+        }
+        return actualChildProcess.execFile(file, args, execOpts, callback);
+      },
+    );
+    const origRename = fs.rename.bind(fs);
+    let renameFail7a = 0;
+    const renameSpy7a = vi
+      .spyOn(fs, "rename")
+      .mockImplementation(async (fromPath, toPath) => {
+        if (renameFail7a < 2) {
+          renameFail7a += 1;
+          const code = renameFail7a === 1 ? "EPERM" : "EBUSY";
+          throw Object.assign(new Error(code), { code });
+        }
+        return origRename(fromPath, toPath);
+      });
+    let res7a: Awaited<ReturnType<typeof git.commitSave>>;
+    try {
+      res7a = await git.commitSave(store, {
+        filePath: note7a,
+        writer: "claude-code",
+        id: id7a,
+        project: "alpha",
+        status: "active",
+      });
+    } finally {
+      renameSpy7a.mockRestore();
+    }
+    expect(res7a.status).toBe("committed");
+    if (res7a.status !== "committed") return;
+    expect(res7a.indexSyncError).toBeUndefined();
+    expect(realIndexFallbackCalls7a).toBe(0);
+    expect(
+      runRealGit(store, ["ls-files", "--stage", "--", note7aRel]),
+    ).toContain(`\t${note7aRel}`);
+    await expect(
+      fs.access(path.join(store, ".git", "index.lock")),
+    ).rejects.toThrow();
+
+    // 7b. Exhausted EPERM rename retries fall back to releasing lock + `git update-index --add --cacheinfo` on the real index, preserving unrelated staging.
+    const unrelatedFallback = path.join(store, "fallback-unrelated.txt");
+    await fs.writeFile(unrelatedFallback, "staged before fallback\n", "utf8");
+    runRealGit(store, ["add", "--", "fallback-unrelated.txt"]);
+    const id7b = "01JF8ZQ3M4N5P6R7S8T9V0W1A9";
+    const note7bRel = `projects/alpha/${id7b}.md`;
+    const note7b = path.join(store, "projects", "alpha", `${id7b}.md`);
+    await fs.writeFile(note7b, "Persistent EPERM fallback sync.\n", "utf8");
+    let realIndexFallbackCalls7b = 0;
+    execFileMock.mockImplementation(
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        if (
+          args.includes("update-index") &&
+          args.includes("--cacheinfo") &&
+          execOpts.env?.GIT_INDEX_FILE === undefined
+        ) {
+          realIndexFallbackCalls7b += 1;
+        }
+        return actualChildProcess.execFile(file, args, execOpts, callback);
+      },
+    );
+    const renameSpy7b = vi
+      .spyOn(fs, "rename")
+      .mockRejectedValue(Object.assign(new Error("EPERM"), { code: "EPERM" }));
+    let res7b: Awaited<ReturnType<typeof git.commitSave>>;
+    try {
+      res7b = await git.commitSave(store, {
+        filePath: note7b,
+        writer: "claude-code",
+        id: id7b,
+        project: "alpha",
+        status: "active",
+      });
+    } finally {
+      renameSpy7b.mockRestore();
+    }
+    expect(res7b.status).toBe("committed");
+    if (res7b.status !== "committed") return;
+    expect(res7b.indexSyncError).toBeUndefined();
+    expect(realIndexFallbackCalls7b).toBe(1);
+    expect(runRealGit(store, ["rev-parse", "refs/heads/main"])).toBe(
+      res7b.commit,
+    );
+    expect(
+      runRealGit(store, ["ls-files", "--stage", "--", note7bRel]),
+    ).toContain(`\t${note7bRel}`);
+    expect(
+      runRealGit(store, ["ls-files", "--stage", "--", "fallback-unrelated.txt"]),
+    ).toContain("\tfallback-unrelated.txt");
+    await expect(
+      fs.access(path.join(store, ".git", "index.lock")),
+    ).rejects.toThrow();
+    runRealGit(store, ["reset", "--mixed", "HEAD"]);
+    await fs.rm(unrelatedFallback, { force: true });
+
+    // 7c. Rename failure AND fallback real-index update-index failure after a successful update-ref -> committed WITH INDEX_SYNC_FAILED and lock cleaned up!
     const id7 = "01JF8ZQ3M4N5P6R7S8T9V0W1A7";
     const note7 = path.join(store, "projects", "alpha", `${id7}.md`);
     await fs.writeFile(note7, "Rename failure after update-ref.\n", "utf8");
     execFileMock.mockImplementation(
-      actualChildProcess.execFile as unknown as typeof execFileMock,
+      (
+        file: string,
+        args: readonly string[],
+        execOpts: ChildProcessModule.ExecFileOptionsWithStringEncoding,
+        callback: ExecCallback,
+      ) => {
+        if (
+          args.includes("update-index") &&
+          execOpts.env?.GIT_INDEX_FILE === undefined
+        ) {
+          queueMicrotask(() => {
+            callback(
+              Object.assign(new Error("fallback update-index failed"), {
+                code: 128,
+              }),
+              "",
+              "fatal: unable to write new_index file",
+            );
+          });
+          return {} as never;
+        }
+        return actualChildProcess.execFile(file, args, execOpts, callback);
+      },
     );
     const renameSpy = vi
       .spyOn(fs, "rename")
@@ -720,7 +859,7 @@ describe("git probe caching, warning lifecycle, and error redaction", () => {
     await expect(
       fs.access(path.join(store, ".git", "index.lock")),
     ).rejects.toThrow();
-  }, 20_000);
+  }, 30_000);
 
   it("refuses concurrent git switch while index.lock is held so detached save cannot undo a checkout", async () => {
     const actualChildProcess =

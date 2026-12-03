@@ -192,7 +192,7 @@ export function resetProcessGitState(): void {
 function normalizePathEqual(a: string, b: string): boolean {
   const resolvedA = path.resolve(a);
   const resolvedB = path.resolve(b);
-  if (process.platform === "win32") {
+  if (CASE_INSENSITIVE_FS) {
     return resolvedA.toLowerCase() === resolvedB.toLowerCase();
   }
   return resolvedA === resolvedB;
@@ -354,18 +354,77 @@ function parseShortstatChangedFiles(stdout: string): number | null {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
+const RETRYABLE_FS_CODES: ReadonlySet<string> = new Set([
+  "EPERM",
+  "EBUSY",
+  "EACCES",
+]);
+const FS_RETRY_DELAYS_MS: readonly number[] = [
+  20, 40, 60, 80, 120, 160, 200, 250,
+];
+
 async function renameWithRetry(fromPath: string, toPath: string): Promise<void> {
-  const retryableCodes = new Set(["EPERM", "EBUSY", "EACCES"]);
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
     try {
       await fs.rename(fromPath, toPath);
       return;
     } catch (error) {
       const code = extractOsCode(error);
-      if (attempt === 4 || code === undefined || !retryableCodes.has(code)) {
+      const delay = FS_RETRY_DELAYS_MS[attempt];
+      if (
+        delay === undefined ||
+        code === undefined ||
+        !RETRYABLE_FS_CODES.has(code)
+      ) {
         throw error;
       }
-      await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+async function copyFileWithRetry(
+  fromPath: string,
+  toPath: string,
+): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.copyFile(fromPath, toPath);
+      return;
+    } catch (error) {
+      const code = extractOsCode(error);
+      const delay = FS_RETRY_DELAYS_MS[attempt];
+      if (
+        delay === undefined ||
+        code === undefined ||
+        !RETRYABLE_FS_CODES.has(code)
+      ) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+async function removeFileWithRetry(targetPath: string): Promise<boolean> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.rm(targetPath, { force: true });
+      return true;
+    } catch (error) {
+      const code = extractOsCode(error);
+      if (code === "ENOENT") {
+        return true;
+      }
+      const delay = FS_RETRY_DELAYS_MS[attempt];
+      if (
+        delay === undefined ||
+        code === undefined ||
+        !RETRYABLE_FS_CODES.has(code)
+      ) {
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
 }
@@ -1280,7 +1339,7 @@ export class StoreGit {
     return {
       ok: true,
       objectFormat,
-      ignoreCase,
+      ignoreCase: ignoreCase || CASE_INSENSITIVE_FS,
       dynamicConfigOverrides,
     };
   }
@@ -1995,7 +2054,7 @@ export class StoreGit {
     resolvedStore: string,
     workspace: TempGitWorkspace,
     dynamicConfigOverrides: readonly string[],
-    indexFile: string,
+    indexFile: string | undefined,
     snapshots: readonly TargetFileSnapshot[],
     optionalRemovedPath: ResolvedStorePath | undefined,
     shouldRemoveOptionalPath: boolean,
@@ -2422,7 +2481,7 @@ export class StoreGit {
 
       if (hadRealIndex) {
         try {
-          await fs.copyFile(indexPath, indexLockPath);
+          await copyFileWithRetry(indexPath, indexLockPath);
         } catch {
           return commitFailed(
             GIT_FAILURE_REASONS.STAGE_FAILED,
@@ -2764,16 +2823,40 @@ export class StoreGit {
             lockHeld = false;
             return { status: "committed", commit: newCommitOid };
           } catch {
-            return {
-              status: "committed",
-              commit: newCommitOid,
-              indexSyncError: makeIndexSyncError(),
-            };
+            // Release .git/index.lock reliably and fall back to updating the real index
+            // via `git update-index --add --cacheinfo` so we never silently discard
+            // the prepared index on transient Windows rename contention.
+            const removed = await removeFileWithRetry(indexLockPath);
+            if (!removed) {
+              return {
+                status: "committed",
+                commit: newCommitOid,
+                indexSyncError: makeIndexSyncError(),
+              };
+            }
+            lockHeld = false;
+            const fallbackErr = await this.applyTargetUpdatesToIndex(
+              resolvedStore,
+              workspace,
+              dynamicConfigOverrides,
+              undefined,
+              snapshots,
+              options.optionalRemovedPath,
+              shouldRemoveOptionalPath,
+            );
+            if (fallbackErr !== null) {
+              return {
+                status: "committed",
+                commit: newCommitOid,
+                indexSyncError: makeIndexSyncError(),
+              };
+            }
+            return { status: "committed", commit: newCommitOid };
           }
         };
 
       if (updateRefResult.ok) {
-        return publishIndexAndReturnCommitted();
+        return await publishIndexAndReturnCommitted();
       }
 
       // Shared outcome verification for both symbolic and detached targets after update-ref failure.
@@ -2819,7 +2902,7 @@ export class StoreGit {
       }
 
       if (observedTargetOid === newCommitOid) {
-        return publishIndexAndReturnCommitted();
+        return await publishIndexAndReturnCommitted();
       }
 
       if (observedTargetOid !== null) {
@@ -2887,7 +2970,7 @@ export class StoreGit {
       };
     } finally {
       if (lockHeld) {
-        await fs.rm(indexLockPath, { force: true }).catch(() => {});
+        await removeFileWithRetry(indexLockPath);
       }
     }
   }
