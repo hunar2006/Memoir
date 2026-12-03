@@ -23,12 +23,12 @@ Also: never push to `main`; never quote Palizade's detection numbers as applying
 | Role | Model | Owns | Does not |
 |---|---|---|---|
 | Head | Claude, separate chat | SPEC.md, DECISIONS.md, phase signoff, answers to OPEN QUESTIONs | build |
-| Orchestrator | Fable 5.2, medium | splitting the spec into tasks in TASKS.md, routing tasks to roles, status column | write code or review diffs |
-| Supervisor | Opus 5.5, high | task briefs, review of every diff before merge, the evaluation set, line by line review plus attack runs for safety layer changes | build features |
-| Builder | Neon, high | code and tests for assigned tasks | edit SPEC.md, DECISIONS.md or `evals/` |
-| Small tasks | Sol 6.2 | boilerplate, docs, config, setup guides | touch `src/safety/` or `evals/` |
+| Orchestrator | Opus 5.5, high | routing tasks, TASKS.md status, merges (D-51), line by line safety pass, the evaluation set | build features |
+| Supervisor | Neon, high | task briefs, review of Hydrogen's PRs | build features |
+| Builder | Hydrogen, high | code and tests for assigned tasks | edit SPEC.md, DECISIONS.md or `evals/` |
+| Reviewer | Sol 6.2, high | review of PR #13 and of PRs Neon wrote, second review of safety PRs, half or more of the phase 3 held out cases | tune the safety checks, touch `src/safety/` |
 
-The owner (Hunar) approves heavy commands and makes any public release. Merging follows D-44 in DECISIONS.md: the Orchestrator merges after the reviewer approves and CI is green; a PR touching `src/safety/`, `src/permissions/`, the save pipeline or search result marking also needs an Opus review and the owner's OK.
+No model reviews its own code, and builders never open `evals/heldout/` (D-50). The owner (Hunar) approves heavy commands and makes any public release. Merging follows D-51 in DECISIONS.md.
 
 ## 3. Workflow
 
