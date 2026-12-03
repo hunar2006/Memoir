@@ -5,6 +5,14 @@ export {
 } from "./loader.js";
 export { parsePermissions } from "./parse.js";
 export {
+  PERMISSIONS_TEMPLATE_COMMENT,
+  serializePermissionsTemplate,
+  validateAndDeduplicateClientIds,
+  validateClientId,
+  type ClientIdListValidationResult,
+  type ClientIdValidationResult,
+} from "./template.js";
+export {
   canReadProject,
   canWriteProject,
   resolveClientPermission,
