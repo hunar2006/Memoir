@@ -49,3 +49,4 @@ After editing, quit Claude Desktop fully (not just close the window) and start i
 
 1. The config path for a Microsoft Store install; the official page names only `%APPDATA%`. Use Edit Config to open the right file.
 2. Whether Claude Desktop ever needs `cmd /c` on Windows.
+3. Unverified: how to load the optional memory instructions draft linked in [README](README.md#optional-instructions-draft); this guide covers MCP configuration only.

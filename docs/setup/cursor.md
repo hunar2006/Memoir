@@ -47,3 +47,4 @@ Cursor staff say Cursor passes a tool result's text content to the model ([forum
 2. The Windows path of the global file, inferred from `~`.
 3. The `type` field: the page lists it as required but its own example leaves it out. The example above includes it.
 4. Whether Cursor needs `cmd /c` on Windows.
+5. Unverified: how to load the optional memory instructions draft linked in [README](README.md#optional-instructions-draft); this guide covers MCP configuration only.

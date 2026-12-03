@@ -48,3 +48,4 @@ args = ["/c", "npx", "-y", "@hunar2006/memoir"]
 1. The Windows path of `config.toml`, inferred from `~`.
 2. Whether Codex passes your other environment variables to the server; the page lists an `env_vars` setting for forwarding named variables. Setting `MEMOIR_HOME` in `env` avoids depending on it.
 3. Whether Codex needs `cmd /c` on Windows.
+4. Unverified: how to load the optional memory instructions draft linked in [README](README.md#optional-instructions-draft); this guide covers MCP configuration only.
