@@ -40,7 +40,7 @@ Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#1
 | D-30 | 2026-12-03 | Body size limit: 8,000 characters, counted in Unicode code points on the `content` argument as received. `maxLength` is removed from the `save_memory` `content` schema; the size is checked in code and a larger save returns `CONTENT_TOO_LARGE` (SPEC 4, 7.1, 9.1, 13). This differs from the proposal, which kept `maxLength` and mapped its failure. The same limit applies per importer item and in the 10.1 check, as proposed. Closes OQ-4. Owner decision, Phase 1 start request. |
 | D-31 | 2026-12-03 | First run: `memoir init --client <id>`, run by the user, creates the store and a permissions file that denies everything by default, with an entry for each named client; details as in the OQ-6 proposal row (SPEC 6 item 7). Built in phase 2 (TASKS P2-09). Closes OQ-6. Owner decision, Phase 1 start request. |
 | D-32 | 2026-12-03 | One `projects` list per client in v1; no separate read and write lists (SPEC 6 item 8). Closes OQ-7. Owner decision, Phase 1 start request. |
-| D-33 | 2026-12-03 | The text block is the source of truth for the model. The `structuredContent` of the three read tools also carries the proposed fixed `notice` field with the SPEC 8 header sentence (SPEC 7 rule 2, 7.2 to 7.4, 8). Closes OQ-8. Owner decision, Phase 1 start request. |
+| D-33 | 2026-12-03 | The text block is the source of truth for the model. The `structuredContent` of the three read tools also carries the proposed fixed `notice` field with the SPEC 8 header sentence (SPEC 7 rule 2, 7.2 to 7.4, 8). The proposal's text only fallback for errors (its item 4) is not part of this decision: errors keep the SPEC 13 shape, and a client or SDK that cannot carry it is a question for the Head. Closes OQ-8. Owner decision, Phase 1 start request. |
 | D-34 | 2026-12-03 | Hidden Unicode: score and strip with the union of both sets, through a wrapper that leaves the vendored Palizade files unchanged (SPEC 9.1, 9.4). Closes the U+115F bypass found in P0-03. Lands in phase 2, before P3-03 calibrates. Closes OQ-13. Owner decision, Phase 1 start request. |
 | D-35 | 2026-12-03 | Git through the `git` CLI with `execFile`; no git library (SPEC 11 item 9). D-28 covers machines without Git. Closes OQ-17. Owner decision, Phase 1 start request. |
 | D-36 | 2026-12-03 | One commit per import run; a failed commit removes every file the run wrote (SPEC 11 item 10). Closes OQ-18. Owner decision, Phase 1 start request. |
@@ -74,11 +74,11 @@ Checked Palizade's GitHub history (`main`, 195 commits) and pull requests:
 
 So no outside person holds rights in those four files as of this check. Whether the AI coauthor trailers matter for relicensing is the owner's call. If the owner relicenses, add a line here and copy the files with an MIT header; otherwise keep each file's Apache 2.0 header plus Palizade's LICENSE and a NOTICE in the vendor folder. Recheck if outside PRs touching those files are merged before the copy.
 
-## Proposed, awaiting owner
+## Proposals (decided 2026-12-03 as D-30 to D-42)
 
 **Decided 2026-12-03:** the owner decided every row below as D-30 to D-42. The rows stay as the record of the research and of the details each decision points to. Where a decision differs from its proposal (OQ-4), the D row wins.
 
-Proposals for open questions in SPEC section 16, researched 2026-12-03 in P0-03. Nothing here is decided: each OQ stays open in SPEC.md until the owner records a D row. "Unverified" marks a source that could not be read or a claim that is not from an official page. OQ-9 to OQ-12 are left out on purpose: their values come from the evaluation set (D-15).
+Proposals for open questions in SPEC section 16, researched 2026-12-03 in P0-03. When written, nothing here was decided; the owner has since recorded a D row for each. "Unverified" marks a source that could not be read or a claim that is not from an official page. OQ-9 to OQ-12 are left out on purpose: their values come from the evaluation set (D-15).
 
 | OQ | Question | Proposal | Reason | Sources |
 |---|---|---|---|---|
