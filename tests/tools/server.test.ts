@@ -20,6 +20,7 @@ import { ToolContext } from "../../src/tools/context.js";
 import { dispatchToolCall } from "../../src/tools/dispatch.js";
 import { saveMemory } from "../../src/tools/save-memory.js";
 import { validateToolInput } from "../../src/tools/schemas.js";
+import { TEST_SAVE_SAFETY } from "../safety/pipeline/test-config.js";
 import {
   Child,
   expectError,
@@ -736,7 +737,7 @@ describe("Index and lock lifecycle", () => {
   }, 40_000);
 
   it("preserves a completed save if releasing the write lock fails", async () => {
-    const context = new ToolContext(store);
+    const context = new ToolContext(store, TEST_SAVE_SAFETY);
     await context.start();
     const rename = fs.rename;
     const release = vi.spyOn(fs, "rename").mockImplementation((from, to) => {

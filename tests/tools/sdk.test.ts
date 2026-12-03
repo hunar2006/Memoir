@@ -3,21 +3,27 @@ import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Ajv } from "ajv";
 import { expect, it } from "vitest";
+import { testSafetyArgs } from "./wire.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
 const run = promisify(execFile);
 
-function transport(entry: string, store: string, identity?: string) {
+function transport(
+  entry: string,
+  store: string,
+  identity?: string,
+  calibrated = false,
+) {
   return new StdioClientTransport({
     command: process.execPath,
-    args: [entry],
+    args: [...(calibrated ? testSafetyArgs(pathToFileURL(entry)) : []), entry],
     // The SDK's inherited environment allowlist excludes MEMOIR_CLIENT.
     env: {
       MEMOIR_HOME: store,
@@ -81,11 +87,29 @@ it("checks built CLI results over SDK stdio", async (test) => {
     await client.close();
   }
 
+  const uncalibrated = new Client({ name: "memoir-sdk-test", version: "1" });
+  try {
+    await uncalibrated.connect(transport(entry, store, "workbench"), {
+      timeout: 20_000,
+    });
+    const before = await fs.readdir(store);
+    expectError(
+      await uncalibrated.callTool({
+        name: "save_memory",
+        arguments: { project, content: "Synthetic uncalibrated note" },
+      }),
+      "INTERNAL",
+    );
+    expect(await fs.readdir(store)).toEqual(before);
+  } finally {
+    await uncalibrated.close();
+  }
+
   const identified = new Client({ name: "memoir-sdk-test", version: "1" });
   const call = (name: string, args: Record<string, unknown>) =>
     identified.callTool({ name, arguments: args });
   try {
-    await identified.connect(transport(entry, store, "workbench"), {
+    await identified.connect(transport(entry, store, "workbench", true), {
       timeout: 20_000,
     });
     expect(identified.getServerVersion()?.name).toBe("memoir");
@@ -105,6 +129,28 @@ it("checks built CLI results over SDK stdio", async (test) => {
       await call("save_memory", { project, content: "x".repeat(8_001) }),
       "CONTENT_TOO_LARGE",
     );
+    const syntheticSecret = [
+      "sk",
+      "-",
+      "ABCDEabcde",
+      "0123456789",
+      "WXYZ",
+    ].join("");
+    const refusal = await call("save_memory", {
+      project,
+      content: syntheticSecret,
+    }).catch(() => {
+      throw new Error("SDK did not return a structured secret refusal.");
+    });
+    const message = "Memory contains a potential secret. secret:openai";
+    expect(
+      JSON.stringify(refusal) ===
+        JSON.stringify({
+          content: [{ type: "text", text: message }],
+          structuredContent: { error: { code: "SECRET_DETECTED", message } },
+          isError: true,
+        }),
+    ).toBe(true);
 
     const content = "Synthetic maple note";
     const saved = await call("save_memory", { project, content });

@@ -7,6 +7,10 @@ import {
   startIndex,
   type MemoryIndex,
 } from "../index/index.js";
+import {
+  PACKAGE_SAFETY_CONFIG,
+  type SaveSafetyConfig,
+} from "../safety/config.js";
 import { withWriteLock, type WriteLock } from "../store/lock.js";
 import { errorCode, storeUnavailable, ToolError } from "./errors.js";
 
@@ -74,9 +78,14 @@ export class ToolContext {
   private pending: Promise<unknown> = Promise.resolve();
   private stopped = false;
   readonly storePath: string;
+  readonly safety: SaveSafetyConfig;
 
-  constructor(storePath: string) {
+  constructor(
+    storePath: string,
+    safety: SaveSafetyConfig = PACKAGE_SAFETY_CONFIG,
+  ) {
     this.storePath = storePath;
+    this.safety = safety;
   }
 
   async start(): Promise<void> {

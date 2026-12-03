@@ -8,10 +8,10 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { expect } from "vitest";
 import type { IndexedMemory } from "../../src/index/index.js";
+import { TEST_SAVE_SAFETY } from "../safety/pipeline/test-config.js";
 
-const program = fileURLToPath(
-  new URL("../../src/cli/main.ts", import.meta.url),
-);
+const sourceProgram = new URL("../../src/cli/main.ts", import.meta.url);
+const program = fileURLToPath(sourceProgram);
 const loader = new URL("./source-loader.mjs", import.meta.url);
 const registerLoader =
   "data:text/javascript," +
@@ -33,14 +33,32 @@ export function launchCli(
   store: string,
   client: string | undefined,
   args: string[],
+  calibrated = false,
 ) {
   return launchNode(store, client, [
     "--experimental-strip-types",
     "--import",
     registerLoader,
+    ...(calibrated ? testSafetyArgs(sourceProgram) : []),
     program,
     ...args,
   ]);
+}
+
+export function testSafetyArgs(entry: URL): string[] {
+  const extension = entry.pathname.endsWith(".ts") ? ".ts" : ".js";
+  const data = {
+    stdio: new URL(`../server/stdio${extension}`, entry).href,
+    context: new URL(`../tools/context${extension}`, entry).href,
+    safety: TEST_SAVE_SAFETY,
+  };
+  const hook = new URL(
+    "../safety/pipeline/stdio-context-loader.mjs",
+    import.meta.url,
+  );
+  const preload = `import { register } from "node:module";
+    register(${JSON.stringify(hook.href)}, { data: ${JSON.stringify(data)} });`;
+  return ["--import", "data:text/javascript," + encodeURIComponent(preload)];
 }
 
 export function withDeadline<T>(
@@ -148,7 +166,7 @@ export class Rpc extends Child {
   tools: Tool[] = [];
 
   constructor(store: string, client?: string, args: string[] = []) {
-    const process = launchCli(store, client, args);
+    const process = launchCli(store, client, args, true);
     super(process);
     process.stdin.on("error", () => {});
     const lines = createInterface({ input: process.stdout });
