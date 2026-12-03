@@ -800,14 +800,15 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
       const store = await createTempStore();
       const note = makeMemory();
       await fs.mkdir(projectDir(store, note.project), { recursive: true });
-      const fifo = memoryFilePath(store, note.project, note.id);
+      const realProject = await fs.realpath(projectDir(store, note.project));
+      const fifo = path.join(realProject, `${note.id}.md`);
       execFileSync("mkfifo", [fifo]);
       expect((await fs.lstat(fifo)).isFIFO()).toBe(true);
       const swapped = makeMemory({
         id: generateId(Date.UTC(2026, 11, 3, 12, 1)),
       });
       await writeMemoryFile(store, swapped);
-      const swappedPath = memoryFilePath(store, swapped.project, swapped.id);
+      const swappedPath = path.join(realProject, `${swapped.id}.md`);
 
       const realOpen = fs.open.bind(fs);
       const opens = vi
@@ -938,12 +939,16 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
       body: "Identity check note.",
     });
     await writeMemoryFile(store, note);
-    const targetFile = memoryFilePath(store, "alpha", note.id);
+    const targetFile = await fs.realpath(
+      memoryFilePath(store, "alpha", note.id),
+    );
 
     const realLstat = fs.lstat.bind(fs);
+    let identityOverrides = 0;
     vi.spyOn(fs, "lstat").mockImplementation(async (p, opts) => {
       const result = await realLstat(p, opts as { bigint: true });
       if (String(p) === targetFile && typeof result.ino === "bigint") {
+        identityOverrides += 1;
         return Object.assign(Object.create(Object.getPrototypeOf(result)), {
           ...result,
           ino: result.ino + 999999n,
@@ -967,5 +972,6 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
     ).rejects.toMatchObject({
       code: INDEX_ERROR_CODES.INDEX_FAILED,
     });
+    expect(identityOverrides).toBe(2);
   });
 });
