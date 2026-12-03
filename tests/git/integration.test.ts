@@ -135,7 +135,11 @@ afterEach(async () => {
   }
 });
 
-describe("StoreGit real temporary-repository integration", () => {
+// Real-git integration tests spawn multiple git processes per case and can exceed Vitest's 5s default on loaded Windows runners.
+describe(
+  "StoreGit real temporary-repository integration",
+  { timeout: 30_000 },
+  () => {
   it("initializes a fresh repo on first save, verifies identity, exact message, and LF blob bytes", async () => {
     const store = await makeTempDir("memoir-git-init-");
     const id = generateId();

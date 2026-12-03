@@ -60,7 +60,11 @@ function mockExecFileCallback(
   );
 }
 
-describe("git probe caching, warning lifecycle, and error redaction", () => {
+// Several tests in this suite spawn real git processes and can exceed Vitest's 5s default on loaded Windows runners.
+describe(
+  "git probe caching, warning lifecycle, and error redaction",
+  { timeout: 30_000 },
+  () => {
   const tempDirs: string[] = [];
 
   beforeEach(() => {
