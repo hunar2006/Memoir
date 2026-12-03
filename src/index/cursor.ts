@@ -1,0 +1,141 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { isValidCreated, isValidId } from "../store/index.js";
+import { INDEX_ERROR_CODES, IndexError } from "./errors.js";
+import type { IndexedMemoryStatus } from "./types.js";
+
+const CURSOR_VERSION = 1;
+const MAX_CURSOR_LENGTH = 256;
+const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+const TAG_HEX_PATTERN = /^[0-9a-f]{32}$/;
+
+export interface NormalizedCursorScope {
+  readonly kind: "list" | "get_project";
+  readonly project: string | null;
+  readonly projects: readonly string[] | null;
+  readonly tags: readonly string[] | null;
+  readonly writer: string | null;
+  readonly status: IndexedMemoryStatus | null;
+}
+
+export interface DecodedCursor {
+  readonly created: string;
+  readonly id: string;
+}
+
+function computeScopeKey(scope: NormalizedCursorScope): string {
+  const canonical = JSON.stringify({
+    kind: scope.kind,
+    project: scope.project,
+    projects: scope.projects ? [...scope.projects].sort() : null,
+    tags: scope.tags ? [...scope.tags].sort() : null,
+    writer: scope.writer,
+    status: scope.status,
+  });
+  return createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+
+function computeIntegrityTag(
+  scopeKey: string,
+  created: string,
+  id: string,
+): string {
+  return createHash("sha256")
+    .update(
+      `memoir-cursor-v${CURSOR_VERSION}:${scopeKey}:${created}:${id}`,
+      "utf8",
+    )
+    .digest("hex")
+    .slice(0, 32);
+}
+
+export function buildCursorScopeKey(scope: NormalizedCursorScope): string {
+  return computeScopeKey(scope);
+}
+
+export function encodeCursor(
+  scopeKey: string,
+  created: string,
+  id: string,
+): string {
+  const payload = {
+    v: CURSOR_VERSION,
+    c: created,
+    i: id,
+    s: computeIntegrityTag(scopeKey, created, id),
+  };
+  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+}
+
+export function decodeCursor(cursor: unknown, scopeKey: string): DecodedCursor {
+  if (
+    typeof cursor !== "string" ||
+    cursor.length === 0 ||
+    cursor.length > MAX_CURSOR_LENGTH ||
+    !BASE64URL_PATTERN.test(cursor)
+  ) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(cursor, "base64url");
+  } catch {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  if (bytes.toString("base64url") !== cursor) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  const keys = Object.keys(parsed);
+  if (
+    keys.length !== 4 ||
+    !Object.prototype.hasOwnProperty.call(parsed, "v") ||
+    !Object.prototype.hasOwnProperty.call(parsed, "c") ||
+    !Object.prototype.hasOwnProperty.call(parsed, "i") ||
+    !Object.prototype.hasOwnProperty.call(parsed, "s")
+  ) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (
+    record.v !== CURSOR_VERSION ||
+    typeof record.c !== "string" ||
+    typeof record.i !== "string" ||
+    typeof record.s !== "string"
+  ) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  if (
+    !isValidCreated(record.c) ||
+    !isValidId(record.i) ||
+    !TAG_HEX_PATTERN.test(record.s)
+  ) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  const expectedTag = computeIntegrityTag(scopeKey, record.c, record.i);
+  const actualBuf = Buffer.from(record.s, "hex");
+  const expectedBuf = Buffer.from(expectedTag, "hex");
+  if (
+    actualBuf.length !== expectedBuf.length ||
+    !timingSafeEqual(actualBuf, expectedBuf)
+  ) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_CURSOR);
+  }
+
+  return { created: record.c, id: record.i };
+}
