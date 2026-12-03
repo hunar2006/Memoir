@@ -493,7 +493,7 @@ Imports the four Palizade files need:
 1. No npm dependencies. Needs Unicode property escapes and regex lookbehind (Node 22 has both).
 2. Do not depend on the `@palizade/detectors` package: its `package.json` depends on `@huggingface/transformers` and its index reexports the ONNX and PromptGuard modules. The four files are copied instead (D-45).
 3. Port the matching Palizade tests (`heuristic.test.ts`, `hidden-unicode.test.ts`, `metadata.test.ts`, `sensitive.test.ts`) for the parts kept. They carry the same license as the source files.
-4. Licensing (D-46): the copied files and their ported tests keep Apache 2.0, each with its original header, with Palizade's LICENSE and a NOTICE in `src/safety/vendor/palizade/`.
+4. Licensing (D-46): the copied files and their ported tests keep Apache 2.0, each with its original header, with Palizade's LICENSE and a NOTICE in `src/safety/vendor/palizade/`. For a file that has no header upstream, D-46's interim rule applies until the Head confirms it.
 
 ## 10. Index
 
