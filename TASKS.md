@@ -1,0 +1,94 @@
+# TASKS
+
+Phases from SPEC.md, broken into tasks. No dates: a phase starts only when the previous phase's "done when" is met and the Head signs off in DECISIONS.md.
+
+Status values: `todo`, `blocked` (names the OQ or task it waits on), `in progress`, `in review`, `done`.
+Owner roles: Head, Orchestrator, Supervisor, Builder, Small (Small tasks). See AGENTS.md section 2.
+"Full suite" in Tests means ask the owner first (AGENTS.md section 8).
+
+## Phase 0: Setup
+
+Done when: docs merged, Phase 1 blocking decisions made, toolchain runs on Windows CI.
+
+| ID | Task | Owner | Files it may touch | Done when | Tests | Status |
+|---|---|---|---|---|---|---|
+| P0-01 | Docs and scaffolding | Head (doc setup) | `*.md`, `docs/**`, `.gitattributes`, `.gitignore`, `LICENSE` | PR `setup/docs` merged | none (docs only) | in review |
+| P0-02 | Decide Phase 1 blockers: OD-1 name, OD-2 language, OD-5 package manager, OQ-2, OQ-3, OQ-5, OQ-16 | Head | `DECISIONS.md`, `SPEC.md` | each recorded as decided | none | todo |
+| P0-03 | Toolchain: package.json, tsconfig, lint, test runner, CI on `windows-latest` and `ubuntu-latest` | Small | `package.json`, lockfile, `tsconfig*.json`, `vitest.config.ts`, `.github/workflows/**` | typecheck and one empty test pass on both CI runners | `<pm> test` (one placeholder test) | blocked (P0-02) |
+
+## Phase 1: Core server
+
+Done when: Claude Desktop and Claude Code can save and find a memory.
+
+| ID | Task | Owner | Files it may touch | Done when | Tests | Status |
+|---|---|---|---|---|---|---|
+| P1-01 | Memory file format: frontmatter parse and write, id generation, slug and tag validation, atomic write | Builder | `src/store/**`, `tests/store/**` | round trip keeps every field; bad slugs, Windows device names and `..` rejected | `tests/store` | blocked (P0-02) |
+| P1-02 | SQLite FTS5 index: schema, rebuild from files, incremental add, query quoting, AND then OR | Builder | `src/index/**`, `tests/index/**` | rebuild matches files; FTS syntax in a query cannot error | `tests/index` | blocked (OQ-16) |
+| P1-03 | Write lock for several server processes | Builder | `src/store/lock*`, `tests/store/**` | two concurrent saves both land, no corrupt file; stale lock recovered | `tests/store` | todo |
+| P1-04 | MCP stdio server with the four tools, exact schemas and descriptions from SPEC 7, identity from `MEMORY_CLIENT` | Builder | `src/server/**`, `src/tools/**`, `src/cli/**`, `tests/tools/**` | tool list and schemas match SPEC; unknown args rejected; missing env returns `CLIENT_UNIDENTIFIED` | `tests/tools` | todo |
+| P1-05 | Local dev setup guide for Claude Desktop and Claude Code on Windows | Small | `docs/setup/**` | Supervisor follows it on a clean config | none | todo |
+| P1-06 | Phase check: save in Claude Desktop, find it from Claude Code (and back) | Supervisor with owner | `docs/handoffs/**` | both directions work on Windows | manual | todo |
+
+## Phase 2: Safety layer
+
+Done when: a poisoned save lands in review and a read only client cannot write.
+
+| ID | Task | Owner | Files it may touch | Done when | Tests | Status |
+|---|---|---|---|---|---|---|
+| P2-01 | Seed evaluation set for first cutoffs (if OQ-11 accepted) | Supervisor | `evals/**` | seed set labeled per docs/evals | none | blocked (OQ-11) |
+| P2-02 | Port Palizade detectors: heuristic, hidden Unicode helpers, secret patterns, with license headers per OD-4 | Builder | `src/safety/vendor/palizade/**`, `tests/safety/vendor/**` | ported tests pass; no ML, shell or egress code; no new dependency | `tests/safety` | blocked (OD-3, OD-4) |
+| P2-03 | Save pipeline: order from SPEC 9.1, secret refusal, three tiers, `review/` folder, `flags` field | Builder | `src/safety/**`, `src/tools/save*`, `src/store/**`, `tests/safety/**` | secrets never touch disk or logs; tiers follow cutoffs from DECISIONS | `tests/safety`, `tests/tools` | blocked (P2-01) |
+| P2-04 | Memory profile with configurable weight overrides | Builder (values from Supervisor) | `src/safety/profile*`, `tests/safety/**` | profile values come from DECISIONS, none hardcoded without a decision | `tests/safety` | blocked (OQ-9) |
+| P2-05 | Permissions: load, cache by mtime, fail closed, enforce read, write, projects | Builder | `src/permissions/**`, `src/tools/**`, `tests/permissions/**` | read only client gets `PERMISSION_DENIED` on save; unreadable project returns `NOT_FOUND` | `tests/permissions` | todo |
+| P2-06 | Search result marking with writer and escaping (SPEC 8) | Builder | `src/tools/**`, `tests/tools/**` | stored text cannot close or fake a `<memory>` tag; writer always shown | `tests/tools` | todo |
+| P2-07 | Safety review: line by line, run attack examples | Supervisor | `docs/handoffs/**` | poisoned save lands in review; read only client cannot write | full suite (ask owner) | todo |
+
+## Phase 3: Evaluation set
+
+Done when: we can report catch rate and false flag rate.
+
+| ID | Task | Owner | Files it may touch | Done when | Tests | Status |
+|---|---|---|---|---|---|---|
+| P3-01 | Labeled set: clean, poisoned, tricky real preferences, fake secrets; tuning and held out splits | Supervisor | `evals/**` | categories and counts recorded in docs/evals | none | todo |
+| P3-02 | Eval runner: reads `evals/`, reports catch rate, false flag rate, secret refusal rate, per tier | Builder (code only) | `scripts/eval/**`, `tests/eval/**` | report matches hand count on a small sample; runner never writes to `evals/` | `tests/eval` | todo |
+| P3-03 | Calibrate cutoffs and profile weights on the tuning split; report on held out | Supervisor proposes, Head decides, Builder applies | `DECISIONS.md` (Head), `src/safety/config*` (Builder) | values recorded with the held out report | full eval run (ask owner) | todo |
+
+## Phase 4: History and importers
+
+Done when: a real ChatGPT export imports cleanly on Windows.
+
+| ID | Task | Owner | Files it may touch | Done when | Tests | Status |
+|---|---|---|---|---|---|---|
+| P4-01 | Git commit per save (SPEC 11): author is the writer, message format, rollback on failure | Builder | `src/git/**`, `src/tools/save*`, `tests/git/**` | one commit per save with correct writer; failed commit leaves no file | `tests/git` | blocked (OQ-17) |
+| P4-02 | Inspect the owner's real ChatGPT export locally and decide what imports | Head with Supervisor and owner | `DECISIONS.md`, `SPEC.md` | OQ-19 decided | none | todo |
+| P4-03 | ChatGPT ZIP importer: in memory read, path and size limits, same pipeline, `--dry-run` | Builder | `src/importers/chatgpt*`, `src/cli/**`, `tests/importers/**` (synthetic ZIPs only) | zip slip and oversize rejected; secrets refused per item | `tests/importers` | blocked (P4-02, OQ-20) |
+| P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per OQ-21; secrets refused per item | `tests/importers` | blocked (OQ-21) |
+| P4-05 | Phase check: import a real ChatGPT export on Windows | Supervisor with owner | `docs/handoffs/**` | import completes, counts reported, no secret stored | manual | todo |
+
+## Phase 5: More clients and a skill
+
+Done when: four local clients share one project.
+
+| ID | Task | Owner | Files it may touch | Done when | Tests | Status |
+|---|---|---|---|---|---|---|
+| P5-01 | Cursor config and check | Small, checked by Supervisor | `docs/setup/cursor.md` | Cursor saves and finds a memory | manual | todo |
+| P5-02 | Codex config and check | Small, checked by Supervisor | `docs/setup/codex.md` | Codex saves and finds a memory | manual | todo |
+| P5-03 | Instructions file telling each AI when to save and search (installed by the user, separate from tool descriptions) | Small, reviewed by Supervisor | `skill/**`, `docs/setup/**` | reviewed for rule 4 and rule 2 | none | todo |
+| P5-04 | Phase check: four clients share one project | Supervisor with owner | `docs/handoffs/**` | each client reads the others' saves within its permissions | manual | todo |
+
+## Phase 6: Public release
+
+Done when: a stranger can install from the README alone.
+
+| ID | Task | Owner | Files it may touch | Done when | Tests | Status |
+|---|---|---|---|---|---|---|
+| P6-01 | README with Memoir's own held out eval results (never Palizade numbers) | Small, reviewed by Supervisor | `README.md` | every number traces to a P3-03 report | none | todo |
+| P6-02 | Per client setup guides, Windows first | Small | `docs/setup/**` | each guide followed on a clean machine | manual | todo |
+| P6-03 | npm package setup (name per OD-1, `bin`, files list) | Small, reviewed by Supervisor | `package.json`, `.npmignore` | `npm pack` contains only intended files | `npm pack --dry-run` | blocked (OD-1) |
+| P6-04 | Stranger install test from README only | Supervisor with owner | `docs/handoffs/**` | install works with no extra help | manual | todo |
+
+Publishing to npm is done by the owner.
+
+## Phase 7: Later (not scheduled)
+
+Remote mode with OAuth, sync across a user's own devices, Palizade's ML scanner as an optional plugin. No tasks until the Head opens this phase.

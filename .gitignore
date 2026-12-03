@@ -1,0 +1,37 @@
+# Node
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.npm/
+.pnpm-store/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# Env and secrets
+.env
+.env.*
+!.env.example
+
+# Local memory store (never commit a real store to this repo)
+memory-store/
+.memory-store/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+.index/
+
+# Personal data exports kept locally for importer testing (test fixtures go in tests/, synthetic only)
+/imports/
+
+# OS and editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
