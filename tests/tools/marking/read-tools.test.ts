@@ -10,6 +10,7 @@ import {
   type MemoryFile,
 } from "../../../src/store/index.js";
 import { MEMORY_NOTICE } from "../../../src/tools/render-memory.js";
+import { writeFullAccessPermissions } from "../helpers.js";
 import { expectError, Rpc, success } from "../wire.js";
 
 let store: string;
@@ -17,6 +18,7 @@ let clients: Rpc[];
 
 beforeEach(async () => {
   store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-marking-"));
+  await writeFullAccessPermissions(store, ["workbench"]);
   clients = [];
 });
 
@@ -372,7 +374,7 @@ describe("read tools result marking", () => {
     ] as const;
 
     for (let i = 0; i < cases.length; i += 1) {
-      const { sql } = cases[i]!;
+      const { name, sql } = cases[i]!;
       // Start a fresh server so startup repairs the index before opening a live handle.
       const rpc = await server();
       const baseline = await rpc.call("list_memories", { project: "marking" });
@@ -392,7 +394,23 @@ describe("read tools result marking", () => {
       ];
       for (const [tool, args] of rotated) {
         const response = await rpc.call(tool, args);
-        expectError(response, "INDEX_FAILED");
+        if (name === "project") {
+          // Under P2-05 scoping, a tampered project no longer matches "marking", so scoped reads fail closed with NOT_FOUND.
+          const msg = expectError(response, "NOT_FOUND");
+          expect(msg).not.toContain(note.id);
+          expect(msg).not.toContain(note.writer);
+          expect(msg).not.toContain("cypress");
+        } else {
+          expectError(response, "INDEX_FAILED");
+        }
+      }
+      if (name === "project") {
+        for (const [tool, args] of [
+          ["list_memories", {}],
+          ["search_memory", { query: "cypress" }],
+        ] as const) {
+          expectError(await rpc.call(tool, args), "INDEX_FAILED");
+        }
       }
 
       await rpc.close();
