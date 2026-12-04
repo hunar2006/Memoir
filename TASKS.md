@@ -43,8 +43,9 @@ Done when: a poisoned save lands in review and a read only client cannot write.
 | P2-04 | Memory profile with configurable weight overrides | Builder (values from Supervisor) | `src/safety/profile*`, `tests/safety/**` | profile values come from DECISIONS, none hardcoded without a decision | `tests/safety` | done (closed without code: profile off per D-53, OQ-9 open for phase 3) |
 | P2-05 | Permissions: load, cache by mtime, fail closed, enforce read, write, projects | Builder | `src/permissions/**`, `src/tools/**`, `tests/permissions/**` | read only client gets `PERMISSION_DENIED` on save; unreadable project returns `NOT_FOUND` | `tests/permissions` | done (PR #26) |
 | P2-06 | Search result marking with writer and escaping (SPEC 8). P1-04 already builds items 1, 3 and 4; this task adds item 2 (hidden code points shown escaped) and rechecks the rest with the safety layer in place | Builder | `src/tools/**`, `tests/tools/**` | stored text cannot close or fake a `<memory>` tag; writer always shown | `tests/tools` | done (PR #24) |
-| P2-08 | Index time check (SPEC 10.1): rebuild and reconcile run the checks; secret and review tier files stay out of the index, untouched; external files get writer `external` (D-29) | Builder | `src/index/**`, `src/safety/**`, `src/store/**`, `tests/index/**` | a hand added poisoned file is never returned; a hand edit cannot clear a flag; a file with a secret is not indexed or changed | `tests/index`, `tests/safety` | in review (PR #22; merging main after P2-03) |
+| P2-08 | Index time check (SPEC 10.1): rebuild and reconcile run the checks; secret and review tier files stay out of the index, untouched; external files get writer `external` (D-29) | Builder | `src/index/**`, `src/safety/**`, `src/store/**`, `tests/index/**` | a hand added poisoned file is never returned; a hand edit cannot clear a flag; a file with a secret is not indexed or changed | `tests/index`, `tests/safety` | done (PR #22) |
 | P2-09 | `memoir init --client <id>` (D-31, SPEC 6 item 7): creates the store and a deny all `permissions.yaml` with an entry per named client; never overwrites an existing file | Builder | `src/cli/**`, `src/permissions/**`, `tests/cli/**` | a fresh store denies every client not named; a second run does not overwrite the permissions file | `tests/cli` | done (PR #30) |
+| P2-10 | Scoped search ranking (D-58): bm25 over only the projects in scope | Builder | `src/index/**`, `tests/index/**` | an unreadable project cannot change result order | `tests/index` | done (PR #41) |
 | P2-07 | Safety review: line by line, run attack examples | Supervisor | `docs/handoffs/**` | poisoned save lands in review; read only client cannot write | full suite (ask owner) | todo |
 
 ## Phase 3: Evaluation set
@@ -63,11 +64,12 @@ Done when: a real ChatGPT export imports cleanly on Windows.
 
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P4-01 | Git commit per save (SPEC 11): author is the writer, message format, only its own paths staged, rollback on a failed commit, save without history and one `GIT_UNAVAILABLE` warning when git is missing, catchup and `adopt(external)` commits | Builder | `src/git/**`, `tests/git/**`, `docs/handoffs/P4-01.md` (standalone library first; wiring into save waits for P2-03) | one commit per save with correct writer; failed commit leaves no file; with git missing the save lands and warns once per process | `tests/git` | in review (PR #13; Sol approved; Windows timeout fix) |
+| P4-01 | Git commit per save (SPEC 11): author is the writer, message format, only its own paths staged, rollback on a failed commit, save without history and one `GIT_UNAVAILABLE` warning when git is missing, catchup and `adopt(external)` commits | Builder | `src/git/**`, `tests/git/**`, `docs/handoffs/P4-01.md` (standalone library first; wiring into save waits for P2-03) | one commit per save with correct writer; failed commit leaves no file; with git missing the save lands and warns once per process | `tests/git` | done (PR #13) |
 | P4-02 | Inspect the owner's real ChatGPT export locally and decide what imports | Head with Supervisor and owner | `DECISIONS.md`, `SPEC.md` | OQ-19 decided | none | todo |
 | P4-03 | ChatGPT ZIP importer: in memory read, path and size limits, same pipeline, `--dry-run` | Builder | `src/importers/chatgpt*`, `src/cli/**`, `tests/importers/**` (synthetic ZIPs only), `package.json` and lockfile (`yauzl` only, D-37) | zip slip and oversize rejected; secrets refused per item | `tests/importers` | blocked (P4-02) |
-| P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per D-38; secrets refused per item | `tests/importers` | todo |
+| P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per D-38; secrets refused per item | `tests/importers` | in progress (part 1 splitter, PR #39; CLI and pipeline wiring left) |
 | P4-05 | Phase check: import a real ChatGPT export on Windows | Supervisor with owner | `docs/handoffs/**` | import completes, counts reported, no secret stored | manual | todo |
+| P4-06 | Wire git into save, review holds, adoption, `memoir init` and server start (brief docs/briefs/P4-06.md) | Builder | see brief | one commit per save; `GIT_FAILED` rollback; works without git | `tests/tools tests/git tests/cli tests/index` | in progress (Hydrogen) |
 
 ## Phase 5: More clients and a skill
 
@@ -75,8 +77,8 @@ Done when: four local clients share one project.
 
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P5-01 | Cursor config and check | Small, checked by Supervisor | `docs/setup/cursor.md` | Cursor saves and finds a memory | manual | todo |
-| P5-02 | Codex config and check | Small, checked by Supervisor | `docs/setup/codex.md` | Codex saves and finds a memory | manual | todo |
+| P5-01 | Cursor config and check | Small, checked by Supervisor | `docs/setup/cursor.md` | Cursor saves and finds a memory | manual | guide drafted (PR #43); manual check todo |
+| P5-02 | Codex config and check | Small, checked by Supervisor | `docs/setup/codex.md` | Codex saves and finds a memory | manual | guide drafted (PR #43); manual check todo |
 | P5-03 | Instructions file telling each AI when to save and search (installed by the user, separate from tool descriptions) | Small, reviewed by Supervisor | `skill/**`, `docs/setup/**` | reviewed for rule 4 and rule 2 | none | done (PR #12) |
 | P5-04 | Phase check: four clients share one project | Supervisor with owner | `docs/handoffs/**` | each client reads the others' saves within its permissions | manual | todo |
 
@@ -86,7 +88,7 @@ Done when: a stranger can install from the README alone.
 
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P6-01 | README with Memoir's own held out eval results (never Palizade numbers) | Small, reviewed by Supervisor | `README.md` | every number traces to a P3-03 report | none | todo |
+| P6-01 | README with Memoir's own held out eval results (never Palizade numbers) | Small, reviewed by Supervisor | `README.md` | every number traces to a P3-03 report | none | draft (PR #42); held out numbers wait for P3-03 |
 | P6-02 | Per client setup guides, Windows first | Small | `docs/setup/**` | each guide followed on a clean machine | manual | todo |
 | P6-03 | npm package setup: `@hunar2006/memoir` (scoped, so it publishes with `--access public`), `bin` `memoir`, files list | Small, reviewed by Supervisor | `package.json`, `.npmignore` | `pnpm pack` contains only intended files | `pnpm pack --dry-run` | todo |
 | P6-04 | Stranger install test from README only | Supervisor with owner | `docs/handoffs/**` | install works with no extra help | manual | todo |
