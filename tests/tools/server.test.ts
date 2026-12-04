@@ -888,7 +888,7 @@ describe("Index and lock lifecycle", () => {
       launchCli(store, undefined, ["other-command"]),
     ).output();
     expect(unknown).toMatchObject({ code: 1, stdout: "" });
-    expect(unknown.stderr).toContain("Usage: memoir [serve|reindex|init|import]");
+    expect(unknown.stderr).toContain("Usage: memoir [serve|reindex|init|import|approve]");
   }, 35_000);
 
   it.skipIf(process.platform === "win32")(

@@ -45,8 +45,11 @@ try {
   } else if (command === "import") {
     const { runImportCommand } = await import("./import.js");
     process.exitCode = await runImportCommand(args.slice(1));
+  } else if (command === "approve") {
+    const { runApprove } = await import("./approve.js");
+    process.exitCode = await runApprove(args.slice(1));
   } else {
-    process.stderr.write("Usage: memoir [serve|reindex|init|import]\n");
+    process.stderr.write("Usage: memoir [serve|reindex|init|import|approve]\n");
     process.exitCode = 1;
   }
 } catch (error) {

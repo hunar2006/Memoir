@@ -20,6 +20,7 @@ import {
 } from "../store/index.js";
 import { INDEX_ERROR_CODES, IndexError } from "./errors.js";
 import { sha256Bytes, sha256Text } from "./hash.js";
+import { createApprovalChecker } from "../store/approvals.js";
 import {
   INDEX_SKIP_REASON_CODES,
   emitSkipLog,
@@ -294,7 +295,15 @@ export function checkMemoryCandidate(
     return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
   }
   const computedStatus = classifyMemory(scored, safety.cutoffs);
-  if (computedStatus === "review" || memory.status === "review") {
+  // D-42: an approved body is capped at flagged instead of held again, until it changes.
+  const approved =
+    computedStatus === "review" &&
+    memory.status === "flagged" &&
+    safety.isApproved?.(memory.id, sha256Text(memory.body)) === true;
+  if (
+    memory.status === "review" ||
+    (computedStatus === "review" && !approved)
+  ) {
     return invalidRecord({
       code: INDEX_SKIP_REASON_CODES.REVIEW_REQUIRED,
       labels: scored.labels,
@@ -302,7 +311,10 @@ export function checkMemoryCandidate(
   }
 
   // Stored metadata preserves evidence stripped by the save pipeline.
-  const status = memory.status === "flagged" ? "flagged" : computedStatus;
+  const status =
+    memory.status === "flagged" || computedStatus !== "active"
+      ? "flagged"
+      : "active";
   return {
     ok: true,
     text,
@@ -522,9 +534,7 @@ async function commitAdoptedMemory(
       result.status === "committed" &&
       result.indexSyncError !== undefined
     ) {
-      process.stderr.write(
-        `[memoir] id=${record.id} GIT_INDEX_SYNC_FAILED\n`,
-      );
+      process.stderr.write(`[memoir] id=${record.id} GIT_INDEX_SYNC_FAILED\n`);
     }
   } catch {
     process.stderr.write(`[memoir] id=${record.id} GIT_FAILED\n`);
@@ -552,7 +562,11 @@ export async function selectCatchupEntries(
     if (!row) continue;
 
     const parts = relPath.split("/");
-    if (parts.length !== 3 || parts[0] !== "projects" || !parts[2]?.endsWith(".md")) {
+    if (
+      parts.length !== 3 ||
+      parts[0] !== "projects" ||
+      !parts[2]?.endsWith(".md")
+    ) {
       continue;
     }
     const project = parts[1]!;
@@ -586,6 +600,7 @@ export async function scanStoreForIndex(
   assertWriteLock?: () => Promise<void>,
   gitScan?: GitScanContext,
 ): Promise<StoreScanResult> {
+  safety = { ...safety, isApproved: createApprovalChecker(storePath) };
   const recordsToUpsert: ScannedMemoryRecord[] = [];
   const keptPaths = new Set<string>();
   const seenIds = new Set<string>();

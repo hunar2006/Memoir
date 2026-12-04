@@ -70,6 +70,7 @@ Done when: a real ChatGPT export imports cleanly on Windows.
 | P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per D-38; secrets refused per item | `tests/importers` | in review (part 2, Head) |
 | P4-05 | Phase check: import a real ChatGPT export on Windows | Supervisor with owner | `docs/handoffs/**` | import completes, counts reported, no secret stored | manual | todo |
 | P4-06 | Wire git into save, review holds, adoption, `memoir init` and server start (brief docs/briefs/P4-06.md) | Builder | see brief | one commit per save; `GIT_FAILED` rollback; works without git | `tests/tools tests/git tests/cli tests/index` | done (PR #45) |
+| P4-07 | `memoir approve <id>` (D-42, SPEC 9.6 item 5): move a held memory into its project as flagged, record it in `approvals.yaml`, commit as `user`; the index check caps an approved body at flagged until it changes | Head | `src/cli/approve.ts`, `src/store/approvals.ts`, `src/index/scan.ts`, `src/index/safety.ts`, `src/index/memory-index.ts`, `tests/cli/approve.test.ts` | approve, re-approve fails, edited body held again, git and no git | `tests/cli tests/index tests/tools` | in review (Head) |
 
 ## Phase 5: More clients and a skill
 
