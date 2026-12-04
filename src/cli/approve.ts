@@ -19,11 +19,10 @@ import { withWriteLock } from "../store/lock.js";
 import { assertStoreAvailable } from "../tools/context.js";
 
 class ApproveError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
+  readonly code: string;
+  constructor(code: string, message: string) {
     super(message);
+    this.code = code;
   }
 }
 
