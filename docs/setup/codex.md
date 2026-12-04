@@ -9,8 +9,8 @@ Do [Setup](README.md) steps 1 to 3 first, with `--client codex`.
 
    ```toml
    [mcp_servers.memoir]
-   command = 'C:\Program Files\nodejs\node.exe'
-   args = ['C:\Users\you\code\Memoir\dist\cli\main.js']
+   command = 'npx'
+   args = ['-y', '@hunar2006/memoir']
    env = { MEMOIR_CLIENT = "codex", MEMOIR_HOME = 'C:\Users\you\MemoirStore' }
    ```
 

@@ -1,27 +1,28 @@
 # Setup
 
-Memoir runs on your machine. Each AI tool starts it as an MCP server and they all share one store, a folder of markdown files. These steps build it from source; once it is on npm, steps 1 and 2 go away.
+Memoir runs on your machine. Each AI tool starts it as an MCP server and they all share one store, a folder of markdown files.
 
 Windows is shown first. On macOS or Linux, use the same commands with `/` paths.
 
 ## 1. Requirements
 
 1. Node 22.13 or newer: `node --version`
-2. pnpm: `pnpm --version` (install with `npm install -g pnpm` if it is missing)
-3. Git. Memoir works without it, but then saves have no history.
+2. Git. Memoir works without it, but then saves have no history.
 
-## 2. Build
+## 2. Get Memoir
 
-Pick a folder for the code that has no spaces in its path.
+Nothing to install: `npx -y @hunar2006/memoir` downloads and runs it. In the steps below, `memoir` means that command.
+
+To build from source instead (needs pnpm):
 
 ```powershell
-New-Item -ItemType Directory -Force -Path "$HOME\code" | Out-Null
-Set-Location "$HOME\code"
 git clone https://github.com/hunar2006/Memoir.git
 Set-Location .\Memoir
 pnpm install --frozen-lockfile
 pnpm build
 ```
+
+Then use `node .\dist\cli\main.js` wherever these steps say `memoir`. Keep the clone where it is: the configs `init` prints point at it.
 
 ## 3. Create the store
 
@@ -31,10 +32,10 @@ Name every tool you will connect with `--client`. The ids below are the usual on
 
 ```powershell
 $env:MEMOIR_HOME = "$HOME\MemoirStore"
-node .\dist\cli\main.js init --client claude-desktop --client claude-code --client cursor --client codex
+npx -y @hunar2006/memoir init --client claude-desktop --client claude-code --client cursor --client codex
 ```
 
-`init` creates the folder, a `permissions.yaml` that gives those tools full access and denies everything else, and a git repo. It then prints a ready config block for each tool, with the path to this build and your store already filled in. Keep that output open for step 4.
+`init` creates the folder, a `permissions.yaml` that gives those tools full access and denies everything else, and a git repo. It then prints a ready config block for each tool, with your store already filled in. Keep that output open for step 4.
 
 If you leave `MEMOIR_HOME` unset, the store is `Memoir` in your home folder. That clashes with a clone at `$HOME\Memoir`, so setting it is safer.
 
@@ -80,12 +81,12 @@ clients:
 
 ## Notes held for review
 
-A note that looks like an attack on the AI is saved to the store's `review` folder, where no tool can read it. Look at it there. To release it, run `node .\dist\cli\main.js approve <id>`; to reject it, delete the file. See [docs/cli.md](../cli.md).
+A note that looks like an attack on the AI is saved to the store's `review` folder, where no tool can read it. Look at it there. To release it, run `npx -y @hunar2006/memoir approve <id>`; to reject it, delete the file. See [docs/cli.md](../cli.md).
 
 ## Importing
 
 ```powershell
-node .\dist\cli\main.js import claude --file .\claude-memory.txt --project global --dry-run
+npx -y @hunar2006/memoir import claude --file .\claude-memory.txt --project global --dry-run
 ```
 
 `--dry-run` shows what each item would become without writing anything. Drop it to import. ChatGPT export import is not finished yet.

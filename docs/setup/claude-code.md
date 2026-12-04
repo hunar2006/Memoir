@@ -7,10 +7,10 @@ Do [Setup](README.md) steps 1 to 3 first, with `--client claude-code`.
 Use user scope, so every project shares one memory. Take the `command` and `args` from the `claude-code` block `memoir init` printed, and run:
 
 ```powershell
-claude mcp add --scope user --transport stdio --env MEMOIR_CLIENT=claude-code --env "MEMOIR_HOME=C:\Users\you\MemoirStore" memoir -- "C:\Program Files\nodejs\node.exe" "C:\Users\you\code\Memoir\dist\cli\main.js"
+claude mcp add --scope user --transport stdio --env MEMOIR_CLIENT=claude-code --env "MEMOIR_HOME=C:\Users\you\MemoirStore" memoir -- npx -y @hunar2006/memoir
 ```
 
-The part after `--` is the command and its arguments, exactly as `init` printed them. Quote any path with spaces.
+The part after `--` is the command and its arguments, exactly as `init` printed them (a source build prints `node` and its `main.js` path). Quote any path with spaces.
 
 You can instead paste the printed `memoir` entry into the top level `mcpServers` object of `~/.claude.json` (Windows: `%USERPROFILE%\.claude.json`).
 

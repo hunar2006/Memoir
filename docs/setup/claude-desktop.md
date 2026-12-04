@@ -20,8 +20,8 @@ The block looks like this, with your own paths:
 {
   "mcpServers": {
     "memoir": {
-      "command": "C:\\Program Files\\nodejs\\node.exe",
-      "args": ["C:\\Users\\you\\code\\Memoir\\dist\\cli\\main.js"],
+      "command": "npx",
+      "args": ["-y", "@hunar2006/memoir"],
       "env": {
         "MEMOIR_CLIENT": "claude-desktop",
         "MEMOIR_HOME": "C:\\Users\\you\\MemoirStore"
@@ -31,7 +31,7 @@ The block looks like this, with your own paths:
 }
 ```
 
-In JSON every backslash is doubled. `init` already does this for you.
+In JSON every backslash is doubled; `init` already does this for you. A source build prints `node` and the path to its `main.js` instead of `npx`. If Claude Desktop on Windows cannot start `npx`, use `"command": "cmd"` and `"args": ["/c", "npx", "-y", "@hunar2006/memoir"]`.
 
 ## Check
 

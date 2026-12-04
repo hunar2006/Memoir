@@ -2,7 +2,7 @@
 
 One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor and Codex read and write the same memory on your own machine. Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Status:** pre release. The server, permissions, safety checks, git history, `memoir approve` and the Claude memory importer are built and tested. Not on npm yet: follow [docs/setup](docs/setup/README.md) to build it and connect your tools in a few minutes.
+**Status:** 0.1.0. Install with `npx -y @hunar2006/memoir init --client <tool>` and follow [docs/setup](docs/setup/README.md) to connect your tools in a few minutes.
 
 ## What it does
 
@@ -84,13 +84,12 @@ Known limits:
 
 Requirements: Node 22.13 or newer. Git is optional; without it saves still work but have no history.
 
-Build it, run `memoir init --client <tool>` for each tool, and paste the config block it prints into that tool. [docs/setup](docs/setup/README.md) walks through it, with a page per tool. After the npm release, the printed config runs `npx -y @hunar2006/memoir` instead of your local build.
+Run `npx -y @hunar2006/memoir init --client <tool>` once with every tool you use, and paste the config block it prints into each tool. [docs/setup](docs/setup/README.md) walks through it, with a page per tool.
 
 ## Coming next
 
-1. The npm release.
-2. Importing your own ChatGPT data export (the safe ZIP reader is built; which parts become memories is still being decided). Memoir never logs into any website.
-3. Setup guides checked on real machines for every tool.
+1. Importing your own ChatGPT data export (the safe ZIP reader is built; which parts become memories is still being decided). Memoir never logs into any website.
+2. Setup guides checked on real machines for every tool.
 
 ## Project docs
 
