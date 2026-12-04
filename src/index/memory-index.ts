@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { validateId, validateSlug } from "../store/index.js";
 import { buildCursorScopeKey, decodeCursor, encodeCursor } from "./cursor.js";
 import {
@@ -14,13 +15,16 @@ import {
   defaultIndexLogger,
   emitSkipLog,
   INDEX_SKIP_REASON_CODES,
+  type SkipLogDetails,
 } from "./log.js";
 import { indexDir, indexFilePath, memoryRelativePath } from "./paths.js";
 import { buildFtsMatchExpressions } from "./query.js";
+import { resolveIndexSafety, type ScanSafety } from "./safety.js";
 import {
+  checkMemoryCandidate,
   isDirectChildInside,
   listProjectsForIndex,
-  readAndParseMemoryFile,
+  readMemoryCandidate,
   sameFileIdentity,
   scanStoreForIndex,
   type ExistingRowMeta,
@@ -28,6 +32,7 @@ import {
   type StoreScanResult,
 } from "./scan.js";
 import {
+  INSERT_MEMORY,
   META_KEY_SAFETY_RULES_VERSION,
   META_KEY_SCHEMA_VERSION,
   applyConnectionPragmas,
@@ -40,12 +45,12 @@ import {
   isSqlitePhysicalCorruptionError,
   parseSqliteJsonStringArray,
   retrySqliteLocked,
+  rowDigest,
   selectSqliteTextAsBlob,
 } from "./schema.js";
 import {
   DEFAULT_BUSY_TIMEOUT_MS,
   DEFAULT_LIST_LIMIT,
-  DEFAULT_SAFETY_RULES_VERSION,
   DEFAULT_SEARCH_LIMIT,
   INDEX_SCHEMA_VERSION,
   type GetProjectOptions,
@@ -71,7 +76,8 @@ const FS_RETRY_BASE_DELAY_MS = 25;
 const TRANSIENT_FS_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
 
 interface ResolvedIndexConfig {
-  readonly safetyRulesVersion: number;
+  readonly safetyRulesVersion: string;
+  readonly safety: ScanSafety;
   readonly busyTimeoutMs: number;
   readonly logger: IndexLogger;
 }
@@ -132,14 +138,10 @@ function toIndexError(
 }
 
 function resolveIndexConfig(options?: IndexOptions): ResolvedIndexConfig {
-  const safetyRulesVersion =
-    options?.safetyRulesVersion ?? DEFAULT_SAFETY_RULES_VERSION;
   const busyTimeoutMs = options?.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
   const logger = options?.logger ?? defaultIndexLogger;
 
   if (
-    !Number.isSafeInteger(safetyRulesVersion) ||
-    safetyRulesVersion < 0 ||
     !Number.isSafeInteger(busyTimeoutMs) ||
     busyTimeoutMs < 0 ||
     typeof logger !== "function"
@@ -147,7 +149,11 @@ function resolveIndexConfig(options?: IndexOptions): ResolvedIndexConfig {
     throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
   }
 
-  return { safetyRulesVersion, busyTimeoutMs, logger };
+  return {
+    ...resolveIndexSafety(options?.safety ?? PACKAGE_SAFETY_CONFIG),
+    busyTimeoutMs,
+    logger,
+  };
 }
 
 function validateLimit(value: unknown, defaultLimit: number): number {
@@ -472,33 +478,34 @@ function connectIndex(
   }
 }
 
+function memoryValues(record: ScannedMemoryRecord): SQLInputValue[] {
+  const values = [
+    record.id,
+    record.project,
+    JSON.stringify(record.tags),
+    record.writer,
+    record.created,
+    record.status,
+    JSON.stringify(record.flags),
+    record.path,
+    record.mtime,
+    record.hash,
+    record.bodyHash,
+  ];
+  return [...values, rowDigest(values)];
+}
+
 function insertRecordsIntoFreshTables(
   db: DatabaseSync,
   records: readonly ScannedMemoryRecord[],
 ): void {
-  const insertMemory = db.prepare(`
-    INSERT INTO memories (
-      id, project, tags, writer, created, status, flags, path, mtime, hash, body_hash
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+  const insertMemory = db.prepare(INSERT_MEMORY);
   const insertFts = db.prepare(`
     INSERT INTO memories_fts (rowid, content, tags) VALUES (?, ?, ?)
   `);
 
   for (const record of records) {
-    const result = insertMemory.run(
-      record.id,
-      record.project,
-      JSON.stringify(record.tags),
-      record.writer,
-      record.created,
-      record.status,
-      JSON.stringify(record.flags),
-      record.path,
-      record.mtime,
-      record.hash,
-      record.bodyHash,
-    );
+    const result = insertMemory.run(...memoryValues(record));
     insertFts.run(
       result.lastInsertRowid,
       record.content,
@@ -515,11 +522,7 @@ function upsertSingleRecordInTransaction(
   const findByPath = db.prepare("SELECT rowid FROM memories WHERE path = ?");
   const deleteFts = db.prepare("DELETE FROM memories_fts WHERE rowid = ?");
   const deleteMemory = db.prepare("DELETE FROM memories WHERE rowid = ?");
-  const insertMemory = db.prepare(`
-    INSERT INTO memories (
-      id, project, tags, writer, created, status, flags, path, mtime, hash, body_hash
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+  const insertMemory = db.prepare(INSERT_MEMORY);
   const insertFts = db.prepare(`
     INSERT INTO memories_fts (rowid, content, tags) VALUES (?, ?, ?)
   `);
@@ -542,19 +545,7 @@ function upsertSingleRecordInTransaction(
     deleteMemory.run(rowid);
   }
 
-  const inserted = insertMemory.run(
-    record.id,
-    record.project,
-    JSON.stringify(record.tags),
-    record.writer,
-    record.created,
-    record.status,
-    JSON.stringify(record.flags),
-    record.path,
-    record.mtime,
-    record.hash,
-    record.bodyHash,
-  );
+  const inserted = insertMemory.run(...memoryValues(record));
   insertFts.run(
     inserted.lastInsertRowid,
     record.content,
@@ -576,6 +567,25 @@ function runWriteTransaction<T>(db: DatabaseSync, fn: () => T): T {
     }
     throw error;
   }
+}
+
+function fillScopedFts(db: DatabaseSync, filter: NormalizedFilter): void {
+  db.exec(
+    "CREATE VIRTUAL TABLE IF NOT EXISTS temp.scoped_fts USING fts5(content, tags, tokenize='unicode61')",
+  );
+  db.exec("DELETE FROM temp.scoped_fts");
+  const [clause, param] =
+    filter.project !== null
+      ? ["m.project = ?", filter.project]
+      : [
+          "m.project IN (SELECT value FROM json_each(?))",
+          JSON.stringify(filter.projects),
+        ];
+  db.prepare(
+    `INSERT INTO temp.scoped_fts (rowid, content, tags)
+     SELECT f.rowid, f.content, f.tags FROM memories_fts f
+     JOIN memories m ON m.rowid = f.rowid WHERE ${clause}`,
+  ).run(param);
 }
 
 function runReadSnapshot<T>(db: DatabaseSync, fn: () => T): T {
@@ -711,6 +721,47 @@ export class MemoryIndex {
   // ---------------------------------------------------------------------------
 
   async reconcile(): Promise<IndexSyncStats> {
+    return (await this.sync(false)).stats;
+  }
+
+  /** @internal Run the same validation and repair for startup and reconcile. */
+  async sync(
+    forceRebuild: boolean,
+    assertWriteLock?: () => Promise<void>,
+  ): Promise<Pick<StartIndexResult, "action" | "stats">> {
+    try {
+      const db = this.requireWritableDb();
+      if (!forceRebuild) {
+        let usable = false;
+        try {
+          usable = retrySqliteLocked(this.config.busyTimeoutMs, () =>
+            runWriteTransaction(db, () =>
+              isDatabaseUsable(
+                db,
+                INDEX_SCHEMA_VERSION,
+                this.config.safetyRulesVersion,
+                false,
+              ),
+            ),
+          );
+        } catch (error) {
+          if (!isSqlitePhysicalCorruptionError(error)) throw error;
+        }
+        if (usable)
+          return {
+            action: "reconciled",
+            stats: await this.reconcileValidIndex(assertWriteLock),
+          };
+      }
+      return { action: "rebuilt", stats: await this.rebuild() };
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
+  private async reconcileValidIndex(
+    assertWriteLock?: () => Promise<void>,
+  ): Promise<IndexSyncStats> {
     try {
       const db = this.requireWritableDb();
       const rawExistingRows = retrySqliteLocked(
@@ -750,10 +801,13 @@ export class MemoryIndex {
       const scan = await scanStoreForIndex(
         this.storePath,
         existingByPath,
+        this.config.safety,
         this.config.logger,
+        assertWriteLock,
       );
 
       // Recheck lifecycle after async scan; closed is terminal.
+      await assertWriteLock?.();
       const activeDb = this.requireWritableDb();
 
       const upsertedPaths = new Set(scan.recordsToUpsert.map((r) => r.path));
@@ -774,33 +828,34 @@ export class MemoryIndex {
         }
       }
 
-      retrySqliteLocked(this.config.busyTimeoutMs, () =>
-        runWriteTransaction(activeDb, () => {
-          const findByPath = activeDb.prepare(
-            "SELECT rowid FROM memories WHERE path = ?",
-          );
-          const deleteFts = activeDb.prepare(
-            "DELETE FROM memories_fts WHERE rowid = ?",
-          );
-          const deleteMem = activeDb.prepare(
-            "DELETE FROM memories WHERE rowid = ?",
-          );
+      if (pathsToRemove.length || scan.recordsToUpsert.length)
+        retrySqliteLocked(this.config.busyTimeoutMs, () =>
+          runWriteTransaction(activeDb, () => {
+            const findByPath = activeDb.prepare(
+              "SELECT rowid FROM memories WHERE path = ?",
+            );
+            const deleteFts = activeDb.prepare(
+              "DELETE FROM memories_fts WHERE rowid = ?",
+            );
+            const deleteMem = activeDb.prepare(
+              "DELETE FROM memories WHERE rowid = ?",
+            );
 
-          for (const relPath of pathsToRemove) {
-            const found = findByPath.all(relPath) as {
-              rowid: number | bigint;
-            }[];
-            for (const row of found) {
-              deleteFts.run(row.rowid);
-              deleteMem.run(row.rowid);
+            for (const relPath of pathsToRemove) {
+              const found = findByPath.all(relPath) as {
+                rowid: number | bigint;
+              }[];
+              for (const row of found) {
+                deleteFts.run(row.rowid);
+                deleteMem.run(row.rowid);
+              }
             }
-          }
 
-          for (const record of scan.recordsToUpsert) {
-            upsertSingleRecordInTransaction(activeDb, record);
-          }
-        }),
-      );
+            for (const record of scan.recordsToUpsert) {
+              upsertSingleRecordInTransaction(activeDb, record);
+            }
+          }),
+        );
 
       return {
         indexed: scan.keptPaths.size + scan.recordsToUpsert.length,
@@ -821,7 +876,8 @@ export class MemoryIndex {
       this.requireWritableDb();
       const scan = await scanStoreForIndex(
         this.storePath,
-        new Map(),
+        null,
+        this.config.safety,
         this.config.logger,
       );
       const db = this.requireWritableDb();
@@ -865,15 +921,24 @@ export class MemoryIndex {
       const projects = await listProjectsForIndex(this.storePath);
       this.requireWritableDb();
       if (!projects.ok) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-      const result = await readAndParseMemoryFile(projects, project, id);
+      const file = await readMemoryCandidate(projects, project, id);
       this.requireWritableDb();
-      if (!result.ok) throw new IndexError(result.errorCode);
+      const result = file.ok
+        ? checkMemoryCandidate(file, this.config.safety)
+        : file;
+      if (!result.ok) {
+        this.excludeRecord(project, id, result.skip);
+        throw new IndexError(result.errorCode);
+      }
 
       for (const earlier of projects.names) {
         if (earlier >= project) break;
-        const candidate = await readAndParseMemoryFile(projects, earlier, id);
+        const candidate = await readMemoryCandidate(projects, earlier, id);
         this.requireWritableDb();
-        if (candidate.ok) {
+        if (
+          candidate.ok &&
+          checkMemoryCandidate(candidate, this.config.safety).ok
+        ) {
           emitSkipLog(this.config.logger, result.record.path, {
             code: INDEX_SKIP_REASON_CODES.DUPLICATE_ID,
             field: "id",
@@ -930,6 +995,24 @@ export class MemoryIndex {
     }
   }
 
+  private excludeRecord(
+    project: string,
+    id: string,
+    skip: SkipLogDetails,
+  ): void {
+    const db = this.requireWritableDb();
+    const relativePath = memoryRelativePath(project, id);
+    emitSkipLog(this.config.logger, relativePath, skip);
+    retrySqliteLocked(this.config.busyTimeoutMs, () =>
+      runWriteTransaction(db, () => {
+        db.prepare(
+          "DELETE FROM memories_fts WHERE rowid = (SELECT rowid FROM memories WHERE path = ?)",
+        ).run(relativePath);
+        db.prepare("DELETE FROM memories WHERE path = ?").run(relativePath);
+      }),
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Read operations (lock-free under WAL mode)
   // ---------------------------------------------------------------------------
@@ -946,25 +1029,23 @@ export class MemoryIndex {
       for (const row of rows) {
         const key = decodeSqliteUtf8Blob(row.key);
         const value = decodeSqliteUtf8Blob(row.value);
-        if (key === null || value === null || !/^\d+$/.test(value)) {
+        if (key === null || value === null) {
           throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
         }
         map.set(key, value);
       }
       const rawSchemaVersion = map.get(META_KEY_SCHEMA_VERSION);
-      const rawSafetyRulesVersion = map.get(META_KEY_SAFETY_RULES_VERSION);
+      const safetyRulesVersion = map.get(META_KEY_SAFETY_RULES_VERSION);
       if (
         rawSchemaVersion === undefined ||
-        rawSafetyRulesVersion === undefined
+        !/^\d+$/.test(rawSchemaVersion) ||
+        safetyRulesVersion === undefined ||
+        !/^[a-f0-9]{64}$/.test(safetyRulesVersion)
       ) {
         throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
       }
       const schemaVersion = Number(rawSchemaVersion);
-      const safetyRulesVersion = Number(rawSafetyRulesVersion);
-      if (
-        !Number.isSafeInteger(schemaVersion) ||
-        !Number.isSafeInteger(safetyRulesVersion)
-      ) {
+      if (!Number.isSafeInteger(schemaVersion)) {
         throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
       }
       return { schemaVersion, safetyRulesVersion };
@@ -987,19 +1068,23 @@ export class MemoryIndex {
       return { results: [], truncated: false };
     }
 
+    // P2-10: rank against only the projects in scope, so notes outside it
+    // cannot shift bm25 corpus statistics and leak through result order.
+    const scoped = filter.project !== null || filter.projects !== null;
+    const fts = scoped ? "scoped_fts" : "memories_fts";
     const runQuery = (matchExpr: string): RawMemoryRow[] => {
-      const clauses = ["memories_fts MATCH ?"];
+      const clauses = [`${fts} MATCH ?`];
       const params: SQLInputValue[] = [matchExpr];
       appendFilterClauses(filter, clauses, params);
       params.push(limit + 1);
 
       const sql = `
         SELECT
-          ${selectMemoryRowColumns("memories_fts.content")}
-        FROM memories_fts
-        JOIN memories m ON m.rowid = memories_fts.rowid
+          ${selectMemoryRowColumns(`${fts}.content`)}
+        FROM ${fts}
+        JOIN memories m ON m.rowid = ${fts}.rowid
         WHERE ${clauses.join(" AND ")}
-        ORDER BY bm25(memories_fts) ASC, m.created DESC, m.id DESC
+        ORDER BY bm25(${fts}) ASC, m.created DESC, m.id DESC
         LIMIT ?
       `;
       return db.prepare(sql).all(...params) as unknown as RawMemoryRow[];
@@ -1009,11 +1094,16 @@ export class MemoryIndex {
       // Keep the AND pass and optional OR fallback inside one read snapshot
       // so a concurrent WAL commit cannot make them disagree.
       const rows = runReadSnapshot(db, () => {
-        const andRows = runQuery(matchExpressions.andExpr);
-        if (andRows.length > 0 || matchExpressions.orExpr === null) {
-          return andRows;
+        if (scoped) fillScopedFts(db, filter);
+        try {
+          const andRows = runQuery(matchExpressions.andExpr);
+          if (andRows.length > 0 || matchExpressions.orExpr === null) {
+            return andRows;
+          }
+          return runQuery(matchExpressions.orExpr);
+        } finally {
+          if (scoped) db.exec("DELETE FROM temp.scoped_fts");
         }
-        return runQuery(matchExpressions.orExpr);
       });
 
       const truncated = rows.length > limit;
@@ -1356,25 +1446,11 @@ async function syncIndex(
       true,
     );
     let db: DatabaseSync | undefined;
-    let usable = false;
     try {
       if (process.platform === "win32" && hasMain && hasSidecars)
         probeWindowsMainDatabase(targetPath);
       // A missing main file must start fresh when old WAL sidecars remain.
       if (hasMain || !hasSidecars) db = connectIndex(targetPath, config);
-      if (db !== undefined && !forceRebuild) {
-        const connection = db;
-        usable = retrySqliteLocked(config.busyTimeoutMs, () =>
-          runWriteTransaction(connection, () =>
-            isDatabaseUsable(
-              connection,
-              INDEX_SCHEMA_VERSION,
-              config.safetyRulesVersion,
-              false,
-            ),
-          ),
-        );
-      }
     } catch (error) {
       closeDbQuietly(db);
       if (!isSqlitePhysicalCorruptionError(error)) throw error;
@@ -1382,7 +1458,12 @@ async function syncIndex(
     }
 
     if (db === undefined) {
-      const scan = await scanStoreForIndex(storePath, new Map(), config.logger);
+      const scan = await scanStoreForIndex(
+        storePath,
+        null,
+        config.safety,
+        config.logger,
+      );
       const replacement = await recreateIndexFile(targetPath, scan, config);
       return {
         index: new MemoryIndex(storePath, replacement.db, config),
@@ -1393,9 +1474,10 @@ async function syncIndex(
 
     const index = new MemoryIndex(storePath, db, config);
     try {
-      if (usable)
-        return { index, action: "reconciled", stats: await index.reconcile() };
-      return { index, action: "rebuilt", stats: await index.rebuild() };
+      return {
+        index,
+        ...(await index.sync(forceRebuild, options?.assertWriteLock)),
+      };
     } catch (error) {
       index.close();
       throw error;

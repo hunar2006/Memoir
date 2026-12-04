@@ -56,7 +56,7 @@ export function parseSqliteJsonStringArray(raw: string): string[] | null {
   return [...(parsed as string[])];
 }
 
-const EXPECTED_MEMORIES_COLUMNS = [
+const MEMORY_COLUMNS = [
   "id",
   "project",
   "tags",
@@ -69,6 +69,15 @@ const EXPECTED_MEMORIES_COLUMNS = [
   "hash",
   "body_hash",
 ] as const;
+
+export const INSERT_MEMORY = `
+  INSERT INTO memories (${MEMORY_COLUMNS.join(", ")}, row_digest)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
+
+export function rowDigest(values: readonly unknown[]): string {
+  return sha256Text(JSON.stringify(values));
+}
 
 const EXPECTED_FTS_COLUMNS = ["content", "tags", "memories_fts", "rank"];
 
@@ -150,7 +159,7 @@ export function dropSchema(db: DatabaseSync): void {
 export function createSchema(
   db: DatabaseSync,
   schemaVersion: number,
-  safetyRulesVersion: number,
+  safetyRulesVersion: string,
 ): void {
   db.exec(`
     CREATE TABLE meta (
@@ -169,7 +178,8 @@ export function createSchema(
       path TEXT NOT NULL UNIQUE,
       mtime REAL NOT NULL,
       hash TEXT NOT NULL,
-      body_hash TEXT NOT NULL
+      body_hash TEXT NOT NULL,
+      row_digest TEXT NOT NULL
     );
 
     CREATE VIRTUAL TABLE memories_fts USING fts5(
@@ -194,7 +204,7 @@ export function createSchema(
 
   const insertMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
   insertMeta.run(META_KEY_SCHEMA_VERSION, String(schemaVersion));
-  insertMeta.run(META_KEY_SAFETY_RULES_VERSION, String(safetyRulesVersion));
+  insertMeta.run(META_KEY_SAFETY_RULES_VERSION, safetyRulesVersion);
 }
 
 function parseMetaVersion(value: unknown): number | null {
@@ -221,7 +231,7 @@ function hasExactColumns(
 export function isDatabaseUsable(
   db: DatabaseSync,
   expectedSchemaVersion: number,
-  expectedSafetyRulesVersion: number,
+  expectedSafetyRulesVersion: string,
   readOnly: boolean,
 ): boolean {
   if (db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok") {
@@ -238,7 +248,7 @@ export function isDatabaseUsable(
     tables.get("meta") !== "table" ||
     tables.get("memories") !== "table" ||
     tables.get("memories_fts") !== "virtual" ||
-    !hasExactColumns(db, "memories", EXPECTED_MEMORIES_COLUMNS) ||
+    !hasExactColumns(db, "memories", [...MEMORY_COLUMNS, "row_digest"]) ||
     !hasExactColumns(db, "meta", ["key", "value"])
   ) {
     return false;
@@ -250,7 +260,7 @@ export function isDatabaseUsable(
   if (
     parseMetaVersion(versions.get(META_KEY_SCHEMA_VERSION)?.value) !==
       expectedSchemaVersion ||
-    parseMetaVersion(versions.get(META_KEY_SAFETY_RULES_VERSION)?.value) !==
+    decodeSqliteUtf8Blob(versions.get(META_KEY_SAFETY_RULES_VERSION)?.value) !==
       expectedSafetyRulesVersion
   ) {
     return false;
@@ -273,8 +283,10 @@ export function isDatabaseUsable(
              ${selectSqliteTextAsBlob("m.status", "status")},
              ${selectSqliteTextAsBlob("m.flags", "flags")},
              ${selectSqliteTextAsBlob("m.path", "path")},
+             m.mtime AS mtime,
              ${selectSqliteTextAsBlob("m.hash", "hash")},
              ${selectSqliteTextAsBlob("m.body_hash", "body_hash")},
+             ${selectSqliteTextAsBlob("m.row_digest", "row_digest")},
              ${selectSqliteTextAsBlob("f.content", "content")},
              ${selectSqliteTextAsBlob("f.tags", "tags")}
       FROM memories m FULL OUTER JOIN memories_fts f ON f.rowid = m.rowid
@@ -292,6 +304,7 @@ export function isDatabaseUsable(
       const filePath = decodeSqliteUtf8Blob(row.path);
       const hash = decodeSqliteUtf8Blob(row.hash);
       const bodyHash = decodeSqliteUtf8Blob(row.body_hash);
+      const digest = decodeSqliteUtf8Blob(row.row_digest);
       const content = decodeSqliteUtf8Blob(row.content, { allowNul: true });
       const tags = decodeSqliteUtf8Blob(row.tags);
       if (
@@ -306,12 +319,28 @@ export function isDatabaseUsable(
         flags === null ||
         parseSqliteJsonStringArray(flags) === null ||
         filePath === null ||
+        typeof row.mtime !== "number" ||
+        !Number.isFinite(row.mtime) ||
         hash === null ||
         bodyHash === null ||
+        digest === null ||
         content === null ||
         sha256Text(content) !== bodyHash ||
         tags === null ||
-        !ftsTagsMatch(expectedTags, tags)
+        !ftsTagsMatch(expectedTags, tags) ||
+        rowDigest([
+          id,
+          project,
+          expectedTags,
+          writer,
+          created,
+          status,
+          flags,
+          filePath,
+          row.mtime,
+          hash,
+          bodyHash,
+        ]) !== digest
       ) {
         return false;
       }

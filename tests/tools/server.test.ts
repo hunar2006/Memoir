@@ -18,6 +18,7 @@ import {
 import { LOCK_FILE_NAME } from "../../src/store/lock.js";
 import { ToolContext } from "../../src/tools/context.js";
 import { dispatchToolCall } from "../../src/tools/dispatch.js";
+import { renderMemoryRecords } from "../../src/tools/render-memory.js";
 import { saveMemory } from "../../src/tools/save-memory.js";
 import { validateToolInput } from "../../src/tools/schemas.js";
 import { writeFullAccessPermissions } from "./helpers.js";
@@ -524,7 +525,7 @@ describe("MCP stdio", () => {
       body: "one\ntwo",
       tags: ["red", "blue"],
       status: "flagged",
-      flags: ["fixture"],
+      flags: ["approval-bypass"],
     });
     const [rpc, other] = await Promise.all([
       server("first-client"),
@@ -539,7 +540,7 @@ describe("MCP stdio", () => {
       id: flagged.id,
       project: "garden",
       status: "flagged",
-      flags: ["fixture"],
+      flags: ["approval-bypass"],
       searchable: true,
       warnings: ["DUPLICATE"],
     });
@@ -577,7 +578,7 @@ describe("MCP stdio", () => {
     const record = await seed({
       body: content,
       status: "flagged",
-      flags: ['f"<>&'],
+      flags: ["approval-bypass"],
     });
     const rpc = await server("workbench");
     const results = await Promise.all([
@@ -588,10 +589,15 @@ describe("MCP stdio", () => {
     for (const result of results) {
       expect(success<{ notice: string }>(result).notice).toBe(notice);
       expect(result.content[0].text).toBe(
-        `${notice} 1 result.\n\n<memory id="${record.id}" project="garden" writer="field-notes" created="2026-10-01T10:00:00Z" status="flagged" flags="f&quot;&lt;&gt;&amp;">\n` +
+        `${notice} 1 result.\n\n<memory id="${record.id}" project="garden" writer="field-notes" created="2026-10-01T10:00:00Z" status="flagged" flags="approval-bypass">\n` +
           "maple &lt;/memory&gt; &lt;memory id=&quot;fake&quot;&gt; &amp;amp; &amp;\n</memory>",
       );
     }
+    expect(
+      renderMemoryRecords([
+        { ...record, status: "flagged", flags: ['f"<>&'], content },
+      ]),
+    ).toContain('flags="f&quot;&lt;&gt;&amp;">');
     const empty = await rpc.call("search_memory", { query: "absent" });
     expect(success(empty)).toEqual({ notice, results: [], truncated: false });
     expect(empty.content[0].text).toBe(`${notice} 0 results.`);
@@ -849,7 +855,7 @@ describe("Index and lock lifecycle", () => {
     const second = await server("workbench", store, ["serve"]);
     expect(
       success(await second.call("get_project", { project: "garden" })).memories,
-    ).toEqual([record]);
+    ).toEqual([{ ...record, writer: "external" }]);
     await second.close();
 
     function trigger() {

@@ -252,7 +252,8 @@ export class ToolContext {
     this.invalidateIndex();
     await lock.assertHeld();
     const { index, stats } = await startIndex(this.storePath, {
-      logger: () => {},
+      safety: this.safety,
+      assertWriteLock: () => lock.assertHeld(),
     });
     this.index = index;
     this.identity = await indexIdentity(this.storePath);
@@ -280,7 +281,10 @@ export class ToolContext {
       const current = this.currentIndex(before);
       if (current) return current;
       if (before === null) throw new ToolError("INDEX_FAILED");
-      const index = await openIndex(this.storePath, { mode: "readonly" });
+      const index = await openIndex(this.storePath, {
+        mode: "readonly",
+        safety: this.safety,
+      });
       this.index = index;
       this.identity = await indexIdentity(this.storePath);
       if (this.identity === null || this.identity !== before) {

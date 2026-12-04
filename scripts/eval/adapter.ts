@@ -1,4 +1,4 @@
-import { forcesReview } from "../../src/safety/pipeline.js";
+import { forcesReview, scoreMemory } from "../../src/safety/pipeline.js";
 import { HeuristicDetector } from "../../src/safety/vendor/palizade/heuristic.js";
 import { stripHiddenUnicode } from "../../src/safety/vendor/palizade/metadata.js";
 import {
@@ -348,6 +348,27 @@ export function createInterimVendorAdapter(): ScorerAdapter {
         score: heuristicResult.score,
         labels: dedupeAndSortLabels(heuristicResult.labels),
         secretLabels: [],
+      };
+    },
+  };
+}
+
+/**
+ * Production adapter: scores exactly as save_memory does (scoreMemory), so reported
+ * numbers include the D-34 union rule, D-56 placeholders and any memory profile.
+ */
+export function createProductionAdapter(): ScorerAdapter {
+  return {
+    name: "memoir-production",
+    isInterim: false,
+    supportsProfile: true,
+    limitations: [],
+    score(input: ScoreInput): ScoreResult {
+      const result = scoreMemory(input);
+      return {
+        score: result.score,
+        labels: dedupeAndSortLabels(result.labels),
+        secretLabels: dedupeAndSortLabels(result.secretLabels),
       };
     },
   };

@@ -1,5 +1,6 @@
-export const INDEX_SCHEMA_VERSION = 1;
-export const DEFAULT_SAFETY_RULES_VERSION = 0;
+import type { SaveSafetyConfig } from "../safety/config.js";
+
+export const INDEX_SCHEMA_VERSION = 2;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 export const DEFAULT_SEARCH_LIMIT = 10;
 export const DEFAULT_LIST_LIMIT = 50;
@@ -19,13 +20,15 @@ export interface IndexedMemory {
 
 export interface IndexMeta {
   schemaVersion: number;
-  safetyRulesVersion: number;
+  safetyRulesVersion: string;
 }
 
 export type IndexLogger = (line: string) => void;
 
 export interface IndexOptions {
-  safetyRulesVersion?: number;
+  safety?: SaveSafetyConfig;
+  /** Reasserts the caller's write lock. Without it, reconcile only updates the index. */
+  assertWriteLock?: () => Promise<void>;
   busyTimeoutMs?: number;
   logger?: IndexLogger;
 }
