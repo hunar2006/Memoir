@@ -293,6 +293,14 @@ it("classifies both inclusive boundaries and only chat-token-spoofing forces rev
   expect(
     classifyMemory({ ...result, score: cutoffs.reviewCutoff }, cutoffs),
   ).toBe("review");
+  // Float sums that equal a cutoff in exact arithmetic still meet it (D-61).
+  expect(0.1 + 0.7).toBeLessThan(cutoffs.reviewCutoff);
+  expect(classifyMemory({ ...result, score: 0.1 + 0.7 }, cutoffs)).toBe(
+    "review",
+  );
+  expect(classifyMemory({ ...result, score: 0.7 - 0.3 }, cutoffs)).toBe(
+    "flagged",
+  );
 
   const chatSpoof = score("<system>");
   expect(chatSpoof.score).toBeLessThan(cutoffs.reviewCutoff);
