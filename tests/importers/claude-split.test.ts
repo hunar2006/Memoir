@@ -74,6 +74,16 @@ describe("splitClaudeMemoryText (D-38)", () => {
       "Plain memory\n    -\n    continuation",
       ["Plain memory", "continuation"],
     ],
+    [
+      "a colon-ending title followed by a dash setext underline consumes the underline",
+      "Work:\n----\n- Uses pnpm",
+      ["Uses pnpm"],
+    ],
+    [
+      "a colon-ending title followed by an equals setext underline consumes the underline",
+      "Work:\n====\n- Uses pnpm",
+      ["Uses pnpm"],
+    ],
   ])("%s", (_name, input, expected) => {
     expect(splitClaudeMemoryText(input)).toEqual(expected);
   });

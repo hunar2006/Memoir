@@ -4,6 +4,10 @@ const BULLET = /^\s*(?:[-*•]|\d+\.)(?:\s+(.*))?$/u;
 const HEADING = /^\s*#{1,6}(?:\s|$)/u;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/u;
 
+function isSetextUnderline(line: string | undefined): boolean {
+  return line !== undefined && SETEXT_UNDERLINE.test(line);
+}
+
 export function splitClaudeMemoryText(input: string): string[] {
   const lines = input.replace(/^﻿/u, "").replace(/\r\n?/gu, "\n").split("\n");
   const items: string[] = [];
@@ -15,6 +19,9 @@ export function splitClaudeMemoryText(input: string): string[] {
     const trimmed = line.trim();
     if (trimmed === "" || HEADING.test(line) || trimmed.endsWith(":")) {
       bulletOpen = false;
+      if (trimmed.endsWith(":") && isSetextUnderline(lines[i + 1])) {
+        i++;
+      }
       continue;
     }
     const indented = /^\s/u.test(line);
@@ -23,8 +30,7 @@ export function splitClaudeMemoryText(input: string): string[] {
       continue;
     }
     const bullet = BULLET.exec(line);
-    const next = lines[i + 1];
-    if (!bullet && next !== undefined && SETEXT_UNDERLINE.test(next)) {
+    if (!bullet && isSetextUnderline(lines[i + 1])) {
       bulletOpen = false;
       i++;
       continue;
