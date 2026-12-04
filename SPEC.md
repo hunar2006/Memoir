@@ -581,7 +581,7 @@ Tool errors: `isError: true`, text block with the message, `structuredContent: {
 | `INDEX_FAILED` | index unusable and rebuild failed (reads); a save whose index update fails still succeeds and returns warning `INDEX_STALE`, and the index is reconciled on next start |
 | `INTERNAL` | anything else |
 
-Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABLE` on the first save per process when git is missing (11.7). `DUPLICATE` is also a warning: the same note already exists in the project, so nothing new was written (section 7.1, D-40).
+Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABLE` on the first save per process when git is missing (11.7). `DUPLICATE` is also a warning (only for a client that can read the project, D-57): the same note already exists in the project, so nothing new was written (section 7.1, D-40).
 
 1. Messages never contain secret values, other projects' content or full file paths outside the store.
 2. Logs go to stderr with ids, labels, scores and codes. Never memory content.

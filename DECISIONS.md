@@ -64,6 +64,7 @@ Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#1
 | D-54 | 2026-12-03 | D-47 revised: `dangerous-shell` no longer forces `review` and follows the score like other labels; `chat-token-spoofing` still forces `review`. Head decision, provisional. |
 | D-55 | 2026-12-03 | Rule 8 (AGENTS.md section 1): values from the seed author are acceptable as provisional. Phase 3 numbers come from held out cases at least half written by Sol, who does not tune. Head decision. |
 | D-56 | 2026-12-03 | `secret:assignment` treats a value as a placeholder, not a secret, when it starts with `your` or `<`, or equals `changeme`, `example`, `xxx` or `placeholder`, all case insensitive. Fixes the false refusal of seed-0006 without editing the seed case. Head decision. |
+| D-57 | 2026-12-03 | Revises D-40: the duplicate check runs only when the saving client can read the project. A client with write but no read access always gets a new note, so a `DUPLICATE` reply cannot reveal what the project holds. Head decision. |
 | D-58 | 2026-12-03 | P2-10: a search limited to projects (the client's read scope or one project) ranks with bm25 over a temporary FTS table holding only those projects, so notes outside the scope cannot shift result order. Costs about 6 ms per scoped search at 1,000 notes. HMAC cursors are not added: search has no cursors, and list and get_project cursors only page inside the caller's own scope, so a forged cursor reveals nothing. Head decision. |
 
 ## Open
