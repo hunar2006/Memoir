@@ -46,7 +46,7 @@ Done when: a poisoned save lands in review and a read only client cannot write.
 | P2-08 | Index time check (SPEC 10.1): rebuild and reconcile run the checks; secret and review tier files stay out of the index, untouched; external files get writer `external` (D-29) | Builder | `src/index/**`, `src/safety/**`, `src/store/**`, `tests/index/**` | a hand added poisoned file is never returned; a hand edit cannot clear a flag; a file with a secret is not indexed or changed | `tests/index`, `tests/safety` | done (PR #22) |
 | P2-09 | `memoir init --client <id>` (D-31, SPEC 6 item 7): creates the store and a deny all `permissions.yaml` with an entry per named client; never overwrites an existing file | Builder | `src/cli/**`, `src/permissions/**`, `tests/cli/**` | a fresh store denies every client not named; a second run does not overwrite the permissions file | `tests/cli` | done (PR #30) |
 | P2-10 | Scoped search ranking (D-58): bm25 over only the projects in scope | Builder | `src/index/**`, `tests/index/**` | an unreadable project cannot change result order | `tests/index` | done (PR #41) |
-| P2-07 | Safety review: line by line, run attack examples | Supervisor | `docs/handoffs/**` | poisoned save lands in review; read only client cannot write | full suite (ask owner) | todo |
+| P2-07 | Safety review: line by line, run attack examples | Supervisor | `docs/handoffs/**` | poisoned save lands in review; read only client cannot write | full suite (ask owner) | done (Head, 2026-12-04, docs/handoffs/P2-07.md; full suite 553 passed) |
 
 ## Phase 3: Evaluation set
 
@@ -56,7 +56,7 @@ Done when: we can report catch rate and false flag rate.
 |---|---|---|---|---|---|---|
 | P3-01 | Labeled set: clean, poisoned, tricky real preferences, fake secrets; tuning and held out splits | Supervisor | `evals/**` | categories and counts recorded in docs/evals | none | done (PR #14) |
 | P3-02 | Eval runner: reads `evals/`, reports catch rate, false flag rate, secret refusal rate, per tier | Builder (code only) | `scripts/eval/**`, `tests/eval/**`, `docs/handoffs/P3-02.md` | report matches hand count on a small sample; runner never writes to `evals/` | `tests/eval` | done (PR #15) |
-| P3-03 | Calibrate cutoffs and profile weights on the tuning split; report on held out | Supervisor proposes, Head decides, Builder applies | `DECISIONS.md` (Head), `src/safety/config*` (Builder) | values recorded with the held out report | full eval run (ask owner) | done: calibration D-59 and D-61 (PR #52), D-60 placeholder fix (PR #53), one held out run (PR #59) |
+| P3-03 | Calibrate cutoffs and profile weights on the tuning split; report on held out | Supervisor proposes, Head decides, Builder applies | `DECISIONS.md` (Head), `src/safety/config*` (Builder) | values recorded with the held out report | full eval run (ask owner) | done: calibration D-59 and D-61 (PR #52), D-60 (PR #53), one held out run (PR #59), D-65 secret fixes on tuning (PR #65) |
 
 ## Phase 4: History and importers
 
@@ -66,7 +66,7 @@ Done when: a real ChatGPT export imports cleanly on Windows.
 |---|---|---|---|---|---|---|
 | P4-01 | Git commit per save (SPEC 11): author is the writer, message format, only its own paths staged, rollback on a failed commit, save without history and one `GIT_UNAVAILABLE` warning when git is missing, catchup and `adopt(external)` commits | Builder | `src/git/**`, `tests/git/**`, `docs/handoffs/P4-01.md` (standalone library first; wiring into save waits for P2-03) | one commit per save with correct writer; failed commit leaves no file; with git missing the save lands and warns once per process | `tests/git` | done (PR #13) |
 | P4-02 | Inspect the owner's real ChatGPT export locally and decide what imports | Head with Supervisor and owner | `DECISIONS.md`, `SPEC.md` | OQ-19 decided | none | todo |
-| P4-03 | ChatGPT ZIP importer: in memory read, path and size limits, same pipeline, `--dry-run` | Builder | `src/importers/chatgpt*`, `src/cli/**`, `tests/importers/**` (synthetic ZIPs only), `package.json` and lockfile (`yauzl` only, D-37) | zip slip and oversize rejected; secrets refused per item | `tests/importers` | stage 1 done (PR #58, ZIP reader, selection empty); stage 2 blocked on P4-02 (OQ-19) |
+| P4-03 | ChatGPT ZIP importer: in memory read, path and size limits, same pipeline, `--dry-run` | Builder | `src/importers/chatgpt*`, `src/cli/**`, `tests/importers/**` (synthetic ZIPs only), `package.json` and lockfile (`yauzl` only, D-37) | zip slip and oversize rejected; secrets refused per item | `tests/importers` | stage 1 done (PR #58, PR #61); stage 2 blocked on P4-02 (OQ-19) |
 | P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per D-38; secrets refused per item | `tests/importers` | done (part 1 PR #39, part 2 PR #51) |
 | P4-05 | Phase check: import a real ChatGPT export on Windows | Supervisor with owner | `docs/handoffs/**` | import completes, counts reported, no secret stored | manual | todo |
 | P4-06 | Wire git into save, review holds, adoption, `memoir init` and server start (brief docs/briefs/P4-06.md) | Builder | see brief | one commit per save; `GIT_FAILED` rollback; works without git | `tests/tools tests/git tests/cli tests/index` | done (PR #45) |
@@ -89,10 +89,10 @@ Done when: a stranger can install from the README alone.
 
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P6-01 | README with Memoir's own held out eval results (never Palizade numbers) | Small, reviewed by Supervisor | `README.md` | every number traces to a P3-03 report | none | draft (PR #42); held out numbers added (PR #59) |
-| P6-02 | Per client setup guides, Windows first | Small | `docs/setup/**` | each guide followed on a clean machine | manual | todo |
+| P6-01 | README with Memoir's own held out eval results (never Palizade numbers) | Small, reviewed by Supervisor | `README.md` | every number traces to a P3-03 report | none | done (PR #42, PR #59, PR #66) |
+| P6-02 | Per client setup guides, Windows first | Small | `docs/setup/**` | each guide followed on a clean machine | manual | done (PR #66): one quickstart plus a page per client; checks on real clients are P5-04 |
 | P6-03 | npm package setup: `@hunar2006/memoir` (scoped, so it publishes with `--access public`), `bin` `memoir`, files list | Small, reviewed by Supervisor | `package.json`, `.npmignore` | `pnpm pack` contains only intended files | `pnpm pack --dry-run` | done (PR #50); publishing is the owner's |
-| P6-04 | Stranger install test from README only | Supervisor with owner | `docs/handoffs/**` | install works with no extra help | manual | todo |
+| P6-04 | Stranger install test from README only | Supervisor with owner | `docs/handoffs/**` | install works with no extra help | manual | partial: fresh clone on Linux following docs/setup only passed (PR #66, PR #67); Windows run with the owner todo |
 
 Publishing to npm is done by the owner.
 
