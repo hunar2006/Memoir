@@ -2,7 +2,7 @@
 
 One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor and Codex read and write the same memory on your own machine. Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Status:** pre release. The core server, permissions and safety checks are built and tested; git history, importers and the npm package are in progress. Until the first release, follow [docs/setup](docs/setup/README.md) to run a local build, and use made up notes only.
+**Status:** pre release. The server, permissions, safety checks, git history, `memoir approve` and the Claude memory importer are built and tested. Not on npm yet: follow [docs/setup](docs/setup/README.md) to build it and connect your tools in a few minutes.
 
 ## What it does
 
@@ -10,7 +10,7 @@ One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor and 
 2. **Plain files you own.** Each memory is a markdown file with a small header, in a folder on your machine. Read it, edit it, back it up, delete it.
 3. **You decide who sees what.** A permissions file says, per tool, whether it can read, write, and which projects.
 4. **Every save is checked.** Secrets are refused. Text that looks like an attack on the AI is flagged or held for your review.
-5. **History.** Each save is a git commit authored by the tool that made it, so any change can be seen and undone. (In progress.)
+5. **History.** Each save is a git commit authored by the tool that made it, so any change can be seen and undone.
 
 Nothing leaves your machine. There is no account, no server and no cloud copy.
 
@@ -60,7 +60,7 @@ The main protection is structural, and it does not depend on catching attacks:
 2. **Writer tags** come from each tool's config, not from the AI.
 3. **Result marking** labels every note as stored data with its writer and status.
 4. **Review folder:** notes that score as likely attacks are held in a review folder that no tool can read, until you look at them.
-5. **History** (in progress) lets you see and undo any change.
+5. **History** lets you see and undo any change.
 
 On top of that, every save runs pattern checks ported from [Palizade](https://github.com/hunar2006/palizade): instruction overrides, role and chat token spoofing, exfiltration phrasing, hidden Unicode, encoded blobs, and secrets such as API keys and private keys.
 
@@ -84,13 +84,13 @@ Known limits:
 
 Requirements: Node 22.13 or newer. Git is optional; without it saves still work but have no history.
 
-Until the npm release, see [docs/setup](docs/setup/README.md) for local build steps for each tool. After release, each tool's config will run `npx -y @hunar2006/memoir` with `MEMOIR_CLIENT` and `MEMOIR_HOME` set. On Windows some tools need `cmd /c npx`; the guides say which.
+Build it, run `memoir init --client <tool>` for each tool, and paste the config block it prints into that tool. [docs/setup](docs/setup/README.md) walks through it, with a page per tool. After the npm release, the printed config runs `npx -y @hunar2006/memoir` instead of your local build.
 
 ## Coming next
 
-1. Git history for every save.
-2. Importers for your own ChatGPT data export and Claude memory text (files you supply; Memoir never logs into any website).
-3. Cursor and Codex setup guides checked on real machines.
+1. The npm release.
+2. Importing your own ChatGPT data export (the safe ZIP reader is built; which parts become memories is still being decided). Memoir never logs into any website.
+3. Setup guides checked on real machines for every tool.
 
 ## Project docs
 

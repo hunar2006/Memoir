@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   GITATTRIBUTES_CONTENT,
   GITIGNORE_CONTENT,
+  currentLaunchCommand,
   formatClientSnippet,
+  NPM_LAUNCH,
   runInit,
 } from "../../src/cli/init.js";
 import {
@@ -278,6 +280,49 @@ describe("permissions template helpers", () => {
     const winCodex = formatClientSnippet("codex", winHome);
     expect(winCodex).toContain(
       `env = { MEMOIR_CLIENT = "codex", MEMOIR_HOME = '${winHome}' }`,
+    );
+  });
+
+  it("launches an installed package with npx and a local build with its own node and entry file", () => {
+    const installed = path.join(
+      tempRoot,
+      "node_modules",
+      "@hunar2006",
+      "memoir",
+      "dist",
+      "cli",
+      "main.js",
+    );
+    expect(currentLaunchCommand(installed)).toEqual(NPM_LAUNCH);
+
+    const local = path.join(
+      tempRoot,
+      "code",
+      "Memoir",
+      "dist",
+      "cli",
+      "main.js",
+    );
+    const launch = currentLaunchCommand(local);
+    expect(launch).toEqual({ command: process.execPath, args: [local] });
+
+    expect(
+      JSON.parse(formatClientSnippet("cursor", undefined, launch)).mcpServers
+        .memoir,
+    ).toEqual({
+      command: process.execPath,
+      args: [local],
+      env: { MEMOIR_CLIENT: "cursor" },
+    });
+
+    const winLaunch = {
+      command: "C:\\Program Files\\nodejs\\node.exe",
+      args: ["C:\\Users\\you\\code\\Memoir\\dist\\cli\\main.js"],
+    };
+    const codex = formatClientSnippet("codex", undefined, winLaunch);
+    expect(codex).toContain(`command = 'C:\\Program Files\\nodejs\\node.exe'`);
+    expect(codex).toContain(
+      `args = ['C:\\Users\\you\\code\\Memoir\\dist\\cli\\main.js']`,
     );
   });
 });
