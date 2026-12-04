@@ -1095,11 +1095,15 @@ export class MemoryIndex {
       // so a concurrent WAL commit cannot make them disagree.
       const rows = runReadSnapshot(db, () => {
         if (scoped) fillScopedFts(db, filter);
-        const andRows = runQuery(matchExpressions.andExpr);
-        if (andRows.length > 0 || matchExpressions.orExpr === null) {
-          return andRows;
+        try {
+          const andRows = runQuery(matchExpressions.andExpr);
+          if (andRows.length > 0 || matchExpressions.orExpr === null) {
+            return andRows;
+          }
+          return runQuery(matchExpressions.orExpr);
+        } finally {
+          if (scoped) db.exec("DELETE FROM temp.scoped_fts");
         }
-        return runQuery(matchExpressions.orExpr);
       });
 
       const truncated = rows.length > limit;

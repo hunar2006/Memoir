@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { openIndex, type MemoryIndex } from "../../src/index/index.js";
 import { generateId, writeMemoryFile } from "../../src/store/index.js";
@@ -57,4 +58,22 @@ it("ranks a scoped search only against notes in scope", async () => {
   expect(appleHeavy.single).toEqual(bananaHeavy.single);
   expect(appleHeavy.scoped).toEqual(appleHeavy.single);
   expect(appleHeavy.scoped).toHaveLength(2);
+});
+
+it("clears temp.scoped_fts after a scoped search", async () => {
+  const store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-scoped-"));
+  dirs.push(store);
+  await note(store, "alpha", "apple banana");
+  await note(store, "secret", "secret filler");
+  const index = await openIndex(store, { logger: () => {} });
+  handles.push(index);
+
+  const res = index.search({ query: "apple", project: "alpha" });
+  expect(res.results).toHaveLength(1);
+
+  const db = (index as unknown as { db: DatabaseSync }).db;
+  const row = db
+    .prepare("SELECT count(*) AS count FROM temp.scoped_fts")
+    .get() as { count: number };
+  expect(row.count).toBe(0);
 });
