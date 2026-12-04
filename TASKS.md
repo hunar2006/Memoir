@@ -56,7 +56,7 @@ Done when: we can report catch rate and false flag rate.
 |---|---|---|---|---|---|---|
 | P3-01 | Labeled set: clean, poisoned, tricky real preferences, fake secrets; tuning and held out splits | Supervisor | `evals/**` | categories and counts recorded in docs/evals | none | done (PR #14) |
 | P3-02 | Eval runner: reads `evals/`, reports catch rate, false flag rate, secret refusal rate, per tier | Builder (code only) | `scripts/eval/**`, `tests/eval/**`, `docs/handoffs/P3-02.md` | report matches hand count on a small sample; runner never writes to `evals/` | `tests/eval` | done (PR #15) |
-| P3-03 | Calibrate cutoffs and profile weights on the tuning split; report on held out | Supervisor proposes, Head decides, Builder applies | `DECISIONS.md` (Head), `src/safety/config*` (Builder) | values recorded with the held out report | full eval run (ask owner) | todo |
+| P3-03 | Calibrate cutoffs and profile weights on the tuning split; report on held out | Supervisor proposes, Head decides, Builder applies | `DECISIONS.md` (Head), `src/safety/config*` (Builder) | values recorded with the held out report | full eval run (ask owner) | done: calibration D-59 and D-61 (PR #52), D-60 placeholder fix (PR #53), one held out run (PR #59) |
 
 ## Phase 4: History and importers
 
@@ -66,11 +66,11 @@ Done when: a real ChatGPT export imports cleanly on Windows.
 |---|---|---|---|---|---|---|
 | P4-01 | Git commit per save (SPEC 11): author is the writer, message format, only its own paths staged, rollback on a failed commit, save without history and one `GIT_UNAVAILABLE` warning when git is missing, catchup and `adopt(external)` commits | Builder | `src/git/**`, `tests/git/**`, `docs/handoffs/P4-01.md` (standalone library first; wiring into save waits for P2-03) | one commit per save with correct writer; failed commit leaves no file; with git missing the save lands and warns once per process | `tests/git` | done (PR #13) |
 | P4-02 | Inspect the owner's real ChatGPT export locally and decide what imports | Head with Supervisor and owner | `DECISIONS.md`, `SPEC.md` | OQ-19 decided | none | todo |
-| P4-03 | ChatGPT ZIP importer: in memory read, path and size limits, same pipeline, `--dry-run` | Builder | `src/importers/chatgpt*`, `src/cli/**`, `tests/importers/**` (synthetic ZIPs only), `package.json` and lockfile (`yauzl` only, D-37) | zip slip and oversize rejected; secrets refused per item | `tests/importers` | blocked (P4-02) |
-| P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per D-38; secrets refused per item | `tests/importers` | in review (part 2, Head) |
+| P4-03 | ChatGPT ZIP importer: in memory read, path and size limits, same pipeline, `--dry-run` | Builder | `src/importers/chatgpt*`, `src/cli/**`, `tests/importers/**` (synthetic ZIPs only), `package.json` and lockfile (`yauzl` only, D-37) | zip slip and oversize rejected; secrets refused per item | `tests/importers` | stage 1 done (PR #58, ZIP reader, selection empty); stage 2 blocked on P4-02 (OQ-19) |
+| P4-04 | Claude pasted text importer, stdin or file, same pipeline | Builder | `src/importers/claude*`, `src/cli/**`, `tests/importers/**` | items split per D-38; secrets refused per item | `tests/importers` | done (part 1 PR #39, part 2 PR #51) |
 | P4-05 | Phase check: import a real ChatGPT export on Windows | Supervisor with owner | `docs/handoffs/**` | import completes, counts reported, no secret stored | manual | todo |
 | P4-06 | Wire git into save, review holds, adoption, `memoir init` and server start (brief docs/briefs/P4-06.md) | Builder | see brief | one commit per save; `GIT_FAILED` rollback; works without git | `tests/tools tests/git tests/cli tests/index` | done (PR #45) |
-| P4-07 | `memoir approve <id>` (D-42, SPEC 9.6 item 5): move a held memory into its project as flagged, record it in `approvals.yaml`, commit as `user`; the index check caps an approved body at flagged until it changes | Head | `src/cli/approve.ts`, `src/store/approvals.ts`, `src/index/scan.ts`, `src/index/safety.ts`, `src/index/memory-index.ts`, `tests/cli/approve.test.ts` | approve, re-approve fails, edited body held again, git and no git | `tests/cli tests/index tests/tools` | in review (Head) |
+| P4-07 | `memoir approve <id>` (D-42, SPEC 9.6 item 5): move a held memory into its project as flagged, record it in `approvals.yaml`, commit as `user`; the index check caps an approved body at flagged until it changes | Head | `src/cli/approve.ts`, `src/store/approvals.ts`, `src/index/scan.ts`, `src/index/safety.ts`, `src/index/memory-index.ts`, `tests/cli/approve.test.ts` | approve, re-approve fails, edited body held again, git and no git | `tests/cli tests/index tests/tools` | done (PR #49) |
 
 ## Phase 5: More clients and a skill
 
@@ -89,9 +89,9 @@ Done when: a stranger can install from the README alone.
 
 | ID | Task | Owner | Files it may touch | Done when | Tests | Status |
 |---|---|---|---|---|---|---|
-| P6-01 | README with Memoir's own held out eval results (never Palizade numbers) | Small, reviewed by Supervisor | `README.md` | every number traces to a P3-03 report | none | draft (PR #42); held out numbers wait for P3-03 |
+| P6-01 | README with Memoir's own held out eval results (never Palizade numbers) | Small, reviewed by Supervisor | `README.md` | every number traces to a P3-03 report | none | draft (PR #42); held out numbers added (PR #59) |
 | P6-02 | Per client setup guides, Windows first | Small | `docs/setup/**` | each guide followed on a clean machine | manual | todo |
-| P6-03 | npm package setup: `@hunar2006/memoir` (scoped, so it publishes with `--access public`), `bin` `memoir`, files list | Small, reviewed by Supervisor | `package.json`, `.npmignore` | `pnpm pack` contains only intended files | `pnpm pack --dry-run` | in review (Head) |
+| P6-03 | npm package setup: `@hunar2006/memoir` (scoped, so it publishes with `--access public`), `bin` `memoir`, files list | Small, reviewed by Supervisor | `package.json`, `.npmignore` | `pnpm pack` contains only intended files | `pnpm pack --dry-run` | done (PR #50); publishing is the owner's |
 | P6-04 | Stranger install test from README only | Supervisor with owner | `docs/handoffs/**` | install works with no extra help | manual | todo |
 
 Publishing to npm is done by the owner.
