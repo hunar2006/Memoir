@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
+import { createStoreGit, type StoreGit } from "../git/index.js";
 import {
   indexDir,
   indexFilePath,
@@ -138,14 +139,17 @@ export class ToolContext {
   private readonly cursorKey: Buffer = randomBytes(32);
   readonly storePath: string;
   readonly safety: SaveSafetyConfig;
+  readonly git: StoreGit;
   readonly permissions: PermissionsLoader;
 
   constructor(
     storePath: string,
     safety: SaveSafetyConfig = PACKAGE_SAFETY_CONFIG,
+    git: StoreGit = createStoreGit(),
   ) {
     this.storePath = storePath;
     this.safety = safety;
+    this.git = git;
     this.permissions = new PermissionsLoader(storePath);
   }
 
@@ -202,6 +206,7 @@ export class ToolContext {
   async start(): Promise<void> {
     try {
       await assertStoreAvailable(this.storePath);
+      await this.git.probe().catch(() => {});
       await withWriteLock(this.storePath, (lock) => this.writableIndex(lock));
     } catch (error) {
       this.invalidateIndex();
@@ -254,6 +259,7 @@ export class ToolContext {
     const { index, stats } = await startIndex(this.storePath, {
       safety: this.safety,
       assertWriteLock: () => lock.assertHeld(),
+      git: this.git,
     });
     this.index = index;
     this.identity = await indexIdentity(this.storePath);

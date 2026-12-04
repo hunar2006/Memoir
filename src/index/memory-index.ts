@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { GIT_FAILURE_REASONS, type StoreGit } from "../git/index.js";
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { validateId, validateSlug } from "../store/index.js";
 import { buildCursorScopeKey, decodeCursor, encodeCursor } from "./cursor.js";
@@ -27,7 +28,9 @@ import {
   readMemoryCandidate,
   sameFileIdentity,
   scanStoreForIndex,
+  selectCatchupEntries,
   type ExistingRowMeta,
+  type GitScanContext,
   type ScannedMemoryRecord,
   type StoreScanResult,
 } from "./scan.js";
@@ -659,6 +662,83 @@ async function recreateIndexFile(
   }
 }
 
+async function prepareGitScan(
+  storePath: string,
+  git: StoreGit | undefined,
+  existingByPath: ReadonlyMap<string, ExistingRowMeta> | null,
+  assertWriteLock?: () => Promise<void>,
+): Promise<GitScanContext | undefined> {
+  if (!git) return undefined;
+  let reconciliation;
+  try {
+    reconciliation = await git.getReconciliationFacts(storePath);
+  } catch {
+    process.stderr.write("[memoir] GIT_FAILED\n");
+    return undefined;
+  }
+  if (reconciliation.status === "unavailable") {
+    return undefined;
+  }
+  if (reconciliation.status === "failed") {
+    process.stderr.write("[memoir] GIT_FAILED\n");
+    return undefined;
+  }
+
+  const { untracked, modifiedSinceCommit } = reconciliation.facts;
+  const catchupPaths = new Set<string>();
+  if (existingByPath && untracked.length > 0) {
+    const entries = await selectCatchupEntries(
+      storePath,
+      untracked,
+      existingByPath,
+    );
+    for (const entry of entries) {
+      catchupPaths.add(entry.filePath);
+    }
+    if (entries.length > 0) {
+      try {
+        const catchupResult = await git.commitCatchup(storePath, {
+          entries,
+          beforeCommit: assertWriteLock,
+        });
+        if (
+          catchupResult.status === "committed" ||
+          catchupResult.status === "failed"
+        ) {
+          for (const committed of catchupResult.commits) {
+            if (committed.indexSyncError !== undefined) {
+              process.stderr.write(
+                `[memoir] writer=${committed.writer} GIT_INDEX_SYNC_FAILED\n`,
+              );
+            }
+          }
+        }
+        if (catchupResult.status === "failed") {
+          if (
+            catchupResult.error.reason ===
+            GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE
+          ) {
+            process.stderr.write(
+              "[memoir] GIT_OUTCOME_INDETERMINATE: commit outcome is unknown\n",
+            );
+          }
+          process.stderr.write("[memoir] GIT_FAILED\n");
+        }
+      } catch {
+        process.stderr.write("[memoir] GIT_FAILED\n");
+      }
+    }
+  }
+
+  const externalPaths = new Set<string>(modifiedSinceCommit);
+  for (const relPath of untracked) {
+    if (!catchupPaths.has(relPath)) {
+      externalPaths.add(relPath);
+    }
+  }
+  return { storePath, git, externalPaths };
+}
+
 export class MemoryIndex {
   private readonly storePath: string;
   private readonly config: ResolvedIndexConfig;
@@ -728,6 +808,7 @@ export class MemoryIndex {
   async sync(
     forceRebuild: boolean,
     assertWriteLock?: () => Promise<void>,
+    git?: StoreGit,
   ): Promise<Pick<StartIndexResult, "action" | "stats">> {
     try {
       const db = this.requireWritableDb();
@@ -750,10 +831,13 @@ export class MemoryIndex {
         if (usable)
           return {
             action: "reconciled",
-            stats: await this.reconcileValidIndex(assertWriteLock),
+            stats: await this.reconcileValidIndex(assertWriteLock, git),
           };
       }
-      return { action: "rebuilt", stats: await this.rebuild() };
+      return {
+        action: "rebuilt",
+        stats: await this.rebuildWithOptions(assertWriteLock, git),
+      };
     } catch (error) {
       throw toIndexError(error);
     }
@@ -761,6 +845,7 @@ export class MemoryIndex {
 
   private async reconcileValidIndex(
     assertWriteLock?: () => Promise<void>,
+    git?: StoreGit,
   ): Promise<IndexSyncStats> {
     try {
       const db = this.requireWritableDb();
@@ -769,11 +854,12 @@ export class MemoryIndex {
         () =>
           db
             .prepare(
-              `SELECT ${selectSqliteTextAsBlob("id", "id")}, ${selectSqliteTextAsBlob("path", "path")}, mtime, ${selectSqliteTextAsBlob("hash", "hash")} FROM memories`,
+              `SELECT ${selectSqliteTextAsBlob("id", "id")}, ${selectSqliteTextAsBlob("path", "path")}, ${selectSqliteTextAsBlob("writer", "writer")}, mtime, ${selectSqliteTextAsBlob("hash", "hash")} FROM memories`,
             )
             .all() as {
             id: unknown;
             path: unknown;
+            writer: unknown;
             mtime: unknown;
             hash: unknown;
           }[],
@@ -781,16 +867,18 @@ export class MemoryIndex {
       const existingRows: ExistingRowMeta[] = rawExistingRows.map((row) => {
         const id = decodeSqliteUtf8Blob(row.id);
         const filePath = decodeSqliteUtf8Blob(row.path);
+        const writer = decodeSqliteUtf8Blob(row.writer);
         const hash = decodeSqliteUtf8Blob(row.hash);
         if (
           id === null ||
           filePath === null ||
+          writer === null ||
           hash === null ||
           typeof row.mtime !== "number"
         ) {
           throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
         }
-        return { id, path: filePath, mtime: row.mtime, hash };
+        return { id, path: filePath, writer, mtime: row.mtime, hash };
       });
 
       const existingByPath = new Map<string, ExistingRowMeta>();
@@ -798,12 +886,20 @@ export class MemoryIndex {
         existingByPath.set(row.path, row);
       }
 
+      const gitScan = await prepareGitScan(
+        this.storePath,
+        git,
+        existingByPath,
+        assertWriteLock,
+      );
+
       const scan = await scanStoreForIndex(
         this.storePath,
         existingByPath,
         this.config.safety,
         this.config.logger,
         assertWriteLock,
+        gitScan,
       );
 
       // Recheck lifecycle after async scan; closed is terminal.
@@ -872,14 +968,30 @@ export class MemoryIndex {
   }
 
   async rebuild(): Promise<IndexSyncStats> {
+    return this.rebuildWithOptions();
+  }
+
+  private async rebuildWithOptions(
+    assertWriteLock?: () => Promise<void>,
+    git?: StoreGit,
+  ): Promise<IndexSyncStats> {
     try {
       this.requireWritableDb();
+      const gitScan = await prepareGitScan(
+        this.storePath,
+        git,
+        null,
+        assertWriteLock,
+      );
       const scan = await scanStoreForIndex(
         this.storePath,
         null,
         this.config.safety,
         this.config.logger,
+        gitScan ? assertWriteLock : undefined,
+        gitScan,
       );
+      await assertWriteLock?.();
       const db = this.requireWritableDb();
       try {
         return rebuildInPlace(db, scan, this.config);
@@ -1458,11 +1570,21 @@ async function syncIndex(
     }
 
     if (db === undefined) {
+      const gitScan = options?.git
+        ? await prepareGitScan(
+            storePath,
+            options.git,
+            null,
+            options.assertWriteLock,
+          )
+        : undefined;
       const scan = await scanStoreForIndex(
         storePath,
         null,
         config.safety,
         config.logger,
+        gitScan ? options?.assertWriteLock : undefined,
+        gitScan,
       );
       const replacement = await recreateIndexFile(targetPath, scan, config);
       return {
@@ -1476,7 +1598,11 @@ async function syncIndex(
     try {
       return {
         index,
-        ...(await index.sync(forceRebuild, options?.assertWriteLock)),
+        ...(await index.sync(
+          forceRebuild,
+          options?.assertWriteLock,
+          options?.git,
+        )),
       };
     } catch (error) {
       index.close();

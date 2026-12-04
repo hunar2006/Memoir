@@ -1,6 +1,11 @@
 import { constants as fsConstants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import {
+  GIT_FAILURE_REASONS,
+  type CatchupEntry,
+  type StoreGit,
+} from "../git/index.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import { adoptMemoryFrontmatter } from "../store/format.js";
 import {
@@ -36,8 +41,15 @@ const OPEN_READ_FLAGS =
 export interface ExistingRowMeta {
   readonly id: string;
   readonly path: string;
+  readonly writer: string;
   readonly mtime: number;
   readonly hash: string;
+}
+
+export interface GitScanContext {
+  readonly storePath: string;
+  readonly git: StoreGit;
+  readonly externalPaths: ReadonlySet<string>;
 }
 
 export interface ScannedMemoryRecord {
@@ -485,12 +497,94 @@ async function adoptCandidate(
   };
 }
 
+async function commitAdoptedMemory(
+  gitScan: GitScanContext,
+  record: ScannedMemoryRecord,
+  relativePath: string,
+  assertWriteLock: () => Promise<void>,
+): Promise<void> {
+  try {
+    const result = await gitScan.git.commitAdopt(gitScan.storePath, {
+      filePath: relativePath,
+      id: record.id,
+      project: record.project,
+      status: record.status,
+      beforeCommit: assertWriteLock,
+    });
+    if (result.status === "failed") {
+      if (result.error.reason === GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE) {
+        process.stderr.write(
+          `[memoir] id=${record.id} GIT_OUTCOME_INDETERMINATE: commit outcome is unknown\n`,
+        );
+      }
+      process.stderr.write(`[memoir] id=${record.id} GIT_FAILED\n`);
+    } else if (
+      result.status === "committed" &&
+      result.indexSyncError !== undefined
+    ) {
+      process.stderr.write(
+        `[memoir] id=${record.id} GIT_INDEX_SYNC_FAILED\n`,
+      );
+    }
+  } catch {
+    process.stderr.write(`[memoir] id=${record.id} GIT_FAILED\n`);
+  }
+}
+
+export async function selectCatchupEntries(
+  storePath: string,
+  untrackedPaths: readonly string[],
+  existingByPath: ReadonlyMap<string, ExistingRowMeta>,
+): Promise<CatchupEntry[]> {
+  const projects = await listProjectsForIndex(storePath);
+  if (!projects.ok) {
+    return [];
+  }
+
+  const filesByProject = new Map<
+    string,
+    Extract<DirectoryListing, { ok: true }> | null
+  >();
+  const entries: CatchupEntry[] = [];
+
+  for (const relPath of untrackedPaths) {
+    const row = existingByPath.get(relPath);
+    if (!row) continue;
+
+    const parts = relPath.split("/");
+    if (parts.length !== 3 || parts[0] !== "projects" || !parts[2]?.endsWith(".md")) {
+      continue;
+    }
+    const project = parts[1]!;
+    const id = parts[2].slice(0, -3);
+    if (id !== row.id) continue;
+
+    let files = filesByProject.get(project);
+    if (files === undefined) {
+      const listed = await listProjectFiles(projects, project);
+      files = listed.ok ? listed : null;
+      filesByProject.set(project, files);
+    }
+    if (!files) continue;
+
+    const candidate = await readMemoryCandidate(projects, project, id, files);
+    if (!candidate.ok || candidate.hash !== row.hash) {
+      continue;
+    }
+
+    entries.push({ filePath: relPath, writer: row.writer });
+  }
+
+  return entries;
+}
+
 export async function scanStoreForIndex(
   storePath: string,
   existingByPath: ReadonlyMap<string, ExistingRowMeta> | null,
   safety: ScanSafety,
   logger: IndexLogger,
   assertWriteLock?: () => Promise<void>,
+  gitScan?: GitScanContext,
 ): Promise<StoreScanResult> {
   const recordsToUpsert: ScannedMemoryRecord[] = [];
   const keptPaths = new Set<string>();
@@ -541,7 +635,11 @@ export async function scanStoreForIndex(
       }
 
       const existing = existingByPath?.get(candidate.relativePath);
+      const gitExternal = gitScan
+        ? gitScan.externalPaths.has(candidate.relativePath)
+        : false;
       const unchanged =
+        !gitExternal &&
         existing?.id === id &&
         existing.mtime === candidate.mtime &&
         existing.hash === candidate.hash;
@@ -562,7 +660,9 @@ export async function scanStoreForIndex(
       if (!checked) {
         keptPaths.add(candidate.relativePath);
       } else {
-        const external = existingByPath && existing?.hash !== candidate.hash;
+        const external = gitScan
+          ? gitExternal
+          : Boolean(existingByPath && existing?.hash !== candidate.hash);
         let record: ScannedMemoryRecord | MemorySkip = checked.record;
         if (external) {
           record = { ...record, writer: "external" };
@@ -573,11 +673,21 @@ export async function scanStoreForIndex(
               record,
               assertWriteLock,
             );
-            if (adopted) record = adopted;
-            else
+            if (adopted) {
+              record = adopted;
+              if (gitScan && !("skip" in record)) {
+                await commitAdoptedMemory(
+                  gitScan,
+                  record,
+                  candidate.relativePath,
+                  assertWriteLock,
+                );
+              }
+            } else {
               emitSkipLog(logger, candidate.relativePath, {
                 code: INDEX_SKIP_REASON_CODES.ADOPTION_UNSUPPORTED,
               });
+            }
           }
         }
         if ("skip" in record) {

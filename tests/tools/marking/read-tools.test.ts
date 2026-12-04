@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { indexFilePath } from "../../../src/index/index.js";
+import { indexFilePath, rebuildIndex } from "../../../src/index/index.js";
 import {
   generateId,
   writeMemoryFile,
@@ -40,7 +40,10 @@ afterEach(async () => {
   }
 }, 35_000);
 
-function server(client = "workbench") {
+async function server(client = "workbench", options?: { indexSeeded?: boolean }) {
+  if (options?.indexSeeded) {
+    await rebuildIndex(store, { logger: () => {} });
+  }
   const rpc = new Rpc(store, client);
   clients.push(rpc);
   return rpc.initialize();
@@ -81,7 +84,7 @@ describe("read tools result marking", () => {
       status: "flagged",
       flags: ["hidden_unicode"],
     });
-    const rpc = await server();
+    const rpc = await server("workbench", { indexSeeded: true });
 
     const searched = await rpc.call("search_memory", {
       query: "orchid",
@@ -122,7 +125,7 @@ describe("read tools result marking", () => {
   it("displays NUL (U+0000) from a stored hand-edited note across all three read tools", async () => {
     const body = "cedar\u0000split note";
     const record = await seed({ body });
-    const rpc = await server();
+    const rpc = await server("workbench", { indexSeeded: true });
 
     const [searchedBefore, searchedAfter, project, listed] = await Promise.all([
       rpc.call("search_memory", { query: "cedar", project: "marking" }),
@@ -160,7 +163,7 @@ describe("read tools result marking", () => {
       body: "prefix\u000Bmid " + "z.".repeat(65),
     });
 
-    const rpc = await server();
+    const rpc = await server("workbench", { indexSeeded: true });
     const listed = await rpc.call("list_memories", { project: "marking" });
     const data = success<{
       items: { id: string; preview: string }[];
@@ -218,7 +221,7 @@ describe("read tools result marking", () => {
       status: "active",
     });
 
-    const rpc = await server();
+    const rpc = await server("workbench", { indexSeeded: true });
     const [searched, project, listed] = await Promise.all([
       rpc.call("search_memory", { query: "birch", project: "marking" }),
       rpc.call("get_project", { project: "marking" }),
@@ -272,7 +275,7 @@ describe("read tools result marking", () => {
       body: "willow review note must never appear",
     });
 
-    const rpc = await server();
+    const rpc = await server("workbench", { indexSeeded: true });
 
     // Confirm tool descriptions remain verbatim from SPEC 7.
     const spec = await fs.readFile(

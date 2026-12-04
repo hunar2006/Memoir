@@ -13,11 +13,13 @@ try {
     await serve(resolveStorePath());
   } else if (args.length === 1 && command === "reindex") {
     const [
+      { createStoreGit },
       { rebuildIndex },
       { resolveStorePath },
       { withWriteLock },
       { assertStoreAvailable },
     ] = await Promise.all([
+      import("../git/index.js"),
       import("../index/index.js"),
       import("../store/index.js"),
       import("../store/lock.js"),
@@ -25,9 +27,15 @@ try {
     ]);
     const store = resolveStorePath();
     await assertStoreAvailable(store);
+    const git = createStoreGit({
+      stderr: (line) => process.stderr.write(line),
+    });
     const stats = await withWriteLock(store, async (lock) => {
       await lock.assertHeld();
-      return rebuildIndex(store);
+      return rebuildIndex(store, {
+        git,
+        assertWriteLock: () => lock.assertHeld(),
+      });
     });
     process.stdout.write(
       `Indexed ${stats.indexed} memories. Skipped ${stats.skipped}.\n`,

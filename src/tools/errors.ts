@@ -12,6 +12,7 @@ const messages = {
   STORE_UNAVAILABLE:
     "The memory store must exist and be writable. Check MEMOIR_HOME.",
   LOCK_TIMEOUT: "Timed out waiting for the store write lock.",
+  GIT_FAILED: "Git commit failed.",
   INDEX_FAILED: "The memory index is unavailable. Try memoir reindex.",
   INTERNAL: "An internal error occurred.",
 };
