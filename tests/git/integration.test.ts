@@ -600,7 +600,7 @@ describe(
       "catchup(cursor): 1 memories saved without history\n",
     );
     expect(cursorCatchup.files).toEqual([`projects/beta/${c3}.md`]);
-  }, 15_000);
+  });
 
   it("neutralizes hostile global and local git configs, hooks, templates, signing, commentChar, and inherited env vars", async () => {
     const sandbox = await makeTempDir("memoir-git-hostile-");
@@ -1413,7 +1413,7 @@ describe(
       );
     }
     await expect(fs.access(markerFile)).rejects.toThrow();
-  }, 15_000);
+  });
 
   it("preserves real index on lock contention, merge conflicts, in-progress ops, assume-unchanged, and conflicting staged content", async () => {
     const store = await makeTempDir("memoir-git-tx-integrity-");
@@ -1850,7 +1850,7 @@ describe(
         GIT_FAILURE_REASONS.REPO_MISMATCH,
       );
     }
-  }, 15_000);
+  });
 
   it("handles small maxBuffer limits truthfully and rejects competing HEAD writers without returning their OID", async () => {
     const store = await makeTempDir("memoir-git-truth-");
@@ -2164,7 +2164,7 @@ describe(
     expect((await gitInspect(store, ["rev-parse", "HEAD"])).trim()).toBe(
       headBeforeRace,
     );
-  }, 15_000);
+  });
 
   it("commitApprove removes tracked, staged-deleted, and ignores never-tracked review paths accurately in HEAD", async () => {
     const store = await makeTempDir("memoir-git-approve-staged-del-");
@@ -2334,7 +2334,7 @@ describe(
       expect(liveTimeout.error.code).toBe(GIT_ERROR_CODES.GIT_FAILED);
       expect(liveTimeout.error.reason).toBe(GIT_FAILURE_REASONS.TIMEOUT);
     }
-  }, 15_000);
+  });
 
   it("binds ref transaction to starting branch or detached identity and refuses same-OID switches", async () => {
     const store = await makeTempDir("memoir-git-ref-bind-");

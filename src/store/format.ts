@@ -36,7 +36,9 @@ import {
   validateWriter,
 } from "./validate.js";
 
-const CLOSING_DELIMITER = /(?:^|\n)---(?:\n|$)/;
+const OPENING_DELIMITER = /^\uFEFF?---(?:\r\n|\r|\n)/;
+const CLOSING_DELIMITER = /(?:^|\r\n|\r|\n)---(?:\r\n|\r|\n|$)/;
+const FILE_TERMINATOR = /(?:\r\n|\r|\n)$/;
 const UPPER_SNAKE_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
 export function normalizeLineEndings(text: string): string {
@@ -46,12 +48,10 @@ export function normalizeLineEndings(text: string): string {
 function splitFrontmatter(
   raw: string,
 ):
-  | { ok: true; yamlText: string; body: string }
+  | { ok: true; yamlText: string; yamlOffset: number; bodyOffset: number }
   | { ok: false; error: MemoryRejection } {
-  const withoutBom = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
-  const normalized = normalizeLineEndings(withoutBom);
-
-  if (!normalized.startsWith("---\n")) {
+  const opening = OPENING_DELIMITER.exec(raw);
+  if (!opening) {
     return {
       ok: false,
       error: createMemoryRejection({
@@ -61,7 +61,7 @@ function splitFrontmatter(
     };
   }
 
-  const rest = normalized.slice(4);
+  const rest = raw.slice(opening[0].length);
   const match = CLOSING_DELIMITER.exec(rest);
   if (!match) {
     return {
@@ -73,11 +73,12 @@ function splitFrontmatter(
     };
   }
 
-  const yamlText = rest.slice(0, match.index);
-  const rawBody = rest.slice(match.index + match[0].length);
-  const body = rawBody.endsWith("\n") ? rawBody.slice(0, -1) : rawBody;
-
-  return { ok: true, yamlText, body };
+  return {
+    ok: true,
+    yamlText: rest.slice(0, match.index),
+    yamlOffset: opening[0].length,
+    bodyOffset: opening[0].length + match.index + match[0].length,
+  };
 }
 
 function normalizeDiagnosticCode(code: unknown): MemoryRejectionCode {
@@ -453,14 +454,17 @@ function getSequenceItemOffset(
   return getNodeOffset(pair.value) ?? getNodeOffset(pair.key);
 }
 
-export function parseMemory(raw: string): ParseMemoryResult {
+export function parseMemory(
+  raw: string,
+  options?: { preserveBodyLineEndings: boolean },
+): ParseMemoryResult {
   const split = splitFrontmatter(raw);
   if (!split.ok) {
     return split;
   }
 
   const lineCounter = new LineCounter();
-  const doc = parseDocument(split.yamlText, {
+  const doc = parseDocument(normalizeLineEndings(split.yamlText), {
     uniqueKeys: true,
     merge: false,
     logLevel: "error",
@@ -645,6 +649,7 @@ export function parseMemory(raw: string): ParseMemoryResult {
     }
   }
 
+  const body = raw.slice(split.bodyOffset).replace(FILE_TERMINATOR, "");
   const memory: MemoryFile = {
     id: parsed.id as string,
     project: parsed.project as string,
@@ -652,7 +657,7 @@ export function parseMemory(raw: string): ParseMemoryResult {
     writer: parsed.writer as string,
     created: parsed.created as string,
     status,
-    body: split.body,
+    body: options?.preserveBodyLineEndings ? body : normalizeLineEndings(body),
   };
 
   if (hasFlags) {
@@ -666,6 +671,109 @@ function createFlowSeq(doc: Document, items: readonly string[]): YAMLSeq {
   const seq = doc.createNode([...items]) as YAMLSeq;
   seq.flow = true;
   return seq;
+}
+
+/** Edit only the selected YAML values in a validated file. */
+export function adoptMemoryFrontmatter(
+  bytes: Buffer,
+  text: string,
+  status: "active" | "flagged",
+  flags: readonly string[],
+): Buffer | null {
+  const split = splitFrontmatter(text);
+  if (!split.ok) return null;
+  const { yamlText, yamlOffset, bodyOffset } = split;
+  const opening = text.slice(0, yamlOffset);
+  const eol = opening.endsWith("\r\n") ? "\r\n" : "\n";
+  const frontmatter = text.slice(0, bodyOffset);
+  if (/[\r\n]/.test(frontmatter.replaceAll(eol, ""))) return null;
+
+  const doc = parseDocument(yamlText, {
+    logLevel: "error",
+    prettyErrors: false,
+  });
+  const root = doc.contents;
+  if (!isMap(root) || root.flow || !root.range) return null;
+
+  const pairs = indexTopLevelPairs(doc);
+  const edits: { start: number; end: number; replacement: string }[] = [];
+  for (const [field, replacement] of [
+    ["writer", "external"],
+    ["status", status],
+  ]) {
+    const value = pairs.get(field)?.value;
+    if (!isScalar(value) || !value.range) return null;
+    if (value.value === replacement) continue;
+    const [start, end] = value.range;
+    if (yamlText.slice(start, end).includes(eol)) return null;
+    edits.push({ start, end, replacement });
+  }
+
+  if (status === "flagged") {
+    const oldFlags = pairs.get("flags")?.value;
+    if (oldFlags === undefined) {
+      const firstKey = root.range[0];
+      const indent = firstKey - (yamlText.lastIndexOf("\n", firstKey - 1) + 1);
+      edits.push({
+        start: yamlText.length,
+        end: yamlText.length,
+        replacement: `${eol}${" ".repeat(indent)}flags: [${flags.join(", ")}]`,
+      });
+    } else {
+      if (!isSeq(oldFlags) || !oldFlags.range) return null;
+      const added = flags.slice(oldFlags.items.length);
+      if (added.length && oldFlags.flow) {
+        const last = oldFlags.items.at(-1);
+        if (last !== undefined && (!isScalar(last) || !last.range)) return null;
+        const offset = last?.range?.[1] ?? oldFlags.range[0] + 1;
+        edits.push({
+          start: offset,
+          end: offset,
+          replacement: (last ? ", " : "") + added.join(", "),
+        });
+      } else if (added.length) {
+        const last = oldFlags.items.at(-1);
+        if (!isScalar(last) || !last.range) return null;
+        const [start, end] = last.range;
+        const prefix = yamlText.slice(
+          yamlText.lastIndexOf("\n", start - 1) + 1,
+          start,
+        );
+        const indent = /^( *)- +$/.exec(prefix)?.[1];
+        if (indent === undefined || yamlText.slice(start, end).includes(eol))
+          return null;
+        const lineEnd = yamlText.indexOf(eol, end);
+        const offset = lineEnd === -1 ? yamlText.length : lineEnd;
+        edits.push({
+          start: offset,
+          end: offset,
+          replacement: added.map((flag) => `${eol}${indent}- ${flag}`).join(""),
+        });
+      }
+    }
+  }
+
+  let yaml = yamlText;
+  for (const { start, end, replacement } of edits.sort(
+    (a, b) => b.start - a.start,
+  )) {
+    yaml = yaml.slice(0, start) + replacement + yaml.slice(end);
+  }
+  const closing = text.slice(yamlOffset + yamlText.length, bodyOffset);
+  const rewritten = opening + yaml + closing;
+  const check = parseMemory(rewritten);
+  if (
+    !check.ok ||
+    check.memory.writer !== "external" ||
+    check.memory.status !== status ||
+    JSON.stringify(check.memory.flags ?? []) !== JSON.stringify(flags)
+  )
+    return null;
+
+  return Buffer.concat([
+    Buffer.from(rewritten),
+    bytes.subarray(Buffer.byteLength(frontmatter)),
+  ]);
 }
 
 export function serializeMemory(memory: MemoryFile): string {

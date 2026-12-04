@@ -367,7 +367,7 @@ describe(
         const store = await createTempStore();
         const note = makeMemory({
           status: "flagged",
-          flags: ["synthetic"],
+          flags: ["approval-bypass"],
           body: "cedar intact note",
         });
         await writeMemoryFile(store, note);
@@ -396,7 +396,7 @@ describe(
           id: note.id,
           project: "alpha",
           tags: ["synthetic"],
-          flags: ["synthetic"],
+          flags: ["approval-bypass"],
           content: note.body,
         });
       },
@@ -412,7 +412,7 @@ describe(
           const store = await createTempStore();
           const note = makeMemory({
             status: "flagged",
-            flags: ["synthetic"],
+            flags: ["approval-bypass"],
             body: "cedar open handle note",
           });
           await writeMemoryFile(store, note);
@@ -510,14 +510,19 @@ describe(
         }
 
         // 5. memories.hash and memories.path during reconcile on an open writable handle
+        // Writable reconcile runs the same integrity check and repairs tampered columns in place.
         for (const column of ["hash", "path"] as const) {
-          const { index } = await makeTamperedOpenIndex(
+          const { index, note } = await makeTamperedOpenIndex(
             `UPDATE memories SET ${column} = CAST(CAST(${column} AS BLOB) || X'${suffixHex}' AS TEXT)`,
             "start",
           );
-          await expect(index.reconcile()).rejects.toMatchObject({
-            code: INDEX_ERROR_CODES.INDEX_FAILED,
+          expect(await index.reconcile()).toMatchObject({
+            indexed: 1,
+            skipped: 0,
           });
+          expect(index.list({ project: "alpha" }).items).toMatchObject([
+            { id: note.id, content: note.body },
+          ]);
         }
 
         // 6. meta.value via getMeta()
@@ -562,7 +567,7 @@ describe(
         const store = await createTempStore();
         const note = makeMemory({
           status: "flagged",
-          flags: ["synthetic"],
+          flags: ["approval-bypass"],
           body: "cedar escaped nul integrity note",
         });
         await writeMemoryFile(store, note);
@@ -597,7 +602,7 @@ describe(
         ).toMatchObject({
           id: note.id,
           tags: ["synthetic"],
-          flags: ["synthetic"],
+          flags: ["approval-bypass"],
           content: note.body,
         });
       },
@@ -621,7 +626,7 @@ describe(
           id: generateId(Date.UTC(2026, 11, 3, 10, 0, 0)),
           created: "2026-12-03T10:00:00Z",
           status: "flagged",
-          flags: ["synthetic"],
+          flags: ["approval-bypass"],
           tags: ["synthetic"],
           body: "cedar older escaped nul note",
         });
@@ -629,7 +634,7 @@ describe(
           id: generateId(Date.UTC(2026, 11, 3, 10, 1, 0)),
           created: "2026-12-03T10:01:00Z",
           status: "flagged",
-          flags: ["synthetic"],
+          flags: ["approval-bypass"],
           tags: ["synthetic"],
           body: "cedar newer clean note",
         });
