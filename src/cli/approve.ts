@@ -45,7 +45,12 @@ export async function runApprove(
       let held: MemoryFile;
       try {
         const parsed = await readMemoryFile(reviewPath);
-        if (!parsed.ok || parsed.memory.status !== "review")
+        // The file name must match the id inside it, or the move would write elsewhere.
+        if (
+          !parsed.ok ||
+          parsed.memory.status !== "review" ||
+          parsed.memory.id !== id
+        )
           throw new ApproveError(
             "INVALID_RECORD",
             `review/${id}.md is not a held memory`,
