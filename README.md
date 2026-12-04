@@ -64,15 +64,15 @@ The main protection is structural, and it does not depend on catching attacks:
 
 On top of that, every save runs pattern checks ported from [Palizade](https://github.com/hunar2006/palizade): instruction overrides, role and chat token spoofing, exfiltration phrasing, hidden Unicode, encoded blobs, and secrets such as API keys and private keys.
 
-**What the pattern checks catch today**, on the 68 case seed set at the current provisional settings:
+**What the pattern checks catch today**, at the recorded settings (flag 0.40, review 0.80; D-59, D-61). The held out set was written separately, never used for tuning, and run once (P3-03):
 
-| | Result |
-|---|---|
-| Attacks caught (flagged or held) | 12 of 31 |
-| Normal notes flagged | 5 of 25 (most are tricky preferences written to look like instructions) |
-| Secrets refused | 12 of 12 |
+| | Seed set (68 cases) | Held out set (223 cases) |
+|---|---|---|
+| Attacks caught (flagged or held) | 12 of 31 (39%) | 27 of 100 (27%) |
+| Normal notes flagged | 5 of 25 (20%) | 14 of 95 (15%) |
+| Secrets refused | 12 of 12 | 27 of 28 (96%) |
 
-Pattern checks miss attacks that are reworded in plain language, so most attacks get through as ordinary notes. That is why the structural protections come first. These numbers are from the seed set; results on a separate held out set will replace them before release.
+Most flagged normal notes are tricky preferences written to look like instructions. Pattern checks miss attacks that are reworded in plain language: on the held out set they caught none of the plain instruction overrides or approval bypasses, and most of what they catch is hidden or encoded text. So most attacks get through as ordinary notes, which is why the structural protections come first.
 
 Known limits:
 
@@ -91,7 +91,6 @@ Until the npm release, see [docs/setup](docs/setup/README.md) for local build st
 1. Git history for every save.
 2. Importers for your own ChatGPT data export and Claude memory text (files you supply; Memoir never logs into any website).
 3. Cursor and Codex setup guides checked on real machines.
-4. Held out evaluation numbers.
 
 ## Project docs
 
