@@ -203,4 +203,31 @@ describe("memoir approve", () => {
       await expect(fs.stat(approvalsFilePath(store))).rejects.toThrow();
     },
   );
+
+  it(
+    "refuses a held file whose id does not match its file name, without writing",
+    { timeout: 30_000 },
+    async () => {
+      const id = await holdAttack();
+      const renamed = generateId();
+      await fs.rename(
+        reviewFilePath(store, id),
+        reviewFilePath(store, renamed),
+      );
+      const err: string[] = [];
+      expect(
+        await runApprove(
+          [renamed],
+          () => {},
+          (t) => err.push(t),
+        ),
+      ).toBe(1);
+      expect(err.join("")).toContain("[memoir] INVALID_RECORD");
+      expect(await fs.readdir(path.join(store, "projects"))).toEqual([]);
+      await expect(
+        fs.stat(reviewFilePath(store, renamed)),
+      ).resolves.toBeTruthy();
+      await expect(fs.stat(approvalsFilePath(store))).rejects.toThrow();
+    },
+  );
 });
