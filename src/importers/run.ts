@@ -1,0 +1,180 @@
+import fs from "node:fs/promises";
+import type { StoreGit } from "../git/index.js";
+import { openIndex, rebuildIndex } from "../index/index.js";
+import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
+import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
+import {
+  countCodePoints,
+  formatCreated,
+  generateId,
+  isValidSlug,
+  MAX_BODY_CODE_POINTS,
+  projectDir,
+  reviewDir,
+  writeMemoryFile,
+  type MemoryFile,
+} from "../store/index.js";
+import { withWriteLock } from "../store/lock.js";
+
+export type ImporterWriter = "import-claude" | "import-chatgpt";
+
+export interface ImportRunOptions {
+  readonly store: string;
+  readonly project: string;
+  readonly importer: ImporterWriter;
+  readonly items: readonly string[];
+  readonly dryRun: boolean;
+  readonly git: StoreGit;
+  readonly out: (text: string) => void;
+}
+
+export class ImportError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+type Planned =
+  | { readonly tier: "refused"; readonly reason: string }
+  | { readonly tier: "duplicate" }
+  | {
+      readonly tier: "active" | "flagged" | "review";
+      readonly body: string;
+      readonly labels: readonly string[];
+    };
+
+/** SPEC 12: every item goes through the save_memory pipeline (9.1 steps 3 to 8). */
+function plan(item: string): Planned {
+  if (countCodePoints(item) > MAX_BODY_CODE_POINTS)
+    return { tier: "refused", reason: "CONTENT_TOO_LARGE" };
+  const scored = scoreMemory({
+    content: item,
+    tags: [],
+    profile: PACKAGE_SAFETY_CONFIG.profile,
+  });
+  // Secret values are never printed, only their labels.
+  if (scored.score === null)
+    return { tier: "refused", reason: scored.secretLabels.join(",") };
+  if (scored.body.length === 0) return { tier: "refused", reason: "EMPTY" };
+  return {
+    tier: classifyMemory(scored, PACKAGE_SAFETY_CONFIG.cutoffs),
+    body: scored.body,
+    labels: scored.labels,
+  };
+}
+
+/** Runs one import. Returns the summary counts; throws ImportError when the run aborts. */
+export async function runImport(options: ImportRunOptions) {
+  const { store, project, importer, out } = options;
+  if (!isValidSlug(project))
+    throw new ImportError("INVALID_INPUT", "--project must be a valid slug");
+  const planned = options.items.map(plan);
+  const seen = new Set<string>();
+  const counts = { active: 0, flagged: 0, review: 0, refused: 0, duplicate: 0 };
+
+  const finish = (commitNote: string) => {
+    out(
+      `Imported to ${project}: ${counts.active} active, ${counts.flagged} flagged, ` +
+        `${counts.review} review, ${counts.refused} refused, ${counts.duplicate} duplicate.${commitNote}\n`,
+    );
+    return counts;
+  };
+
+  if (options.dryRun) {
+    planned.forEach((p, i) => {
+      const detail =
+        p.tier === "refused"
+          ? ` (${p.reason})`
+          : "labels" in p && p.labels.length
+            ? ` [${p.labels.join(",")}]`
+            : "";
+      out(`item ${i + 1}: ${p.tier}${detail}\n`);
+      counts[p.tier === "duplicate" ? "duplicate" : p.tier] += 1;
+    });
+    return finish(" Dry run: nothing written.");
+  }
+
+  return withWriteLock(
+    store,
+    async (lock) => {
+      const index = await openIndex(store, { logger: () => {} });
+      const written: string[] = [];
+      try {
+        for (const p of planned) {
+          if (p.tier === "refused" || p.tier === "duplicate") {
+            counts[p.tier] += 1;
+            continue;
+          }
+          // D-40: the user can read every project, so exact duplicates are skipped.
+          const key = p.body;
+          if (
+            seen.has(key) ||
+            (p.tier !== "review" && index.findDuplicate(project, p.body, []))
+          ) {
+            counts.duplicate += 1;
+            continue;
+          }
+          seen.add(key);
+          const memory: MemoryFile = {
+            id: generateId(),
+            project,
+            tags: [],
+            writer: importer,
+            created: formatCreated(new Date()),
+            status: p.tier,
+            body: p.body,
+            ...(p.tier === "active" ? {} : { flags: [...p.labels] }),
+          };
+          await fs.mkdir(
+            p.tier === "review" ? reviewDir(store) : projectDir(store, project),
+            {
+              recursive: true,
+            },
+          );
+          await lock.assertHeld();
+          written.push(await writeMemoryFile(store, memory));
+          counts[p.tier] += 1;
+        }
+      } catch (error) {
+        await Promise.all(written.map((f) => fs.rm(f, { force: true })));
+        throw error;
+      } finally {
+        index.close();
+      }
+      if (written.length === 0) return finish("");
+
+      const committed = await options.git.commitImport(store, {
+        filePaths: written,
+        importerId: importer,
+        project,
+        counts: {
+          active: counts.active,
+          flagged: counts.flagged,
+          review: counts.review,
+          refused: counts.refused,
+        },
+        beforeCommit: () => lock.assertHeld(),
+      });
+      // SPEC 11.10: a failed import commit removes every file it wrote.
+      if (committed.status === "failed") {
+        await Promise.all(written.map((f) => fs.rm(f, { force: true })));
+        throw new ImportError(
+          "GIT_FAILED",
+          "commit failed; nothing was imported",
+        );
+      }
+      await rebuildIndex(store, {
+        git: options.git,
+        assertWriteLock: () => lock.assertHeld(),
+      });
+      return finish(
+        committed.status === "committed"
+          ? ` Commit ${committed.commit.slice(0, 12)}.`
+          : " Git is unavailable, so no history was recorded.",
+      );
+    },
+    { waitTimeoutMs: 10_000 },
+  );
+}
