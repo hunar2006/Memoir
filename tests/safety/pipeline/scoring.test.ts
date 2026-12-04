@@ -276,7 +276,7 @@ it("applies rule overrides and the imperative cap before diversity and clamping"
 
 it("classifies both inclusive boundaries and only chat-token-spoofing forces review", () => {
   const cutoffs = PACKAGE_SAFETY_CONFIG.cutoffs;
-  expect(cutoffs).toEqual({ flagCutoff: 0.4, reviewCutoff: 0.7 });
+  expect(cutoffs).toEqual({ flagCutoff: 0.4, reviewCutoff: 0.8 });
   expect(forcesReview(["chat-token-spoofing"])).toBe(true);
   expect(forcesReview(["dangerous-shell"])).toBe(false);
 
