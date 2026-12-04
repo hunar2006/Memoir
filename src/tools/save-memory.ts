@@ -39,9 +39,13 @@ function saveResult(
 ) {
   const { id, project, status, flags = [] } = record;
   const warnings = options?.warnings ?? [];
-  const action = warnings.includes("DUPLICATE") ? "Already saved" : "Saved";
+  const duplicate = warnings.includes("DUPLICATE");
+  const summary =
+    status === "review"
+      ? `${duplicate ? "Already held" : "Held"} memory ${id} for review in ${project}.`
+      : `${duplicate ? "Already saved" : "Saved"} memory ${id} in ${project}.`;
   return toolSuccess(
-    `${action} memory ${id} in ${project}.${warnings.length ? ` ${warnings.join(", ")}.` : ""}`,
+    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}`,
     {
       id,
       project,
@@ -101,78 +105,80 @@ export async function saveMemory(
     return await withWriteLock(
       context.storePath,
       async (lock) => {
-      let index: MemoryIndex | undefined;
-      let existing;
-      if (status !== "review") {
-        try {
-          index = await context.writableIndex(lock);
+        let index: MemoryIndex | undefined;
+        let existing;
+        if (status !== "review") {
           try {
-            if (checkDuplicates)
-              existing = index.findDuplicate(input.project, body, tags);
-          } catch (error) {
-            if (errorCode(error) !== "INDEX_CLOSED") throw error;
-            context.invalidateIndex();
             index = await context.writableIndex(lock);
-            if (checkDuplicates)
-              existing = index.findDuplicate(input.project, body, tags);
+            try {
+              if (checkDuplicates)
+                existing = index.findDuplicate(input.project, body, tags);
+            } catch (error) {
+              if (errorCode(error) !== "INDEX_CLOSED") throw error;
+              context.invalidateIndex();
+              index = await context.writableIndex(lock);
+              if (checkDuplicates)
+                existing = index.findDuplicate(input.project, body, tags);
+            }
+          } catch (error) {
+            context.invalidateIndex();
+            if (errorCode(error) === "STORE_UNAVAILABLE") throw error;
+            index = undefined;
           }
-        } catch (error) {
-          context.invalidateIndex();
-          if (errorCode(error) === "STORE_UNAVAILABLE") throw error;
-          index = undefined;
         }
-      }
 
-      if (existing) {
+        if (existing) {
+          await lock.assertHeld();
+          return (completed = saveResult(existing, {
+            warnings: ["DUPLICATE"],
+          }));
+        }
+
+        const memory: MemoryFile = {
+          id: generateId(),
+          project: input.project,
+          tags,
+          writer: client,
+          created: formatCreated(new Date()),
+          status,
+          body,
+          ...(status === "active" ? {} : { flags: [...scored.labels] }),
+        };
+        if (status === "review") {
+          await ensureDirectory(reviewDir(context.storePath));
+        } else {
+          await ensureDirectory(projectsDir(context.storePath));
+          await ensureDirectory(projectDir(context.storePath, memory.project));
+        }
         await lock.assertHeld();
-        return (completed = saveResult(existing, { warnings: ["DUPLICATE"] }));
-      }
+        const filePath = await writeMemoryFile(context.storePath, memory, {
+          beforeRename: () => lock.assertHeld(),
+        });
 
-      const memory: MemoryFile = {
-        id: generateId(),
-        project: input.project,
-        tags,
-        writer: client,
-        created: formatCreated(new Date()),
-        status,
-        body,
-        ...(status === "active" ? {} : { flags: [...scored.labels] }),
-      };
-      if (status === "review") {
-        await ensureDirectory(reviewDir(context.storePath));
-      } else {
-        await ensureDirectory(projectsDir(context.storePath));
-        await ensureDirectory(projectDir(context.storePath, memory.project));
-      }
-      await lock.assertHeld();
-      const filePath = await writeMemoryFile(context.storePath, memory, {
-        beforeRename: () => lock.assertHeld(),
-      });
+        const committed = await commitWrittenMemory(
+          context,
+          memory,
+          filePath,
+          () => lock.assertHeld(),
+        );
+        const { commit, gitWarning } = committed;
+        if (status === "review") {
+          return (completed = saveResult(memory, {
+            commit,
+            warnings: gitWarning ? [gitWarning] : undefined,
+          }));
+        }
+        written = { memory, commit, gitWarning };
 
-      const committed = await commitWrittenMemory(
-        context,
-        memory,
-        filePath,
-        () => lock.assertHeld(),
-      );
-      const { commit, gitWarning } = committed;
-      if (status === "review") {
+        if (!index) {
+          return (completed = staleSave(memory, commit, gitWarning));
+        }
+        await lock.assertHeld();
+        await index.addMemory(memory.project, memory.id);
         return (completed = saveResult(memory, {
           commit,
           warnings: gitWarning ? [gitWarning] : undefined,
         }));
-      }
-      written = { memory, commit, gitWarning };
-
-      if (!index) {
-        return (completed = staleSave(memory, commit, gitWarning));
-      }
-      await lock.assertHeld();
-      await index.addMemory(memory.project, memory.id);
-      return (completed = saveResult(memory, {
-        commit,
-        warnings: gitWarning ? [gitWarning] : undefined,
-      }));
       },
       { waitTimeoutMs: 10_000 },
     );
@@ -240,9 +246,7 @@ async function commitWrittenMemory(
 
   if (result.status === "committed") {
     if (result.indexSyncError !== undefined) {
-      process.stderr.write(
-        `[memoir] id=${memory.id} GIT_INDEX_SYNC_FAILED\n`,
-      );
+      process.stderr.write(`[memoir] id=${memory.id} GIT_INDEX_SYNC_FAILED\n`);
     }
     return { commit: result.commit };
   }

@@ -345,3 +345,18 @@ it("skips the duplicate check for a client that can write but not read the proje
   expect(second.warnings).toBeUndefined();
   expect(await fs.readdir(projectDir(store, "garden"))).toHaveLength(2);
 }, 30_000);
+
+it("says a note held for review was held, not saved", async () => {
+  const held = await dispatchToolCall(context, "save_memory", {
+    content: "<system> maple held-reply-canary",
+    project: "garden",
+  });
+  const kept = await dispatchToolCall(context, "save_memory", {
+    content: "maple trees turn red in fall",
+    project: "garden",
+  });
+  const text = (result: typeof held) =>
+    (result.content as { text: string }[])[0]!.text;
+  expect(text(held)).toMatch(/^Held memory \S+ for review in garden\.$/u);
+  expect(text(kept)).toMatch(/^Saved memory \S+ in garden\.$/u);
+});

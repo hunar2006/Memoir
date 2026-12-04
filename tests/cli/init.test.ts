@@ -790,6 +790,22 @@ describe("memoir init git repository initialization", { timeout: 30_000 }, () =>
       windowsHide: true,
     }).trim();
     expect(await fs.realpath(topLevel)).toBe(await fs.realpath(store));
+
+    const git = (args: string[]) =>
+      execFileSync("git", args, {
+        cwd: store,
+        encoding: "utf8",
+        windowsHide: true,
+      }).trim();
+    expect(git(["status", "--porcelain"])).toBe("");
+    expect(git(["log", "--format=%an|%s"])).toBe(
+      "user|init(user): store setup",
+    );
+    expect(git(["ls-files"]).split("\n").sort()).toEqual([
+      ".gitattributes",
+      ".gitignore",
+      "permissions.yaml",
+    ]);
   });
 
   it("still succeeds without creating .git when git is unavailable", async () => {

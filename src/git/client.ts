@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   formatAdoptCommitMessage,
+  INIT_COMMIT_MESSAGE,
   formatApproveCommitMessage,
   formatAuthorIdentity,
   formatCatchupCommitMessage,
@@ -363,7 +364,10 @@ const FS_RETRY_DELAYS_MS: readonly number[] = [
   20, 40, 60, 80, 120, 160, 200, 250,
 ];
 
-async function renameWithRetry(fromPath: string, toPath: string): Promise<void> {
+async function renameWithRetry(
+  fromPath: string,
+  toPath: string,
+): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       await fs.rename(fromPath, toPath);
@@ -507,7 +511,8 @@ function isSafeConfigSubsection(subsection: string): boolean {
 async function inspectInitConfig(
   gitDirPath: string,
 ): Promise<
-  { readonly trivial: true; readonly ignoreCase: boolean } | { readonly trivial: false }
+  | { readonly trivial: true; readonly ignoreCase: boolean }
+  | { readonly trivial: false }
 > {
   const worktreeCfg = await pathExistsOnDisk(
     path.join(gitDirPath, "config.worktree"),
@@ -549,7 +554,10 @@ async function inspectInitConfig(
       return { trivial: false };
     }
     const key = trimmed.slice(0, eqIdx).trim().toLowerCase();
-    const val = trimmed.slice(eqIdx + 1).trim().toLowerCase();
+    const val = trimmed
+      .slice(eqIdx + 1)
+      .trim()
+      .toLowerCase();
     if (!BENIGN_TRIVIAL_CORE_KEYS.has(key)) {
       return { trivial: false };
     }
@@ -569,12 +577,16 @@ async function inspectInitConfig(
 
 function isTruthyGitConfigValue(value: string): boolean {
   const norm = value.trim().toLowerCase();
-  return norm !== "" && norm !== "false" && norm !== "no" && norm !== "off" && norm !== "0";
+  return (
+    norm !== "" &&
+    norm !== "false" &&
+    norm !== "no" &&
+    norm !== "off" &&
+    norm !== "0"
+  );
 }
 
-function parseAndAuditLocalConfig(
-  stdout: string,
-):
+function parseAndAuditLocalConfig(stdout: string):
   | {
       readonly ok: true;
       readonly overrides: readonly string[];
@@ -988,7 +1000,11 @@ export class StoreGit {
     resolvedStore: string,
     gitDirPath: string,
   ): Promise<
-    | { readonly ok: true; readonly realStore: string; readonly realGitDir: string }
+    | {
+        readonly ok: true;
+        readonly realStore: string;
+        readonly realGitDir: string;
+      }
     | { readonly ok: false; readonly error: GitError }
   > {
     let gitDirStat: Awaited<ReturnType<typeof fs.lstat>>;
@@ -3315,6 +3331,38 @@ export class StoreGit {
           identity,
           message,
           beforeCommit: input.beforeCommit,
+        }),
+    );
+  }
+
+  /** Commits the files `memoir init` writes, authored by `user`. */
+  async commitInit(
+    storePath: string,
+    filePaths: readonly string[],
+  ): Promise<GitCommitResult> {
+    const resolvedStore = await assertStoreDirectoryExists(storePath);
+    const identity = formatAuthorIdentity("user", { allowReserved: true });
+    const inspected = await Promise.all(
+      filePaths.map((filePath) =>
+        inspectStoreFilePath(resolvedStore, filePath),
+      ),
+    );
+
+    const probeState = await this.probeOrFail();
+    if (probeState.state === "unavailable") {
+      return { status: "unavailable" };
+    }
+    if (probeState.state === "failed") {
+      return { status: "failed", error: probeState.error };
+    }
+
+    return this.withWorkspaceOrFail(
+      (error) => ({ status: "failed", error }),
+      (workspace) =>
+        this.commitWithWorkspace(resolvedStore, workspace, {
+          expectedPresentPaths: inspected,
+          identity,
+          message: INIT_COMMIT_MESSAGE,
         }),
     );
   }

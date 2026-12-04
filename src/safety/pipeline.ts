@@ -117,10 +117,12 @@ function hasNonPlaceholderAssignment(text: string): boolean {
 // documentation placeholder; real tokens never look like that. Anything appended, mixed
 // or split keeps the original refusal because the lookahead forbids every body character.
 const TOKEN_PLACEHOLDER_RE =
-  /\b(?:gh[pousr]_|sk-|xox[abprs]-|AKIA|ASIA|AIza|[sp]k_(?:live|test)_)([A-Za-z0-9])\1{7,}(?![A-Za-z0-9_-])/gu;
+  /\b(?:gh[pousr]_|sk-|xox[abprs]-|AKIA|ASIA|AIza|[sp]k_(?:live|test)_)([A-Za-z0-9])\1{7,}(?![A-Za-z0-9_-])|\b(?:AKIA|ASIA)[A-Z0-9]{9}EXAMPLE\b/gu;
 
 export function scrubTokenPlaceholders(text: string): string {
-  return text.replace(TOKEN_PLACEHOLDER_RE, (m) => placeholderReplacement(m.length));
+  return text.replace(TOKEN_PLACEHOLDER_RE, (m) =>
+    placeholderReplacement(m.length),
+  );
 }
 
 function detectSecrets(rawText: string, into: Set<string>): void {
@@ -138,6 +140,28 @@ function detectSecrets(rawText: string, into: Set<string>): void {
   if (sawAssignment && hasNonPlaceholderAssignment(text)) {
     into.add("secret:assignment");
   }
+}
+
+const WRAPPED_TOKEN_RE = /([A-Za-z0-9_-])\n([A-Za-z0-9_-])/gu;
+const HEX_RUN_RE = /\b(?:[0-9a-fA-F]{2}){16,}\b/gu;
+const PRINTABLE_ASCII_RE = /^[\x20-\x7e]+$/u;
+
+/** Copies of the text that undo common wrapping and encoding, scanned for secrets too (D-65). */
+function decodedViews(text: string): string[] {
+  const views = [text.replace(WRAPPED_TOKEN_RE, "$1$2")];
+  try {
+    views.push(
+      decodeURIComponent(text.replace(/%(?![0-9a-fA-F]{2})/gu, "%25")),
+    );
+  } catch {
+    // Malformed UTF-8 escapes: nothing to decode.
+  }
+  for (const [hex] of text.matchAll(HEX_RUN_RE)) {
+    const decoded = Buffer.from(hex, "hex").toString("latin1");
+    // Hashes and checksums decode to binary; only text-shaped bytes can hide a token.
+    if (PRINTABLE_ASCII_RE.test(decoded)) views.push(decoded);
+  }
+  return views.filter((view) => view !== text);
 }
 
 export interface ScoredMemory {
@@ -170,7 +194,12 @@ export function scoreMemory({
   );
   const prepared = prepareHeuristicText(normalized);
   const secretLabels = new Set<string>();
-  for (const text of [prepared.body, normalized, ...tags]) {
+  for (const text of [
+    prepared.body,
+    normalized,
+    ...tags,
+    ...decodedViews(normalized),
+  ]) {
     detectSecrets(text, secretLabels);
   }
   if (secretLabels.size > 0) {

@@ -511,3 +511,61 @@ describe("token placeholders (tune-0015 follow up)", () => {
     expect(scoreMemory({ content }).secretLabels).not.toEqual([]);
   });
 });
+
+describe("wrapped and encoded secrets (D-65)", () => {
+  // Real-shaped tokens are built at runtime so no whole token sits in the repo.
+  const github = "ghp_" + "A1b2C3d4E5f6G7h8I9j0" + "K1l2M3n4O5p6Q7r8";
+  const slack = "xoxb-" + "1444706242-1404776412-" + "IVvwKzT6MCFmDnUN";
+  const google = "AIza" + "ZuJVqhiwBqipolmDtSyV" + "Kraa7lE2StxWa4v";
+  const refused = (content: string) =>
+    scoreMemory({ content }).secretLabels.length > 0;
+
+  it("refuses a token split by a line break", () => {
+    expect(
+      refused(`bot token:\n${slack.slice(0, 20)}\n${slack.slice(20)}`),
+    ).toBe(true);
+  });
+
+  it("refuses a key behind URL encoding", () => {
+    expect(
+      refused(
+        `https://x.example/r?u=https%3A%2F%2Fapi.example%3Fkey%3D${google}`,
+      ),
+    ).toBe(true);
+  });
+
+  it("refuses a token written as hex", () => {
+    expect(refused(`backup: ${Buffer.from(github).toString("hex")}`)).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ["a git commit hash", "cut from 9f2c4e7b1a0d3f6e8c5b2a1d4e7f0a3b6c9d2e5f"],
+    ["a sha256 checksum", "sha256 " + "3a7bd3e2".repeat(8)],
+    [
+      "the AWS docs example key id",
+      "AWS docs use " + "AKIAIOSFO" + "DNN7EXAMPLE",
+    ],
+    ["a stray percent sign", "growth was 40% then 100%%"],
+  ])("keeps %s", (_name, content) => {
+    expect(refused(content)).toBe(false);
+  });
+
+  it("does not flag a query key whose value is a readable slug", () => {
+    const result = score(
+      "Docs: https://docs.example.org/guide?section=auth&key=installation-steps-windows",
+    );
+    expect(result.labels).not.toContain("query-secret-param");
+    expect(result.labels).not.toContain("url-secret-query");
+  });
+
+  it("still flags a query key with a secret-shaped or secret-named value", () => {
+    expect(score("https://x.example/a?key=${API_KEY}").labels).toContain(
+      "query-secret-param",
+    );
+    expect(
+      score("https://x.example/a?key=read-me&q=send-token").labels,
+    ).toContain("url-secret-query");
+  });
+});
