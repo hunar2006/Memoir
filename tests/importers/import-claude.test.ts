@@ -143,7 +143,7 @@ describe("memoir import claude", { timeout: 30_000 }, () => {
     );
     expect(
       (await run(["chatgpt", "x.zip", "--project", "garden"])).err,
-    ).toContain("[memoir] NOT_IMPLEMENTED");
+    ).toContain("[memoir] NOT_FOUND");
     expect(await listDir(projectDir(store, "garden"))).toEqual([]);
   });
 
