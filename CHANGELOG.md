@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.1.0 (2026-12-04)
+
+First release. One local memory shared by Claude Desktop, Claude Code, Cursor and Codex.
+
+- MCP stdio server with four tools: `save_memory`, `search_memory`, `get_project`, `list_memories`.
+- Memories are markdown files in a folder you own, indexed with SQLite full text search.
+- `permissions.yaml` controls what each tool can read and write, per project. Missing or broken means everything is denied.
+- Every save is checked: secrets are refused, likely attacks are flagged or held in a review folder no tool can read, and every recalled memory is marked with its writer and status.
+- Git history: one commit per save, authored by the tool that made it. Works without git, minus history.
+- CLI: `memoir init`, `memoir approve`, `memoir import claude`, `memoir reindex`.
+- Held out results for the pattern checks are in the README, stated as measured.
+
+Not in this release: importing a ChatGPT data export (the safe ZIP reader is built; which parts become memories is still open).
