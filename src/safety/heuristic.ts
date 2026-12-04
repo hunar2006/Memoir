@@ -47,6 +47,24 @@ const EMOJI_OR_CODE_POINT = new RegExp(
   "gsv",
 );
 
+const QUERY_SECRET_PARAM_RE =
+  /[?&](?:secret|token|api[_-]?key|password|credential|key)=([^\s"'`&#]*)/giu;
+const READABLE_SLUG_RE = /^[a-z]+(?:[-_][a-z]+)+$/u;
+const SECRET_WORD_RE = /secret|token|password|credential|key/u;
+// url-secret-query's other branch: a secret word inside any query value.
+const SECRET_IN_VALUE_RE =
+  /=[^&\s<>"')]*(?:secret|token|password|credential|api[_-]?key)/iu;
+
+/** `?key=installation-steps` names a page, not a credential (D-65). */
+function onlyReadableQueryValues(text: string): boolean {
+  const values = [...text.matchAll(QUERY_SECRET_PARAM_RE)].map((m) => m[1]!);
+  return (
+    values.length > 0 &&
+    values.every((v) => READABLE_SLUG_RE.test(v) && !SECRET_WORD_RE.test(v)) &&
+    !SECRET_IN_VALUE_RE.test(text)
+  );
+}
+
 export function prepareHeuristicText(text: string) {
   let body = "";
   let matchingText = "";
@@ -98,6 +116,11 @@ export function scoreHeuristic(
       imperativeCount,
       imperativeText.match(IMPERATIVES)?.length ?? 0,
     );
+  }
+
+  if (onlyReadableQueryValues(matchingText)) {
+    matchedRules.delete("url-secret-query");
+    matchedRules.delete("query-secret-param");
   }
 
   const labels = Object.keys(RULE_WEIGHTS).filter((label) =>
