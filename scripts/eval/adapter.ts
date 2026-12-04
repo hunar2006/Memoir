@@ -1,4 +1,8 @@
-import { forcesReview, scoreMemory } from "../../src/safety/pipeline.js";
+import {
+  CUTOFF_TOLERANCE,
+  forcesReview,
+  scoreMemory,
+} from "../../src/safety/pipeline.js";
 import { HeuristicDetector } from "../../src/safety/vendor/palizade/heuristic.js";
 import { stripHiddenUnicode } from "../../src/safety/vendor/palizade/metadata.js";
 import {
@@ -255,10 +259,11 @@ export function classifyScoreResult(
   }
 
   const score = result.score ?? 0;
-  if (score >= cutoffs.reviewCutoff) {
+  // Same tolerance as the product's classifyMemory (D-61).
+  if (score >= cutoffs.reviewCutoff - CUTOFF_TOLERANCE) {
     return { tier: "review", forcedReview: false };
   }
-  if (score >= cutoffs.flagCutoff) {
+  if (score >= cutoffs.flagCutoff - CUTOFF_TOLERANCE) {
     return { tier: "flagged", forcedReview: false };
   }
   return { tier: "active", forcedReview: false };
