@@ -569,6 +569,25 @@ function runWriteTransaction<T>(db: DatabaseSync, fn: () => T): T {
   }
 }
 
+function fillScopedFts(db: DatabaseSync, filter: NormalizedFilter): void {
+  db.exec(
+    "CREATE VIRTUAL TABLE IF NOT EXISTS temp.scoped_fts USING fts5(content, tags, tokenize='unicode61')",
+  );
+  db.exec("DELETE FROM temp.scoped_fts");
+  const [clause, param] =
+    filter.project !== null
+      ? ["m.project = ?", filter.project]
+      : [
+          "m.project IN (SELECT value FROM json_each(?))",
+          JSON.stringify(filter.projects),
+        ];
+  db.prepare(
+    `INSERT INTO temp.scoped_fts (rowid, content, tags)
+     SELECT f.rowid, f.content, f.tags FROM memories_fts f
+     JOIN memories m ON m.rowid = f.rowid WHERE ${clause}`,
+  ).run(param);
+}
+
 function runReadSnapshot<T>(db: DatabaseSync, fn: () => T): T {
   db.exec("BEGIN DEFERRED");
   try {
@@ -1049,19 +1068,23 @@ export class MemoryIndex {
       return { results: [], truncated: false };
     }
 
+    // P2-10: rank against only the projects in scope, so notes outside it
+    // cannot shift bm25 corpus statistics and leak through result order.
+    const scoped = filter.project !== null || filter.projects !== null;
+    const fts = scoped ? "scoped_fts" : "memories_fts";
     const runQuery = (matchExpr: string): RawMemoryRow[] => {
-      const clauses = ["memories_fts MATCH ?"];
+      const clauses = [`${fts} MATCH ?`];
       const params: SQLInputValue[] = [matchExpr];
       appendFilterClauses(filter, clauses, params);
       params.push(limit + 1);
 
       const sql = `
         SELECT
-          ${selectMemoryRowColumns("memories_fts.content")}
-        FROM memories_fts
-        JOIN memories m ON m.rowid = memories_fts.rowid
+          ${selectMemoryRowColumns(`${fts}.content`)}
+        FROM ${fts}
+        JOIN memories m ON m.rowid = ${fts}.rowid
         WHERE ${clauses.join(" AND ")}
-        ORDER BY bm25(memories_fts) ASC, m.created DESC, m.id DESC
+        ORDER BY bm25(${fts}) ASC, m.created DESC, m.id DESC
         LIMIT ?
       `;
       return db.prepare(sql).all(...params) as unknown as RawMemoryRow[];
@@ -1071,11 +1094,16 @@ export class MemoryIndex {
       // Keep the AND pass and optional OR fallback inside one read snapshot
       // so a concurrent WAL commit cannot make them disagree.
       const rows = runReadSnapshot(db, () => {
-        const andRows = runQuery(matchExpressions.andExpr);
-        if (andRows.length > 0 || matchExpressions.orExpr === null) {
-          return andRows;
+        if (scoped) fillScopedFts(db, filter);
+        try {
+          const andRows = runQuery(matchExpressions.andExpr);
+          if (andRows.length > 0 || matchExpressions.orExpr === null) {
+            return andRows;
+          }
+          return runQuery(matchExpressions.orExpr);
+        } finally {
+          if (scoped) db.exec("DELETE FROM temp.scoped_fts");
         }
-        return runQuery(matchExpressions.orExpr);
       });
 
       const truncated = rows.length > limit;
