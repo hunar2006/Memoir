@@ -44,6 +44,21 @@ describe("splitClaudeMemoryText (D-38)", () => {
       ["indented first", "plain"],
     ],
     ["a marker without text is not an item", "-\n- \nreal", ["real"]],
+    [
+      "a lone marker followed by an indented line drops the marker without a leading newline",
+      "-\n  continuation\n1.\n\tsecond",
+      ["continuation", "second"],
+    ],
+    [
+      "underlined (setext) headings are skipped",
+      "Title\n====\nWork\n----\n- Uses pnpm",
+      ["Uses pnpm"],
+    ],
+    [
+      "underlined (setext) headings with CRLF are skipped",
+      "Work\r\n----\r\nTitle\r\n====\r\n- Uses pnpm\r\n",
+      ["Uses pnpm"],
+    ],
   ])("%s", (_name, input, expected) => {
     expect(splitClaudeMemoryText(input)).toEqual(expected);
   });
