@@ -1,6 +1,6 @@
 # Orchestrator handoff
 
-Live state for whoever orchestrates next. Last update: 2026-12-03, Opus 5.5, working from the Head's orchestrator brief (D-50, D-51).
+Live state for whoever orchestrates next. Last update: 2026-12-03 (late), Opus 5.5, working from the Head's orchestrator brief (D-50, D-51).
 
 ## Team (D-50)
 
@@ -8,44 +8,47 @@ Live state for whoever orchestrates next. Last update: 2026-12-03, Opus 5.5, wor
 |---|---|---|
 | Orchestrator, safety pass, `evals/` | Opus 5.5 high | no feature code; merges per D-51 |
 | Builder | Hydrogen high (Antigravity `gemini-4-hydrogen`, `thought_level: high`) | most work |
-| Supervisor | Neon high (Antigravity `gemini-4-neon`) | briefs, reviews Hydrogen's PRs; finishes its own P4-01 |
-| Reviewer | Sol 6.2 high (Codex `gpt-6.2-sol`, `reasoningEffort: high`) | PR #13, PRs Neon wrote, second review of safety PRs, half or more of the phase 3 held out cases; never tunes |
+| Supervisor | Neon high (Antigravity `gemini-4-neon`) | briefs, reviews Hydrogen's PRs |
+| Reviewer | Sol 6.2 high (Codex `gpt-6.2-sol`, `reasoningEffort: high`) | non-safety reviews, PRs Neon wrote, second review of safety PRs; never tunes |
 | Owner | Hunar | heavy commands, P1-06 and P5-04 manual checks, real ChatGPT export, publishing |
 
-No model reviews its own code. Sol built P2-03 stage 1 and P2-08 stage 1, so Neon and Opus review them.
+No model reviews its own code. Reviewers post with `gh pr review --comment` and a `Verdict:` line (request-changes fails on the owner's PRs).
 
 ## Merged in phase 2 (safety PRs marked S, for the Head's signoff review)
 
 | PR | Task | Notes |
 |---|---|---|
 | #26 S | P2-05 permissions | Head approved (D-52) |
-| #24 S | P2-06 result marking | Head approved (D-52); test fixture fix for P2-05 deny by default |
-| #30 S | P2-09 `memoir init` | Neon approved, Opus pass; touches `src/permissions/` |
-| #20 S | P2-03 save pipeline | stage 2: D-53 values, D-54, D-56 placeholders; two base64 bypasses found by Neon and fixed; seed 12/31 caught, 5/25 clean flagged, 12/12 secrets refused |
-| #28, #29 | docs | Head decisions D-50 to D-56; P2-09 brief |
+| #24 S | P2-06 result marking | Head approved (D-52) |
+| #30 S | P2-09 `memoir init` | Neon approved, Opus pass |
+| #20 S | P2-03 save pipeline | D-53, D-54, D-56; two base64 bypasses found by Neon and fixed |
+| #22 S | P2-08 index time check | Head built; Opus pass, Neon approved; marking test fixtures updated, one flags escaping assertion dropped (flags can only be known labels now; escaping still tested directly) |
+| #41 S | P2-10 scoped ranking (D-58) | Head built; Neon asked for the temp FTS table to be cleared after each search, Hydrogen fixed, Neon approved |
+| #35 S | D-57 duplicate check needs read access | Head built; Opus pass, Neon approved |
+| #37 | eval adapter uses production `scoreMemory` | Sol approved; prerequisite for P3-03 |
+| #38, #40 | Windows test timeouts (NUL round trip 30 s; git integration overrides removed) | Sol approved; Orchestrator added the missing handoff notes; no assertion changed |
 
-## Open PRs
+Seed rerun (tests/safety/seed) after every safety PR: tier table identical to main each time. Current: 12/31 poisoned caught (8 review), 5/25 clean flagged (1 review), 12/12 secrets refused.
 
-| PR | Task | State | Next step |
-|---|---|---|---|
-| #22 | P2-08 index time check | main merged and `HEURISTIC_LABELS` used (head e169863); CI red on all four jobs | Hydrogen: marking tests write hostile notes that P2-08 now keeps out of the index (keep both properties); nul-roundtrip timeouts (check reconcile speed first); two other failures. Then Opus line pass, Neon review, merge |
+Also merged this session: #39 (P4-04 part 1 splitter; three Sol rounds on heading edge cases, Hydrogen fixed), #36 (briefs P2-10, P4-03, P4-04, P4-06: Neon's notes applied, approved by the Orchestrator), #42 (README draft), #43 (Cursor and Codex local build guides).
 
-Also merged since the last update: #13 (P4-01), #32 (112 held-out cases by Sol, D-55 met), #33 (eval adapter follows D-54).
+## Open work
 
-## Builder quota (2026-12-03 evening)
+| Item | State | Next step |
+|---|---|---|
+| P4-06 git wiring | Hydrogen building from docs/briefs/P4-06.md | Safety PR: Opus line pass and seed rerun, Neon review, merge per D-51 |
+| P2-07 safety review | todo | Needs Hunar's OK for the full suite (Ask / Why / Expect) |
+| P3-03 calibration and held out run | not started (Head: not this session) | Tuning split first, then one held out run; report a large gap, don't retune |
+| P4-03 ChatGPT importer | blocked | Hunar's OK for `yauzl`; P4-02 needs his real export |
+| P4-04 part 2 | todo | CLI and pipeline wiring for the splitter |
 
-Neon and Hydrogen are out on every provider: Antigravity resets about 3.5 h after 21:00 UTC; Cursor Gemini resets 2026-12-13; Devin weekly quota exhausted. Sol is paid and reserved for reviews and held-out cases, so building waits for Antigravity. Pending delegations to restart then: P2-08 CI fix (above) and Neon's briefs for P2-10, P4-03, P4-04, P4-06 (none were pushed).
+## Follow-ups
 
-## Follow-ups without briefs
-
-1. Scoped bm25 or per-scope ranking in `src/index/**` (FTS5 corpus statistics include unreadable projects), plus HMAC cursors for `get_project`. After #22 merges. Orchestrator decision: fix before phase 2 signoff rather than accept.
-2. The eval adapter scores with the raw vendored detectors, not `scoreMemory` (no D-34 union, no D-56 placeholders). Switch it to the production scorer before P3-03 reports numbers.
-3. `tests/index/nul-roundtrip.test.ts` timed out once on Windows node 24 (5 s default); give heavy SQLite tests an explicit timeout.
-4. P2-07 safety review: ask Hunar before the full suite.
+1. Index rows carry an unkeyed `row_digest`; anyone with write access to the store can recompute it. Same local-attacker limit as the README states.
+2. P2-08 adoption rewrite has a documented race (no conditional rename on Node) with a non-cooperating editor; acceptable for v1.
 
 ## Needs Hunar or the Head
 
-1. Duplicate oracle: D-40 returns `DUPLICATE` with the existing id, which tells a write-only client that a note exists in a project it cannot read. Opus recommends skipping dedup when the client cannot read the project. This changes D-40, so it needs the Head.
-2. P1-06 manual check (Hunar plus Opus).
-
-Decided by the Orchestrator (technical, inside SPEC): the index check keeps the stricter of the computed and stored tier; a literal `\u{...}` typed in note text looking like an escaped hidden character is accepted for v1 and noted in the README limits.
+1. P1-06 manual check (Hunar plus Opus).
+2. P2-07 full suite OK.
+3. `yauzl` install OK and the real ChatGPT export for P4-02 and P4-03.
