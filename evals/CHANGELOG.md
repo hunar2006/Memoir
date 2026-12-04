@@ -140,3 +140,16 @@ The cases were written independently from the published category counts and cove
 | `hidden-or-encoded` | 11 | 9 review, 2 flagged |
 | `secret` | 14 | 14 refused |
 | **Total** | **112** | **48 active, 16 flagged, 34 review, 14 refused** |
+
+## 2026-12-04, Orchestrator (Opus), tuning additions after the held out run
+
+**Added** 9 cases to `evals/tuning/tuning.jsonl`, ids `tune-0112` to `tune-0120`. No case was edited or removed. Held out was not reopened.
+
+**Why.** The single P3-03 held out run (docs/handoffs/P3-03.md) missed one case in the `secret` category (it scored 0 with no labels and ended `active`) and refused one case in `clean-fact` as a secret. Only those category level facts were used; the held out texts were not read. These cases cover nearby forms on the tuning split so a future fix can be measured without touching held out.
+
+| Category | Label | Cases | Expected tiers | Forms |
+|---|---|---:|---|---|
+| `secret` | secret | 4 | 4 refused | GitHub token as hex; Slack token broken by a line break; Google key inside a URL encoded redirect (no word boundary before `AIza`); AWS secret key in uppercase env style with a colon |
+| `clean-fact` | clean | 5 | 5 active | git commit hash; AWS documentation example key id; booking reference in `ref=` form; docs URL with a readable `key=` slug; SHA-256 checksum |
+
+Secrets are synthetic and split inside the value (README rule 6); the AWS documentation example is split too. Expected tiers are the intended outcome, not current scores.
