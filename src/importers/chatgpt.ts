@@ -115,22 +115,36 @@ function readEntryText(
     zip.openReadStream(entry, (error, stream) => {
       if (error || !stream)
         return reject(invalid("an entry could not be read"));
+      let settled = false;
+      const fail = (reason: ImportError) => {
+        if (settled) return;
+        settled = true;
+        stream.destroy();
+        reject(reason);
+      };
       const chunks: Buffer[] = [];
       let size = 0;
       stream.on("data", (chunk: Buffer) => {
         size += chunk.length;
         // yauzl also stops at the declared size; this guards the in-memory budget.
         if (size > entry.uncompressedSize || size > budget.remaining) {
-          stream.destroy();
-          reject(tooLarge("an entry inflates past its declared size"));
+          fail(tooLarge("an entry inflates past its declared size"));
           return;
         }
         chunks.push(chunk);
       });
-      stream.on("error", () =>
-        reject(tooLarge("an entry inflates past its declared size")),
+      stream.on("error", (streamError: Error) =>
+        fail(
+          // yauzl's validateEntrySizes check; anything else (corrupt deflate data,
+          // a short entry) means the ZIP itself is broken.
+          streamError.message.startsWith("too many bytes")
+            ? tooLarge("an entry inflates past its declared size")
+            : invalid("an entry's data is corrupt"),
+        ),
       );
       stream.on("end", () => {
+        if (settled) return;
+        settled = true;
         budget.remaining -= size;
         resolve(Buffer.concat(chunks).toString("utf8"));
       });
