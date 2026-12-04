@@ -2,7 +2,12 @@ import fs from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { createStoreGit } from "../git/index.js";
 import { splitClaudeMemoryText } from "../importers/claude-split.js";
-import { ImportError, runImport } from "../importers/run.js";
+import { readZipItems } from "../importers/chatgpt.js";
+import {
+  ImportError,
+  runImport,
+  type ImporterWriter,
+} from "../importers/run.js";
 import { resolveStorePath } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 
@@ -27,7 +32,34 @@ async function readCapped(
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** `memoir import claude [--file <path>] --project <slug> [--dry-run]`. Returns the exit code. */
+const USAGE =
+  "usage: memoir import claude [--file <path>] --project <slug> [--dry-run]" +
+  " | memoir import chatgpt <export.zip> --project <slug> [--dry-run]";
+
+async function readClaudeText(
+  file: string | undefined,
+  io: { stdin?: AsyncIterable<Buffer | string> & { isTTY?: boolean } },
+): Promise<string> {
+  if (file !== undefined) {
+    const handle = await fs.open(file, "r").catch(() => {
+      throw new ImportError("NOT_FOUND", "cannot read --file");
+    });
+    try {
+      return await readCapped(handle.createReadStream());
+    } finally {
+      await handle.close();
+    }
+  }
+  const stdin = io.stdin ?? process.stdin;
+  if (stdin.isTTY)
+    throw new ImportError(
+      "INVALID_INPUT",
+      "pipe the text in, or pass --file <path>",
+    );
+  return readCapped(stdin);
+}
+
+/** `memoir import claude|chatgpt ...` (SPEC 12). Returns the exit code. */
 export async function runImportCommand(
   args: readonly string[],
   io: {
@@ -52,46 +84,34 @@ export async function runImportCommand(
           },
         });
       } catch {
-        throw new ImportError(
-          "INVALID_INPUT",
-          "usage: memoir import claude [--file <path>] --project <slug> [--dry-run]",
-        );
+        throw new ImportError("INVALID_INPUT", USAGE);
       }
     })();
-    const [source] = positionals;
-    if (source === "chatgpt")
-      throw new ImportError(
-        "NOT_IMPLEMENTED",
-        "the ChatGPT importer is not built yet (P4-03)",
-      );
-    if (
-      source !== "claude" ||
-      positionals.length !== 1 ||
-      values.project === undefined
-    )
-      throw new ImportError(
-        "INVALID_INPUT",
-        "usage: memoir import claude [--file <path>] --project <slug> [--dry-run]",
-      );
+    const [source, zipPath] = positionals;
+    if (values.project === undefined)
+      throw new ImportError("INVALID_INPUT", USAGE);
 
-    let text: string;
-    if (values.file !== undefined) {
-      const handle = await fs.open(values.file, "r").catch(() => {
-        throw new ImportError("NOT_FOUND", "cannot read --file");
-      });
-      try {
-        text = await readCapped(handle.createReadStream());
-      } finally {
-        await handle.close();
-      }
-    } else {
-      const stdin = io.stdin ?? process.stdin;
-      if (stdin.isTTY)
-        throw new ImportError(
-          "INVALID_INPUT",
-          "pipe the text in, or pass --file <path>",
+    let importer: ImporterWriter;
+    let items: string[];
+    if (
+      source === "chatgpt" &&
+      positionals.length === 2 &&
+      values.file === undefined
+    ) {
+      importer = "import-chatgpt";
+      const stat = await fs.stat(zipPath!).catch(() => null);
+      if (!stat?.isFile())
+        throw new ImportError("NOT_FOUND", "cannot read the export file");
+      items = await readZipItems(zipPath!);
+      if (items.length === 0)
+        out(
+          "No export entries are selected yet (OQ-19 is open), so nothing is imported.\n",
         );
-      text = await readCapped(stdin);
+    } else if (source === "claude" && positionals.length === 1) {
+      importer = "import-claude";
+      items = splitClaudeMemoryText(await readClaudeText(values.file, io));
+    } else {
+      throw new ImportError("INVALID_INPUT", USAGE);
     }
 
     const store = resolveStorePath();
@@ -99,8 +119,8 @@ export async function runImportCommand(
     await runImport({
       store,
       project: values.project,
-      importer: "import-claude",
-      items: splitClaudeMemoryText(text),
+      importer,
+      items,
       dryRun: values["dry-run"] === true,
       git: createStoreGit({ stderr: (line) => err(line) }),
       out,
