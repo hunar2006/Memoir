@@ -54,6 +54,7 @@ async function save(content: string, tags?: string[], project = "garden") {
     status: string;
     flags: string[];
     searchable: boolean;
+    commit?: string;
     warnings?: string[];
   };
 }
@@ -303,16 +304,24 @@ it("holds both forced and score-based reviews out of all three read tools", asyn
 
 it("deduplicates on the stored body and tag set for active and flagged saves", async () => {
   const active = await save("Maple\r\nnotes", ["one", "two"]);
-  expect(await save("Maple\nnotes", ["two", "one"])).toMatchObject({
-    ...active,
+  const activeExpected = { ...active };
+  delete activeExpected.commit;
+  const activeDup = await save("Maple\nnotes", ["two", "one"]);
+  expect(activeDup).toMatchObject({
+    ...activeExpected,
     warnings: ["DUPLICATE"],
   });
+  expect(activeDup).not.toHaveProperty("commit");
   const flagged = await save("maple\u115F\u200B instructions", ["one", "two"]);
-  expect(await save("maple instructions", ["two", "one"])).toMatchObject({
-    ...flagged,
+  const flaggedExpected = { ...flagged };
+  delete flaggedExpected.commit;
+  const flaggedDup = await save("maple instructions", ["two", "one"]);
+  expect(flaggedDup).toMatchObject({
+    ...flaggedExpected,
     status: "flagged",
     warnings: ["DUPLICATE"],
   });
+  expect(flaggedDup).not.toHaveProperty("commit");
   expect(await fs.readdir(projectDir(store, "garden"))).toHaveLength(2);
   for (const changed of [
     await save("maple instructions", ["one"]),

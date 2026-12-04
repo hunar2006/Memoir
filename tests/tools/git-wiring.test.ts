@@ -11,7 +11,7 @@ import {
   createGitProcessState,
   createStoreGit,
 } from "../../src/git/index.js";
-import { indexFilePath, rebuildIndex } from "../../src/index/index.js";
+import { indexFilePath, openIndex, rebuildIndex } from "../../src/index/index.js";
 import {
   generateId,
   memoryFilePath,
@@ -611,7 +611,7 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     });
   });
 
-  it("still adopts a committed file edited externally and indexed by memoir reindex on next server start", async () => {
+  it("adopts a committed file edited externally during memoir reindex and keeps no-git rebuilds unchanged", async () => {
     const ctx1 = makeContext();
     await ctx1.start();
     vi.stubEnv("MEMOIR_CLIENT", "workbench");
@@ -637,7 +637,7 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
       "utf8",
     );
 
-    // Run `memoir reindex` CLI (unchanged, no git facts).
+    // Run `memoir reindex` CLI (uses git facts under its write lock).
     const reindex = await new Child(
       launchCli(store, undefined, ["reindex"]),
     ).output();
@@ -646,28 +646,23 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
       stdout: "Indexed 1 memories. Skipped 0.\n",
     });
 
-    // Reindex leaves file writer untouched and makes index row match disk.
-    expect(await readMemoryFile(notePath)).toMatchObject({
-      ok: true,
-      memory: { writer: "workbench", body: "Externally edited after commit" },
-    });
-
-    // Next server start decides external from git (differs from last commit), NOT index rows.
-    const ctx2 = makeContext();
-    await ctx2.start();
-
+    // Reindex adopts the modified file as external and commits adopt(external).
     expect(await readMemoryFile(notePath)).toMatchObject({
       ok: true,
       memory: { writer: "external", body: "Externally edited after commit" },
     });
-    const indexed = await ctx2.read((idx) => idx.list({ project: "garden" }));
-    expect(indexed.items).toMatchObject([
-      {
-        id: saved.id,
-        writer: "external",
-        content: "Externally edited after commit",
-      },
-    ]);
+    const reindexIndex = await openIndex(store, { mode: "readonly" });
+    try {
+      expect(reindexIndex.list({ project: "garden" }).items).toMatchObject([
+        {
+          id: saved.id,
+          writer: "external",
+          content: "Externally edited after commit",
+        },
+      ]);
+    } finally {
+      reindexIndex.close();
+    }
 
     const headSubject = (
       await gitCmd(store, ["log", "-1", "--format=%an|%s"])
@@ -676,10 +671,99 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
       `external|adopt(external): ${saved.id} in garden [active]`,
     );
 
-    // Verify rebuildIndex without git still doesn't touch git or writer.
+    // Next server start sees the already-adopted external state with no extra commits.
+    const ctx2 = makeContext();
+    await ctx2.start();
+    const indexed = await ctx2.read((idx) => idx.list({ project: "garden" }));
+    expect(indexed.items).toMatchObject([
+      {
+        id: saved.id,
+        writer: "external",
+        content: "Externally edited after commit",
+      },
+    ]);
     await ctx2.close();
-    await rebuildIndex(store, { logger: () => {} });
-    const count = (await gitCmd(store, ["rev-list", "--count", "HEAD"])).trim();
-    expect(count).toBe("2");
+    expect((await gitCmd(store, ["rev-list", "--count", "HEAD"])).trim()).toBe(
+      "2",
+    );
+
+    // Verify rebuildIndex when git is missing still doesn't touch git or writer.
+    const missingGit = createStoreGit({
+      gitExecutable: path.join(os.tmpdir(), "memoir-missing-git-executable"),
+      processState: createGitProcessState(),
+    });
+    await rebuildIndex(store, { git: missingGit, logger: () => {} });
+    expect((await gitCmd(store, ["rev-list", "--count", "HEAD"])).trim()).toBe(
+      "2",
+    );
+  });
+
+  it("adopts an untracked file with a forged writer on memoir reindex instead of catchup-committing it at server start", async () => {
+    const ctx1 = makeContext();
+    await ctx1.start();
+    await ctx1.close();
+
+    // Drop an untracked file directly on disk claiming writer: claude-code.
+    const forgedNote: MemoryFile = {
+      id: generateId(Date.UTC(2026, 11, 3, 12, 15, 0)),
+      project: "garden",
+      tags: ["untracked"],
+      writer: "claude-code",
+      created: "2026-12-03T12:15:00Z",
+      status: "active",
+      body: "Untracked file with forged writer.",
+    };
+    const forgedPath = await writeMemoryFile(store, forgedNote);
+
+    const reindex = await new Child(
+      launchCli(store, undefined, ["reindex"]),
+    ).output();
+    expect(reindex).toMatchObject({
+      code: 0,
+      stdout: "Indexed 1 memories. Skipped 0.\n",
+    });
+
+    // Immediately after reindex, both disk and index record writer: external.
+    expect(await readMemoryFile(forgedPath)).toMatchObject({
+      ok: true,
+      memory: { writer: "external", body: "Untracked file with forged writer." },
+    });
+    const reindexIndex = await openIndex(store, { mode: "readonly" });
+    try {
+      expect(reindexIndex.list({ project: "garden" }).items).toMatchObject([
+        {
+          id: forgedNote.id,
+          writer: "external",
+          content: "Untracked file with forged writer.",
+        },
+      ]);
+    } finally {
+      reindexIndex.close();
+    }
+
+    // Next server start must not catchup-commit under the forged writer.
+    const ctx2 = makeContext();
+    await ctx2.start();
+    const listed = await ctx2.read((idx) => idx.list({ project: "garden" }));
+    expect(listed.items).toMatchObject([
+      {
+        id: forgedNote.id,
+        writer: "external",
+      },
+    ]);
+    await ctx2.close();
+
+    const logLines = (
+      await gitCmd(store, ["log", "--reverse", "--format=%an|%s"])
+    )
+      .trim()
+      .split(/\r?\n/)
+      .filter((line) => line.length > 0);
+    expect(logLines).toEqual([
+      `external|adopt(external): ${forgedNote.id} in garden [active]`,
+    ]);
+    expect(
+      logLines.some((line) => line.includes("catchup(claude-code)")),
+    ).toBe(false);
   });
 });

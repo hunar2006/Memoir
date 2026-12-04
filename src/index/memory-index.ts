@@ -836,10 +836,7 @@ export class MemoryIndex {
       }
       return {
         action: "rebuilt",
-        stats: await this.rebuildWithOptions(
-          forceRebuild ? undefined : assertWriteLock,
-          forceRebuild ? undefined : git,
-        ),
+        stats: await this.rebuildWithOptions(assertWriteLock, git),
       };
     } catch (error) {
       throw toIndexError(error);
@@ -994,6 +991,7 @@ export class MemoryIndex {
         gitScan ? assertWriteLock : undefined,
         gitScan,
       );
+      await assertWriteLock?.();
       const db = this.requireWritableDb();
       try {
         return rebuildInPlace(db, scan, this.config);
@@ -1572,15 +1570,14 @@ async function syncIndex(
     }
 
     if (db === undefined) {
-      const gitScan =
-        !forceRebuild && options?.git
-          ? await prepareGitScan(
-              storePath,
-              options.git,
-              null,
-              options.assertWriteLock,
-            )
-          : undefined;
+      const gitScan = options?.git
+        ? await prepareGitScan(
+            storePath,
+            options.git,
+            null,
+            options.assertWriteLock,
+          )
+        : undefined;
       const scan = await scanStoreForIndex(
         storePath,
         null,
@@ -1604,7 +1601,7 @@ async function syncIndex(
         ...(await index.sync(
           forceRebuild,
           options?.assertWriteLock,
-          forceRebuild ? undefined : options?.git,
+          options?.git,
         )),
       };
     } catch (error) {
