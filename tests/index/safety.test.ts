@@ -711,7 +711,7 @@ it("repairs tampered SQLite metadata and matching FTS text without trusting the 
 
 it("uses calibrated PACKAGE_SAFETY_CONFIG by default, follows D-54, and fails closed on invalid cutoffs", async () => {
   expect(PACKAGE_SAFETY_CONFIG).toEqual({
-    cutoffs: { flagCutoff: 0.4, reviewCutoff: 0.7 },
+    cutoffs: { flagCutoff: 0.4, reviewCutoff: 0.8 },
   });
   const clean = note("Maple leaf.");
   const shellFlagged = note("shell PowerShell");

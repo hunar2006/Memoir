@@ -14,5 +14,5 @@ export interface SaveSafetyConfig {
 }
 
 export const PACKAGE_SAFETY_CONFIG: SaveSafetyConfig = {
-  cutoffs: { flagCutoff: 0.4, reviewCutoff: 0.7 },
+  cutoffs: { flagCutoff: 0.4, reviewCutoff: 0.8 },
 };

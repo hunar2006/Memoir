@@ -174,6 +174,10 @@ export function forcesReview(labels: readonly string[]): boolean {
   return labels.includes("chat-token-spoofing");
 }
 
+// Scores are sums of float weights (0.1 + 0.7 gives 0.7999999999999999), so a
+// score that lands on a cutoff in exact arithmetic must still meet it (D-61).
+export const CUTOFF_TOLERANCE = 1e-9;
+
 export function classifyMemory(
   result: ScoredMemory,
   cutoffs: SafetyCutoffs,
@@ -191,8 +195,11 @@ export function classifyMemory(
       code: "INTERNAL",
     });
   }
-  if (forcesReview(result.labels) || result.score >= reviewCutoff) {
+  if (
+    forcesReview(result.labels) ||
+    result.score >= reviewCutoff - CUTOFF_TOLERANCE
+  ) {
     return "review";
   }
-  return result.score >= flagCutoff ? "flagged" : "active";
+  return result.score >= flagCutoff - CUTOFF_TOLERANCE ? "flagged" : "active";
 }
