@@ -36,7 +36,7 @@ Also merged this session: #39 (P4-04 part 1 splitter; three Sol rounds on headin
 
 | Item | State | Next step |
 |---|---|---|
-| P4-06 git wiring | Hydrogen building from docs/briefs/P4-06.md | Safety PR: Opus line pass and seed rerun, Neon review, merge per D-51 |
+| P4-06 git wiring | merged (PR #45, safety S) | Opus pass found a forged-writer path via reindex then start (fixed: reindex uses git facts, brief corrected in #46); Neon found a CI-red duplicate test (fixed, stricter); seed unchanged |
 | P2-07 safety review | todo | Needs Hunar's OK for the full suite (Ask / Why / Expect) |
 | P3-03 calibration and held out run | not started (Head: not this session) | Tuning split first, then one held out run; report a large gap, don't retune |
 | P4-03 ChatGPT importer | blocked | Hunar's OK for `yauzl`; P4-02 needs his real export |
@@ -52,3 +52,9 @@ Also merged this session: #39 (P4-04 part 1 splitter; three Sol rounds on headin
 1. P1-06 manual check (Hunar plus Opus).
 2. P2-07 full suite OK.
 3. `yauzl` install OK and the real ChatGPT export for P4-02 and P4-03.
+
+## Process note
+
+PR #46 (docs only, brief correction) merged before its CI registered: my merge-on-green watcher treated "no checks reported" as passing. Main CI was run by hand afterwards and passed. Watchers must wait for checks to appear, not just for "pending" to clear.
+
+Session end (2026-12-03): no delegates running. Next builder work by priority: P4-04 part 2, then P2-07 once Hunar OKs the full suite. P3-03 and P4-03 wait for the Head and Hunar.
