@@ -1,12 +1,17 @@
 import { constants as fsConstants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
+import { adoptMemoryFrontmatter } from "../store/format.js";
 import {
+  MAX_BODY_CODE_POINTS,
+  MEMORY_REJECTION_CODES,
+  countCodePoints,
   parseMemory,
   projectsDir,
   validateId,
   validateSlug,
-  type MemoryFile,
+  writeFileAtomic,
 } from "../store/index.js";
 import { INDEX_ERROR_CODES, IndexError } from "./errors.js";
 import { sha256Bytes, sha256Text } from "./hash.js";
@@ -16,9 +21,13 @@ import {
   type SkipLogDetails,
 } from "./log.js";
 import { memoryRelativePath } from "./paths.js";
+import { areKnownFlags, type ScanSafety } from "./safety.js";
 import type { IndexLogger, IndexedMemoryStatus } from "./types.js";
 
-const UTF8_STRICT_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF8_STRICT_DECODER = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: true,
+});
 const OPEN_READ_FLAGS =
   fsConstants.O_RDONLY |
   (fsConstants.O_NOFOLLOW ?? 0) |
@@ -131,11 +140,21 @@ async function verifyDirectChildDirectory(
 }
 
 type VerifiedFileReadResult =
-  | { readonly ok: true; readonly rawBytes: Buffer; readonly mtime: number }
+  | { readonly ok: true; readonly rawBytes: Buffer; readonly stat: BigIntStats }
   | {
       readonly ok: false;
-      readonly reason: "missing" | "symlink" | "not_a_file" | "read_failed";
+      readonly reason:
+        "missing" | "symlink" | "not_a_file" | "read_failed" | "changed";
     };
+
+function sameFileVersion(left: BigIntStats, right: BigIntStats): boolean {
+  return (
+    sameFileIdentity(left, right) &&
+    left.size === right.size &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs
+  );
+}
 
 async function readVerifiedFileInProject(
   fullFilePath: string,
@@ -164,11 +183,11 @@ async function readVerifiedFileInProject(
       return { ok: false, reason: "symlink" };
     }
 
-    return {
-      ok: true,
-      rawBytes: await handle.readFile(),
-      mtime: bigIntStatMtimeMs(opened),
-    };
+    const rawBytes = await handle.readFile();
+    const stat = await fs.lstat(fullFilePath, { bigint: true });
+    if (!stat.isFile() || !sameFileVersion(opened, stat))
+      return { ok: false, reason: "changed" };
+    return { ok: true, rawBytes, stat };
   } catch (error) {
     const code = getOsCode(error);
     if (code === "ENOENT") return { ok: false, reason: "missing" };
@@ -180,102 +199,118 @@ async function readVerifiedFileInProject(
   }
 }
 
-function toScannedRecord(
-  memory: MemoryFile,
-  relPath: string,
-  mtime: number,
-  hash: string,
-): ScannedMemoryRecord {
-  return {
-    id: memory.id,
-    project: memory.project,
-    tags: [...memory.tags],
-    writer: memory.writer,
-    created: memory.created,
-    status: memory.status as IndexedMemoryStatus,
-    flags: memory.flags ? [...memory.flags] : [],
-    content: memory.body,
-    path: relPath,
-    mtime,
-    hash,
-    bodyHash: sha256Text(memory.body),
-  };
+type MemorySkip = {
+  readonly ok: false;
+  readonly skip: SkipLogDetails;
+  readonly errorCode: "INVALID_RECORD" | "INDEX_FAILED";
+};
+type MemoryCandidate = Extract<VerifiedFileReadResult, { ok: true }> & {
+  readonly filename: string;
+  readonly realProjectPath: string;
+  readonly projectsPath: string;
+  readonly relativePath: string;
+  readonly id: string;
+  readonly project: string;
+  readonly hash: string;
+  readonly mtime: number;
+};
+
+function invalidRecord(skip: SkipLogDetails): MemorySkip {
+  return { ok: false, errorCode: INDEX_ERROR_CODES.INVALID_RECORD, skip };
 }
 
-type ParseBytesResult =
-  | { readonly ok: true; readonly record: ScannedMemoryRecord }
-  | { readonly ok: false; readonly skip: SkipLogDetails };
-
-function parseVerifiedMemoryBytes(
-  rawBytes: Buffer,
-  mtime: number,
-  projectName: string,
-  expectedId: string,
-  relFilePath: string,
-): ParseBytesResult {
-  const hash = sha256Bytes(rawBytes);
-
+export function checkMemoryCandidate(
+  candidate: MemoryCandidate,
+  safety: ScanSafety,
+):
+  | {
+      readonly ok: true;
+      readonly record: ScannedMemoryRecord;
+      readonly text: string;
+    }
+  | MemorySkip {
   let text: string;
   try {
-    text = UTF8_STRICT_DECODER.decode(rawBytes);
+    text = UTF8_STRICT_DECODER.decode(candidate.rawBytes);
   } catch {
-    return {
-      ok: false,
-      skip: { code: INDEX_SKIP_REASON_CODES.INVALID_UTF8 },
-    };
+    return invalidRecord({ code: INDEX_SKIP_REASON_CODES.INVALID_UTF8 });
   }
 
-  const parsed = parseMemory(text);
+  const parsed = parseMemory(text, { preserveBodyLineEndings: true });
   if (!parsed.ok) {
-    return {
-      ok: false,
-      skip: {
-        code: parsed.error.code,
-        ...(parsed.error.field !== undefined
-          ? { field: parsed.error.field }
-          : {}),
-        ...(parsed.error.line !== undefined ? { line: parsed.error.line } : {}),
-        ...(parsed.error.column !== undefined
-          ? { column: parsed.error.column }
-          : {}),
-      },
-    };
+    if (
+      parsed.error.code === MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED ||
+      parsed.error.code === MEMORY_REJECTION_CODES.INVALID_FLAGS
+    ) {
+      return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
+    }
+    return invalidRecord(parsed.error);
   }
 
   const memory = parsed.memory;
-  if (memory.status === "review") {
-    return {
-      ok: false,
-      skip: {
-        code: INDEX_SKIP_REASON_CODES.REVIEW_STATUS_EXCLUDED,
-        field: "status",
-      },
-    };
+  if (!areKnownFlags(memory.flags ?? [])) {
+    return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
+  }
+  if (memory.id !== candidate.id) {
+    return invalidRecord({
+      code: INDEX_SKIP_REASON_CODES.ID_PATH_MISMATCH,
+      field: "id",
+    });
+  }
+  if (memory.project !== candidate.project) {
+    return invalidRecord({
+      code: INDEX_SKIP_REASON_CODES.PROJECT_PATH_MISMATCH,
+      field: "project",
+    });
+  }
+  if (countCodePoints(memory.body) > MAX_BODY_CODE_POINTS) {
+    return invalidRecord({ code: INDEX_SKIP_REASON_CODES.CONTENT_TOO_LARGE });
   }
 
-  if (memory.id !== expectedId) {
-    return {
-      ok: false,
-      skip: {
-        code: INDEX_SKIP_REASON_CODES.ID_PATH_MISMATCH,
-        field: "id",
-      },
-    };
+  const scored = scoreMemory({
+    content: memory.body,
+    tags: memory.tags,
+    profile: safety.profile,
+  });
+  if (scored.score === null) {
+    return invalidRecord({
+      code: INDEX_SKIP_REASON_CODES.SECRET_DETECTED,
+      labels: scored.secretLabels,
+    });
+  }
+  if (!areKnownFlags(scored.labels)) {
+    return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
+  }
+  const computedStatus = classifyMemory(scored, safety.cutoffs);
+  if (computedStatus === "review" || memory.status === "review") {
+    return invalidRecord({
+      code: INDEX_SKIP_REASON_CODES.REVIEW_REQUIRED,
+      labels: scored.labels,
+    });
   }
 
-  if (memory.project !== projectName) {
-    return {
-      ok: false,
-      skip: {
-        code: INDEX_SKIP_REASON_CODES.PROJECT_PATH_MISMATCH,
-        field: "project",
-      },
-    };
-  }
-
+  // Stored metadata preserves evidence stripped by the save pipeline.
+  const status = memory.status === "flagged" ? "flagged" : computedStatus;
   return {
     ok: true,
-    record: toScannedRecord(memory, relFilePath, mtime, hash),
+    text,
+    record: {
+      id: memory.id,
+      project: memory.project,
+      tags: memory.tags,
+      writer: memory.writer,
+      created: memory.created,
+      status,
+      flags:
+        status === "flagged"
+          ? [...new Set([...(memory.flags ?? []), ...scored.labels])]
+          : [],
+      content: memory.body,
+      path: candidate.relativePath,
+      mtime: candidate.mtime,
+      hash: candidate.hash,
+      bodyHash: sha256Text(memory.body),
+    },
   };
 }
 
@@ -321,18 +356,12 @@ function listProjectFiles(
   );
 }
 
-type MemoryReadResult =
-  | Extract<ParseBytesResult, { ok: true }>
-  | (Extract<ParseBytesResult, { ok: false }> & {
-      readonly errorCode: "INVALID_RECORD" | "INDEX_FAILED";
-    });
-
-export async function readAndParseMemoryFile(
+export async function readMemoryCandidate(
   projects: Extract<DirectoryListing, { ok: true }>,
   project: string,
   id: string,
   listedFiles?: Extract<DirectoryListing, { ok: true }>,
-): Promise<MemoryReadResult> {
+): Promise<MemoryCandidate | MemorySkip> {
   const invalid = validateSlug(project) ?? validateId(id);
   if (invalid !== null) {
     return {
@@ -374,29 +403,94 @@ export async function readAndParseMemoryFile(
         ? INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED
         : read.reason === "not_a_file"
           ? INDEX_SKIP_REASON_CODES.NOT_A_FILE
-          : INDEX_SKIP_REASON_CODES.FILE_READ_FAILED;
+          : read.reason === "changed"
+            ? INDEX_SKIP_REASON_CODES.FILE_CHANGED
+            : INDEX_SKIP_REASON_CODES.FILE_READ_FAILED;
     return {
       ok: false,
       errorCode: INDEX_ERROR_CODES.INDEX_FAILED,
       skip: { code },
     };
   }
-  const result = parseVerifiedMemoryBytes(
-    read.rawBytes,
-    read.mtime,
-    project,
+  return {
+    ...read,
+    filename: path.join(files.realPath, filename),
+    realProjectPath: files.realPath,
+    projectsPath: projects.realPath,
+    relativePath: memoryRelativePath(project, id),
     id,
-    memoryRelativePath(project, id),
+    project,
+    hash: sha256Bytes(read.rawBytes),
+    mtime: bigIntStatMtimeMs(read.stat),
+  };
+}
+
+async function adoptCandidate(
+  candidate: MemoryCandidate,
+  text: string,
+  record: ScannedMemoryRecord,
+  assertWriteLock: () => Promise<void>,
+): Promise<ScannedMemoryRecord | MemorySkip | null> {
+  const bytes = adoptMemoryFrontmatter(
+    candidate.rawBytes,
+    text,
+    record.status,
+    record.flags,
   );
-  return result.ok
-    ? result
-    : { ...result, errorCode: INDEX_ERROR_CODES.INVALID_RECORD };
+  if (bytes === null) return null;
+  const changed = new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  try {
+    await assertWriteLock();
+    const dir = await verifyDirectChildDirectory(
+      candidate.realProjectPath,
+      candidate.projectsPath,
+    );
+    if (!dir.ok || dir.realPath !== candidate.realProjectPath) throw changed;
+    await writeFileAtomic(candidate.filename, bytes, {
+      replacing: true,
+      beforeRename: async () => {
+        await assertWriteLock();
+        const current = await readVerifiedFileInProject(
+          candidate.filename,
+          candidate.realProjectPath,
+        );
+        // shortcut: Node has no conditional rename, so a non-cooperating edit can still race this check.
+        if (
+          !current.ok ||
+          !sameFileVersion(candidate.stat, current.stat) ||
+          !candidate.rawBytes.equals(current.rawBytes)
+        )
+          throw changed;
+      },
+    });
+  } catch (error) {
+    return invalidRecord({
+      code:
+        error === changed
+          ? INDEX_SKIP_REASON_CODES.FILE_CHANGED
+          : INDEX_SKIP_REASON_CODES.ADOPTION_FAILED,
+    });
+  }
+  const written = await readVerifiedFileInProject(
+    candidate.filename,
+    candidate.realProjectPath,
+  );
+  if (!written.ok || !written.rawBytes.equals(bytes)) {
+    return invalidRecord({ code: INDEX_SKIP_REASON_CODES.FILE_CHANGED });
+  }
+  return {
+    ...record,
+    mtime: bigIntStatMtimeMs(written.stat),
+    hash: sha256Bytes(written.rawBytes),
+  };
 }
 
 export async function scanStoreForIndex(
   storePath: string,
-  existingByPath: ReadonlyMap<string, ExistingRowMeta>,
+  existingByPath: ReadonlyMap<string, ExistingRowMeta> | null,
+  safety: ScanSafety,
   logger: IndexLogger,
+  assertWriteLock?: () => Promise<void>,
 ): Promise<StoreScanResult> {
   const recordsToUpsert: ScannedMemoryRecord[] = [];
   const keptPaths = new Set<string>();
@@ -440,32 +534,59 @@ export async function scanStoreForIndex(
     for (const filename of files.names) {
       if (!filename.endsWith(".md")) continue;
       const id = filename.slice(0, -3);
-      const result = await readAndParseMemoryFile(projects, project, id, files);
-      if (!result.ok) {
-        skip(path.posix.join("projects", project, filename), result.skip);
+      const candidate = await readMemoryCandidate(projects, project, id, files);
+      if (!candidate.ok) {
+        skip(path.posix.join("projects", project, filename), candidate.skip);
         continue;
       }
 
-      const { record } = result;
+      const existing = existingByPath?.get(candidate.relativePath);
+      const unchanged =
+        existing?.id === id &&
+        existing.mtime === candidate.mtime &&
+        existing.hash === candidate.hash;
+      const checked = unchanged
+        ? null
+        : checkMemoryCandidate(candidate, safety);
+      if (checked && !checked.ok) {
+        skip(candidate.relativePath, checked.skip);
+        continue;
+      }
       if (seenIds.has(id)) {
-        skip(record.path, {
+        skip(candidate.relativePath, {
           code: INDEX_SKIP_REASON_CODES.DUPLICATE_ID,
           field: "id",
         });
         continue;
       }
-      seenIds.add(id);
-
-      const existing = existingByPath.get(record.path);
-      if (
-        existing?.id === record.id &&
-        existing.mtime === record.mtime &&
-        existing.hash === record.hash
-      ) {
-        keptPaths.add(record.path);
+      if (!checked) {
+        keptPaths.add(candidate.relativePath);
       } else {
+        const external = existingByPath && existing?.hash !== candidate.hash;
+        let record: ScannedMemoryRecord | MemorySkip = checked.record;
+        if (external) {
+          record = { ...record, writer: "external" };
+          if (assertWriteLock) {
+            const adopted = await adoptCandidate(
+              candidate,
+              checked.text,
+              record,
+              assertWriteLock,
+            );
+            if (adopted) record = adopted;
+            else
+              emitSkipLog(logger, candidate.relativePath, {
+                code: INDEX_SKIP_REASON_CODES.ADOPTION_UNSUPPORTED,
+              });
+          }
+        }
+        if ("skip" in record) {
+          skip(candidate.relativePath, record.skip);
+          continue;
+        }
         recordsToUpsert.push(record);
       }
+      seenIds.add(id);
     }
   }
   return { recordsToUpsert, keptPaths, skipped };
