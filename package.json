@@ -1,7 +1,6 @@
 {
   "name": "@hunar2006/memoir",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Local MCP memory server that lets a person's AI tools share one memory, safely.",
   "license": "MIT",
   "author": "Hunar Pasricha",
@@ -25,7 +24,9 @@
   "files": [
     "dist",
     "!dist/**/*.tsbuildinfo",
+    "!dist/eval",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "src/safety/vendor/palizade/LICENSE",
     "src/safety/vendor/palizade/NOTICE"
