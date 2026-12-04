@@ -141,3 +141,5 @@ export function formatApproveCommitMessage(input: ApproveMessageInput): string {
 
   return `approve(user): ${id} to ${project} [flagged]`;
 }
+
+export const INIT_COMMIT_MESSAGE = "init(user): store setup";

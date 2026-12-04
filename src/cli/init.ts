@@ -287,6 +287,15 @@ export async function runInit(
     stderr.write(`[memoir] GIT_FAILED: ${repoResult.error.message}\n`);
     return 1;
   }
+  if (repoResult.status !== "unavailable") {
+    // The store is usable even if this commit fails; the next save commits normally.
+    const commitResult = await git
+      .commitInit(storePath, [".gitignore", ".gitattributes", permPath])
+      .catch(() => ({ status: "failed" as const }));
+    if (commitResult.status === "failed") {
+      stderr.write("[memoir] GIT_FAILED: setup files were not committed\n");
+    }
+  }
 
   if (clientIds.length === 0) {
     stderr.write(
