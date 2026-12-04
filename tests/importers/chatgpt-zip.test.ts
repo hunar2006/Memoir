@@ -24,6 +24,8 @@ interface ZipEntrySpec {
   readonly deflate?: boolean;
   /** Lie about the uncompressed size in both headers. */
   readonly declaredSize?: number;
+  /** Store these bytes as if they were deflated data (method 8). */
+  readonly rawDeflateBody?: Buffer;
 }
 
 function buildZip(entries: readonly ZipEntrySpec[]): Buffer {
@@ -36,10 +38,12 @@ function buildZip(entries: readonly ZipEntrySpec[]): Buffer {
         ? Buffer.from(entry.name, "utf8")
         : entry.name;
     const data = entry.data ?? Buffer.alloc(0);
-    const body = entry.deflate ? zlib.deflateRawSync(data) : data;
+    const body =
+      entry.rawDeflateBody ??
+      (entry.deflate ? zlib.deflateRawSync(data) : data);
     const crc = zlib.crc32(data);
     const size = entry.declaredSize ?? data.length;
-    const method = entry.deflate ? 8 : 0;
+    const method = entry.deflate || entry.rawDeflateBody ? 8 : 0;
     const flags = 0x0800; // UTF-8 names
 
     const local = Buffer.alloc(30);
@@ -248,6 +252,21 @@ describe("ChatGPT ZIP reader (P4-03 stage 1)", { timeout: 30_000 }, () => {
     const { selection, read } = lineSelection();
     await expect(readZipItems(zip, selection)).rejects.toMatchObject({
       code: "ZIP_TOO_LARGE",
+    });
+    expect(read).toEqual([]);
+  });
+
+  it("reports corrupt entry data as INVALID_ZIP, not as a size problem", async () => {
+    const zip = await writeZip([
+      {
+        name: "memories.txt",
+        data: text("Prefers tea over coffee"),
+        rawDeflateBody: Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
+      },
+    ]);
+    const { selection, read } = lineSelection();
+    await expect(readZipItems(zip, selection)).rejects.toMatchObject({
+      code: "INVALID_ZIP",
     });
     expect(read).toEqual([]);
   });
