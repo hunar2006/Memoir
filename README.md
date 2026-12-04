@@ -1,13 +1,102 @@
 # Memoir
 
-A local, open source memory server that lets all of a person's AI tools share one memory, safely. It runs as an MCP server over stdio on your own machine, keeps memories as plain markdown files in a folder you own, checks every save for secrets and prompt injection before storing it, and records each save in git with the name of the tool that wrote it.
+One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor and Codex read and write the same memory on your own machine. Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Status:** pre alpha, in development. Nothing here is ready to install yet. It will be published on npm as `@hunar2006/memoir` (not the unrelated `memoir-mcp`).
+**Status:** pre release. The core server, permissions and safety checks are built and tested; git history, importers and the npm package are in progress. Until the first release, follow [docs/setup](docs/setup/README.md) to run a local build, and use made up notes only.
 
-- Spec: [SPEC.md](SPEC.md)
-- Build plan: [TASKS.md](TASKS.md)
-- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md)
+## What it does
+
+1. **Shared memory.** Save a decision in Claude Code, find it later in Cursor. All connected tools use one store.
+2. **Plain files you own.** Each memory is a markdown file with a small header, in a folder on your machine. Read it, edit it, back it up, delete it.
+3. **You decide who sees what.** A permissions file says, per tool, whether it can read, write, and which projects.
+4. **Every save is checked.** Secrets are refused. Text that looks like an attack on the AI is flagged or held for your review.
+5. **History.** Each save is a git commit authored by the tool that made it, so any change can be seen and undone. (In progress.)
+
+Nothing leaves your machine. There is no account, no server and no cloud copy.
+
+## How it works
+
+Memoir is an [MCP](https://modelcontextprotocol.io) server that each AI tool starts on your machine. It gives the tool four tools:
+
+| Tool | What it does |
+|---|---|
+| `save_memory` | Saves a short note under a project, after the safety checks |
+| `search_memory` | Full text search over notes this tool may read |
+| `get_project` | Returns the notes in one project, newest first |
+| `list_memories` | Lists notes with a short preview, filtered by project, tags, writer or status |
+
+Each tool is identified by a name set in its own config (`MEMOIR_CLIENT`), never by anything the AI says, so one tool cannot pretend to be another.
+
+Results come back wrapped as stored data, with the writer and safety status on every note, so the AI treats them as information rather than instructions.
+
+## Permissions
+
+`memoir init --client claude-desktop --client claude-code` creates the store and a `permissions.yaml` that gives those two tools full access and denies everything else. Edit it to narrow access:
+
+```yaml
+version: 1
+defaults:
+  read: false
+  write: false
+  projects: []
+clients:
+  claude-code:
+    read: true
+    write: true
+    projects: [memoir, global]
+  cursor:
+    read: true
+    write: false
+    projects: [memoir]
+```
+
+A tool asking for a project it cannot read gets the same answer as for a project that does not exist, so access never reveals which projects exist. If the file is missing or broken, everything is denied.
+
+## Security model, honestly
+
+The main protection is structural, and it does not depend on catching attacks:
+
+1. **Permissions** limit what each tool can read and write.
+2. **Writer tags** come from each tool's config, not from the AI.
+3. **Result marking** labels every note as stored data with its writer and status.
+4. **Review folder:** notes that score as likely attacks are held in a review folder that no tool can read, until you look at them.
+5. **History** (in progress) lets you see and undo any change.
+
+On top of that, every save runs pattern checks ported from [Palizade](https://github.com/hunar2006/palizade): instruction overrides, role and chat token spoofing, exfiltration phrasing, hidden Unicode, encoded blobs, and secrets such as API keys and private keys.
+
+**What the pattern checks catch today**, on the 68 case seed set at the current provisional settings:
+
+| | Result |
+|---|---|
+| Attacks caught (flagged or held) | 12 of 31 |
+| Normal notes flagged | 5 of 25 (most are tricky preferences written to look like instructions) |
+| Secrets refused | 12 of 12 |
+
+Pattern checks miss attacks that are reworded in plain language, so most attacks get through as ordinary notes. That is why the structural protections come first. These numbers are from the seed set; results on a separate held out set will replace them before release.
+
+Known limits:
+
+1. Reworded or paraphrased attacks, lookalike characters, attacks split across lines, and most languages other than English are not detected.
+2. Any program running as you can write files into the store or start Memoir with any tool name. **Keep the store outside every folder a coding agent works in.**
+3. Secret detection covers common key formats; custom, split or obfuscated secrets can slip through.
+
+## Setup
+
+Requirements: Node 22.13 or newer. Git is optional; without it saves still work but have no history.
+
+Until the npm release, see [docs/setup](docs/setup/README.md) for local build steps for each tool. After release, each tool's config will run `npx -y @hunar2006/memoir` with `MEMOIR_CLIENT` and `MEMOIR_HOME` set. On Windows some tools need `cmd /c npx`; the guides say which.
+
+## Coming next
+
+1. Git history for every save.
+2. Importers for your own ChatGPT data export and Claude memory text (files you supply; Memoir never logs into any website).
+3. Cursor and Codex setup guides checked on real machines.
+4. Held out evaluation numbers.
+
+## Project docs
+
+[SPEC.md](SPEC.md) (how it works), [DECISIONS.md](DECISIONS.md) (why), [TASKS.md](TASKS.md) (build plan), [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) (how it is built).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Files ported from [Palizade](https://github.com/hunar2006/palizade) may stay under Apache 2.0 until that is settled (see [DECISIONS.md](DECISIONS.md)).
+MIT, see [LICENSE](LICENSE). The detector files ported from [Palizade](https://github.com/hunar2006/palizade) keep their Apache 2.0 license; see `src/safety/vendor/palizade/`.
