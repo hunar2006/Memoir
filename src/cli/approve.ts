@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { createStoreGit } from "../git/index.js";
 import { sha256Text } from "../index/hash.js";
 import { rebuildIndex } from "../index/index.js";
-import { recordApproval } from "../store/approvals.js";
+import { approvalsFilePath, recordApproval } from "../store/approvals.js";
 import {
   formatCreated,
   isValidId,
@@ -84,6 +84,9 @@ export async function runApprove(
           "INVALID_RECORD",
           "approved file failed to parse",
         );
+      const approvalsBefore = await fs
+        .readFile(approvalsFilePath(store))
+        .catch(() => null);
       await recordApproval(
         store,
         id,
@@ -102,6 +105,9 @@ export async function runApprove(
       if (committed.status === "failed") {
         await fs.writeFile(reviewPath, reviewBytes);
         await fs.rm(target, { force: true });
+        if (approvalsBefore === null)
+          await fs.rm(approvalsFilePath(store), { force: true });
+        else await fs.writeFile(approvalsFilePath(store), approvalsBefore);
         throw new ApproveError(
           "GIT_FAILED",
           "commit failed; the memory stays held",
