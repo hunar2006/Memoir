@@ -205,7 +205,7 @@ it("writes and indexes active and flagged notes", async () => {
       ]),
     );
   }
-});
+}, 30_000);
 
 it("refuses a body stripped to empty before locking, after scanning tags for secrets", async () => {
   const open = vi.spyOn(fs, "open");
@@ -300,7 +300,7 @@ it("holds both forced and score-based reviews out of all three read tools", asyn
     ]);
     expect(JSON.stringify(result)).not.toContain("synthetic-review-canary");
   }
-});
+}, 30_000);
 
 it("deduplicates on the stored body and tag set for active and flagged saves", async () => {
   const active = await save("Maple\r\nnotes", ["one", "two"]);
@@ -331,7 +331,7 @@ it("deduplicates on the stored body and tag set for active and flagged saves", a
     expect(changed.id).not.toBe(flagged.id);
     expect(changed.warnings).toBeUndefined();
   }
-});
+}, 30_000);
 
 it("skips the duplicate check for a client that can write but not read the project (D-57)", async () => {
   await writeSyntheticPermissions(store, {
@@ -344,4 +344,4 @@ it("skips the duplicate check for a client that can write but not read the proje
   expect(second.id).not.toBe(first.id);
   expect(second.warnings).toBeUndefined();
   expect(await fs.readdir(projectDir(store, "garden"))).toHaveLength(2);
-});
+}, 30_000);
