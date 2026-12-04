@@ -90,7 +90,7 @@ Done when: a stranger can install from the README alone.
 |---|---|---|---|---|---|---|
 | P6-01 | README with Memoir's own held out eval results (never Palizade numbers) | Small, reviewed by Supervisor | `README.md` | every number traces to a P3-03 report | none | draft (PR #42); held out numbers wait for P3-03 |
 | P6-02 | Per client setup guides, Windows first | Small | `docs/setup/**` | each guide followed on a clean machine | manual | todo |
-| P6-03 | npm package setup: `@hunar2006/memoir` (scoped, so it publishes with `--access public`), `bin` `memoir`, files list | Small, reviewed by Supervisor | `package.json`, `.npmignore` | `pnpm pack` contains only intended files | `pnpm pack --dry-run` | todo |
+| P6-03 | npm package setup: `@hunar2006/memoir` (scoped, so it publishes with `--access public`), `bin` `memoir`, files list | Small, reviewed by Supervisor | `package.json`, `.npmignore` | `pnpm pack` contains only intended files | `pnpm pack --dry-run` | in review (Head) |
 | P6-04 | Stranger install test from README only | Supervisor with owner | `docs/handoffs/**` | install works with no extra help | manual | todo |
 
 Publishing to npm is done by the owner.

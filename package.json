@@ -5,10 +5,31 @@
   "description": "Local MCP memory server that lets a person's AI tools share one memory, safely.",
   "license": "MIT",
   "author": "Hunar Pasricha",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hunar2006/Memoir.git"
+  },
+  "homepage": "https://github.com/hunar2006/Memoir#readme",
+  "bugs": "https://github.com/hunar2006/Memoir/issues",
+  "keywords": [
+    "mcp",
+    "memory",
+    "model-context-protocol",
+    "prompt-injection",
+    "local-first"
+  ],
   "type": "module",
   "bin": {
     "memoir": "dist/cli/main.js"
   },
+  "files": [
+    "dist",
+    "!dist/**/*.tsbuildinfo",
+    "README.md",
+    "LICENSE",
+    "src/safety/vendor/palizade/LICENSE",
+    "src/safety/vendor/palizade/NOTICE"
+  ],
   "engines": {
     "node": ">=22.13"
   },
@@ -18,7 +39,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepack": "pnpm build"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
