@@ -1,4 +1,4 @@
-import { createInterimVendorAdapter, validateCutoffs } from "./adapter.js";
+import { createProductionAdapter, validateCutoffs } from "./adapter.js";
 import { EVAL_ERROR_CODES, EvalError, formatSafeErrorLine } from "./errors.js";
 import { formatReportJson, formatReportText } from "./format.js";
 import { isEvalSplitSelection, loadSplits } from "./loader.js";
@@ -351,7 +351,7 @@ export async function runCli(
     },
   };
   const defaultDir = options.defaultEvalsDirectory ?? defaultEvalsDir();
-  const adapter = options.adapter ?? createInterimVendorAdapter();
+  const adapter = options.adapter ?? createProductionAdapter();
 
   try {
     const parsed = parseCliArgs(argv, defaultDir);

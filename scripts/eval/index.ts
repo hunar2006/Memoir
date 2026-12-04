@@ -3,6 +3,7 @@ export {
   ALLOWED_SECRET_LABELS,
   classifyScoreResult,
   createInterimVendorAdapter,
+  createProductionAdapter,
   INTERIM_ADAPTER_LIMITATIONS,
   isAllowedHeuristicLabel,
   isAllowedSecretLabel,
