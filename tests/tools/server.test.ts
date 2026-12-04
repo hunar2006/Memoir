@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { indexDir, indexFilePath } from "../../src/index/index.js";
+import { indexDir, indexFilePath, rebuildIndex } from "../../src/index/index.js";
 import {
   generateId,
   memoryFilePath,
@@ -288,6 +288,7 @@ describe("MCP stdio", () => {
       flags: [],
       status: "active",
       searchable: true,
+      commit: expect.stringMatching(/^[0-9a-f]{40,64}$/),
     });
     expectError(
       await rpc.call("save_memory", {
@@ -392,6 +393,7 @@ describe("MCP stdio", () => {
     async () => {
       const acl = windowsStoreAcl();
       const record = await seed({ project: "orchard", body: "orchard maple" });
+      await rebuildIndex(store, { logger: () => {} });
       const rpc = await server("workbench");
       try {
         acl("/deny", ":(AD)");
@@ -580,6 +582,7 @@ describe("MCP stdio", () => {
       status: "flagged",
       flags: ["approval-bypass"],
     });
+    await rebuildIndex(store, { logger: () => {} });
     const rpc = await server("workbench");
     const results = await Promise.all([
       rpc.call("search_memory", { query: "maple" }),
@@ -624,6 +627,7 @@ describe("MCP stdio", () => {
       );
     }
     await seed({ project: "other-plot", body: "different query" });
+    await rebuildIndex(store, { logger: () => {} });
     const rpc = await server("workbench");
 
     const rankedResult = success(

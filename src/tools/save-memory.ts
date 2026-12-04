@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { GIT_FAILURE_REASONS, type GitCommitResult } from "../git/index.js";
 import type { MemoryIndex } from "../index/index.js";
 import { canReadProject, canWriteProject } from "../permissions/index.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
@@ -22,7 +23,7 @@ import {
 } from "./errors.js";
 import type { SaveMemoryInput } from "./schemas.js";
 
-type SaveWarning = "DUPLICATE" | "INDEX_STALE";
+type SaveWarning = "DUPLICATE" | "INDEX_STALE" | "GIT_UNAVAILABLE";
 
 function saveResult(
   record: {
@@ -31,19 +32,24 @@ function saveResult(
     status: MemoryStatus;
     flags?: string[];
   },
-  warning?: SaveWarning,
+  options?: {
+    commit?: string;
+    warnings?: readonly SaveWarning[];
+  },
 ) {
   const { id, project, status, flags = [] } = record;
-  const action = warning === "DUPLICATE" ? "Already saved" : "Saved";
+  const warnings = options?.warnings ?? [];
+  const action = warnings.includes("DUPLICATE") ? "Already saved" : "Saved";
   return toolSuccess(
-    `${action} memory ${id} in ${project}.${warning ? ` ${warning}.` : ""}`,
+    `${action} memory ${id} in ${project}.${warnings.length ? ` ${warnings.join(", ")}.` : ""}`,
     {
       id,
       project,
       status,
       flags,
       searchable: status !== "review",
-      ...(warning ? { warnings: [warning] } : {}),
+      ...(options?.commit !== undefined ? { commit: options.commit } : {}),
+      ...(warnings.length > 0 ? { warnings: [...warnings] } : {}),
     },
   );
 }
@@ -83,10 +89,18 @@ export async function saveMemory(
   // D-57: a duplicate hit would reveal notes to a client that cannot read the project.
   const checkDuplicates = canReadProject(permission, input.project);
 
-  let written: MemoryFile | undefined;
+  let written:
+    | {
+        memory: MemoryFile;
+        commit?: string;
+        gitWarning?: "GIT_UNAVAILABLE";
+      }
+    | undefined;
   let completed: ReturnType<typeof saveResult> | undefined;
   try {
-    return await withWriteLock(context.storePath, async (lock) => {
+    return await withWriteLock(
+      context.storePath,
+      async (lock) => {
       let index: MemoryIndex | undefined;
       let existing;
       if (status !== "review") {
@@ -111,7 +125,7 @@ export async function saveMemory(
 
       if (existing) {
         await lock.assertHeld();
-        return (completed = saveResult(existing, "DUPLICATE"));
+        return (completed = saveResult(existing, { warnings: ["DUPLICATE"] }));
       }
 
       const memory: MemoryFile = {
@@ -131,17 +145,37 @@ export async function saveMemory(
         await ensureDirectory(projectDir(context.storePath, memory.project));
       }
       await lock.assertHeld();
-      await writeMemoryFile(context.storePath, memory, {
+      const filePath = await writeMemoryFile(context.storePath, memory, {
         beforeRename: () => lock.assertHeld(),
       });
-      if (status === "review") return (completed = saveResult(memory));
-      written = memory;
 
-      if (!index) return (completed = staleSave(memory));
+      const committed = await commitWrittenMemory(
+        context,
+        memory,
+        filePath,
+        () => lock.assertHeld(),
+      );
+      const { commit, gitWarning } = committed;
+      if (status === "review") {
+        return (completed = saveResult(memory, {
+          commit,
+          warnings: gitWarning ? [gitWarning] : undefined,
+        }));
+      }
+      written = { memory, commit, gitWarning };
+
+      if (!index) {
+        return (completed = staleSave(memory, commit, gitWarning));
+      }
       await lock.assertHeld();
       await index.addMemory(memory.project, memory.id);
-      return (completed = saveResult(memory));
-    });
+      return (completed = saveResult(memory, {
+        commit,
+        warnings: gitWarning ? [gitWarning] : undefined,
+      }));
+      },
+      { waitTimeoutMs: 10_000 },
+    );
   } catch (error) {
     if (completed) {
       process.stderr.write("[memoir] LOCK_RELEASE_FAILED\n");
@@ -149,7 +183,7 @@ export async function saveMemory(
     }
     if (written) {
       context.invalidateIndex();
-      return staleSave(written);
+      return staleSave(written.memory, written.commit, written.gitWarning);
     }
     if (errorCode(error) === LOCK_TIMEOUT_CODE)
       throw new ToolError("LOCK_TIMEOUT");
@@ -158,7 +192,73 @@ export async function saveMemory(
   }
 }
 
-function staleSave(memory: MemoryFile) {
+async function commitWrittenMemory(
+  context: ToolContext,
+  memory: MemoryFile,
+  filePath: string,
+  assertHeld: () => Promise<void>,
+): Promise<{ commit?: string; gitWarning?: "GIT_UNAVAILABLE" }> {
+  let result: GitCommitResult;
+  try {
+    await assertHeld();
+    result =
+      memory.status === "review"
+        ? await context.git.commitHold(context.storePath, {
+            filePath,
+            writer: memory.writer,
+            id: memory.id,
+            project: memory.project,
+            flags: memory.flags,
+            beforeCommit: assertHeld,
+          })
+        : await context.git.commitSave(context.storePath, {
+            filePath,
+            writer: memory.writer,
+            id: memory.id,
+            project: memory.project,
+            status: memory.status,
+            flags: memory.flags,
+            beforeCommit: assertHeld,
+          });
+  } catch (error) {
+    await fs.rm(filePath, { force: true }).catch(() => {});
+    if (errorCode(error) === LOCK_TIMEOUT_CODE || storeUnavailable(error)) {
+      throw error;
+    }
+    throw new ToolError("GIT_FAILED");
+  }
+
+  if (result.status === "failed") {
+    if (result.error.reason === GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE) {
+      process.stderr.write(
+        `[memoir] id=${memory.id} GIT_OUTCOME_INDETERMINATE: commit outcome is unknown\n`,
+      );
+    }
+    await fs.rm(filePath, { force: true }).catch(() => {});
+    throw new ToolError("GIT_FAILED");
+  }
+
+  if (result.status === "committed") {
+    if (result.indexSyncError !== undefined) {
+      process.stderr.write(
+        `[memoir] id=${memory.id} GIT_INDEX_SYNC_FAILED\n`,
+      );
+    }
+    return { commit: result.commit };
+  }
+
+  return { gitWarning: result.warning };
+}
+
+function staleSave(
+  memory: MemoryFile,
+  commit?: string,
+  gitWarning?: "GIT_UNAVAILABLE",
+) {
   process.stderr.write(`[memoir] id=${memory.id} INDEX_STALE\n`);
-  return saveResult(memory, "INDEX_STALE");
+  const warnings: SaveWarning[] = [
+    ...(gitWarning ? [gitWarning] : []),
+    "INDEX_STALE",
+  ];
+  return saveResult(memory, { commit, warnings });
 }

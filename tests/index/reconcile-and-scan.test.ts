@@ -6,6 +6,10 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createGitProcessState,
+  createStoreGit,
+} from "../../src/git/index.js";
+import {
   INDEX_ERROR_CODES,
   INDEX_SKIP_REASON_CODES,
   formatSkipLogLine,
@@ -21,11 +25,13 @@ import {
   memoryFilePath,
   projectDir,
   projectsDir,
+  readMemoryFile,
   reviewDir,
   serializeMemory,
   writeMemoryFile,
   type MemoryFile,
 } from "../../src/store/index.js";
+import { withWriteLock } from "../../src/store/lock.js";
 
 const tempDirs: string[] = [];
 const openHandles: MemoryIndex[] = [];
@@ -971,5 +977,112 @@ describe("reconcile, eligibility rules, hostile paths, and skip logging", () => 
       code: INDEX_ERROR_CODES.INDEX_FAILED,
     });
     expect(identityOverrides).toBe(2);
+  });
+});
+
+// Windows real-git spawns take 1-4s each under parallel suite load.
+describe("startIndex git catchup and 10.1 adoption", { timeout: 30_000 }, () => {
+  it("adopts untracked and modified files from git facts even when index rows already match disk", async () => {
+    const store = await createTempStore("memoir-idx-git-");
+    const git = createStoreGit({ processState: createGitProcessState() });
+
+    const note = makeMemory({
+      id: generateId(Date.UTC(2026, 11, 3, 12, 0, 0)),
+      body: "Baseline note saved with git.",
+    });
+    const notePath = await writeMemoryFile(store, note);
+    const saved = await git.commitSave(store, {
+      filePath: notePath,
+      writer: note.writer,
+      id: note.id,
+      project: note.project,
+      status: "active",
+    });
+    expect(saved.status).toBe("committed");
+
+    // External edit on disk + rebuildIndex (no git facts).
+    await fs.writeFile(
+      notePath,
+      serializeMemory({ ...note, body: "Edited externally before reindex." }),
+      "utf8",
+    );
+    await rebuildIndex(store, { logger: () => {} });
+
+    const started = await withWriteLock(store, (lock) =>
+      startIndex(store, {
+        logger: () => {},
+        assertWriteLock: () => lock.assertHeld(),
+        git,
+      }),
+    );
+    track(started.index);
+
+    expect(started.index.list().items).toMatchObject([
+      {
+        id: note.id,
+        writer: "external",
+        content: "Edited externally before reindex.",
+      },
+    ]);
+    expect(await readMemoryFile(notePath)).toMatchObject({
+      ok: true,
+      memory: { writer: "external" },
+    });
+    const subject = execFileSync("git", ["log", "-1", "--format=%s"], {
+      cwd: store,
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+    expect(subject).toBe(`adopt(external): ${note.id} in alpha [active]`);
+  });
+
+  it("adopts external files on index rebuild while keeping already-committed writers intact", async () => {
+    const store = await createTempStore("memoir-idx-git-rebuild-");
+    const git = createStoreGit({ processState: createGitProcessState() });
+
+    const committed = makeMemory({
+      id: generateId(Date.UTC(2026, 11, 3, 12, 0, 0)),
+      writer: "claude-code",
+      body: "Committed note stays claude-code.",
+    });
+    const committedPath = await writeMemoryFile(store, committed);
+    await git.commitSave(store, {
+      filePath: committedPath,
+      writer: committed.writer,
+      id: committed.id,
+      project: committed.project,
+      status: "active",
+    });
+
+    const untracked = makeMemory({
+      id: generateId(Date.UTC(2026, 11, 3, 12, 1, 0)),
+      writer: "other-tool",
+      body: "Untracked external note.",
+    });
+    const untrackedPath = await writeMemoryFile(store, untracked);
+
+    // Start without a pre-existing SQLite file -> rebuild path with git facts.
+    const started = await withWriteLock(store, (lock) =>
+      startIndex(store, {
+        logger: () => {},
+        assertWriteLock: () => lock.assertHeld(),
+        git,
+      }),
+    );
+    track(started.index);
+
+    const byId = new Map(
+      started.index.list().items.map((item) => [item.id, item]),
+    );
+    expect(byId.get(committed.id)?.writer).toBe("claude-code");
+    expect(byId.get(untracked.id)?.writer).toBe("external");
+    expect(await readMemoryFile(committedPath)).toMatchObject({
+      ok: true,
+      memory: { writer: "claude-code" },
+    });
+    expect(await readMemoryFile(untrackedPath)).toMatchObject({
+      ok: true,
+      memory: { writer: "external" },
+    });
   });
 });

@@ -103,6 +103,7 @@ interface ToolOutputs {
     status: IndexedMemory["status"];
     flags: string[];
     searchable: boolean;
+    commit?: string;
     warnings?: string[];
   };
   search_memory: {

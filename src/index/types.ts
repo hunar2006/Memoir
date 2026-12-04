@@ -1,3 +1,4 @@
+import type { StoreGit } from "../git/index.js";
 import type { SaveSafetyConfig } from "../safety/config.js";
 
 export const INDEX_SCHEMA_VERSION = 2;
@@ -29,6 +30,8 @@ export interface IndexOptions {
   safety?: SaveSafetyConfig;
   /** Reasserts the caller's write lock. Without it, reconcile only updates the index. */
   assertWriteLock?: () => Promise<void>;
+  /** Enables git-backed catchup and 10.1 external adoption when provided. */
+  git?: StoreGit;
   busyTimeoutMs?: number;
   logger?: IndexLogger;
 }

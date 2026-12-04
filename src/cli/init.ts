@@ -3,6 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
+  createGitProcessState,
+  createStoreGit,
+  type StoreGit,
+} from "../git/index.js";
+import {
   permissionsFilePath,
   serializePermissionsTemplate,
   validateAndDeduplicateClientIds,
@@ -33,6 +38,7 @@ export interface InitOptions {
   readonly homeDir?: string;
   readonly stdout?: OutputStream;
   readonly stderr?: OutputStream;
+  readonly git?: StoreGit;
 }
 
 function formatTomlString(value: string): string {
@@ -266,6 +272,20 @@ export async function runInit(
     stderr.write(
       `[memoir] Warning: ${storePath} is inside a git working tree (${gitRoot}). Keep MEMOIR_HOME outside any folder a coding agent works in (SPEC 3 item 7).\n`,
     );
+  }
+
+  const git =
+    options?.git ??
+    createStoreGit({
+      env,
+      stderr: (line) => stderr.write(line),
+      processState: createGitProcessState(),
+    });
+  const repoResult = await git.ensureRepo(storePath);
+  if (repoResult.status === "failed") {
+    await fs.rm(permPath, { force: true }).catch(() => {});
+    stderr.write(`[memoir] GIT_FAILED: ${repoResult.error.message}\n`);
+    return 1;
   }
 
   if (clientIds.length === 0) {
