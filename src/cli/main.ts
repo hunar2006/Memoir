@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import { runInit } from "./init.js";
+import { silenceSqliteExperimentalWarning } from "./warnings.js";
+
+silenceSqliteExperimentalWarning();
 
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
