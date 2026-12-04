@@ -59,6 +59,21 @@ describe("splitClaudeMemoryText (D-38)", () => {
       "Work\r\n----\r\nTitle\r\n====\r\n- Uses pnpm\r\n",
       ["Uses pnpm"],
     ],
+    [
+      "an indented heading ends an open bullet instead of appending to it",
+      "- Parent\n  ## Section\n  Plain memory",
+      ["Parent", "Plain memory"],
+    ],
+    [
+      "an indented colon title ends an open bullet instead of appending to it",
+      "- Parent\n  Section:\n  Plain memory",
+      ["Parent", "Plain memory"],
+    ],
+    [
+      "a four-space-indented lone dash is not a setext underline and drops the marker",
+      "Plain memory\n    -\n    continuation",
+      ["Plain memory", "continuation"],
+    ],
   ])("%s", (_name, input, expected) => {
     expect(splitClaudeMemoryText(input)).toEqual(expected);
   });
