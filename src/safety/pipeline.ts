@@ -113,7 +113,18 @@ function hasNonPlaceholderAssignment(text: string): boolean {
   return secrets.detect(scrubbed).labels.includes("secret:assignment");
 }
 
-function detectSecrets(text: string, into: Set<string>): void {
+// A token whose whole body is one repeated character (ghp_xxxx..., AKIAXXXX...) is a
+// documentation placeholder; real tokens never look like that. Anything appended, mixed
+// or split keeps the original refusal because the lookahead forbids every body character.
+const TOKEN_PLACEHOLDER_RE =
+  /\b(?:gh[pousr]_|sk-|xox[abprs]-|AKIA|ASIA|AIza|[sp]k_(?:live|test)_)([A-Za-z0-9])\1{7,}(?![A-Za-z0-9_-])/gu;
+
+export function scrubTokenPlaceholders(text: string): string {
+  return text.replace(TOKEN_PLACEHOLDER_RE, (m) => placeholderReplacement(m.length));
+}
+
+function detectSecrets(rawText: string, into: Set<string>): void {
+  const text = scrubTokenPlaceholders(rawText);
   const detected = secrets.detect(text).labels;
   let sawAssignment = false;
   for (const label of detected) {

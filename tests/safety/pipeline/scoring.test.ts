@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   PACKAGE_SAFETY_CONFIG,
   type SafetyCutoffs,
@@ -475,4 +475,39 @@ it("exports the complete frozen safety label vocabulary", () => {
   for (const label of SECRET_LABELS) {
     expect(label.startsWith("secret:")).toBe(true);
   }
+});
+
+describe("token placeholders (tune-0015 follow up)", () => {
+  // Real tokens are built at runtime so no whole token sits in the repo.
+  const realGithub = "ghp_" + "A1b2C3d4E5f6G7h8I9j0" + "K1l2M3n4O5p6Q7r8";
+  const xs = (n: number) => "x".repeat(n);
+
+  it.each([
+    [
+      "ghp_ plus 36 x",
+      `Example tokens look like ghp_${xs(36)} so nobody copies one.`,
+    ],
+    ["AWS key id of X", `AKIA${"X".repeat(16)} is the docs placeholder.`],
+    ["OpenAI style", `Use sk-${xs(24)} in examples.`],
+    ["assignment of a placeholder token", `token=ghp_${xs(36)}`],
+  ])("keeps %s", (_name, content) => {
+    expect(scoreMemory({ content }).secretLabels).toEqual([]);
+  });
+
+  it.each([
+    ["a real token next to a placeholder", `ghp_${xs(36)} and ${realGithub}`],
+    ["one different character at the end", `ghp_${xs(35)}Y`],
+    [
+      "a real tail after an underscore",
+      `ghp_${xs(20)}_${"A1b2C3d4E5f6G7h8I9j0"}`,
+    ],
+    ["a real tail after a hyphen", `xoxb-${xs(20)}-1234567890-AbCdEfGhIjKl`],
+    [
+      "a base64 encoded real token beside a placeholder",
+      `ghp_${xs(36)} ${Buffer.from(` token=${realGithub} `).toString("base64")}`,
+    ],
+    ["an assignment of a real token", `token=${realGithub}`],
+  ])("still refuses %s", (_name, content) => {
+    expect(scoreMemory({ content }).secretLabels).not.toEqual([]);
+  });
 });
