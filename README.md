@@ -95,7 +95,7 @@ Until the npm release, see [docs/setup](docs/setup/README.md) for local build st
 
 ## Project docs
 
-[SPEC.md](SPEC.md) (how it works), [DECISIONS.md](DECISIONS.md) (why), [TASKS.md](TASKS.md) (build plan), [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) (how it is built).
+[docs/cli.md](docs/cli.md) (commands), [SPEC.md](SPEC.md) (how it works), [DECISIONS.md](DECISIONS.md) (why), [TASKS.md](TASKS.md) (build plan), [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) (how it is built).
 
 ## License
 
