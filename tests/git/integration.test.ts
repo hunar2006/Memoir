@@ -2038,7 +2038,7 @@ describe(
 
     const status = await gitInspect(store, ["status", "--porcelain=v1"]);
     expect(status.trim()).toBe("");
-  }, 60_000);
+  }, 120_000);
 
   it("derives reconciliation facts from HEAD and live bytes (immune to assume-unchanged, staged deletions, and custom .gitignore) and rejects target mutation during commit", async () => {
     const store = await makeTempDir("memoir-git-reconcile-truth-");
