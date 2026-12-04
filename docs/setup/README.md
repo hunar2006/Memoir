@@ -1,72 +1,111 @@
 # Setup
 
-Status: local build draft (P1-05). Memoir is not on npm yet: `@hunar2006/memoir` is published in phase 6 (P6-03). The Claude Desktop and Claude Code guides show how to run a local build on Windows after P1-04 lands. The Cursor and Codex guides are still npm stubs for later phases.
+Memoir runs on your machine. Each AI tool starts it as an MCP server and they all share one store, a folder of markdown files. These steps build it from source; once it is on npm, steps 1 and 2 go away.
 
-## Guides
+Windows is shown first. On macOS or Linux, use the same commands with `/` paths.
 
-| Client | `MEMOIR_CLIENT` | Guide |
-|---|---|---|
-| Claude Desktop | `claude-desktop` | [claude-desktop.md](claude-desktop.md) |
-| Claude Code | `claude-code` | [claude-code.md](claude-code.md) |
-| Cursor | `cursor` | [cursor.md](cursor.md) |
-| Codex | `codex` | [codex.md](codex.md) |
+## 1. Requirements
 
-The id names the client in `permissions.yaml` and in history. Any value matching `^[a-z0-9][a-z0-9-]{0,39}$` works, except the reserved `import-chatgpt`, `import-claude`, `external` and `user` (SPEC 5). It is a label, not a password: any program on your machine can start Memoir with any id (SPEC 5 item 5).
+1. Node 22.13 or newer: `node --version`
+2. pnpm: `pnpm --version` (install with `npm install -g pnpm` if it is missing)
+3. Git. Memoir works without it, but then saves have no history.
 
-## What every client needs
+## 2. Build
 
-For a local Phase 1 build:
+Pick a folder for the code that has no spaces in its path.
 
-1. Node 22.13 or newer. Check with `node --version`.
-2. pnpm. Check with `pnpm --version`.
-3. Git, optional for Memoir itself but needed for the clone command in each guide. Without it saves still work but have no history (D-28, phase 4). On Windows that means Git for Windows.
-
-Phase 1 builds have no permissions layer and no safety layer. Use a throwaway store with made up notes only. From phase 2 on, an entry for the client in `<store>\permissions.yaml` is needed (SPEC 6); the shipped defaults deny everything. `memoir init --client <id>` will create the store and permissions file (D-31, built in phase 2). The server never creates the store folder or the permissions file.
-
-## Where to keep the store
-
-> **Keep `MEMOIR_HOME` outside any folder a coding agent works in**, such as a repo you open in Claude Code, Cursor or Codex. An agent that can edit files there can write memory files directly instead of going through `save_memory`. Phase 2 adds safety checks for files written outside the server and records their writer as `external` (SPEC 3 item 7, D-29, P2-08).
-
-The default store, used when `MEMOIR_HOME` is unset, is a folder named `Memoir` in your home folder, for example `C:\Users\you\Memoir` (D-23). Do not rely on the default for a local build. If you clone this repository into your home folder with its default folder name, the checkout is also `C:\Users\you\Memoir`, the same path as the default store. The owner's checkout at `C:\Users\hunar\Memoir` has that same collision.
-
-For Phase 1, create a throwaway folder by hand and set `MEMOIR_HOME` to its absolute path in every client. Give every client the same value so they share one memory. The guides use `C:\Users\you\MemoirTestStore` as a neutral example. Choose a different folder if that one is inside a workspace or already has real data.
-
-Writing a Windows path in a config:
-
-1. JSON: double each backslash, `"C:\\Users\\you\\MemoirTestStore"`.
-2. TOML: use single quotes, `'C:\Users\you\MemoirTestStore'`.
-
-## Windows and `npx`
-
-The local build guides use `node` directly and do not use `npx`. This section stays with the npm form and applies only after P6-03.
-
-On Windows `npx` is a batch file (`npx.cmd`). A program that starts it without a shell can fail with errors like `ENOENT` or `spawn npx`. If a client cannot start Memoir on Windows, run it through `cmd`. Use these `command` and `args` fields in the existing `memoir` entry. Keep its `env` fields.
-
-```json
-{"command":"cmd","args":["/c","npx","-y","@hunar2006/memoir"]}
+```powershell
+New-Item -ItemType Directory -Force -Path "$HOME\code" | Out-Null
+Set-Location "$HOME\code"
+git clone https://github.com/hunar2006/Memoir.git
+Set-Location .\Memoir
+pnpm install --frozen-lockfile
+pnpm build
 ```
 
-This is general Windows behavior, not something each client's docs state. Claude Desktop's official Windows example uses plain `npx`. The Claude Code, Cursor and Codex pages read on 2026-12-03 give no Windows rule (unverified for each; the phase 5 and 6 guide checks test it).
+## 3. Create the store
 
-## Optional instructions draft
+The store is where your memories live. **Keep it outside every folder an AI coding tool works in**, such as a repo you open in Claude Code, Cursor or Codex. A tool that can edit files there can bypass Memoir's checks by writing memory files directly.
 
-A neutral draft is in [skill/memoir-instructions.md](../../skill/memoir-instructions.md). It is separate from Memoir's tool descriptions. Read it before installing it and edit it so it matches how you want your AI tools to use memory.
+Name every tool you will connect with `--client`. The ids below are the usual ones; any lowercase id works.
 
-Do not put the file in an MCP server entry. MCP server registration starts Memoir; it does not load instruction text.
+```powershell
+$env:MEMOIR_HOME = "$HOME\MemoirStore"
+node .\dist\cli\main.js init --client claude-desktop --client claude-code --client cursor --client codex
+```
 
-The current guides establish MCP configuration only. They do not establish a skill, project instructions or rules-file loading step for this draft:
+`init` creates the folder, a `permissions.yaml` that gives those tools full access and denies everything else, and a git repo. It then prints a ready config block for each tool, with the path to this build and your store already filled in. Keep that output open for step 4.
 
-| Client | Loading the draft |
+If you leave `MEMOIR_HOME` unset, the store is `Memoir` in your home folder. That clashes with a clone at `$HOME\Memoir`, so setting it is safer.
+
+## 4. Connect each tool
+
+Paste the block `init` printed for each tool into that tool's config, then restart the tool.
+
+| Tool | Guide |
 |---|---|
-| Claude Desktop | Unverified: loader not established by [claude-desktop.md](claude-desktop.md) |
-| Claude Code | Unverified: loader not established by [claude-code.md](claude-code.md) |
-| Cursor | Unverified: loader not established by [cursor.md](cursor.md) |
-| Codex | Unverified: loader not established by [codex.md](codex.md) |
+| Claude Desktop | [claude-desktop.md](claude-desktop.md) |
+| Claude Code | [claude-code.md](claude-code.md) |
+| Cursor | [cursor.md](cursor.md) |
+| Codex | [codex.md](codex.md) |
 
-P5-04 checks each client on a real machine before any loader path or setting is documented.
+Every tool must use the same `MEMOIR_HOME`, or they will not share memory. `MEMOIR_CLIENT` must match a name in `permissions.yaml`.
 
-## Not verified yet
+## 5. Check it works
 
-1. Every config here, on a real machine. The local build guides wait for the P1-04 build and manual verification in P1-06.
-2. Which clients need the `cmd /c` wrapper on Windows with the npm form after P6-03.
-3. Per client items listed at the end of each guide.
+In one tool, ask: "Save a memory in project global: the test note is about an amber notebook." In another tool, ask: "Search memory for amber notebook." The second tool should find the note and show which tool wrote it.
+
+To see what each save did, look in the store: notes are files under `projects\<project>\`, and `git log` in the store shows one commit per save.
+
+## Controlling access
+
+Edit `permissions.yaml` in the store to narrow what each tool can do. Changes apply on the next tool call, no restart needed.
+
+```yaml
+version: 1
+defaults:
+  read: false
+  write: false
+  projects: []
+clients:
+  claude-code:
+    read: true
+    write: true
+    projects: ["*"]
+  cursor:
+    read: true
+    write: false
+    projects: [memoir, global]
+```
+
+## Notes held for review
+
+A note that looks like an attack on the AI is saved to the store's `review` folder, where no tool can read it. Look at it there. To release it, run `node .\dist\cli\main.js approve <id>`; to reject it, delete the file. See [docs/cli.md](../cli.md).
+
+## Importing
+
+```powershell
+node .\dist\cli\main.js import claude --file .\claude-memory.txt --project global --dry-run
+```
+
+`--dry-run` shows what each item would become without writing anything. Drop it to import. ChatGPT export import is not finished yet.
+
+## Telling your AI when to use memory
+
+Memoir's tool descriptions only say what each tool does. If you want an AI to save and search on its own, give it instructions such as [skill/memoir-instructions.md](../../skill/memoir-instructions.md), edited to your taste, in that tool's own instructions or rules file.
+
+## If something goes wrong
+
+| Error | Cause and fix |
+|---|---|
+| `CLIENT_UNIDENTIFIED` | `MEMOIR_CLIENT` is missing or invalid in the tool's config. |
+| `PERMISSION_DENIED` or empty results | The tool's id is not in `permissions.yaml`, or lacks read, write or the project. |
+| `SECRET_DETECTED` | The note contains something that looks like a key or password, so it was not saved. Remove the secret and save again. |
+| `STORE_UNAVAILABLE` | `MEMOIR_HOME` points to a missing or unwritable folder. Run `init` first, and check backslashes are doubled in JSON. |
+| Tool not listed at all | The config path or JSON is wrong. Check the tool's MCP log, then fix and restart. |
+
+On Windows, if a tool cannot start the server with `npx` after the npm release, use `"command": "cmd"` and put `"/c", "npx"` at the start of `args`.
+
+## Checked so far
+
+The full flow above (build, `init`, a client started from the printed block, save and search) is tested on Linux, and CI runs every test on Windows. Each client's menu names and config paths come from that client's docs, read 2026-12-03; they have not all been checked on a real Windows machine yet (P5-04), so a menu may be labeled differently in your version.
