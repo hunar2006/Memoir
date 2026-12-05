@@ -22,8 +22,9 @@ import {
   toolSuccess,
 } from "./errors.js";
 import type { SaveMemoryInput } from "./schemas.js";
+import { findSimilar } from "./similar.js";
 
-type SaveWarning = "DUPLICATE" | "INDEX_STALE" | "GIT_UNAVAILABLE";
+type SaveWarning = "DUPLICATE" | "INDEX_STALE" | "GIT_UNAVAILABLE" | "SIMILAR";
 
 function saveResult(
   record: {
@@ -35,17 +36,22 @@ function saveResult(
   options?: {
     commit?: string;
     warnings?: readonly SaveWarning[];
+    similar?: readonly string[];
   },
 ) {
   const { id, project, status, flags = [] } = record;
-  const warnings = options?.warnings ?? [];
+  const similar = options?.similar ?? [];
+  const warnings: SaveWarning[] = [
+    ...(options?.warnings ?? []),
+    ...(similar.length > 0 ? (["SIMILAR"] as const) : []),
+  ];
   const duplicate = warnings.includes("DUPLICATE");
   const summary =
     status === "review"
       ? `${duplicate ? "Already held" : "Held"} memory ${id} for review in ${project}.`
       : `${duplicate ? "Already saved" : "Saved"} memory ${id} in ${project}.`;
   return toolSuccess(
-    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}`,
+    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}`,
     {
       id,
       project,
@@ -54,6 +60,7 @@ function saveResult(
       searchable: status !== "review",
       ...(options?.commit !== undefined ? { commit: options.commit } : {}),
       ...(warnings.length > 0 ? { warnings: [...warnings] } : {}),
+      ...(similar.length > 0 ? { similar: [...similar] } : {}),
     },
   );
 }
@@ -134,6 +141,12 @@ export async function saveMemory(
           }));
         }
 
+        // D-73: looked up before the new note is indexed, so it can't match itself.
+        const similar =
+          index && checkDuplicates
+            ? findSimilar(index, input.project, body)
+            : [];
+
         const memory: MemoryFile = {
           id: generateId(),
           project: input.project,
@@ -178,6 +191,7 @@ export async function saveMemory(
         return (completed = saveResult(memory, {
           commit,
           warnings: gitWarning ? [gitWarning] : undefined,
+          similar,
         }));
       },
       { waitTimeoutMs: 10_000 },
