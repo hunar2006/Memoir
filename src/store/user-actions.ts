@@ -1,0 +1,364 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import {
+  createStoreGit,
+  GIT_FAILURE_REASONS,
+  type GitCommitResult,
+  type StoreGit,
+} from "../git/index.js";
+import { sha256Text } from "../index/hash.js";
+import { rebuildIndex } from "../index/index.js";
+import { approvalsFilePath, recordApproval } from "./approvals.js";
+import { readMemoryFile, writeMemoryFile } from "./files.js";
+import { parseMemory } from "./format.js";
+import { isValidId } from "./id.js";
+import {
+  memoryFilePath,
+  projectDir,
+  projectsDir,
+  reviewFilePath,
+} from "./paths.js";
+import type { MemoryFile } from "./types.js";
+import { formatCreated, isValidSlug } from "./validate.js";
+import { withWriteLock } from "./lock.js";
+
+// UI-01 (D-68): the one place user decisions on notes are carried out. `memoir approve`,
+// `memoir reject`, `memoir delete` and `memoir ui` all call these, always as `user`.
+
+export class UserActionError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "UserActionError";
+    this.code = code;
+  }
+}
+
+/** A note as the user was shown it. The hash binds a later action to this exact body. */
+export interface ShownNote {
+  readonly memory: MemoryFile;
+  readonly filePath: string;
+  readonly bodySha256: string;
+}
+
+export interface UserActionResult {
+  readonly id: string;
+  readonly project: string;
+  /** Full commit hash, or null when git is unavailable (approve only). */
+  readonly commit: string | null;
+  /** True when the change was committed but the index could not be updated. */
+  readonly indexStale: boolean;
+}
+
+export interface UserActionOptions {
+  readonly git?: StoreGit;
+  readonly stderr?: (line: string) => void;
+}
+
+function assertId(id: string): void {
+  if (typeof id !== "string" || !isValidId(id))
+    throw new UserActionError("INVALID_INPUT", "not a memory id");
+}
+
+function bodyHash(memory: MemoryFile): string {
+  return sha256Text(memory.body);
+}
+
+/** Reads `review/<id>.md`. Throws NOT_FOUND or INVALID_RECORD. */
+export async function readHeldNote(
+  storePath: string,
+  id: string,
+): Promise<ShownNote> {
+  assertId(id);
+  const filePath = reviewFilePath(storePath, id);
+  let parsed;
+  try {
+    parsed = await readMemoryFile(filePath);
+  } catch {
+    const elsewhere = await findProjectFile(storePath, id);
+    throw new UserActionError(
+      "NOT_FOUND",
+      elsewhere === null
+        ? `no held memory ${id} in review/`
+        : `${id} is not held; it is in projects/${path.basename(path.dirname(elsewhere))}/ (use memoir delete)`,
+    );
+  }
+  // The file name must match the id inside it, or the action would land elsewhere.
+  if (
+    !parsed.ok ||
+    parsed.memory.status !== "review" ||
+    parsed.memory.id !== id
+  )
+    throw new UserActionError(
+      "INVALID_RECORD",
+      `review/${id}.md is not a held memory`,
+    );
+  return {
+    memory: parsed.memory,
+    filePath,
+    bodySha256: bodyHash(parsed.memory),
+  };
+}
+
+async function findProjectFile(
+  storePath: string,
+  id: string,
+): Promise<string | null> {
+  let slugs: string[];
+  try {
+    slugs = await fs.readdir(projectsDir(storePath));
+  } catch {
+    return null;
+  }
+  for (const slug of slugs.sort()) {
+    if (!isValidSlug(slug)) continue;
+    // A linked folder could point outside the store; the indexer does not follow those either.
+    const isFolder = await fs.lstat(projectDir(storePath, slug)).then(
+      (s) => s.isDirectory(),
+      () => false,
+    );
+    if (!isFolder) continue;
+    const candidate = memoryFilePath(storePath, slug, id);
+    if (
+      await fs.lstat(candidate).then(
+        (s) => s.isFile(),
+        () => false,
+      )
+    )
+      return candidate;
+  }
+  return null;
+}
+
+/** Reads `projects/<slug>/<id>.md` (active or flagged). Throws NOT_FOUND or INVALID_RECORD. */
+export async function readStoredNote(
+  storePath: string,
+  id: string,
+): Promise<ShownNote> {
+  assertId(id);
+  const filePath = await findProjectFile(storePath, id);
+  if (filePath === null) {
+    const held = await fs.lstat(reviewFilePath(storePath, id)).then(
+      () => true,
+      () => false,
+    );
+    throw new UserActionError(
+      "NOT_FOUND",
+      held
+        ? `${id} is held in review/ (use memoir reject)`
+        : `no memory ${id} in projects/`,
+    );
+  }
+  const slug = path.basename(path.dirname(filePath));
+  const parsed = await readMemoryFile(filePath).catch(() => null);
+  if (
+    parsed === null ||
+    !parsed.ok ||
+    parsed.memory.id !== id ||
+    parsed.memory.project !== slug ||
+    parsed.memory.status === "review"
+  )
+    throw new UserActionError(
+      "INVALID_RECORD",
+      `${slug}/${id}.md is not a valid memory; fix or remove it by hand`,
+    );
+  return {
+    memory: parsed.memory,
+    filePath,
+    bodySha256: bodyHash(parsed.memory),
+  };
+}
+
+function assertSameBody(note: ShownNote, expectedBodySha256: string): void {
+  if (note.bodySha256 !== expectedBodySha256)
+    throw new UserActionError(
+      "BODY_CHANGED",
+      "the note changed since it was shown; look at it again",
+    );
+}
+
+function gitFor(options: UserActionOptions | undefined): StoreGit {
+  return options?.git ?? createStoreGit({ stderr: options?.stderr });
+}
+
+async function updateIndex(
+  storePath: string,
+  git: StoreGit,
+  assertWriteLock: () => Promise<void>,
+): Promise<boolean> {
+  try {
+    await rebuildIndex(storePath, { git, assertWriteLock });
+    return false;
+  } catch {
+    // The commit already happened; a stale index is fixed by `memoir reindex`.
+    return true;
+  }
+}
+
+/** Moves a held note into its project as flagged and records the approval (D-42). */
+export async function approveHeld(
+  storePath: string,
+  id: string,
+  expectedBodySha256: string,
+  options?: UserActionOptions,
+): Promise<UserActionResult> {
+  assertId(id);
+  const git = gitFor(options);
+  return withWriteLock(storePath, async (lock) => {
+    const note = await readHeldNote(storePath, id);
+    assertSameBody(note, expectedBodySha256);
+    const held = note.memory;
+    const reviewPath = note.filePath;
+    const target = memoryFilePath(storePath, held.project, id);
+    if (
+      await fs.stat(target).then(
+        () => true,
+        () => false,
+      )
+    )
+      throw new UserActionError(
+        "ALREADY_EXISTS",
+        `${held.project}/${id}.md already exists`,
+      );
+
+    const reviewBytes = await fs.readFile(reviewPath);
+    await fs.mkdir(projectDir(storePath, held.project), { recursive: true });
+    await lock.assertHeld();
+    await writeMemoryFile(storePath, {
+      ...held,
+      status: "flagged",
+      flags: held.flags ?? [],
+    });
+    // Hash the body exactly as the index check will read it back.
+    const written = parseMemory(await fs.readFile(target, "utf8"), {
+      preserveBodyLineEndings: true,
+    });
+    if (!written.ok)
+      throw new UserActionError(
+        "INVALID_RECORD",
+        "approved file failed to parse",
+      );
+    const approvalsBefore = await fs
+      .readFile(approvalsFilePath(storePath))
+      .catch(() => null);
+    await recordApproval(
+      storePath,
+      id,
+      sha256Text(written.memory.body),
+      formatCreated(new Date()),
+    );
+    await fs.rm(reviewPath);
+
+    const committed = await git.commitApprove(storePath, {
+      filePath: target,
+      removedReviewPath: reviewPath,
+      id,
+      project: held.project,
+      beforeCommit: () => lock.assertHeld(),
+    });
+    if (committed.status === "failed") {
+      await fs.writeFile(reviewPath, reviewBytes);
+      await fs.rm(target, { force: true });
+      if (approvalsBefore === null)
+        await fs.rm(approvalsFilePath(storePath), { force: true });
+      else await fs.writeFile(approvalsFilePath(storePath), approvalsBefore);
+      throw new UserActionError(
+        "GIT_FAILED",
+        "commit failed; the memory stays held",
+      );
+    }
+    const indexStale = await updateIndex(storePath, git, () =>
+      lock.assertHeld(),
+    );
+    return {
+      id,
+      project: held.project,
+      commit: committed.status === "committed" ? committed.commit : null,
+      indexStale,
+    };
+  });
+}
+
+/**
+ * Removes one note file and commits the removal. Refuses when git cannot record it,
+ * because the confirmation promises that git can restore the note.
+ */
+async function removeAndCommit(
+  storePath: string,
+  note: ShownNote,
+  kind: "reject" | "delete",
+  git: StoreGit,
+  assertHeld: () => Promise<void>,
+): Promise<string> {
+  const bytes = await fs.readFile(note.filePath);
+  await assertHeld();
+  await fs.rm(note.filePath);
+  let committed: GitCommitResult;
+  try {
+    committed = await git.commitRemove(storePath, {
+      kind,
+      removedPath: note.filePath,
+      id: note.memory.id,
+      project: note.memory.project,
+      beforeCommit: assertHeld,
+    });
+  } catch (error) {
+    await fs.writeFile(note.filePath, bytes);
+    throw error;
+  }
+  if (committed.status === "committed") return committed.commit;
+  await fs.writeFile(note.filePath, bytes);
+  if (committed.status === "unavailable")
+    throw new UserActionError(
+      "GIT_UNAVAILABLE",
+      "git is unavailable, so the note could not be restored later; nothing was removed",
+    );
+  if (committed.error.reason === GIT_FAILURE_REASONS.NOTHING_TO_COMMIT)
+    throw new UserActionError(
+      "NOT_IN_HISTORY",
+      "this note is not in git history yet, so git could not restore it; nothing was removed (delete the file by hand if you mean it)",
+    );
+  throw new UserActionError("GIT_FAILED", "commit failed; nothing was removed");
+}
+
+/** Deletes a held note from review/ (SPEC 9.6 item 5). Commit `reject(user): <id>`. */
+export async function rejectHeld(
+  storePath: string,
+  id: string,
+  expectedBodySha256: string,
+  options?: UserActionOptions,
+): Promise<UserActionResult> {
+  assertId(id);
+  const git = gitFor(options);
+  return withWriteLock(storePath, async (lock) => {
+    const note = await readHeldNote(storePath, id);
+    assertSameBody(note, expectedBodySha256);
+    const commit = await removeAndCommit(storePath, note, "reject", git, () =>
+      lock.assertHeld(),
+    );
+    // Held notes are never indexed, so the index needs no update.
+    return { id, project: note.memory.project, commit, indexStale: false };
+  });
+}
+
+/** Deletes an active or flagged note from projects/. Commit `delete(user): <id> from <project>`. */
+export async function deleteMemory(
+  storePath: string,
+  id: string,
+  expectedBodySha256: string,
+  options?: UserActionOptions,
+): Promise<UserActionResult> {
+  assertId(id);
+  const git = gitFor(options);
+  return withWriteLock(storePath, async (lock) => {
+    const note = await readStoredNote(storePath, id);
+    assertSameBody(note, expectedBodySha256);
+    const commit = await removeAndCommit(storePath, note, "delete", git, () =>
+      lock.assertHeld(),
+    );
+    const indexStale = await updateIndex(storePath, git, () =>
+      lock.assertHeld(),
+    );
+    return { id, project: note.memory.project, commit, indexStale };
+  });
+}

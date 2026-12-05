@@ -142,4 +142,15 @@ export function formatApproveCommitMessage(input: ApproveMessageInput): string {
   return `approve(user): ${id} to ${project} [flagged]`;
 }
 
+export function formatRejectCommitMessage(id: string): string {
+  return `reject(user): ${assertValidMemoryId(id)}`;
+}
+
+export function formatDeleteCommitMessage(input: ApproveMessageInput): string {
+  const id = assertValidMemoryId(input.id);
+  const project = assertValidProject(input.project);
+
+  return `delete(user): ${id} from ${project}`;
+}
+
 export const INIT_COMMIT_MESSAGE = "init(user): store setup";

@@ -219,6 +219,15 @@ export interface CatchupCommitInput {
   readonly beforeCommit?: (writer: string) => void | Promise<void>;
 }
 
+/** `memoir reject` (review/) or `memoir delete` (projects/): the file is already gone. */
+export interface RemoveCommitInput {
+  readonly kind: "reject" | "delete";
+  readonly removedPath: string;
+  readonly id: string;
+  readonly project: string;
+  readonly beforeCommit?: () => void | Promise<void>;
+}
+
 export interface ApproveCommitInput {
   readonly filePath: string;
   readonly removedReviewPath?: string;

@@ -7,8 +7,10 @@ import {
   formatApproveCommitMessage,
   formatAuthorIdentity,
   formatCatchupCommitMessage,
+  formatDeleteCommitMessage,
   formatHoldCommitMessage,
   formatImportCommitMessage,
+  formatRejectCommitMessage,
   formatSaveCommitMessage,
 } from "./messages.js";
 import {
@@ -42,6 +44,7 @@ import {
   type GitReconciliationResult,
   type HoldCommitInput,
   type ImportCommitInput,
+  type RemoveCommitInput,
   type SaveCommitInput,
   type StoreGitOptions,
 } from "./types.js";
@@ -3550,6 +3553,47 @@ export class StoreGit {
         this.commitWithWorkspace(resolvedStore, workspace, {
           expectedPresentPaths: [inspectedTarget],
           optionalRemovedPath,
+          identity,
+          message,
+          beforeCommit: input.beforeCommit,
+        }),
+    );
+  }
+
+  /** Commits the removal of one tracked memory file, authored by `user`. */
+  async commitRemove(
+    storePath: string,
+    input: RemoveCommitInput,
+  ): Promise<GitCommitResult> {
+    const resolvedStore = await assertStoreDirectoryExists(storePath);
+    const message =
+      input.kind === "reject"
+        ? formatRejectCommitMessage(input.id)
+        : formatDeleteCommitMessage({ id: input.id, project: input.project });
+    const identity = formatAuthorIdentity("user", { allowReserved: true });
+    const removed = await inspectStoreFilePath(resolvedStore, input.removedPath);
+    if (removed.exists) {
+      throw new GitError({
+        code: GIT_ERROR_CODES.INVALID_GIT_INPUT,
+        reason: GIT_FAILURE_REASONS.INVALID_METADATA,
+        message: "Removed path must already be deleted",
+      });
+    }
+
+    const probeState = await this.probeOrFail();
+    if (probeState.state === "unavailable") {
+      return { status: "unavailable" };
+    }
+    if (probeState.state === "failed") {
+      return { status: "failed", error: probeState.error };
+    }
+
+    return this.withWorkspaceOrFail(
+      (error) => ({ status: "failed", error }),
+      (workspace) =>
+        this.commitWithWorkspace(resolvedStore, workspace, {
+          expectedPresentPaths: [],
+          optionalRemovedPath: removed,
           identity,
           message,
           beforeCommit: input.beforeCommit,
