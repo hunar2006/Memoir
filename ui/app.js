@@ -405,10 +405,6 @@
     return h("bdi", { class: `who ${whoClass(writer)}` }, writer);
   }
 
-  function fact(term, ...value) {
-    return h("div", null, h("dt", null, term), h("dd", null, value));
-  }
-
   /** Who wrote it, where it lives (or would go) and when, as one line. */
   function provenance(d, held) {
     return h(
