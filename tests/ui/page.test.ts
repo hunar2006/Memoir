@@ -246,6 +246,11 @@ describe("memoir ui page: hostile note", () => {
     // The list row shows the first line as text.
     const row = all(page).find((e) => hasClass(e, "row"))!;
     expect(row.textContent).toContain(`<script>alert("first line")</script>`);
+    // and the hold reason in plain words, not the check's label ids.
+    const reason =
+      elements(row).find((e) => hasClass(e, "row-labels"))?.textContent ?? "";
+    expect(reason).toMatch(/^[A-Z][a-z]/u);
+    expect(reason).not.toMatch(/[a-z]+-[a-z]+(,|$)/u);
 
     // Counts and the reasons are Memoir's own text, outside the frame.
     expect(pageText(page)).toContain(`${HOSTILE_LINES.toLocaleString()} lines`);
