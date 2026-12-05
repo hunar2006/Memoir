@@ -362,11 +362,13 @@ describe("memoir approve", () => {
         created: "2026-12-03T10:00:00Z",
         status: "review",
         flags: ["hidden-text"],
-        body: "clear\u001b[2Jscreen and ‮reversed​",
+        body: "clear\u001b[2Jscreen and ‮reversed​ c1\u009b31m",
       });
       const io = capture();
       await runApprove([id], io.out, io.err, terminal("n"));
       expect(io.text().out).not.toContain("\u001b");
+      expect(io.text().out).not.toContain("\u009b");
+      expect(io.text().out).toContain("\\u{009B}");
       expect(io.text().out).not.toContain("‮");
       expect(io.text().out).toContain("\\u{001B}");
     },

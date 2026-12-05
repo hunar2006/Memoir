@@ -373,6 +373,24 @@ describe("memoir ui server: every request", () => {
     const idle = await startUiServer({ store, idleMs: 30 });
     await expect(idle.closed).resolves.toBeUndefined();
   });
+
+  it("is not kept open by requests that are not the page's own", async () => {
+    const idle = await startUiServer({ store, idleMs: 150 });
+    let open = true;
+    void idle.closed.then(() => (open = false));
+    for (let i = 0; i < 10 && open; i++) {
+      await new Promise<void>((resolve) => {
+        http
+          .get({ host: "127.0.0.1", port: idle.port, path: "/" }, (res) => {
+            res.resume();
+            res.on("end", () => resolve());
+          })
+          .on("error", () => resolve());
+      });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    await expect(idle.closed).resolves.toBeUndefined();
+  });
 });
 
 describe("memoir ui server: writes go through the library under the lock", () => {

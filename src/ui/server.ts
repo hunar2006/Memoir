@@ -239,11 +239,14 @@ export async function startUiServer(
         throw new HttpError(403, "FORBIDDEN");
       urlToken = null; // single use
       session = newSecret();
+      touch();
       send(res, 200, { session });
       return;
     }
     if (!sameSecret(req.headers["x-memoir-session"], session))
       throw new HttpError(401, "NO_SESSION");
+    // Only the page's own authenticated calls count as use; any website can reach 127.0.0.1.
+    touch();
     const route = routes[pathname];
     if (route === undefined) throw new HttpError(404, "NOT_FOUND");
     const body = (await readJson(req)) as Body;
@@ -255,7 +258,6 @@ export async function startUiServer(
     res: http.ServerResponse,
   ): Promise<void> {
     for (const [name, value] of SECURITY_HEADERS) res.setHeader(name, value);
-    touch();
     try {
       if (req.headers.host !== host) throw new HttpError(403, "FORBIDDEN");
       if (req.method === "OPTIONS") throw new HttpError(403, "FORBIDDEN");
