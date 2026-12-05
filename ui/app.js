@@ -338,7 +338,7 @@
         "button",
         {
           type: "button",
-          class: "row",
+          class: item.writer ? `row ${whoClass(item.writer)}` : "row",
           tabindex: i === start ? "0" : "-1",
           "aria-current": item.id === selectedId ? "true" : undefined,
           onclick: () => void open(item),
@@ -378,6 +378,27 @@
       : h("bdi", { class: "row-line" }, segments(parts));
   }
 
+  // Each tool keeps one color everywhere it appears; unknown writers get a stable slot.
+  const WRITER_SLOTS = {
+    "claude-desktop": 1,
+    "claude-code": 2,
+    cursor: 3,
+    codex: 4,
+    user: 5,
+    "import-claude": 6,
+    "import-chatgpt": 6,
+    external: 7,
+  };
+  function whoClass(writer) {
+    if (WRITER_SLOTS[writer]) return `who-${WRITER_SLOTS[writer]}`;
+    let n = 0;
+    for (const c of String(writer)) n = (n * 31 + c.codePointAt(0)) >>> 0;
+    return `who-${(n % 8) + 1}`;
+  }
+  function who(writer) {
+    return h("bdi", { class: `who ${whoClass(writer)}` }, writer);
+  }
+
   function fact(term, ...value) {
     return h("div", null, h("dt", null, term), h("dd", null, value));
   }
@@ -386,7 +407,7 @@
     return h(
       "dl",
       { class: "provenance" },
-      fact("Writer", h("bdi", null, d.writer)),
+      fact("Writer", who(d.writer)),
       fact(placeLabel, h("bdi", null, d.project)),
       fact("Created", when(d.created)),
       d.tags.length > 0
@@ -413,7 +434,10 @@
   function bodyBlock(d, held) {
     let model = false;
     const caption = h("p", { class: "caption" });
-    const box = h("pre", { class: "body", tabindex: "0" });
+    const box = h("pre", {
+      class: `body ${whoClass(d.writer)}`,
+      tabindex: "0",
+    });
     const toggle = h(
       "button",
       {
@@ -457,7 +481,7 @@
         h(
           "span",
           null,
-          `${count(d.bytes, "byte", "bytes")} · ${count(d.lines, "line", "lines")}`,
+          `${count(d.bytes, "byte", "bytes")}, ${count(d.lines, "line", "lines")}`,
         ),
         toggle,
       ),
@@ -594,11 +618,9 @@
       h(
         "span",
         { class: "row-meta" },
-        h("bdi", null, n.project),
-        " · ",
-        h("bdi", null, n.writer),
-        " · ",
-        when(n.created),
+        who(n.writer),
+        h("bdi", { class: "proj" }, n.project),
+        h("span", { class: "when" }, when(n.created)),
       ),
       n.labels.length > 0
         ? h("span", { class: "row-labels" }, n.labels.join(", "))
@@ -627,11 +649,8 @@
             { class: "actions" },
             h(
               "button",
-              {
-                type: "button",
-                class: "btn primary",
-                onclick: () => askApprove(d),
-              },
+              // Same weight as Reject: a held note may be an attack, so neither choice is nudged.
+              { type: "button", class: "btn", onclick: () => askApprove(d) },
               "Approve…",
             ),
             h(
@@ -872,12 +891,10 @@
       h(
         "span",
         { class: "row-meta" },
-        h("bdi", null, n.project),
-        " · ",
-        h("bdi", null, n.writer),
-        " · ",
-        when(n.created),
-        n.status === "flagged" ? [" · ", status("flag", "Flagged")] : null,
+        who(n.writer),
+        h("bdi", { class: "proj" }, n.project),
+        h("span", { class: "when" }, when(n.created)),
+        n.status === "flagged" ? status("flag", "Flagged") : null,
       ),
     ];
   }
@@ -886,7 +903,10 @@
     const flagged = d.status === "flagged";
     return h(
       "article",
-      { class: "detail", "aria-labelledby": "detail-title" },
+      {
+        class: flagged ? "detail is-flagged" : "detail",
+        "aria-labelledby": "detail-title",
+      },
       h(
         "header",
         { class: "detail-head" },
@@ -1082,7 +1102,7 @@
         h(
           "th",
           { scope: "row" },
-          h("bdi", null, r.name),
+          h("bdi", { class: `who ${whoClass(r.id)}` }, r.name),
           r.listed || t.error
             ? null
             : h("span", { class: "muted small" }, " (defaults)"),
