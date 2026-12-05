@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.1.1 (2026-12-04)
+## 0.2.0 (unreleased)
 
-A redesigned `memoir ui`, plus fixes from its first Windows run.
+- Agents use Memoir without being told: the server sends a short published description to every tool, and `memoir setup` installs a Memoir skill for Claude Code, Codex and Cursor.
+- `memoir add` saves a note yourself, and `memoir context` prints a project's notes to paste into ChatGPT or claude.ai.
+- `memoir import chatgpt-memories` brings in what ChatGPT says it remembers, pasted as text.
+- Saving a note that closely matches an existing one still saves it, but returns a `SIMILAR` warning with the close notes' ids.
 
-- A plainer, quieter look: hairlines instead of boxes, a small colored dot for each tool, held in amber and flagged in violet, and light or dark from Windows.
+Also a redesigned `memoir ui`, plus fixes from its first Windows run.
+
 - Larger, more legible text in Atkinson Hyperlegible Next and Mono, bundled with Memoir, and fewer words on every screen.
 - Approve and Reject carry equal weight on a held note, so neither choice is nudged.
 - Each held note's row says why it was held in plain words, and the detail follows as you move with j and k.
