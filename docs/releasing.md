@@ -1,20 +1,18 @@
 # Releasing
 
-Releases publish to npm from GitHub Actions ([release.yml](../.github/workflows/release.yml)) when a version tag is pushed (D-66).
+Memoir ships as a package attached to each GitHub release, not on npm (D-67). Users install the newest one with:
 
-## One time
-
-Add an npm automation token as the repository secret `NPM_TOKEN`: npmjs.com > Access Tokens > Generate New Token (Automation), then GitHub > Settings > Secrets and variables > Actions > New repository secret.
+```powershell
+npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memoir.tgz
+```
 
 ## Each release
 
 1. In a PR: bump `version` in `package.json` and add a section to [CHANGELOG.md](../CHANGELOG.md). Merge it.
-2. Tag the merge commit and push the tag:
+2. On GitHub, go to Releases > Draft a new release. Create the tag `v<version>` on `main`, paste the changelog section as the notes, and publish.
+3. The [release workflow](../.github/workflows/release.yml) runs typecheck, lint and the full suite, checks the tag matches `package.json`, builds the package, and attaches it to the release as `memoir.tgz` (plus a versioned copy). The `latest` link above then serves it.
+4. Check: in an empty folder, run the install command above and `memoir setup --dry-run`.
 
-   ```powershell
-   git tag v0.1.0
-   git push origin v0.1.0
-   ```
+If the workflow fails, fix the cause in a PR, delete the release and its tag, and publish again on the new commit.
 
-3. The workflow runs typecheck, lint and the full suite, checks the tag matches `package.json`, and publishes with provenance. If it fails at the publish step because the token was missing, add the secret and re-run the job.
-4. Check: `npm view @hunar2006/memoir version`, then a clean `npx -y @hunar2006/memoir init --client test` in an empty folder.
+No tokens or secrets are needed; the workflow uses the repository's own token to upload.

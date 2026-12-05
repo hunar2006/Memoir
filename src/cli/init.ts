@@ -54,26 +54,18 @@ export interface LaunchCommand {
   readonly args: readonly string[];
 }
 
-/** SPEC 5 npm form, used once the package is installed from npm. */
-export const NPM_LAUNCH: LaunchCommand = {
-  command: "npx",
-  args: ["-y", "@hunar2006/memoir"],
-};
-
-/** npx when running from an installed package, else this build's own node and entry file. */
+/** This install's own node and entry file; Memoir ships from GitHub releases, not npm (D-67). */
 export function currentLaunchCommand(
   entryFile = fileURLToPath(new URL("./main.js", import.meta.url)),
 ): LaunchCommand {
-  return entryFile.split(path.sep).includes("node_modules")
-    ? NPM_LAUNCH
-    : { command: process.execPath, args: [entryFile] };
+  return { command: process.execPath, args: [entryFile] };
 }
 
 /** Format an MCP client config snippet that starts Memoir with `launch`. */
 export function formatClientSnippet(
   clientId: string,
   memoirHome?: string,
-  launch: LaunchCommand = NPM_LAUNCH,
+  launch: LaunchCommand = currentLaunchCommand(),
 ): string {
   if (clientId === "codex") {
     const envEntries = [`MEMOIR_CLIENT = ${JSON.stringify(clientId)}`];

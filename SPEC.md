@@ -124,15 +124,15 @@ No update or delete in v1: the user edits or deletes files by hand. Files added 
 5. Threat model: this stops a model (or injected text) from claiming to be another tool. It is not authentication against other local programs; any local process can launch the server with any id. Out of scope for v1.
 6. Env vars carry the product prefix (`MEMOIR_CLIENT`, `MEMOIR_HOME`) so they don't clash with other tools (D-20).
 
-Example configs. Config file locations and Windows `npx` notes for each client are in [docs/setup](docs/setup/README.md), checked against each client's docs; the phase 5 and 6 guides confirm them on a real machine.
+Example configs. `memoir setup` writes these into each detected client, and `memoir init` prints them (D-67). The command is the absolute path of the node that runs Memoir and the first argument is the installed `dist/cli/main.js`, so no client depends on PATH or npx. Config file locations are in [docs/setup](docs/setup/README.md).
 
 ```json
 {
   "mcpServers": {
     "memoir": {
-      "command": "npx",
-      "args": ["-y", "@hunar2006/memoir"],
-      "env": { "MEMOIR_CLIENT": "claude-desktop" }
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": ["C:\\Users\\you\\AppData\\Roaming\\npm\\node_modules\\@hunar2006\\memoir\\dist\\cli\\main.js"],
+      "env": { "MEMOIR_CLIENT": "claude-desktop", "MEMOIR_HOME": "C:\\Users\\you\\Memoir" }
     }
   }
 }
@@ -141,12 +141,12 @@ Example configs. Config file locations and Windows `npx` notes for each client a
 ```toml
 # Codex: ~/.codex/config.toml
 [mcp_servers.memoir]
-command = "npx"
-args = ["-y", "@hunar2006/memoir"]
-env = { MEMOIR_CLIENT = "codex" }
+command = '/usr/local/bin/node'
+args = ['/usr/local/lib/node_modules/@hunar2006/memoir/dist/cli/main.js']
+env = { MEMOIR_CLIENT = "codex", MEMOIR_HOME = '/home/you/Memoir' }
 ```
 
-Add `MEMOIR_HOME` to `env` only to use a store other than the default (section 3). Wherever the store is, keep it outside any folder a coding agent works in (section 3 item 7).
+`memoir setup` always writes `MEMOIR_HOME` so every client points at the same store; `memoir init` adds it only when `MEMOIR_HOME` was set (section 3). Wherever the store is, keep it outside any folder a coding agent works in (section 3 item 7).
 
 ## 6. Permissions
 

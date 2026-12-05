@@ -1,46 +1,38 @@
 # Setup
 
-Memoir runs on your machine. Each AI tool starts it as an MCP server and they all share one store, a folder of markdown files. These steps build it from source; once it is on npm, steps 1 and 2 go away.
-
-Windows is shown first. On macOS or Linux, use the same commands with `/` paths.
+Memoir runs on your machine. Each AI tool starts it as an MCP server and they all share one store, a folder of markdown files.
 
 ## 1. Requirements
 
 1. Node 22.13 or newer: `node --version`
-2. pnpm: `pnpm --version` (install with `npm install -g pnpm` if it is missing)
-3. Git. Memoir works without it, but then saves have no history.
+2. Git. Memoir works without it, but then saves have no history.
 
-## 2. Build
-
-Pick a folder for the code that has no spaces in its path.
+## 2. Install
 
 ```powershell
-New-Item -ItemType Directory -Force -Path "$HOME\code" | Out-Null
-Set-Location "$HOME\code"
-git clone https://github.com/hunar2006/Memoir.git
-Set-Location .\Memoir
-pnpm install --frozen-lockfile
-pnpm build
+npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memoir.tgz
 ```
 
-## 3. Create the store
+This installs the latest GitHub release and puts a `memoir` command on your PATH. To update later, run it again.
 
-The store is where your memories live. **Keep it outside every folder an AI coding tool works in**, such as a repo you open in Claude Code, Cursor or Codex. A tool that can edit files there can bypass Memoir's checks by writing memory files directly.
-
-Name every tool you will connect with `--client`. The ids below are the usual ones; any lowercase id works.
+## 3. Connect your tools
 
 ```powershell
-$env:MEMOIR_HOME = "$HOME\MemoirStore"
-node .\dist\cli\main.js init --client claude-desktop --client claude-code --client cursor --client codex
+memoir setup --dry-run
+memoir setup
 ```
 
-`init` creates the folder, a `permissions.yaml` that gives those tools full access and denies everything else, and a git repo. It then prints a ready config block for each tool, with the path to this build and your store already filled in. Keep that output open for step 4.
+The dry run shows what would change. Then `setup`:
 
-If you leave `MEMOIR_HOME` unset, the store is `Memoir` in your home folder. That clashes with a clone at `$HOME\Memoir`, so setting it is safer.
+1. Creates the store, a `Memoir` folder in your home directory, with a `permissions.yaml` that gives every tool it found full access and denies everything else. Set `MEMOIR_HOME` first to put it elsewhere.
+2. Finds Claude Desktop, Claude Code, Cursor and Codex by their config folders.
+3. Adds Memoir to each one's config, keeping your other settings, and saves the previous file as `<file>.memoir-backup`.
 
-## 4. Connect each tool
+**Keep the store outside every folder an AI coding tool works in**, such as a repo you open in Claude Code, Cursor or Codex. A tool that can edit files there can bypass Memoir's checks by writing memory files directly.
 
-Paste the block `init` printed for each tool into that tool's config, then restart the tool.
+## 4. Restart
+
+Fully quit and reopen each tool `setup` listed. Each client's page says how to check it loaded:
 
 | Tool | Guide |
 |---|---|
@@ -48,8 +40,6 @@ Paste the block `init` printed for each tool into that tool's config, then resta
 | Claude Code | [claude-code.md](claude-code.md) |
 | Cursor | [cursor.md](cursor.md) |
 | Codex | [codex.md](codex.md) |
-
-Every tool must use the same `MEMOIR_HOME`, or they will not share memory. `MEMOIR_CLIENT` must match a name in `permissions.yaml`.
 
 ## 5. Check it works
 
@@ -80,12 +70,12 @@ clients:
 
 ## Notes held for review
 
-A note that looks like an attack on the AI is saved to the store's `review` folder, where no tool can read it. Look at it there. To release it, run `node .\dist\cli\main.js approve <id>`; to reject it, delete the file. See [docs/cli.md](../cli.md).
+A note that looks like an attack on the AI is saved to the store's `review` folder, where no tool can read it. Look at it there. To release it, run `memoir approve <id>`; to reject it, delete the file. See [docs/cli.md](../cli.md).
 
 ## Importing
 
 ```powershell
-node .\dist\cli\main.js import claude --file .\claude-memory.txt --project global --dry-run
+memoir import claude --file .\claude-memory.txt --project global --dry-run
 ```
 
 `--dry-run` shows what each item would become without writing anything. Drop it to import. ChatGPT export import is not finished yet.
@@ -94,6 +84,18 @@ node .\dist\cli\main.js import claude --file .\claude-memory.txt --project globa
 
 Memoir's tool descriptions only say what each tool does. If you want an AI to save and search on its own, give it instructions such as [skill/memoir-instructions.md](../../skill/memoir-instructions.md), edited to your taste, in that tool's own instructions or rules file.
 
+## Other ways
+
+**Another MCP tool.** Run `memoir init --client <id>` on a fresh store (or add the id to `permissions.yaml`), and copy the printed block into that tool's MCP config. Every tool must use the same `MEMOIR_HOME`.
+
+**From source.** Clone the repo, run `pnpm install --frozen-lockfile` and `pnpm build`, then use `node dist/cli/main.js setup`. The configs point at your clone, so keep it where it is.
+
+## Uninstall
+
+1. Remove the `memoir` entry from each tool's config, or restore its `.memoir-backup` file.
+2. `npm uninstall -g @hunar2006/memoir`
+3. Your memories stay in the store folder until you delete it.
+
 ## If something goes wrong
 
 | Error | Cause and fix |
@@ -101,11 +103,10 @@ Memoir's tool descriptions only say what each tool does. If you want an AI to sa
 | `CLIENT_UNIDENTIFIED` | `MEMOIR_CLIENT` is missing or invalid in the tool's config. |
 | `PERMISSION_DENIED` or empty results | The tool's id is not in `permissions.yaml`, or lacks read, write or the project. |
 | `SECRET_DETECTED` | The note contains something that looks like a key or password, so it was not saved. Remove the secret and save again. |
-| `STORE_UNAVAILABLE` | `MEMOIR_HOME` points to a missing or unwritable folder. Run `init` first, and check backslashes are doubled in JSON. |
-| Tool not listed at all | The config path or JSON is wrong. Check the tool's MCP log, then fix and restart. |
+| `STORE_UNAVAILABLE` | The store folder is missing or unwritable. Run `memoir setup` again. |
+| Tool not listed at all | Restart it fully. If `setup` said \"skipped\", its config file has a syntax error: fix it and run `setup` again. |
 
-On Windows, if a tool cannot start the server with `npx` after the npm release, use `"command": "cmd"` and put `"/c", "npx"` at the start of `args`.
 
 ## Checked so far
 
-The full flow above (build, `init`, a client started from the printed block, save and search) is tested on Linux, and CI runs every test on Windows. Each client's menu names and config paths come from that client's docs, read 2026-12-03; they have not all been checked on a real Windows machine yet (P5-04), so a menu may be labeled differently in your version.
+`memoir setup` and both connected tools are tested on Linux from the packed release, and CI runs every test on Windows. Config paths come from each client's docs, read 2026-12-03, and have not all been checked on a real Windows machine yet (P5-04).

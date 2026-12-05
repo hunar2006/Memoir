@@ -1,0 +1,315 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { isDeepStrictEqual, parseArgs } from "node:util";
+import { parsePermissions, permissionsFilePath } from "../permissions/index.js";
+import { resolveStorePath, writeFileAtomic } from "../store/index.js";
+import {
+  currentLaunchCommand,
+  type InitOptions,
+  type LaunchCommand,
+  type OutputStream,
+  runInit,
+} from "./init.js";
+
+export interface SetupOptions extends InitOptions {
+  readonly platform?: NodeJS.Platform;
+  readonly launch?: LaunchCommand;
+}
+
+interface ClientTarget {
+  readonly id: string;
+  readonly name: string;
+  /** Folder whose presence means the tool is installed. */
+  readonly marker: string;
+  readonly configFile: string;
+  readonly format: "json" | "toml";
+}
+
+type Outcome = "added" | "updated" | "unchanged" | "skipped";
+
+const NOWHERE: OutputStream = { write: () => true };
+
+/** Where each supported tool keeps its user level MCP config (docs/setup). */
+export function clientTargets(
+  homeDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+): ClientTarget[] {
+  const desktopDir =
+    platform === "win32"
+      ? path.join(
+          env.APPDATA ?? path.join(homeDir, "AppData", "Roaming"),
+          "Claude",
+        )
+      : platform === "darwin"
+        ? path.join(homeDir, "Library", "Application Support", "Claude")
+        : path.join(
+            env.XDG_CONFIG_HOME ?? path.join(homeDir, ".config"),
+            "Claude",
+          );
+  const codexDir = env.CODEX_HOME ?? path.join(homeDir, ".codex");
+  return [
+    {
+      id: "claude-desktop",
+      name: "Claude Desktop",
+      marker: desktopDir,
+      configFile: path.join(desktopDir, "claude_desktop_config.json"),
+      format: "json",
+    },
+    {
+      id: "claude-code",
+      name: "Claude Code",
+      marker: path.join(homeDir, ".claude"),
+      configFile: path.join(homeDir, ".claude.json"),
+      format: "json",
+    },
+    {
+      id: "cursor",
+      name: "Cursor",
+      marker: path.join(homeDir, ".cursor"),
+      configFile: path.join(homeDir, ".cursor", "mcp.json"),
+      format: "json",
+    },
+    {
+      id: "codex",
+      name: "Codex",
+      marker: codexDir,
+      configFile: path.join(codexDir, "config.toml"),
+      format: "toml",
+    },
+  ];
+}
+
+async function exists(target: string): Promise<boolean> {
+  return fs.stat(target).then(
+    () => true,
+    () => false,
+  );
+}
+
+async function readOptional(file: string): Promise<string | null> {
+  try {
+    return await fs.readFile(file, "utf8");
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function serverEntry(
+  target: ClientTarget,
+  launch: LaunchCommand,
+  storePath: string,
+): Record<string, unknown> {
+  return {
+    ...(target.id === "claude-code" ? { type: "stdio" } : {}),
+    command: launch.command,
+    args: [...launch.args],
+    env: { MEMOIR_CLIENT: target.id, MEMOIR_HOME: storePath },
+  };
+}
+
+/** Returns the new file text, or null when `current` can't be merged safely. */
+function mergeJson(
+  current: string | null,
+  entry: Record<string, unknown>,
+): string | null {
+  let config: unknown = {};
+  if (current !== null && current.trim() !== "") {
+    try {
+      config = JSON.parse(current);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof config !== "object" || config === null || Array.isArray(config)) {
+    return null;
+  }
+  const root = config as Record<string, unknown>;
+  const servers = root.mcpServers ?? {};
+  if (
+    typeof servers !== "object" ||
+    servers === null ||
+    Array.isArray(servers)
+  ) {
+    return null;
+  }
+  const merged = { ...root, mcpServers: { ...servers, memoir: entry } };
+  return `${JSON.stringify(merged, null, 2)}\n`;
+}
+
+function tomlString(value: string): string {
+  return !value.includes("'") && !/[\x00-\x1f\x7f]/u.test(value)
+    ? `'${value}'`
+    : JSON.stringify(value);
+}
+
+const MEMOIR_TABLE_RE = /^\s*\[mcp_servers\.memoir(?:\.[^\]]*)?\]\s*(?:#.*)?$/u;
+const ANY_TABLE_RE = /^\s*\[/u;
+
+/** Replaces Memoir's tables in a Codex config and keeps every other line. */
+function mergeToml(
+  current: string | null,
+  launch: LaunchCommand,
+  storePath: string,
+): string {
+  const kept: string[] = [];
+  let inMemoir = false;
+  for (const line of (current ?? "").split(/\r?\n/u)) {
+    if (MEMOIR_TABLE_RE.test(line)) inMemoir = true;
+    else if (ANY_TABLE_RE.test(line)) inMemoir = false;
+    if (!inMemoir) kept.push(line);
+  }
+  const body = kept.join("\n").trimEnd();
+  const block = [
+    "[mcp_servers.memoir]",
+    `command = ${tomlString(launch.command)}`,
+    `args = [${launch.args.map(tomlString).join(", ")}]`,
+    `env = { MEMOIR_CLIENT = "codex", MEMOIR_HOME = ${tomlString(storePath)} }`,
+  ].join("\n");
+  return `${body === "" ? "" : `${body}\n\n`}${block}\n`;
+}
+
+async function configure(
+  target: ClientTarget,
+  launch: LaunchCommand,
+  storePath: string,
+  dryRun: boolean,
+): Promise<{ outcome: Outcome; detail?: string }> {
+  const current = await readOptional(target.configFile);
+  const next =
+    target.format === "toml"
+      ? mergeToml(current, launch, storePath)
+      : mergeJson(current, serverEntry(target, launch, storePath));
+  if (next === null) {
+    return {
+      outcome: "skipped",
+      detail: "config is not a JSON object; left untouched",
+    };
+  }
+  if (current !== null) {
+    const same =
+      target.format === "toml"
+        ? current.replace(/\r\n/gu, "\n") === next
+        : isDeepStrictEqual(JSON.parse(current), JSON.parse(next));
+    if (same) return { outcome: "unchanged" };
+  }
+  if (!dryRun) {
+    await fs.mkdir(path.dirname(target.configFile), { recursive: true });
+    if (current !== null) {
+      await fs.copyFile(
+        target.configFile,
+        `${target.configFile}.memoir-backup`,
+      );
+    }
+    await writeFileAtomic(target.configFile, next);
+  }
+  return { outcome: current === null ? "added" : "updated" };
+}
+
+/** Run `memoir setup`: create the store if needed and connect every detected tool (D-67). */
+export async function runSetup(
+  args: readonly string[],
+  options?: SetupOptions,
+): Promise<number> {
+  const env = options?.env ?? process.env;
+  const homeDir = options?.homeDir ?? os.homedir();
+  const stdout = options?.stdout ?? process.stdout;
+  const stderr = options?.stderr ?? process.stderr;
+  const platform = options?.platform ?? process.platform;
+  const launch = options?.launch ?? currentLaunchCommand();
+
+  let dryRun: boolean;
+  try {
+    dryRun =
+      parseArgs({
+        args: [...args],
+        options: { "dry-run": { type: "boolean" } },
+        strict: true,
+        allowPositionals: false,
+      }).values["dry-run"] ?? false;
+  } catch (error) {
+    const first =
+      error instanceof Error ? error.message.split(/\r?\n/u, 1)[0] : "";
+    stderr.write(`[memoir] INVALID_INPUT: ${first || "Invalid arguments."}\n`);
+    return 1;
+  }
+
+  const targets = clientTargets(homeDir, env, platform);
+  const found: ClientTarget[] = [];
+  for (const target of targets) {
+    if (await exists(target.marker)) found.push(target);
+  }
+  if (found.length === 0) {
+    stderr.write(
+      `[memoir] No supported tools found (${targets.map((t) => t.name).join(", ")}). Install one, or use memoir init --client <id> and add the printed config by hand.\n`,
+    );
+    return 1;
+  }
+
+  const storePath = resolveStorePath(env, homeDir);
+  const permPath = permissionsFilePath(storePath);
+  const permText = await readOptional(permPath).catch(() => null);
+  if (permText === null) {
+    if (dryRun) {
+      stdout.write(`Would create the store at ${storePath}\n`);
+    } else {
+      const code = await runInit(
+        found.flatMap((t) => ["--client", t.id]),
+        {
+          ...options,
+          env: { ...env, MEMOIR_HOME: storePath },
+          homeDir,
+          stdout: NOWHERE,
+          stderr,
+        },
+      );
+      if (code !== 0) return code;
+      stdout.write(`Created the store at ${storePath}\n`);
+    }
+  } else {
+    const parsed = parsePermissions(permText);
+    const missing = parsed.ok
+      ? found.filter((t) => !parsed.policy.clients.has(t.id))
+      : found;
+    stdout.write(`Using the store at ${storePath}\n`);
+    if (missing.length > 0) {
+      stderr.write(
+        `[memoir] Not in permissions.yaml, so denied until you add them: ${missing.map((t) => t.id).join(", ")}\n`,
+      );
+    }
+  }
+
+  let failed = false;
+  const restart: string[] = [];
+  for (const target of found) {
+    let result: { outcome: Outcome; detail?: string };
+    try {
+      result = await configure(target, launch, storePath, dryRun);
+    } catch {
+      result = {
+        outcome: "skipped",
+        detail: "could not read or write the config",
+      };
+    }
+    const verb = {
+      added: dryRun ? "would add" : "added",
+      updated: dryRun ? "would update" : "updated",
+      unchanged: "already set",
+      skipped: "skipped",
+    }[result.outcome];
+    stdout.write(
+      `${target.name}: ${verb} (${target.configFile})${result.detail ? `: ${result.detail}` : ""}\n`,
+    );
+    if (result.outcome === "skipped") failed = true;
+    if (result.outcome === "added" || result.outcome === "updated")
+      restart.push(target.name);
+  }
+  if (restart.length > 0 && !dryRun) {
+    stdout.write(
+      `\nRestart ${new Intl.ListFormat("en").format(restart)} to load Memoir.\n`,
+    );
+  }
+  return failed ? 1 : 0;
+}
