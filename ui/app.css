@@ -503,7 +503,9 @@ code {
 
 .summary div {
   display: flex;
-  flex-direction: column;
+  /* dt stays first in the markup for screen readers; the number shows on top */
+  flex-direction: column-reverse;
+  justify-content: flex-end;
   padding: 12px 0 0;
 }
 

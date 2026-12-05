@@ -262,6 +262,13 @@ export const TOOL_DEFINITIONS: Tool[] = names.map((name) => ({
     type: "object",
     anyOf: [TOOL_SUCCESS_SCHEMAS[name], TOOL_ERROR_SCHEMA],
   },
+  // Hints let clients skip approval prompts for reads. Only save_memory writes, and it never overwrites.
+  annotations: {
+    readOnlyHint: name !== "save_memory",
+    destructiveHint: false,
+    idempotentHint: name !== "save_memory",
+    openWorldHint: false,
+  },
 }));
 
 export interface SaveMemoryInput {
