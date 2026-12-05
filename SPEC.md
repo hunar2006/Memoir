@@ -191,7 +191,7 @@ Common rules:
 3. Errors return a tool result with `isError: true` (section 13). JSON-RPC errors only for malformed protocol messages.
 4. Records in `review/` are never returned by any tool.
 5. Ordering is newest first (`created` desc, then `id` desc). Cursors are opaque strings.
-6. Tool descriptions describe what the tool does. They never tell the model when or how to behave (AGENTS.md rule 4). The exact descriptions are below; changes need the Head.
+6. Tool descriptions describe what the tool does. They never tell the model when or how to behave (AGENTS.md rule 4). The exact descriptions are below; changes need the Head. The server's separate `instructions` field holds one fixed, published string whose content D-69 limits.
 
 ### 7.1 save_memory
 
@@ -230,7 +230,7 @@ Output:
 }
 ```
 
-`searchable` is false for `review`. `commit` appears from phase 4, and is left out when git is missing (section 11.7). `warnings` (string array) appears only when non empty: `INDEX_STALE` (section 13), `GIT_UNAVAILABLE` (section 11.7) or `DUPLICATE` (below). A secret returns `SECRET_DETECTED` and nothing else (section 9.5). Exact duplicates within a project are not written twice (D-40): under the write lock, if the project already has an indexed note with the same body and the same tags, nothing is written and the result carries that note's `id`, `status` and `flags` with warning `DUPLICATE`. Near duplicates are stored. Saves held for review are always written.
+`searchable` is false for `review`. `commit` appears from phase 4, and is left out when git is missing (section 11.7). `warnings` (string array) appears only when non empty: `INDEX_STALE` (section 13), `GIT_UNAVAILABLE` (section 11.7), `DUPLICATE` or `SIMILAR` (below). A secret returns `SECRET_DETECTED` and nothing else (section 9.5). Exact duplicates within a project are not written twice (D-40): under the write lock, if the project already has an indexed note with the same body and the same tags, nothing is written and the result carries that note's `id`, `status` and `flags` with warning `DUPLICATE`. Near duplicates are stored; when an active or flagged note of 8 or more words closely matches up to 5 notes in the project, the result adds warning `SIMILAR` and their ids in `similar` (D-73). Saves held for review are always written.
 
 ### 7.2 search_memory
 
@@ -581,7 +581,7 @@ Tool errors: `isError: true`, text block with the message, `structuredContent: {
 | `INDEX_FAILED` | index unusable and rebuild failed (reads); a save whose index update fails still succeeds and returns warning `INDEX_STALE`, and the index is reconciled on next start |
 | `INTERNAL` | anything else |
 
-Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABLE` on the first save per process when git is missing (11.7). `DUPLICATE` is also a warning (only for a client that can read the project, D-57): the same note already exists in the project, so nothing new was written (section 7.1, D-40).
+Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABLE` on the first save per process when git is missing (11.7). `DUPLICATE` is also a warning (only for a client that can read the project, D-57): the same note already exists in the project, so nothing new was written (section 7.1, D-40). `SIMILAR` is a warning under the same read rule: the note was saved, and close matches already exist in the project (D-73).
 
 1. Messages never contain secret values, other projects' content or full file paths outside the store.
 2. Logs go to stderr with ids, labels, scores and codes. Never memory content.
