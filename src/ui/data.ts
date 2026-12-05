@@ -41,9 +41,11 @@ export interface NoteSummary {
   readonly status: string;
   readonly labels: readonly string[];
   readonly firstLine: Segments;
+  /** The first label's plain sentence, for the list row; null when there are no labels. */
+  readonly reason: string | null;
 }
 
-export interface NoteDetail extends Omit<NoteSummary, "firstLine"> {
+export interface NoteDetail extends Omit<NoteSummary, "firstLine" | "reason"> {
   readonly tags: readonly string[];
   readonly why: readonly {
     readonly label: string;
@@ -71,6 +73,10 @@ function firstLine(body: string): Segments {
   return splitHiddenCodePoints(cut);
 }
 
+function rowReason(labels: readonly string[]): string | null {
+  return labels.length === 0 ? null : whyHeld(labels[0]!);
+}
+
 function summary(memory: MemoryFile): NoteSummary {
   return {
     id: memory.id,
@@ -80,6 +86,7 @@ function summary(memory: MemoryFile): NoteSummary {
     status: memory.status,
     labels: memory.flags ?? [],
     firstLine: firstLine(memory.body),
+    reason: rowReason(memory.flags ?? []),
   };
 }
 
@@ -92,6 +99,7 @@ function indexedSummary(record: IndexedMemory): NoteSummary {
     status: record.status,
     labels: record.flags,
     firstLine: firstLine(record.content),
+    reason: rowReason(record.flags),
   };
 }
 

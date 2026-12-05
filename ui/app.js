@@ -327,7 +327,7 @@
    * A list with one focus stop: j, k and the arrows move, Enter or a click opens, and
    * `keys` (a, r, d) open a dialog for the focused row. None of them acts by itself.
    */
-  function list(label, items, selectedId, row, open, keys) {
+  function list(label, items, selectedId, row, open, keys, preview) {
     const ul = h("ul", { class: "list", "aria-label": label });
     const start = Math.max(
       0,
@@ -368,6 +368,12 @@
       buttons[i].tabIndex = -1;
       buttons[next].tabIndex = 0;
       buttons[next].focus();
+      // Stepping shows the note beside the list without moving focus out of it.
+      if (preview && next !== i) {
+        buttons[i].removeAttribute("aria-current");
+        buttons[next].setAttribute("aria-current", "true");
+        void preview(items[next]);
+      }
     });
     return ul;
   }
@@ -500,12 +506,20 @@
     );
   }
 
+  /** The detail pane on screen now, so stepping can swap its content in place. */
+  let detailPaneNode = null;
+
   function split(listPane, detailPane) {
+    detailPaneNode = h(
+      "section",
+      { class: "detail-pane", "aria-live": "off" },
+      detailPane,
+    );
     return h(
       "div",
       { class: "split" },
       h("section", { class: "list-pane" }, listPane),
-      h("section", { class: "detail-pane", "aria-live": "off" }, detailPane),
+      detailPaneNode,
     );
   }
 
@@ -574,6 +588,30 @@
     focusDetail();
   }
 
+  /** Swaps only the detail pane; a slower earlier answer never replaces a newer one. */
+  async function showInPane(state, item, path, view) {
+    state.selectedId = item.id;
+    const d = await call(path, { id: item.id }).catch(() => null);
+    if (state.selectedId !== item.id || d === null) return;
+    state.detail = d;
+    if (detailPaneNode) fill(detailPaneNode, view(d));
+  }
+
+  function keyHints(...pairs) {
+    return h(
+      "p",
+      { class: "keys", "aria-hidden": "true" },
+      pairs.map(([keys, what]) =>
+        h(
+          "span",
+          null,
+          keys.map((k) => h("kbd", null, k)),
+          h("span", null, what),
+        ),
+      ),
+    );
+  }
+
   async function withHeld(item) {
     if (review.detail?.id !== item.id) await openHeld(item);
     return review.detail;
@@ -622,8 +660,13 @@
         h("bdi", { class: "proj" }, n.project),
         h("span", { class: "when" }, when(n.created)),
       ),
-      n.labels.length > 0
-        ? h("span", { class: "row-labels" }, n.labels.join(", "))
+      n.reason
+        ? h(
+            "span",
+            { class: "row-labels" },
+            n.reason.replace(/^It (\w)/u, (_, c) => c.toUpperCase()),
+            n.labels.length > 1 ? ` +${n.labels.length - 1} more` : "",
+          )
         : null,
     ];
   }
@@ -727,6 +770,14 @@
               a: async (item) => askApprove(await withHeld(item)),
               r: async (item) => askReject(await withHeld(item)),
             },
+            (item) => showInPane(review, item, "/api/held/get", heldDetailView),
+          )
+        : null,
+      review.items.length > 0
+        ? keyHints(
+            [["j", "k"], "Move"],
+            [["a"], "Approve…"],
+            [["r"], "Reject…"],
           )
         : null,
       review.left.length > 0
@@ -810,6 +861,47 @@
       values.map((value) => h("option", { value }, value)),
     );
     select.value = values.includes(current) ? current : "";
+  }
+
+  /** One removable chip per active filter, so the list always says what narrows it. */
+  function activeChips() {
+    const chips = [
+      [search, "Search", search.value.trim(), null],
+      [projectFilter, "Project", projectFilter.value, null],
+      [writerFilter, "Writer", writerFilter.value, writerFilter.value],
+      [
+        statusFilter,
+        "Status",
+        { active: "Active", flagged: "Flagged" }[statusFilter.value] ?? "",
+        null,
+      ],
+    ].filter(([control]) => control.value.trim() !== "");
+    if (chips.length === 0) return null;
+    return h(
+      "ul",
+      { class: "chips", "aria-label": "Active filters" },
+      chips.map(([control, name, value, writer]) =>
+        h(
+          "li",
+          null,
+          h(
+            "button",
+            {
+              type: "button",
+              class: writer ? `filter-chip ${whoClass(writer)}` : "filter-chip",
+              "aria-label": `Remove filter ${name}: ${value}`,
+              onclick: () => {
+                control.value = "";
+                void show("memories");
+              },
+            },
+            h("span", { class: "chip-name" }, `${name}:`),
+            h("bdi", null, value),
+            h("span", { class: "chip-x", "aria-hidden": "true" }, "×"),
+          ),
+        ),
+      ),
+    );
   }
 
   function filterValues() {
@@ -1024,8 +1116,11 @@
             memoryRow,
             openMemory,
             { d: async (item) => askDelete(await withMemory(item)) },
+            (item) =>
+              showInPane(memories, item, "/api/memories/get", memoryDetailView),
           ),
           more,
+          keyHints([["j", "k"], "Move"], [["d"], "Delete…"]),
         ],
         memories.detail
           ? memoryDetailView(memories.detail)
@@ -1037,6 +1132,7 @@
       notice,
       h("h1", { class: "pane-title page-title" }, "Memories"),
       filters,
+      activeChips(),
       body,
     );
   }
