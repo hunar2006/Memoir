@@ -29,6 +29,15 @@
     return node;
   }
 
+  /** replaceChildren, skipping null and false the way h() does (a bare null would print "null"). */
+  function fill(node, ...children) {
+    node.replaceChildren(
+      ...children
+        .flat(Infinity)
+        .filter((c) => c !== null && c !== undefined && c !== false),
+    );
+  }
+
   /** Text from the server split into plain runs and hidden code points drawn as chips. */
   function segments(parts) {
     return parts.map((part) =>
@@ -158,7 +167,8 @@
 
   function say(text, kind) {
     notice.className = `notice notice-${kind}`;
-    notice.replaceChildren(
+    fill(
+      notice,
       h("span", { class: `status st-${kind === "error" ? "warn" : "done"}` }),
       h("span", null, text),
     );
@@ -169,7 +179,7 @@
 
   function clearNotice() {
     notice.hidden = true;
-    notice.replaceChildren();
+    fill(notice);
   }
 
   function stop(reason) {
@@ -177,7 +187,8 @@
     closed = true;
     dialog.close();
     for (const tab of Object.values(tabs)) tab.disabled = true;
-    main.replaceChildren(
+    fill(
+      main,
       h(
         "section",
         { class: "empty" },
@@ -210,7 +221,8 @@
     const o = await call("/api/overview");
     const [indexKind, indexWord] = INDEX_WORDS[o.index] ?? ["warn", o.index];
     const [gitKind, gitWord] = GIT_WORDS[o.git] ?? ["warn", o.git];
-    facts.replaceChildren(
+    fill(
+      facts,
       h(
         "div",
         null,
@@ -420,7 +432,7 @@
       if (!model) {
         caption.textContent = `Note text, written by ${d.writer}. Memoir shows it exactly; hidden characters appear as marked chips.`;
         box.setAttribute("aria-label", "Note text");
-        box.replaceChildren(...segments(d.body));
+        fill(box, ...segments(d.body));
         box.hidden = false;
       } else if (d.model === null) {
         caption.textContent =
@@ -431,7 +443,7 @@
           ? "Held notes are never recalled. If you approve this one, a tool's search returns exactly this:"
           : "A tool's search returns exactly this for this note:";
         box.setAttribute("aria-label", "Recalled form");
-        box.replaceChildren(d.model);
+        fill(box, d.model);
         box.hidden = false;
       }
     }
@@ -721,7 +733,7 @@
         : review.detail
           ? heldDetailView(review.detail)
           : emptyState("Pick a note", "Choose a held note to see it in full.");
-    main.replaceChildren(notice, split(listPane, detailPane));
+    fill(main, notice, split(listPane, detailPane));
   }
 
   // ---------- Memories ----------
@@ -773,7 +785,8 @@
 
   function fillSelect(select, all, values) {
     const current = select.value;
-    select.replaceChildren(
+    fill(
+      select,
       h("option", { value: "" }, all),
       values.map((value) => h("option", { value }, value)),
     );
@@ -999,7 +1012,8 @@
           : emptyState("Pick a memory", "Choose a memory to see it in full."),
       );
     }
-    main.replaceChildren(
+    fill(
+      main,
       notice,
       h("h1", { class: "pane-title page-title" }, "Memories"),
       filters,
@@ -1087,7 +1101,8 @@
         ),
       ),
     );
-    main.replaceChildren(
+    fill(
+      main,
       notice,
       h("h1", { class: "pane-title page-title" }, "Tools"),
       h(

@@ -61,7 +61,11 @@ export class StubElement {
 
   private adopt(nodes: (StubNode | string)[]): StubNode[] {
     return nodes.map((node) => {
-      const child = typeof node === "string" ? new StubText(node) : node;
+      // Like a browser: anything that is not a node becomes text, so a stray null shows up as "null".
+      const child =
+        node instanceof StubText || node instanceof StubElement
+          ? node
+          : new StubText(String(node));
       if (child.parentNode) child.parentNode.removeChild(child);
       child.parentNode = this;
       return child;
