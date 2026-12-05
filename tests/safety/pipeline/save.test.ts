@@ -360,3 +360,50 @@ it("says a note held for review was held, not saved", async () => {
   expect(text(held)).toMatch(/^Held memory \S+ for review in garden\.$/u);
   expect(text(kept)).toMatch(/^Saved memory \S+ in garden\.$/u);
 });
+
+it("saves a near duplicate anyway and points at the close notes (D-73)", async () => {
+  const first = await save(
+    "The team prices SPX options with a gradient boosted model trained on daily data.",
+  );
+  const near = await dispatchToolCall(context, "save_memory", {
+    content:
+      "The team prices SPX options with a gradient boosted model trained on daily data now.",
+    project: "garden",
+  });
+  if ("isError" in near) throw new Error("save failed");
+  expect(near.structuredContent).toMatchObject({
+    status: "active",
+    warnings: ["SIMILAR"],
+    similar: [first.id],
+  });
+  expect((near.content as { text: string }[])[0]!.text).toContain(
+    `Similar notes: ${first.id}.`,
+  );
+  expect(await fs.readdir(projectDir(store, "garden"))).toHaveLength(2);
+
+  for (const unrelated of [
+    await save(
+      "Benchmarks run against Black Scholes on the same trading days.",
+    ),
+    await save("Short notes skip the check entirely."),
+    await save(
+      "The team prices SPX options with a gradient boosted model trained on daily data.",
+      undefined,
+      "elsewhere",
+    ),
+  ])
+    expect(unrelated.warnings).toBeUndefined();
+}, 30_000);
+
+it("skips the similar check for a client that can write but not read the project", async () => {
+  await writeSyntheticPermissions(store, {
+    clients: {
+      "safety-fixture": { read: false, write: true, projects: ["garden"] },
+    },
+  });
+  await save("A long enough note about maple trees turning red in the fall.");
+  const second = await save(
+    "A long enough note about maple trees turning red in the fall season.",
+  );
+  expect(second.warnings).toBeUndefined();
+}, 30_000);

@@ -173,8 +173,14 @@ const SAVE_MEMORY_OUTPUT_SCHEMA = {
       minItems: 1,
       items: {
         type: "string",
-        enum: ["INDEX_STALE", "GIT_UNAVAILABLE", "DUPLICATE"],
+        enum: ["INDEX_STALE", "GIT_UNAVAILABLE", "DUPLICATE", "SIMILAR"],
       },
+    },
+    similar: {
+      type: "array",
+      minItems: 1,
+      maxItems: 5,
+      items: { type: "string" },
     },
   },
 };
