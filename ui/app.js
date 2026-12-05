@@ -1,0 +1,1184 @@
+// memoir ui (UI-01b). Everything that comes from the store is attacker text: bodies,
+// projects, writers, tags, ids and paths. It is drawn with createElement and textContent
+// only. No HTML parsing, no markdown, no links made from memory text.
+"use strict";
+
+(() => {
+  const SESSION_KEY = "memoir-session";
+  const NARROW = "(max-width: 720px)";
+  let session = null;
+  let busy = false;
+  let closed = false;
+
+  // ---------- DOM helpers ----------
+
+  /** createElement with text, classes, attributes and listeners. Children may be strings. */
+  function h(tag, props, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props ?? {})) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? "" : String(value));
+    }
+    for (const child of children.flat(Infinity)) {
+      if (child !== null && child !== undefined && child !== false)
+        node.append(child);
+    }
+    return node;
+  }
+
+  /** Text from the server split into plain runs and hidden code points drawn as chips. */
+  function segments(parts) {
+    return parts.map((part) =>
+      part.hidden
+        ? h("span", { class: "chip", title: "Hidden character" }, part.text)
+        : part.text,
+    );
+  }
+
+  function status(kind, word) {
+    return h("span", { class: `status st-${kind}` }, word);
+  }
+
+  function count(n, one, many) {
+    return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  }
+
+  function when(iso) {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? iso
+      : date.toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        });
+  }
+
+  function isNarrow() {
+    return typeof window.matchMedia === "function"
+      ? window.matchMedia(NARROW).matches
+      : false;
+  }
+
+  // ---------- server ----------
+
+  class ApiError extends Error {
+    constructor(code) {
+      super(code);
+      this.code = code;
+    }
+  }
+
+  async function call(path, body) {
+    let response;
+    try {
+      response = await fetch(path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(session ? { "X-Memoir-Session": session } : {}),
+        },
+        body: JSON.stringify(body ?? {}),
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+      });
+    } catch {
+      stop("Memoir has stopped, so this page can't reach it.");
+      throw new ApiError("OFFLINE");
+    }
+    const data = await response.json().catch(() => null);
+    if (response.ok) return data;
+    const code = data?.error?.code ?? `HTTP_${response.status}`;
+    if (response.status === 401) stop("This page's session has ended.");
+    throw new ApiError(code);
+  }
+
+  const ERRORS = {
+    BODY_CHANGED:
+      "This note changed since you opened it, so nothing was done. Look at it again.",
+    NOT_FOUND: "That note is no longer there. The list was refreshed.",
+    ALREADY_EXISTS:
+      "A note with this id is already in that project, so nothing was done.",
+    GIT_UNAVAILABLE:
+      "Git is not available, so the note could not be restored later. Nothing was removed.",
+    NOT_IN_HISTORY:
+      "This note is not in git history yet, so git could not restore it. Nothing was removed.",
+    GIT_FAILED: "The commit failed, so nothing changed.",
+    LOCK_TIMEOUT: "Another Memoir process is writing. Try again in a moment.",
+    INVALID_RECORD:
+      "This file is not a valid note. Fix or remove it in a text editor.",
+  };
+
+  function errorText(error) {
+    const code = error instanceof ApiError ? error.code : "INTERNAL";
+    return ERRORS[code] ?? `Memoir could not do that (${code}).`;
+  }
+
+  // ---------- page frame ----------
+
+  const live = h("div", {
+    class: "visually-hidden",
+    role: "status",
+    "aria-live": "polite",
+  });
+  const notice = h("div", { class: "notice", hidden: true });
+  const badge = h("span", { class: "badge", hidden: true });
+  const tabs = {
+    review: h(
+      "button",
+      { type: "button", class: "tab", onclick: () => show("review") },
+      "Review",
+      badge,
+    ),
+    memories: h(
+      "button",
+      { type: "button", class: "tab", onclick: () => show("memories") },
+      "Memories",
+    ),
+    tools: h(
+      "button",
+      { type: "button", class: "tab", onclick: () => show("tools") },
+      "Tools",
+    ),
+  };
+  const facts = h("dl", { class: "facts" });
+  const main = h("main", { class: "main", tabindex: "-1" });
+  const dialog = buildDialog();
+  let view = null;
+
+  function announce(text) {
+    live.textContent = "";
+    setTimeout(() => {
+      live.textContent = text;
+    }, 50);
+  }
+
+  function say(text, kind) {
+    notice.className = `notice notice-${kind}`;
+    notice.replaceChildren(
+      h("span", { class: `status st-${kind === "error" ? "warn" : "done"}` }),
+      h("span", null, text),
+    );
+    notice.hidden = false;
+    if (notice.parentNode !== main) main.prepend(notice);
+    announce(text);
+  }
+
+  function clearNotice() {
+    notice.hidden = true;
+    notice.replaceChildren();
+  }
+
+  function stop(reason) {
+    if (closed) return;
+    closed = true;
+    dialog.close();
+    for (const tab of Object.values(tabs)) tab.disabled = true;
+    main.replaceChildren(
+      h(
+        "section",
+        { class: "empty" },
+        h("h1", null, "This page is closed"),
+        h("p", null, reason),
+        h(
+          "p",
+          null,
+          "Run ",
+          h("code", null, "memoir ui"),
+          " again to open a new page.",
+        ),
+      ),
+    );
+    announce(reason);
+  }
+
+  const INDEX_WORDS = {
+    ready: ["on", "Ready"],
+    missing: ["warn", "Missing"],
+    "needs rebuild": ["warn", "Needs rebuild"],
+  };
+  const GIT_WORDS = {
+    on: ["on", "On"],
+    "no repository yet": ["warn", "No repository yet"],
+    "git not found": ["warn", "Not found"],
+  };
+
+  async function refreshOverview() {
+    const o = await call("/api/overview");
+    const [indexKind, indexWord] = INDEX_WORDS[o.index] ?? ["warn", o.index];
+    const [gitKind, gitWord] = GIT_WORDS[o.git] ?? ["warn", o.git];
+    facts.replaceChildren(
+      h(
+        "div",
+        null,
+        h("dt", null, "Store"),
+        h("dd", { class: "path" }, o.store),
+      ),
+      h(
+        "div",
+        null,
+        h("dt", null, "Index"),
+        h("dd", null, status(indexKind, indexWord)),
+      ),
+      h(
+        "div",
+        null,
+        h("dt", null, "Git"),
+        h("dd", null, status(gitKind, gitWord)),
+      ),
+    );
+    badge.textContent = String(o.held);
+    badge.hidden = o.held === 0;
+    tabs.review.setAttribute(
+      "aria-label",
+      o.held === 0
+        ? "Review"
+        : `Review, ${count(o.held, "held note", "held notes")}`,
+    );
+    return o;
+  }
+
+  async function show(name) {
+    if (closed) return;
+    view = name;
+    for (const [key, tab] of Object.entries(tabs)) {
+      if (key === name) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    }
+    clearNotice();
+    try {
+      if (name === "review") await loadReview();
+      else if (name === "memories") await loadMemories(false);
+      else await loadTools();
+    } catch (error) {
+      if (!closed) say(errorText(error), "error");
+    }
+  }
+
+  // ---------- confirmation dialog ----------
+
+  function buildDialog() {
+    const title = h("h2", { id: "dialog-title" });
+    const text = h("p", { id: "dialog-text" });
+    const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
+    const confirm = h("button", { type: "button", class: "btn primary" });
+    const node = h(
+      "dialog",
+      {
+        class: "dialog",
+        "aria-labelledby": "dialog-title",
+        "aria-describedby": "dialog-text",
+      },
+      title,
+      text,
+      h("div", { class: "dialog-actions" }, cancel, confirm),
+    );
+    let pending = null;
+    let returnFocus = null;
+    function close() {
+      pending = null;
+      if (node.open) node.close();
+    }
+    cancel.addEventListener("click", close);
+    confirm.addEventListener("click", () => {
+      const run = pending;
+      close();
+      if (run) void run();
+    });
+    node.addEventListener("close", () => {
+      pending = null;
+      returnFocus?.focus?.();
+    });
+    return {
+      node,
+      close,
+      ask(heading, message, action, run) {
+        if (node.open || busy || closed) return;
+        title.textContent = heading;
+        text.textContent = message;
+        confirm.textContent = action;
+        pending = run;
+        returnFocus = document.activeElement;
+        node.showModal();
+        // A single key never completes an action: Enter here means Cancel.
+        cancel.focus();
+      },
+    };
+  }
+
+  // ---------- shared pieces ----------
+
+  /**
+   * A list with one focus stop: j, k and the arrows move, Enter or a click opens, and
+   * `keys` (a, r, d) open a dialog for the focused row. None of them acts by itself.
+   */
+  function list(label, items, selectedId, row, open, keys) {
+    const ul = h("ul", { class: "list", "aria-label": label });
+    const start = Math.max(
+      0,
+      items.findIndex((item) => item.id === selectedId),
+    );
+    const buttons = items.map((item, i) => {
+      const button = h(
+        "button",
+        {
+          type: "button",
+          class: "row",
+          tabindex: i === start ? "0" : "-1",
+          "aria-current": item.id === selectedId ? "true" : undefined,
+          onclick: () => void open(item),
+        },
+        row(item),
+      );
+      ul.append(h("li", null, button));
+      return button;
+    });
+    ul.addEventListener("keydown", (event) => {
+      const i = buttons.indexOf(document.activeElement);
+      if (i < 0 || event.ctrlKey || event.metaKey || event.altKey) return;
+      let next = null;
+      if (event.key === "j" || event.key === "ArrowDown")
+        next = Math.min(i + 1, buttons.length - 1);
+      else if (event.key === "k" || event.key === "ArrowUp")
+        next = Math.max(i - 1, 0);
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = buttons.length - 1;
+      else if (keys && keys[event.key] && !event.repeat) {
+        event.preventDefault();
+        void keys[event.key](items[i]);
+        return;
+      }
+      if (next === null) return;
+      event.preventDefault();
+      buttons[i].tabIndex = -1;
+      buttons[next].tabIndex = 0;
+      buttons[next].focus();
+    });
+    return ul;
+  }
+
+  function firstLine(parts) {
+    return parts.length === 0
+      ? h("span", { class: "row-line muted" }, "(empty note)")
+      : h("bdi", { class: "row-line" }, segments(parts));
+  }
+
+  function fact(term, ...value) {
+    return h("div", null, h("dt", null, term), h("dd", null, value));
+  }
+
+  function provenance(d, placeLabel) {
+    return h(
+      "dl",
+      { class: "provenance" },
+      fact("Writer", h("bdi", null, d.writer)),
+      fact(placeLabel, h("bdi", null, d.project)),
+      fact("Created", when(d.created)),
+      d.tags.length > 0
+        ? fact(
+            "Tags",
+            d.tags.map((tag) => h("bdi", { class: "tag" }, tag)),
+          )
+        : null,
+      fact("Id", h("span", { class: "id" }, d.id)),
+    );
+  }
+
+  function labelChips(labels) {
+    return labels.length === 0
+      ? null
+      : h(
+          "ul",
+          { class: "labels", "aria-label": "Labels" },
+          labels.map((label) => h("li", { class: "label" }, label)),
+        );
+  }
+
+  /** The framed note text. Memoir's own words stay outside the frame. */
+  function bodyBlock(d, held) {
+    let model = false;
+    const caption = h("p", { class: "caption" });
+    const box = h("pre", { class: "body", tabindex: "0" });
+    const toggle = h(
+      "button",
+      {
+        type: "button",
+        class: "btn small",
+        "aria-pressed": "false",
+        onclick: () => {
+          model = !model;
+          draw();
+        },
+      },
+      "As a model will see it",
+    );
+    function draw() {
+      toggle.setAttribute("aria-pressed", String(model));
+      if (!model) {
+        caption.textContent = `Note text, written by ${d.writer}. Memoir shows it exactly; hidden characters appear as marked chips.`;
+        box.setAttribute("aria-label", "Note text");
+        box.replaceChildren(...segments(d.body));
+        box.hidden = false;
+      } else if (d.model === null) {
+        caption.textContent =
+          "This note is not in the index, so no tool can recall it now. Rebuild the index from Memories to include it.";
+        box.hidden = true;
+      } else {
+        caption.textContent = held
+          ? "Held notes are never recalled. If you approve this one, a tool's search returns exactly this:"
+          : "A tool's search returns exactly this for this note:";
+        box.setAttribute("aria-label", "Recalled form");
+        box.replaceChildren(d.model);
+        box.hidden = false;
+      }
+    }
+    draw();
+    return h(
+      "section",
+      { class: "body-section", "aria-label": "Note" },
+      h(
+        "div",
+        { class: "body-meta" },
+        h(
+          "span",
+          null,
+          `${count(d.bytes, "byte", "bytes")} · ${count(d.lines, "line", "lines")}`,
+        ),
+        toggle,
+      ),
+      caption,
+      box,
+      h("p", { class: "path" }, "File: ", h("bdi", null, d.path)),
+    );
+  }
+
+  function emptyState(heading, ...lines) {
+    return h(
+      "section",
+      { class: "empty" },
+      h("h2", null, heading),
+      lines.map((line) => h("p", null, line)),
+    );
+  }
+
+  function split(listPane, detailPane) {
+    return h(
+      "div",
+      { class: "split" },
+      h("section", { class: "list-pane" }, listPane),
+      h("section", { class: "detail-pane", "aria-live": "off" }, detailPane),
+    );
+  }
+
+  function focusDetail() {
+    const title = main.querySelector?.(".detail-title");
+    if (title && isNarrow()) {
+      title.scrollIntoView?.({ block: "start" });
+      title.focus?.();
+    }
+  }
+
+  async function write(kind, d, after) {
+    if (busy) return;
+    busy = true;
+    try {
+      const result = await call(`/api/${kind}`, {
+        id: d.id,
+        bodySha256: d.bodySha256,
+      });
+      const commit = result.commit
+        ? ` Commit ${result.commit.slice(0, 12)}.`
+        : "";
+      const done =
+        kind === "approve"
+          ? `Approved ${d.id} into ${result.project} as flagged.${commit}`
+          : kind === "reject"
+            ? `Rejected ${d.id}.${commit}`
+            : `Deleted ${d.id} from ${result.project}.${commit}`;
+      busy = false;
+      await refreshOverview().catch(() => {});
+      await after();
+      say(
+        result.indexStale
+          ? `${done} The index could not be updated; rebuild it from Memories.`
+          : done,
+        "done",
+      );
+    } catch (error) {
+      busy = false;
+      if (closed) return;
+      await after().catch(() => {});
+      say(errorText(error), "error");
+    }
+  }
+
+  // ---------- Review ----------
+
+  const review = { items: [], left: [], selectedId: null, detail: null };
+
+  async function loadReview() {
+    const data = await call("/api/held");
+    review.items = data.items;
+    review.left = data.leftInPlace;
+    if (!review.items.some((item) => item.id === review.selectedId))
+      review.selectedId = review.items[0]?.id ?? null;
+    review.detail = review.selectedId
+      ? await call("/api/held/get", { id: review.selectedId }).catch(() => null)
+      : null;
+    if (view === "review") drawReview();
+  }
+
+  async function openHeld(item) {
+    review.selectedId = item.id;
+    review.detail = await call("/api/held/get", { id: item.id });
+    drawReview();
+    focusDetail();
+  }
+
+  async function withHeld(item) {
+    if (review.detail?.id !== item.id) await openHeld(item);
+    return review.detail;
+  }
+
+  function nextAfter(id) {
+    const i = review.items.findIndex((item) => item.id === id);
+    const rest = review.items.filter((item) => item.id !== id);
+    review.selectedId =
+      rest[Math.min(Math.max(i, 0), rest.length - 1)]?.id ?? null;
+  }
+
+  function askApprove(d) {
+    dialog.ask(
+      "Approve this note?",
+      `Move this note into ${d.project}. It stays marked flagged. Creates commit approve(user): ${d.id}.`,
+      "Approve",
+      () =>
+        write("approve", d, async () => {
+          nextAfter(d.id);
+          await loadReview();
+        }),
+    );
+  }
+
+  function askReject(d) {
+    dialog.ask(
+      "Reject this note?",
+      `Delete this held note. Creates commit reject(user): ${d.id}. Git can restore it.`,
+      "Reject",
+      () =>
+        write("reject", d, async () => {
+          nextAfter(d.id);
+          await loadReview();
+        }),
+    );
+  }
+
+  function heldRow(n) {
+    return [
+      firstLine(n.firstLine),
+      h(
+        "span",
+        { class: "row-meta" },
+        h("bdi", null, n.project),
+        " · ",
+        h("bdi", null, n.writer),
+        " · ",
+        when(n.created),
+      ),
+      n.labels.length > 0
+        ? h("span", { class: "row-labels" }, n.labels.join(", "))
+        : null,
+    ];
+  }
+
+  function heldDetailView(d) {
+    return h(
+      "article",
+      { class: "detail", "aria-labelledby": "detail-title" },
+      h(
+        "header",
+        { class: "detail-head" },
+        h(
+          "div",
+          { class: "head-row" },
+          h(
+            "h2",
+            { class: "detail-title", id: "detail-title", tabindex: "-1" },
+            "Held note",
+          ),
+          status("held", "Held"),
+          h(
+            "div",
+            { class: "actions" },
+            h(
+              "button",
+              {
+                type: "button",
+                class: "btn primary",
+                onclick: () => askApprove(d),
+              },
+              "Approve…",
+            ),
+            h(
+              "button",
+              { type: "button", class: "btn", onclick: () => askReject(d) },
+              "Reject…",
+            ),
+          ),
+        ),
+        labelChips(d.labels),
+      ),
+      provenance(d, "Would go to"),
+      h(
+        "section",
+        { class: "why", "aria-labelledby": "why-title" },
+        h("h3", { id: "why-title" }, "Why it was held"),
+        d.why.length > 0
+          ? h(
+              "ul",
+              null,
+              d.why.map((w) => h("li", null, w.sentence)),
+            )
+          : h("p", null, "Memoir's checks held it without saving a label."),
+      ),
+      bodyBlock(d, true),
+    );
+  }
+
+  function leftItem(x) {
+    return h(
+      "li",
+      { class: "left-item" },
+      h(
+        "div",
+        { class: "left-head" },
+        x.reason === "secret"
+          ? status("warn", "Secret found")
+          : status("held", "Would be held"),
+        h("bdi", { class: "path" }, x.path),
+      ),
+      x.why.length > 0
+        ? h(
+            "ul",
+            { class: "left-why" },
+            x.why.map((line) => h("li", null, line)),
+          )
+        : null,
+      h("p", { class: "fix" }, x.fix),
+    );
+  }
+
+  function drawReview() {
+    const listPane = [
+      h(
+        "h1",
+        { class: "pane-title" },
+        "Review",
+        review.items.length > 0
+          ? h(
+              "span",
+              { class: "pane-count" },
+              count(review.items.length, "held", "held"),
+            )
+          : null,
+      ),
+      review.items.length > 0
+        ? list(
+            "Held notes",
+            review.items,
+            review.selectedId,
+            heldRow,
+            openHeld,
+            {
+              a: async (item) => askApprove(await withHeld(item)),
+              r: async (item) => askReject(await withHeld(item)),
+            },
+          )
+        : null,
+      review.left.length > 0
+        ? h(
+            "section",
+            { class: "left", "aria-labelledby": "left-title" },
+            h("h2", { id: "left-title" }, "Left in place"),
+            h(
+              "p",
+              { class: "muted" },
+              "Files in your projects that Memoir did not load. No tool can recall them until you fix them.",
+            ),
+            h("ul", { class: "left-list" }, review.left.map(leftItem)),
+          )
+        : null,
+    ];
+    const detailPane =
+      review.items.length === 0
+        ? emptyState(
+            "Nothing to review",
+            "Nothing is waiting for review. Notes land here when Memoir's checks hold them back.",
+          )
+        : review.detail
+          ? heldDetailView(review.detail)
+          : emptyState("Pick a note", "Choose a held note to see it in full.");
+    main.replaceChildren(notice, split(listPane, detailPane));
+  }
+
+  // ---------- Memories ----------
+
+  const memories = {
+    items: [],
+    next: null,
+    index: "ready",
+    total: 0,
+    selectedId: null,
+    detail: null,
+  };
+  const search = h("input", {
+    type: "search",
+    class: "input",
+    "aria-label": "Search memories",
+    placeholder: "Search memories",
+    autocomplete: "off",
+    spellcheck: "false",
+    maxlength: "500",
+  });
+  const projectFilter = h("select", {
+    class: "input",
+    "aria-label": "Project",
+  });
+  const writerFilter = h("select", { class: "input", "aria-label": "Writer" });
+  const statusFilter = h(
+    "select",
+    { class: "input", "aria-label": "Status" },
+    h("option", { value: "" }, "Active and flagged"),
+    h("option", { value: "active" }, "Active"),
+    h("option", { value: "flagged" }, "Flagged"),
+  );
+  const filters = h(
+    "div",
+    { class: "filters", role: "search" },
+    search,
+    projectFilter,
+    writerFilter,
+    statusFilter,
+  );
+  let searchTimer = null;
+  search.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => void show("memories"), 250);
+  });
+  for (const select of [projectFilter, writerFilter, statusFilter])
+    select.addEventListener("change", () => void show("memories"));
+
+  function fillSelect(select, all, values) {
+    const current = select.value;
+    select.replaceChildren(
+      h("option", { value: "" }, all),
+      values.map((value) => h("option", { value }, value)),
+    );
+    select.value = values.includes(current) ? current : "";
+  }
+
+  function filterValues() {
+    return {
+      query: search.value.trim(),
+      project: projectFilter.value,
+      writer: writerFilter.value,
+      status: statusFilter.value,
+    };
+  }
+
+  async function loadMemories(more) {
+    const query = filterValues();
+    const data = await call("/api/memories", {
+      ...query,
+      ...(more && memories.next ? { cursor: memories.next } : {}),
+    });
+    memories.items = more ? [...memories.items, ...data.items] : data.items;
+    memories.next = data.nextCursor;
+    memories.index = data.index;
+    memories.total = data.total;
+    fillSelect(projectFilter, "All projects", data.projects);
+    fillSelect(writerFilter, "All writers", data.writers);
+    if (!memories.items.some((item) => item.id === memories.selectedId))
+      memories.selectedId = null;
+    if (memories.detail && memories.detail.id !== memories.selectedId)
+      memories.detail = null;
+    if (view === "memories") drawMemories();
+  }
+
+  async function openMemory(item) {
+    memories.selectedId = item.id;
+    memories.detail = await call("/api/memories/get", { id: item.id });
+    drawMemories();
+    focusDetail();
+  }
+
+  async function withMemory(item) {
+    if (memories.detail?.id !== item.id) await openMemory(item);
+    return memories.detail;
+  }
+
+  function askDelete(d) {
+    dialog.ask(
+      "Delete this memory?",
+      `Delete this memory from ${d.project}. Creates commit delete(user): ${d.id}. Git can restore it.`,
+      "Delete",
+      () =>
+        write("delete", d, async () => {
+          memories.selectedId = null;
+          memories.detail = null;
+          await loadMemories(false);
+        }),
+    );
+  }
+
+  async function rebuild(button) {
+    if (busy) return;
+    busy = true;
+    button.disabled = true;
+    button.textContent = "Rebuilding…";
+    try {
+      await call("/api/rebuild");
+      busy = false;
+      await refreshOverview().catch(() => {});
+      await loadMemories(false);
+      say("The index was rebuilt.", "done");
+    } catch (error) {
+      busy = false;
+      if (!closed) say(errorText(error), "error");
+      button.disabled = false;
+      button.textContent = "Rebuild the index";
+    }
+  }
+
+  function memoryRow(n) {
+    return [
+      firstLine(n.firstLine),
+      h(
+        "span",
+        { class: "row-meta" },
+        h("bdi", null, n.project),
+        " · ",
+        h("bdi", null, n.writer),
+        " · ",
+        when(n.created),
+        n.status === "flagged" ? [" · ", status("flag", "Flagged")] : null,
+      ),
+    ];
+  }
+
+  function memoryDetailView(d) {
+    const flagged = d.status === "flagged";
+    return h(
+      "article",
+      { class: "detail", "aria-labelledby": "detail-title" },
+      h(
+        "header",
+        { class: "detail-head" },
+        h(
+          "div",
+          { class: "head-row" },
+          h(
+            "h2",
+            { class: "detail-title", id: "detail-title", tabindex: "-1" },
+            "Memory",
+          ),
+          flagged ? status("flag", "Flagged") : status("on", "Active"),
+          h(
+            "div",
+            { class: "actions" },
+            h(
+              "button",
+              { type: "button", class: "btn", onclick: () => askDelete(d) },
+              "Delete…",
+            ),
+          ),
+        ),
+        labelChips(d.labels),
+      ),
+      provenance(d, "Project"),
+      flagged && d.why.length > 0
+        ? h(
+            "section",
+            { class: "why", "aria-labelledby": "why-title" },
+            h("h3", { id: "why-title" }, "Why it is flagged"),
+            h(
+              "ul",
+              null,
+              d.why.map((w) => h("li", null, w.sentence)),
+            ),
+          )
+        : null,
+      bodyBlock(d, false),
+    );
+  }
+
+  function drawMemories() {
+    const filtered = Object.values(filterValues()).some((v) => v !== "");
+    let body;
+    if (memories.index !== "ready") {
+      const button = h(
+        "button",
+        {
+          type: "button",
+          class: "btn primary",
+          onclick: () => void rebuild(button),
+        },
+        "Rebuild the index",
+      );
+      body = h(
+        "section",
+        { class: "empty" },
+        h(
+          "h2",
+          null,
+          memories.index === "missing"
+            ? "The search index is missing"
+            : "The search index needs a rebuild",
+        ),
+        h(
+          "p",
+          null,
+          "Rebuild it to list and search your memories. Memoir reads every note again; it can take a moment.",
+        ),
+        button,
+      );
+    } else if (memories.items.length === 0) {
+      body = filtered
+        ? emptyState("No matches", "No memories match these filters.")
+        : h(
+            "section",
+            { class: "empty" },
+            h("h2", null, "No memories yet"),
+            h(
+              "p",
+              null,
+              "Run ",
+              h("code", null, "memoir setup"),
+              " to connect your AI tools. They save notes here as you work.",
+            ),
+          );
+    } else {
+      const more = memories.next
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "btn more",
+              onclick: () =>
+                void loadMemories(true).catch((e) =>
+                  say(errorText(e), "error"),
+                ),
+            },
+            "Show more",
+          )
+        : null;
+      body = split(
+        [
+          h(
+            "p",
+            { class: "muted list-count" },
+            filtered
+              ? count(memories.items.length, "match", "matches")
+              : `Showing ${memories.items.length.toLocaleString()} of ${count(memories.total, "memory", "memories")}`,
+          ),
+          list(
+            "Memories",
+            memories.items,
+            memories.selectedId,
+            memoryRow,
+            openMemory,
+            { d: async (item) => askDelete(await withMemory(item)) },
+          ),
+          more,
+        ],
+        memories.detail
+          ? memoryDetailView(memories.detail)
+          : emptyState("Pick a memory", "Choose a memory to see it in full."),
+      );
+    }
+    main.replaceChildren(
+      notice,
+      h("h1", { class: "pane-title page-title" }, "Memories"),
+      filters,
+      body,
+    );
+  }
+
+  // ---------- Tools ----------
+
+  function yesNo(value) {
+    return value ? status("on", "Yes") : status("off", "No");
+  }
+
+  function toolsError(e) {
+    if (e === null) return null;
+    const refused = "Until it is fixed, every tool is refused.";
+    const text =
+      e.code === "MISSING"
+        ? "There is no permissions.yaml yet, so every tool is refused. Run memoir init to create it."
+        : e.code === "TOO_LARGE"
+          ? `permissions.yaml is too large to read. ${refused}`
+          : `permissions.yaml does not parse (${e.code}${e.line ? `, line ${e.line}` : ""}${e.column ? `, column ${e.column}` : ""}). ${refused}`;
+    return h(
+      "p",
+      { class: "notice notice-error" },
+      h("span", { class: "status st-warn" }),
+      h("span", null, text),
+    );
+  }
+
+  async function loadTools() {
+    const t = await call("/api/tools");
+    if (view !== "tools") return;
+    const pathBox = h(
+      "div",
+      { class: "path-box", hidden: true },
+      h(
+        "p",
+        null,
+        "Open this file in a text editor to change what each tool may do:",
+      ),
+      h("pre", { class: "path-text", tabindex: "0" }, t.permissionsPath),
+      h(
+        "p",
+        { class: "muted" },
+        "Changes apply on the next tool call. Nothing needs a restart.",
+      ),
+    );
+    const open = h(
+      "button",
+      {
+        type: "button",
+        class: "btn",
+        "aria-expanded": "false",
+        onclick: () => {
+          pathBox.hidden = !pathBox.hidden;
+          open.setAttribute("aria-expanded", String(!pathBox.hidden));
+        },
+      },
+      "Open permissions.yaml",
+    );
+    const rows = t.rows.map((r) =>
+      h(
+        "tr",
+        null,
+        h(
+          "th",
+          { scope: "row" },
+          h("bdi", null, r.name),
+          r.listed || t.error
+            ? null
+            : h("span", { class: "muted small" }, " (defaults)"),
+        ),
+        h("td", null, yesNo(r.configFound)),
+        h("td", null, yesNo(r.read)),
+        h("td", null, yesNo(r.write)),
+        h(
+          "td",
+          null,
+          r.projects.length === 0
+            ? h("span", { class: "muted" }, "None")
+            : r.projects[0] === "*"
+              ? "All projects"
+              : r.projects.map((p) => h("bdi", { class: "tag" }, p)),
+        ),
+      ),
+    );
+    main.replaceChildren(
+      notice,
+      h("h1", { class: "pane-title page-title" }, "Tools"),
+      h(
+        "p",
+        { class: "muted" },
+        "What each AI tool may do with your store. This page only reads; edit permissions.yaml to change it.",
+      ),
+      toolsError(t.error),
+      h(
+        "div",
+        { class: "table-wrap" },
+        h(
+          "table",
+          { class: "table" },
+          h(
+            "thead",
+            null,
+            h(
+              "tr",
+              null,
+              [
+                "Tool",
+                "Config on this machine",
+                "Read",
+                "Write",
+                "Projects",
+              ].map((label) => h("th", { scope: "col" }, label)),
+            ),
+          ),
+          h("tbody", null, rows),
+        ),
+      ),
+      h("div", { class: "tools-actions" }, open),
+      pathBox,
+    );
+  }
+
+  // ---------- start ----------
+
+  function readSession() {
+    try {
+      return sessionStorage.getItem(SESSION_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  function saveSession(value) {
+    try {
+      sessionStorage.setItem(SESSION_KEY, value);
+    } catch {
+      // The page still works until it is reloaded.
+    }
+  }
+
+  async function start() {
+    document.body.append(
+      h(
+        "header",
+        { class: "topbar" },
+        h("span", { class: "brand" }, "Memoir"),
+        h("nav", { class: "tabs", "aria-label": "Views" }, Object.values(tabs)),
+        facts,
+      ),
+      main,
+      live,
+      dialog.node,
+    );
+    const match = /^#t=([A-Za-z0-9_-]{16,128})$/.exec(location.hash);
+    // Clear the one-time token from the address bar before anything else.
+    if (location.hash) history.replaceState(null, "", location.pathname);
+    session = readSession();
+    if (match) {
+      try {
+        const result = await call("/api/session", { token: match[1] });
+        session = result.session;
+        saveSession(session);
+      } catch {
+        if (closed) return;
+        if (!session) return stop("This link was already used.");
+      }
+    }
+    if (!session)
+      return stop("Open Memoir with the link that memoir ui prints.");
+    try {
+      const overview = await refreshOverview();
+      await show(overview.held > 0 ? "review" : "memories");
+    } catch (error) {
+      if (!closed) say(errorText(error), "error");
+    }
+  }
+
+  void start();
+})();

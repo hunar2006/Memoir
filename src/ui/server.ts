@@ -1,0 +1,329 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import fs from "node:fs/promises";
+import http from "node:http";
+import { readStoreStatus } from "../cli/status.js";
+import { createStoreGit, type StoreGit } from "../git/index.js";
+import { rebuildIndex } from "../index/index.js";
+import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
+import { withWriteLock } from "../store/lock.js";
+import {
+  approveHeld,
+  deleteMemory,
+  rejectHeld,
+  UserActionError,
+} from "../store/user-actions.js";
+import {
+  heldDetail,
+  listHeld,
+  listLeftInPlace,
+  listMemories,
+  memoryDetail,
+  toolsInfo,
+} from "./data.js";
+
+// UI-01b: `memoir ui` serves three static files and a small JSON API on 127.0.0.1 only.
+// Every check below has its own test in tests/ui/server.test.ts.
+
+export const CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'";
+
+const SECURITY_HEADERS: readonly (readonly [string, string])[] = [
+  ["Content-Security-Policy", CSP],
+  ["X-Content-Type-Options", "nosniff"],
+  ["Referrer-Policy", "no-referrer"],
+  ["Cross-Origin-Opener-Policy", "same-origin"],
+  ["Cross-Origin-Resource-Policy", "same-origin"],
+  ["Cache-Control", "no-store"],
+];
+
+const STATIC_FILES: Readonly<Record<string, readonly [string, string]>> = {
+  "/": ["index.html", "text/html; charset=utf-8"],
+  "/app.css": ["app.css", "text/css; charset=utf-8"],
+  "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+};
+
+export const IDLE_MS = 15 * 60 * 1000;
+const MAX_BODY_BYTES = 64 * 1024;
+const HASH = /^[0-9a-f]{64}$/u;
+
+export interface UiServerOptions {
+  readonly store: string;
+  readonly idleMs?: number;
+  readonly git?: StoreGit;
+  /** Folder holding index.html, app.css and app.js. */
+  readonly staticDir?: URL;
+}
+
+export interface UiServer {
+  readonly port: number;
+  /** `http://127.0.0.1:<port>/#t=<token>`; the token works once. */
+  readonly url: string;
+  readonly closed: Promise<void>;
+  close(): void;
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code);
+  }
+}
+
+const STATUS_FOR_CODE: Readonly<Record<string, number>> = {
+  INVALID_INPUT: 400,
+  NOT_FOUND: 404,
+  BODY_CHANGED: 409,
+  ALREADY_EXISTS: 409,
+  NOT_IN_HISTORY: 409,
+  GIT_UNAVAILABLE: 409,
+  INVALID_RECORD: 422,
+  LOCK_TIMEOUT: 503,
+};
+
+function sameSecret(given: unknown, expected: string | null): boolean {
+  if (typeof given !== "string" || expected === null) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function newSecret(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+function isJson(contentType: string | undefined): boolean {
+  return (
+    contentType?.split(";")[0]?.trim().toLowerCase() === "application/json"
+  );
+}
+
+async function readJson(req: http.IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw new HttpError(413, "TOO_LARGE");
+    chunks.push(chunk);
+  }
+  try {
+    const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (typeof value === "object" && value !== null && !Array.isArray(value))
+      return value;
+  } catch {
+    // fall through
+  }
+  throw new HttpError(400, "INVALID_INPUT");
+}
+
+function field(
+  body: Record<string, unknown>,
+  name: string,
+  valid: (value: string) => boolean,
+): string | undefined {
+  const value = body[name];
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string" || !valid(value))
+    throw new HttpError(400, "INVALID_INPUT");
+  return value;
+}
+
+function required(
+  body: Record<string, unknown>,
+  name: string,
+  valid: (value: string) => boolean,
+): string {
+  const value = field(body, name, valid);
+  if (value === undefined) throw new HttpError(400, "INVALID_INPUT");
+  return value;
+}
+
+export async function startUiServer(
+  options: UiServerOptions,
+): Promise<UiServer> {
+  const { store } = options;
+  const git = options.git ?? createStoreGit();
+  const staticDir = options.staticDir ?? new URL("../../ui/", import.meta.url);
+  const files = new Map<string, Buffer>();
+  for (const [, [name]] of Object.entries(STATIC_FILES))
+    files.set(name, await fs.readFile(new URL(name, staticDir)));
+
+  let urlToken: string | null = newSecret();
+  let session: string | null = null;
+  let host = "";
+  let origin = "";
+
+  type Body = Record<string, unknown>;
+  const routes: Readonly<Record<string, (body: Body) => Promise<unknown>>> = {
+    "/api/overview": async () => readStoreStatus(store, git),
+    "/api/held": async () => ({
+      items: await listHeld(store),
+      leftInPlace: await listLeftInPlace(store),
+    }),
+    "/api/held/get": (b) => heldDetail(store, required(b, "id", isValidId)),
+    "/api/memories": (b) => {
+      const status = field(
+        b,
+        "status",
+        (v) => v === "active" || v === "flagged",
+      );
+      return listMemories(store, {
+        project: field(b, "project", isValidSlug),
+        writer: field(b, "writer", isValidWriter),
+        status: status as "active" | "flagged" | undefined,
+        query: field(b, "query", (v) => v.length <= 500),
+        cursor: field(b, "cursor", (v) => v.length <= 2000),
+      });
+    },
+    "/api/memories/get": (b) =>
+      memoryDetail(store, required(b, "id", isValidId)),
+    "/api/approve": (b) =>
+      approveHeld(
+        store,
+        required(b, "id", isValidId),
+        required(b, "bodySha256", (v) => HASH.test(v)),
+        { git },
+      ),
+    "/api/reject": (b) =>
+      rejectHeld(
+        store,
+        required(b, "id", isValidId),
+        required(b, "bodySha256", (v) => HASH.test(v)),
+        { git },
+      ),
+    "/api/delete": (b) =>
+      deleteMemory(
+        store,
+        required(b, "id", isValidId),
+        required(b, "bodySha256", (v) => HASH.test(v)),
+        { git },
+      ),
+    "/api/rebuild": () =>
+      withWriteLock(store, async (lock) => {
+        await lock.assertHeld();
+        return rebuildIndex(store, {
+          git,
+          assertWriteLock: () => lock.assertHeld(),
+        });
+      }),
+    "/api/tools": () => toolsInfo(store),
+  };
+
+  function send(res: http.ServerResponse, status: number, body: unknown): void {
+    const text = JSON.stringify(body);
+    res.writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Length": Buffer.byteLength(text),
+    });
+    res.end(text);
+  }
+
+  async function api(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    pathname: string,
+  ): Promise<void> {
+    if (req.method !== "POST") throw new HttpError(405, "METHOD_NOT_ALLOWED");
+    // Every API call is a write in the browser's eyes, so every one needs our Origin.
+    if (req.headers.origin !== origin) throw new HttpError(403, "FORBIDDEN");
+    const site = req.headers["sec-fetch-site"];
+    if (site !== undefined && site !== "same-origin")
+      throw new HttpError(403, "FORBIDDEN");
+    if (!isJson(req.headers["content-type"]))
+      throw new HttpError(415, "UNSUPPORTED_MEDIA_TYPE");
+
+    if (pathname === "/api/session") {
+      const body = (await readJson(req)) as Body;
+      if (!sameSecret(body.token, urlToken))
+        throw new HttpError(403, "FORBIDDEN");
+      urlToken = null; // single use
+      session = newSecret();
+      send(res, 200, { session });
+      return;
+    }
+    if (!sameSecret(req.headers["x-memoir-session"], session))
+      throw new HttpError(401, "NO_SESSION");
+    const route = routes[pathname];
+    if (route === undefined) throw new HttpError(404, "NOT_FOUND");
+    const body = (await readJson(req)) as Body;
+    send(res, 200, await route(body));
+  }
+
+  async function handle(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> {
+    for (const [name, value] of SECURITY_HEADERS) res.setHeader(name, value);
+    touch();
+    try {
+      if (req.headers.host !== host) throw new HttpError(403, "FORBIDDEN");
+      if (req.method === "OPTIONS") throw new HttpError(403, "FORBIDDEN");
+      const pathname = (req.url ?? "/").split("?")[0]!;
+      if (pathname.startsWith("/api/")) return await api(req, res, pathname);
+      if (req.method !== "GET") throw new HttpError(405, "METHOD_NOT_ALLOWED");
+      const entry = STATIC_FILES[pathname];
+      if (entry === undefined) throw new HttpError(404, "NOT_FOUND");
+      const bytes = files.get(entry[0])!;
+      res.writeHead(200, {
+        "Content-Type": entry[1],
+        "Content-Length": bytes.length,
+      });
+      res.end(bytes);
+    } catch (error) {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      if (error instanceof HttpError)
+        return send(res, error.status, { error: { code: error.code } });
+      const code =
+        error instanceof UserActionError
+          ? error.code
+          : (error as { code?: unknown }).code === "LOCK_TIMEOUT"
+            ? "LOCK_TIMEOUT"
+            : "INTERNAL";
+      // Library messages name ids and folders only, never memory text.
+      const message =
+        error instanceof UserActionError ? error.message : undefined;
+      send(res, STATUS_FOR_CODE[code] ?? 500, {
+        error: { code, ...(message ? { message } : {}) },
+      });
+    }
+  }
+
+  const server = http.createServer((req, res) => void handle(req, res));
+  // No WebSockets or other protocol switches.
+  server.on("upgrade", (_req, socket) => socket.destroy());
+  server.on("connect", (_req, socket) => socket.destroy());
+
+  let idle: NodeJS.Timeout | undefined;
+  let resolveClosed!: () => void;
+  const closed = new Promise<void>((resolve) => (resolveClosed = resolve));
+  const close = (): void => {
+    clearTimeout(idle);
+    server.close(() => resolveClosed());
+    server.closeAllConnections();
+  };
+  function touch(): void {
+    clearTimeout(idle);
+    idle = setTimeout(close, options.idleMs ?? IDLE_MS);
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string")
+    throw new Error("server has no port");
+  host = `127.0.0.1:${address.port}`;
+  origin = `http://${host}`;
+  touch();
+  return {
+    port: address.port,
+    url: `${origin}/#t=${urlToken}`,
+    closed,
+    close,
+  };
+}

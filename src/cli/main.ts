@@ -63,9 +63,12 @@ try {
   } else if (command === "status") {
     const { runStatus } = await import("./status.js");
     process.exitCode = await runStatus(args.slice(1));
+  } else if (command === "ui") {
+    const { runUi } = await import("./ui.js");
+    process.exitCode = await runUi(args.slice(1));
   } else {
     process.stderr.write(
-      "Usage: memoir [serve|reindex|setup|init|import|approve|reject|delete|status]\n",
+      "Usage: memoir [serve|reindex|setup|init|import|approve|reject|delete|status|ui]\n",
     );
     process.exitCode = 1;
   }

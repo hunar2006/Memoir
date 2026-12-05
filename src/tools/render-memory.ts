@@ -40,6 +40,25 @@ export function displayHiddenCodePoints(text: string): string {
   return output;
 }
 
+/** The same split as displayHiddenCodePoints, kept apart so a page can draw hidden characters as chips. */
+export function splitHiddenCodePoints(
+  text: string,
+): { readonly text: string; readonly hidden: boolean }[] {
+  const parts: { text: string; hidden: boolean }[] = [];
+  let plain = "";
+  for (const char of text) {
+    if (!isUnionHiddenCodePoint(char.codePointAt(0)!)) {
+      plain += char;
+      continue;
+    }
+    if (plain !== "") parts.push({ text: plain, hidden: false });
+    plain = "";
+    parts.push({ text: formatHiddenCodePoint(char), hidden: true });
+  }
+  if (plain !== "") parts.push({ text: plain, hidden: false });
+  return parts;
+}
+
 function escapeText(text: string): string {
   return displayHiddenCodePoints(text)
     .replaceAll("&", "&amp;")

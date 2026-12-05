@@ -70,7 +70,7 @@ clients:
 
 ## Notes held for review
 
-A note that looks like an attack on the AI is saved to the store's `review` folder, where no tool can read it. Look at it there. To release it, run `memoir approve <id>`; to reject it, delete the file. See [docs/cli.md](../cli.md).
+A note that looks like an attack on the AI is saved to the store's `review` folder, where no tool can read it. Run `memoir ui` to read it and approve or reject it, or use `memoir approve <id>` and `memoir reject <id>` in a terminal. `memoir status` says how many are waiting. See [docs/cli.md](../cli.md).
 
 ## Importing
 

@@ -1,0 +1,408 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import { clientTargets } from "../cli/setup.js";
+import {
+  indexFilePath,
+  openIndex,
+  type IndexedMemory,
+  type MemoryIndex,
+} from "../index/index.js";
+import { resolveIndexSafety } from "../index/safety.js";
+import { scanStoreForIndex } from "../index/scan.js";
+import {
+  MAX_PERMISSIONS_FILE_BYTES,
+  parsePermissions,
+  permissionsFilePath,
+} from "../permissions/index.js";
+import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
+import { scoreMemory } from "../safety/pipeline.js";
+import { isValidId, reviewDir, type MemoryFile } from "../store/index.js";
+import {
+  readHeldNote,
+  readStoredNote,
+  type ShownNote,
+} from "../store/user-actions.js";
+import {
+  renderMemoryRecords,
+  splitHiddenCodePoints,
+} from "../tools/render-memory.js";
+import { REVIEW_FIX, secretFix, whyHeld } from "./labels.js";
+
+// Read side of `memoir ui`. Everything returned here is attacker text except Memoir's own
+// words; the page draws it with textContent only.
+
+type Segments = ReturnType<typeof splitHiddenCodePoints>;
+
+export interface NoteSummary {
+  readonly id: string;
+  readonly project: string;
+  readonly writer: string;
+  readonly created: string;
+  readonly status: string;
+  readonly labels: readonly string[];
+  readonly firstLine: Segments;
+}
+
+export interface NoteDetail extends Omit<NoteSummary, "firstLine"> {
+  readonly tags: readonly string[];
+  readonly why: readonly {
+    readonly label: string;
+    readonly sentence: string;
+  }[];
+  readonly path: string;
+  readonly body: Segments;
+  readonly bytes: number;
+  readonly lines: number;
+  readonly bodySha256: string;
+  /** What search_memory would return for this note, or null when it is not indexed. */
+  readonly model: string | null;
+}
+
+const FIRST_LINE_CODE_POINTS = 160;
+const PAGE = 100;
+
+function firstLine(body: string): Segments {
+  const line = body.split(/\r\n|\n|\r/u).find((l) => l.trim() !== "") ?? "";
+  const points = [...line];
+  const cut =
+    points.length > FIRST_LINE_CODE_POINTS
+      ? `${points.slice(0, FIRST_LINE_CODE_POINTS).join("")}…`
+      : line;
+  return splitHiddenCodePoints(cut);
+}
+
+function summary(memory: MemoryFile): NoteSummary {
+  return {
+    id: memory.id,
+    project: memory.project,
+    writer: memory.writer,
+    created: memory.created,
+    status: memory.status,
+    labels: memory.flags ?? [],
+    firstLine: firstLine(memory.body),
+  };
+}
+
+function indexedSummary(record: IndexedMemory): NoteSummary {
+  return {
+    id: record.id,
+    project: record.project,
+    writer: record.writer,
+    created: record.created,
+    status: record.status,
+    labels: record.flags,
+    firstLine: firstLine(record.content),
+  };
+}
+
+function modelView(record: Omit<IndexedMemory, "tags">): string {
+  return renderMemoryRecords([
+    {
+      id: record.id,
+      project: record.project,
+      writer: record.writer,
+      created: record.created,
+      status: record.status,
+      flags: record.flags,
+      content: record.content,
+    },
+  ]);
+}
+
+function detail(
+  note: ShownNote,
+  labels: readonly string[],
+  model: string | null,
+): NoteDetail {
+  const { memory } = note;
+  return {
+    ...summary(memory),
+    labels,
+    tags: memory.tags,
+    why: labels.map((label) => ({ label, sentence: whyHeld(label) })),
+    path: note.filePath,
+    body: splitHiddenCodePoints(memory.body),
+    bytes: Buffer.byteLength(memory.body, "utf8"),
+    lines: memory.body.split(/\r\n|\n|\r/u).length,
+    bodySha256: note.bodySha256,
+    model,
+  };
+}
+
+/** Held notes, newest first. Files that do not parse are left to "Left in place". */
+export async function listHeld(store: string): Promise<NoteSummary[]> {
+  const names = await fs.readdir(reviewDir(store)).catch(() => []);
+  const ids = names
+    .filter((n) => n.endsWith(".md") && isValidId(n.slice(0, -3)))
+    .map((n) => n.slice(0, -3));
+  const notes: NoteSummary[] = [];
+  for (const id of ids) {
+    const note = await readHeldNote(store, id).catch(() => null);
+    if (note !== null) notes.push(summary(note.memory));
+  }
+  return notes.sort((a, b) => b.created.localeCompare(a.created));
+}
+
+export async function heldDetail(
+  store: string,
+  id: string,
+): Promise<NoteDetail> {
+  const note = await readHeldNote(store, id);
+  const { memory } = note;
+  // Held notes are never recalled. After approval the index stores it as flagged with
+  // its saved flags plus the check's labels; this is that record.
+  const scored = scoreMemory({ content: memory.body, tags: memory.tags });
+  const flags = [...new Set([...(memory.flags ?? []), ...scored.labels])];
+  const model = modelView({
+    ...memory,
+    status: "flagged",
+    flags,
+    content: memory.body,
+  });
+  return detail(note, memory.flags ?? [], model);
+}
+
+export interface LeftInPlace {
+  readonly path: string;
+  readonly reason: "review" | "secret";
+  readonly why: readonly string[];
+  readonly fix: string;
+}
+
+const SKIP_LINE =
+  /^\[memoir:index\] skipped path=(\S+) reason=(REVIEW_REQUIRED|SECRET_DETECTED)(?:.* labels=(\S+))?$/u;
+
+/** Files in projects/ that the index check skips for a review score or a secret. Reads only. */
+export async function listLeftInPlace(store: string): Promise<LeftInPlace[]> {
+  const lines: string[] = [];
+  const { safety } = resolveIndexSafety(PACKAGE_SAFETY_CONFIG);
+  // No write lock and no git: the scan only reads and reports what it would skip.
+  await scanStoreForIndex(store, null, safety, (line) => lines.push(line));
+  const found: LeftInPlace[] = [];
+  for (const line of lines) {
+    const match = SKIP_LINE.exec(line);
+    if (match === null) continue;
+    const labels = match[3]?.split(",") ?? [];
+    found.push(
+      match[2] === "SECRET_DETECTED"
+        ? { path: match[1]!, reason: "secret", why: [], fix: secretFix(labels) }
+        : {
+            path: match[1]!,
+            reason: "review",
+            why: labels.map(whyHeld),
+            fix: REVIEW_FIX,
+          },
+    );
+  }
+  return found;
+}
+
+export type IndexState = "ready" | "missing" | "needs rebuild";
+
+async function withIndex<T>(
+  store: string,
+  use: (index: MemoryIndex) => T,
+): Promise<{ state: IndexState; value: T | null }> {
+  let index: MemoryIndex;
+  try {
+    index = await openIndex(store, { mode: "readonly" });
+  } catch {
+    const missing = await fs.lstat(indexFilePath(store)).then(
+      () => false,
+      () => true,
+    );
+    return { state: missing ? "missing" : "needs rebuild", value: null };
+  }
+  try {
+    return { state: "ready", value: use(index) };
+  } finally {
+    index.close();
+  }
+}
+
+export interface MemoryQuery {
+  readonly project?: string;
+  readonly writer?: string;
+  readonly status?: "active" | "flagged";
+  readonly query?: string;
+  readonly cursor?: string;
+}
+
+export interface MemoryList {
+  readonly index: IndexState;
+  readonly items: NoteSummary[];
+  readonly nextCursor: string | null;
+  readonly projects: string[];
+  readonly writers: string[];
+  readonly total: number;
+}
+
+export async function listMemories(
+  store: string,
+  query: MemoryQuery,
+): Promise<MemoryList> {
+  const { state, value } = await withIndex(store, (index) => {
+    const projects = index.listProjects();
+    const writers = new Set<string>();
+    let total = 0;
+    for (const project of projects) {
+      const s = index.getProjectSummary(project);
+      s?.writers.forEach((w) => writers.add(w));
+      total += (s?.counts.active ?? 0) + (s?.counts.flagged ?? 0);
+    }
+    const filter = {
+      ...(query.project ? { project: query.project } : {}),
+      ...(query.writer ? { writer: query.writer } : {}),
+      ...(query.status ? { status: query.status } : {}),
+    };
+    const result = query.query?.trim()
+      ? {
+          items: index.search({ ...filter, query: query.query, limit: PAGE })
+            .results,
+          nextCursor: null,
+        }
+      : index.list({
+          ...filter,
+          limit: PAGE,
+          ...(query.cursor ? { cursor: query.cursor } : {}),
+        });
+    return {
+      items: result.items.map(indexedSummary),
+      nextCursor: result.nextCursor,
+      projects,
+      writers: [...writers].sort(),
+      total,
+    };
+  });
+  return value === null
+    ? {
+        index: state,
+        items: [],
+        nextCursor: null,
+        projects: [],
+        writers: [],
+        total: 0,
+      }
+    : { index: state, ...value };
+}
+
+function findIndexed(
+  index: MemoryIndex,
+  project: string,
+  id: string,
+): IndexedMemory | null {
+  let cursor: string | undefined;
+  do {
+    const page = index.list({
+      project,
+      limit: PAGE,
+      ...(cursor ? { cursor } : {}),
+    });
+    const hit = page.items.find((item) => item.id === id);
+    if (hit) return hit;
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+  return null;
+}
+
+export async function memoryDetail(
+  store: string,
+  id: string,
+): Promise<NoteDetail> {
+  const note = await readStoredNote(store, id);
+  const { value } = await withIndex(store, (index) =>
+    findIndexed(index, note.memory.project, id),
+  );
+  return detail(
+    note,
+    value?.flags ?? note.memory.flags ?? [],
+    value ? modelView(value) : null,
+  );
+}
+
+export interface ToolRow {
+  readonly id: string;
+  readonly name: string;
+  readonly configFound: boolean;
+  readonly listed: boolean;
+  readonly read: boolean;
+  readonly write: boolean;
+  readonly projects: readonly string[];
+}
+
+export interface ToolsInfo {
+  readonly permissionsPath: string;
+  readonly error: {
+    readonly code: string;
+    readonly line?: number;
+    readonly column?: number;
+  } | null;
+  readonly rows: ToolRow[];
+}
+
+export async function toolsInfo(
+  store: string,
+  home: string = os.homedir(),
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<ToolsInfo> {
+  const permissionsPath = permissionsFilePath(store);
+  const targets = clientTargets(home, env, platform);
+  let raw: string | null = null;
+  let tooLarge = false;
+  try {
+    const stat = await fs.stat(permissionsPath);
+    tooLarge = stat.size > MAX_PERMISSIONS_FILE_BYTES;
+    if (!tooLarge) raw = await fs.readFile(permissionsPath, "utf8");
+  } catch {
+    raw = null;
+  }
+  const parsed = raw === null ? null : parsePermissions(raw);
+  const policy = parsed?.ok ? parsed.policy : null;
+  const ids = [
+    ...new Set([
+      ...targets.map((t) => t.id),
+      ...(policy?.clients.keys() ?? []),
+    ]),
+  ];
+  const rows: ToolRow[] = [];
+  for (const id of ids) {
+    const target = targets.find((t) => t.id === id);
+    const permission = policy?.clients.get(id) ?? policy?.defaults;
+    rows.push({
+      id,
+      name: target?.name ?? id,
+      configFound: target
+        ? await fs.stat(target.configFile).then(
+            () => true,
+            () => false,
+          )
+        : false,
+      listed: policy?.clients.has(id) ?? false,
+      read: permission?.read ?? false,
+      write: permission?.write ?? false,
+      projects: permission?.wildcard
+        ? ["*"]
+        : [...(permission?.projects ?? [])].sort(),
+    });
+  }
+  return {
+    permissionsPath,
+    error: tooLarge
+      ? { code: "TOO_LARGE" }
+      : raw === null
+        ? { code: "MISSING" }
+        : parsed && !parsed.ok
+          ? {
+              code: parsed.error.code,
+              ...(parsed.error.line !== undefined
+                ? { line: parsed.error.line }
+                : {}),
+              ...(parsed.error.column !== undefined
+                ? { column: parsed.error.column }
+                : {}),
+            }
+          : null,
+    rows,
+  };
+}
