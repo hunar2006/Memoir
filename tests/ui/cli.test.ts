@@ -86,5 +86,9 @@ describe("memoir ui", () => {
     process.emit("SIGINT");
     expect(await running).toBe(0);
     expect(out.join("")).toContain("Memoir ui stopped.");
+    // A fresh store gets its index built on start, so the page never shows it missing.
+    await expect(
+      fs.stat(path.join(store, ".index", "index.sqlite")),
+    ).resolves.toBeDefined();
   });
 });

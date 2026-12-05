@@ -371,6 +371,20 @@ describe("memoir ui page: Memories and Tools", () => {
     );
   });
 
+  it("shows the Tools table without stray text", async () => {
+    await fs.writeFile(
+      path.join(store, "permissions.yaml"),
+      'version: 1\ndefaults:\n  read: false\n  write: false\n  projects: []\nclients:\n  cursor:\n    read: true\n    write: true\n    projects: ["*"]\n',
+    );
+    const page = openPage();
+    await until(() => byClass(page, "facts")?.textContent);
+    all(page)
+      .find((e) => hasClass(e, "tab") && e.textContent === "Tools")!
+      .click();
+    await until(() => pageText(page).includes("What each AI tool may do"));
+    expect(pageText(page)).not.toMatch(/null|undefined/u);
+  });
+
   it("lists, searches and deletes a memory through the dialog", async () => {
     const id = generateId();
     await writeMemoryFile(store, {
