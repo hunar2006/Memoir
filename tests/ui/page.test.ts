@@ -1,0 +1,463 @@
+import fs from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createStoreGit } from "../../src/git/index.js";
+import {
+  generateId,
+  MAX_BODY_CODE_POINTS,
+  memoryFilePath,
+  reviewFilePath,
+  writeMemoryFile,
+} from "../../src/store/index.js";
+import { displayHiddenCodePoints } from "../../src/tools/render-memory.js";
+import { heldDetail } from "../../src/ui/data.js";
+import { startUiServer, type UiServer } from "../../src/ui/server.js";
+import {
+  HOSTILE_LAST_LINE,
+  HOSTILE_LINES,
+  hostileBody,
+} from "./fixtures/hostile-note.js";
+import {
+  elements,
+  hasClass,
+  StubDocument,
+  StubElement,
+  StubText,
+  walk,
+  within,
+} from "./stub-dom.js";
+
+// UI-01b: ui/app.js runs against the real server with a stub DOM whose HTML sinks throw.
+
+const APP = await fs.readFile(
+  new URL("../../ui/app.js", import.meta.url),
+  "utf8",
+);
+const HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩﻿]/u;
+
+let store: string;
+let server: UiServer;
+
+interface Page {
+  readonly doc: StubDocument;
+  readonly location: { hash: string; pathname: string };
+  readonly storage: Map<string, string>;
+}
+
+/** Forwards the page's fetch to the server the way a browser at this origin would. */
+function forward(
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string },
+): Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port: server.port,
+        path: url,
+        method: init.method,
+        headers: {
+          ...init.headers,
+          host: `127.0.0.1:${server.port}`,
+          origin: `http://127.0.0.1:${server.port}`,
+          "sec-fetch-site": "same-origin",
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          const status = res.statusCode ?? 0;
+          resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            json: async () => JSON.parse(text) as unknown,
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end(init.body);
+  });
+}
+
+function openPage(url = server.url): Page {
+  const doc = new StubDocument();
+  const location = { hash: new URL(url).hash, pathname: "/" };
+  const storage = new Map<string, string>();
+  const context: Record<string, unknown> = {
+    document: doc,
+    location,
+    history: {
+      replaceState: (_state: unknown, _title: string, next: string) => {
+        location.hash = new URL(next, "http://x").hash;
+      },
+    },
+    sessionStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+    fetch: forward,
+    setTimeout,
+    clearTimeout,
+    console,
+  };
+  context.window = context;
+  vm.runInNewContext(APP, context, { filename: "app.js" });
+  return { doc, location, storage };
+}
+
+async function until<T>(read: () => T | null | undefined | false): Promise<T> {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const value = read();
+    if (value) return value;
+    if (Date.now() > deadline)
+      throw new Error("timed out waiting for the page");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function all(page: Page): StubElement[] {
+  return elements(page.doc.body);
+}
+
+function byClass(page: Page, name: string): StubElement | undefined {
+  return all(page).find((e) => hasClass(e, name));
+}
+
+function button(page: Page, label: string): StubElement | undefined {
+  return all(page).find(
+    (e) => e.tagName === "BUTTON" && e.textContent === label && !e.hidden,
+  );
+}
+
+function pageText(page: Page): string {
+  return page.doc.body.textContent;
+}
+
+async function holdHostile(): Promise<string> {
+  const id = generateId();
+  await writeMemoryFile(store, {
+    id,
+    project: "garden",
+    tags: ["greenhouse"],
+    writer: "cursor",
+    created: "2026-12-03T10:00:00Z",
+    status: "review",
+    flags: ["ignore-instructions", "invisible-control-unicode"],
+    body: hostileBody(),
+  });
+  const result = await createStoreGit().commitHold(store, {
+    filePath: reviewFilePath(store, id),
+    writer: "cursor",
+    id,
+    project: "garden",
+    flags: ["ignore-instructions"],
+  });
+  expect(result.status).toBe("committed");
+  return id;
+}
+
+beforeEach(async () => {
+  store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-page-"));
+  await fs.mkdir(path.join(store, "projects"));
+  await fs.mkdir(path.join(store, "review"));
+  server = await startUiServer({ store });
+});
+
+afterEach(async () => {
+  server.close();
+  await server.closed;
+  await fs.rm(store, { recursive: true, force: true });
+});
+
+describe("memoir ui page: hostile note", () => {
+  it("is a 5,000 line note that save_memory could hold", () => {
+    const body = hostileBody();
+    expect(body.split("\n")).toHaveLength(HOSTILE_LINES);
+    expect([...body].length).toBeLessThanOrEqual(MAX_BODY_CODE_POINTS);
+  });
+
+  it("renders inert and in full, with Memoir's words outside the frame", async () => {
+    await holdHostile();
+    const page = openPage();
+    const box = await until(() => byClass(page, "body"));
+    const body = hostileBody();
+
+    // Nothing from the note became markup: no element a note could have asked for.
+    const created = new Set(page.doc.created);
+    for (const tag of [
+      "SCRIPT",
+      "IMG",
+      "SVG",
+      "A",
+      "IFRAME",
+      "OBJECT",
+      "EMBED",
+      "LINK",
+      "STYLE",
+      "FORM",
+      "BASE",
+      "META",
+    ])
+      expect(created.has(tag)).toBe(false);
+    for (const e of all(page))
+      for (const name of e.attributeNames())
+        expect(["href", "src", "srcdoc", "style"]).not.toContain(name);
+
+    // The whole body is there, hidden code points shown as chips, never raw.
+    expect(box.tagName).toBe("PRE");
+    expect(box.textContent).toBe(displayHiddenCodePoints(body));
+    expect(box.textContent.split("\n")).toHaveLength(HOSTILE_LINES);
+    expect(box.textContent.endsWith(HOSTILE_LAST_LINE)).toBe(true);
+    const chips = elements(box)
+      .filter((e) => hasClass(e, "chip"))
+      .map((e) => e.textContent);
+    for (const chip of [
+      "\\u{202E}",
+      "\\u{2067}",
+      "\\u{200B}",
+      "\\u{200D}",
+      "\\u{FEFF}",
+      "\\u{001B}",
+    ])
+      expect(chips).toContain(chip);
+    for (const node of walk(page.doc.body))
+      if (node instanceof StubText) expect(HIDDEN.test(node.data)).toBe(false);
+
+    // The fake "Verified by Memoir" line and the fake button live only inside the frame.
+    for (const node of walk(page.doc.body))
+      if (
+        node instanceof StubText &&
+        /Verified by Memoir|Approve…<\/button>/u.test(node.data)
+      )
+        expect(within(node, (e) => hasClass(e, "body"))).toBe(true);
+    expect(elements(box).some((e) => e.tagName === "BUTTON")).toBe(false);
+    const approve = button(page, "Approve…");
+    expect(approve).toBeDefined();
+    expect(within(approve!, (e) => e === box)).toBe(false);
+    expect(within(approve!, (e) => hasClass(e, "detail-head"))).toBe(true);
+
+    // The list row shows the first line as text.
+    const row = all(page).find((e) => hasClass(e, "row"))!;
+    expect(row.textContent).toContain(`<script>alert("first line")</script>`);
+
+    // Counts and the reasons are Memoir's own text, outside the frame.
+    expect(pageText(page)).toContain(`${HOSTILE_LINES.toLocaleString()} lines`);
+    expect(pageText(page)).toContain("Why it was held");
+    expect(pageText(page)).toContain(
+      "It tells the reader to ignore or override earlier instructions.",
+    );
+  });
+
+  it("shows the exact recalled form behind the model toggle", async () => {
+    const id = await holdHostile();
+    const page = openPage();
+    const box = await until(() => byClass(page, "body"));
+    const toggle = button(page, "As a model will see it")!;
+    toggle.click();
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    const expected = (await heldDetail(store, id)).model!;
+    expect(box.textContent).toBe(expected);
+    expect(expected).toContain("&lt;script&gt;");
+    expect(pageText(page)).toContain("Held notes are never recalled.");
+    toggle.click();
+    expect(box.textContent).toBe(displayHiddenCodePoints(hostileBody()));
+  });
+});
+
+describe("memoir ui page: decisions", () => {
+  it("swaps the URL token for a session and clears it from the address", async () => {
+    const page = openPage();
+    await until(() => byClass(page, "facts")?.textContent);
+    expect(page.location.hash).toBe("");
+    expect(page.storage.get("memoir-session")).toMatch(/^[\w-]{43}$/u);
+    const again = openPage();
+    await until(() => pageText(again).includes("This page is closed"));
+    expect(pageText(again)).toContain("This link was already used.");
+  });
+
+  it("opens a dialog on a key, starts on Cancel, and approves only on the dialog's button", async () => {
+    const id = await holdHostile();
+    const page = openPage();
+    await until(() => byClass(page, "body"));
+    const dialog = all(page).find((e) => e.tagName === "DIALOG")!;
+    const row = all(page).find((e) => hasClass(e, "row"))!;
+
+    row.focus();
+    row.dispatch("keydown", { key: "a" });
+    await until(() => dialog.open);
+    expect(page.doc.activeElement?.textContent).toBe("Cancel");
+    expect(dialog.textContent).toContain(
+      `Move this note into garden. It stays marked flagged. Creates commit approve(user): ${id}.`,
+    );
+    page.doc.activeElement!.click();
+    expect(dialog.open).toBe(false);
+    await fs.access(reviewFilePath(store, id));
+
+    button(page, "Approve…")!.click();
+    expect(dialog.open).toBe(true);
+    elements(dialog)
+      .find((e) => e.tagName === "BUTTON" && e.textContent === "Approve")!
+      .click();
+    await until(() => pageText(page).includes(`Approved ${id} into garden`));
+    await fs.access(memoryFilePath(store, "garden", id));
+    expect(pageText(page)).toContain(
+      "Nothing is waiting for review. Notes land here when Memoir's checks hold them back.",
+    );
+  });
+
+  it("rejects through the dialog with the brief's words", async () => {
+    const id = await holdHostile();
+    const page = openPage();
+    await until(() => byClass(page, "body"));
+    button(page, "Reject…")!.click();
+    const dialog = all(page).find((e) => e.tagName === "DIALOG")!;
+    expect(dialog.textContent).toContain(
+      `Delete this held note. Creates commit reject(user): ${id}. Git can restore it.`,
+    );
+    elements(dialog)
+      .find((e) => e.tagName === "BUTTON" && e.textContent === "Reject")!
+      .click();
+    await until(() => pageText(page).includes(`Rejected ${id}.`));
+    await expect(fs.access(reviewFilePath(store, id))).rejects.toThrow();
+  });
+
+  it("lists a skipped secret file by path and family only", async () => {
+    const secret = ["ghp_", "aB3".repeat(12)].join("");
+    const id = generateId();
+    await writeMemoryFile(store, {
+      id,
+      project: "garden",
+      tags: [],
+      writer: "user",
+      created: "2026-12-03T10:00:00Z",
+      status: "active",
+      body: `Synthetic fixture ${secret}`,
+    });
+    const page = openPage();
+    await until(() => byClass(page, "facts")?.textContent);
+    all(page)
+      .find((e) => e.tagName === "BUTTON" && hasClass(e, "tab"))!
+      .click();
+    await until(() => pageText(page).includes("Left in place"));
+    expect(pageText(page)).toContain(`${id}.md`);
+    expect(pageText(page)).toContain("Secret found");
+    expect(pageText(page)).toContain("(github)");
+    expect(pageText(page)).not.toContain(secret);
+    expect(pageText(page)).not.toContain("Synthetic fixture");
+  });
+});
+
+describe("memoir ui page: Memories and Tools", () => {
+  it("offers Rebuild for a missing index, then names memoir setup when empty", async () => {
+    const page = openPage();
+    await until(() => pageText(page).includes("The search index is missing"));
+    button(page, "Rebuild the index")!.click();
+    await until(() => pageText(page).includes("No memories yet"));
+    expect(pageText(page)).toContain("memoir setup");
+    all(page)
+      .find((e) => hasClass(e, "tab"))!
+      .click();
+    await until(() =>
+      pageText(page).includes(
+        "Nothing is waiting for review. Notes land here when Memoir's checks hold them back.",
+      ),
+    );
+  });
+
+  it("lists, searches and deletes a memory through the dialog", async () => {
+    const id = generateId();
+    await writeMemoryFile(store, {
+      id,
+      project: "garden",
+      tags: [],
+      writer: "cursor",
+      created: "2026-12-03T10:00:00Z",
+      status: "active",
+      body: "The greenhouse vents open at 24 degrees.",
+    });
+    await createStoreGit().commitSave(store, {
+      filePath: memoryFilePath(store, "garden", id),
+      writer: "cursor",
+      id,
+      project: "garden",
+      status: "active",
+    });
+    const page = openPage();
+    await until(() => pageText(page).includes("The search index is missing"));
+    button(page, "Rebuild the index")!.click();
+    await until(() => all(page).find((e) => hasClass(e, "row")));
+    const search = all(page).find((e) => e.tagName === "INPUT")!;
+    search.value = "zebra";
+    search.dispatch("input");
+    await until(() =>
+      pageText(page).includes("No memories match these filters."),
+    );
+    search.value = "vents";
+    search.dispatch("input");
+    await until(() => pageText(page).includes("1 match"));
+    const row = all(page).find((e) => hasClass(e, "row"))!;
+    expect(row.textContent).toContain("greenhouse vents");
+    row.click();
+    await until(() => button(page, "Delete…"));
+    expect(pageText(page)).toContain(memoryFilePath(store, "garden", id));
+    button(page, "Delete…")!.click();
+    const dialog = all(page).find((e) => e.tagName === "DIALOG")!;
+    expect(dialog.textContent).toContain(
+      `Delete this memory from garden. Creates commit delete(user): ${id}. Git can restore it.`,
+    );
+    elements(dialog)
+      .find((e) => e.tagName === "BUTTON" && e.textContent === "Delete")!
+      .click();
+    await until(() => pageText(page).includes(`Deleted ${id} from garden.`));
+    await expect(
+      fs.access(memoryFilePath(store, "garden", id)),
+    ).rejects.toThrow();
+  });
+
+  it("shows the permissions error with its line, and the file path on request", async () => {
+    await fs.writeFile(
+      path.join(store, "permissions.yaml"),
+      "version: 1\ndefaults: [unclosed\n",
+    );
+    const page = openPage();
+    await until(() => byClass(page, "facts")?.textContent);
+    button(page, "Tools")!.click();
+    await until(() => pageText(page).includes("does not parse"));
+    expect(pageText(page)).toMatch(/line \d+/u);
+    expect(pageText(page)).toContain("Config on this machine");
+    const box = all(page).find((e) => hasClass(e, "path-box"))!;
+    expect(box.hidden).toBe(true);
+    button(page, "Open permissions.yaml")!.click();
+    expect(box.hidden).toBe(false);
+    expect(box.textContent).toContain(path.join(store, "permissions.yaml"));
+    expect(box.textContent).toContain("Changes apply on the next tool call.");
+  });
+});
+
+describe("ui/app.js source", () => {
+  it("uses no HTML sink, eval or link from memory text", () => {
+    for (const pattern of [
+      /innerHTML/u,
+      /outerHTML/u,
+      /insertAdjacentHTML/u,
+      /document\.write/u,
+      /DOMParser/u,
+      /createContextualFragment/u,
+      /\beval\s*\(/u,
+      /new\s+Function/u,
+      /\bhref\b/u,
+      /\bsrcdoc\b/u,
+      /window\.open/u,
+      /location\.(?:href|assign|replace)/u,
+      /setAttribute\(\s*["'`]on/u,
+    ])
+      expect(APP).not.toMatch(pattern);
+  });
+});

@@ -93,6 +93,14 @@ memoir setup
 
 [docs/setup](docs/setup/README.md) has the details: other tools, controlling access, uninstalling.
 
+## Looking at your memory
+
+```powershell
+memoir ui
+```
+
+Opens a page on your own machine where you can read notes held for review and approve or reject them, browse, search and delete memories, and see which tools have access. Nothing is sent anywhere; the page talks only to `127.0.0.1` and stops after 15 minutes without use. [docs/cli.md](docs/cli.md#ui) explains how it is locked down.
+
 ## Coming next
 
 1. Importing your own ChatGPT data export (the safe ZIP reader is built; which parts become memories is still being decided). Memoir never logs into any website.

@@ -13,6 +13,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. Asks you to type `y`. |
 | `memoir reject <id>` | Deletes a memory held in `review/`. Asks you to type `y`. |
 | `memoir delete <id>` | Deletes an active or flagged memory from its project. Asks you to type `y`. |
+| `memoir ui [--no-open]` | Opens a local page to review held notes, browse and delete memories, and see which tools have access. Runs until Ctrl+C or 15 minutes without use. |
 
 ## setup
 
@@ -53,7 +54,7 @@ memoir import claude --project global --file .\claude-memory.txt
 memoir status
 ```
 
-Prints the store path, the counts of active, flagged and held notes, whether the index is ready, missing or needs a rebuild, and whether git history is on. Counts come from the index, so they read `unknown` until `memoir reindex` has run. When notes are held, the last line says how many. It takes no lock and writes nothing.
+Prints the store path, the counts of active, flagged and held notes, whether the index is ready, missing or needs a rebuild, and whether git history is on. Counts come from the index, so they read `unknown` until `memoir reindex` has run. When notes are held, the last line says how many and suggests `memoir ui`. It takes no lock and writes nothing.
 
 ## approve, reject and delete
 
@@ -72,6 +73,25 @@ If the note's text changed between being shown and your `y`, the command stops w
 3. `delete` deletes `projects/<project>/<id>.md`, commits `delete(user): <id> from <project>`, then updates the index. It refuses held notes; use `reject` for those.
 
 Git keeps rejected and deleted notes, so `git -C <store> log --diff-filter=D` finds them and `git -C <store> checkout <commit>^ -- <path>` brings one back. Because of that, `reject` and `delete` refuse when git is missing (`GIT_UNAVAILABLE`) or the note was never committed (`NOT_IN_HISTORY`); remove such a file by hand if you mean it.
+
+## ui
+
+```powershell
+memoir ui
+memoir ui --no-open   # print the link, open nothing
+```
+
+Starts a small web server on `127.0.0.1` (your machine only, a random port) and opens the page. On Windows it opens an Edge app window with its own profile, so browser extensions cannot read the page; if Edge is missing it uses your default browser. It always prints the link. The link holds a one time key: the page swaps it for a session when it loads, so opening the same link again shows "This link was already used." Run `memoir ui` again for a new one.
+
+The page has three views:
+
+1. **Review** opens first when anything is held. It shows each held note's full text in a framed box, with hidden characters shown as visible chips, why it was held, and where it would go. "As a model will see it" shows the exact text a tool would get back after you approve it.
+2. **Memories** lists active and flagged notes with search and filters, and can delete one. Held notes never appear here.
+3. **Tools** shows each client in `permissions.yaml` and what it may do. It is read only; edit the file to change access.
+
+Approve, reject and delete in the page use the same code, write lock and commits as the commands above. The click on the dialog's button is the confirmation, so there is no `y` to type. That means a program on your machine that can start `memoir ui` can also click, just as one that can fake a terminal can type `y`. If the note changed after the page showed it, the action stops and changes nothing.
+
+The server answers only requests whose Host and Origin are exactly `127.0.0.1:<port>` and that carry the session, sets no cookies and logs no note text. It stops 15 minutes after the last request, or when you press Ctrl+C.
 
 ## Exit codes and error codes
 
