@@ -341,7 +341,7 @@
         "button",
         {
           type: "button",
-          class: item.writer ? `row ${whoClass(item.writer)}` : "row",
+          class: "row",
           tabindex: i === start ? "0" : "-1",
           "aria-current": item.id === selectedId ? "true" : undefined,
           onclick: () => void open(item),
@@ -388,24 +388,9 @@
   }
 
   // Each tool keeps one color everywhere it appears; unknown writers get a stable slot.
-  const WRITER_SLOTS = {
-    "claude-desktop": 1,
-    "claude-code": 2,
-    cursor: 3,
-    codex: 4,
-    user: 5,
-    "import-claude": 6,
-    "import-chatgpt": 6,
-    external: 7,
-  };
-  function whoClass(writer) {
-    if (WRITER_SLOTS[writer]) return `who-${WRITER_SLOTS[writer]}`;
-    let n = 0;
-    for (const c of String(writer)) n = (n * 31 + c.codePointAt(0)) >>> 0;
-    return `who-${(n % 8) + 1}`;
-  }
+
   function who(writer) {
-    return h("bdi", { class: `who ${whoClass(writer)}` }, writer);
+    return h("bdi", { class: "who" }, writer);
   }
 
   /** Who wrote it, where it lives (or would go) and when, as one line. */
@@ -447,7 +432,7 @@
     let model = false;
     const caption = h("p", { class: "caption" });
     const box = h("pre", {
-      class: `body ${whoClass(d.writer)}`,
+      class: "body",
       tabindex: "0",
     });
     const toggle = h(
@@ -881,21 +866,20 @@
   /** One removable chip per active filter, so the list always says what narrows it. */
   function activeChips() {
     const chips = [
-      [search, "Search", search.value.trim(), null],
-      [projectFilter, "Project", projectFilter.value, null],
-      [writerFilter, "Writer", writerFilter.value, writerFilter.value],
+      [search, "Search", search.value.trim()],
+      [projectFilter, "Project", projectFilter.value],
+      [writerFilter, "Writer", writerFilter.value],
       [
         statusFilter,
         "Status",
         { active: "Active", flagged: "Flagged" }[statusFilter.value] ?? "",
-        null,
       ],
     ].filter(([control]) => control.value.trim() !== "");
     if (chips.length === 0) return null;
     return h(
       "ul",
       { class: "chips", "aria-label": "Active filters" },
-      chips.map(([control, name, value, writer]) =>
+      chips.map(([control, name, value]) =>
         h(
           "li",
           null,
@@ -903,7 +887,7 @@
             "button",
             {
               type: "button",
-              class: writer ? `filter-chip ${whoClass(writer)}` : "filter-chip",
+              class: "filter-chip",
               "aria-label": `Remove filter ${name}: ${value}`,
               onclick: () => {
                 control.value = "";
@@ -1214,7 +1198,7 @@
         h(
           "th",
           { scope: "row" },
-          h("bdi", { class: `who ${whoClass(r.id)}` }, r.name),
+          h("bdi", { class: "who" }, r.name),
           r.listed || t.error
             ? null
             : h("span", { class: "muted small" }, " (defaults)"),
@@ -1315,9 +1299,18 @@
     }
     if (!session)
       return stop("Open Memoir with the link that memoir ui prints.");
+    fill(
+      main,
+      h(
+        "div",
+        { class: "skeleton", "aria-hidden": "true" },
+        Array.from({ length: 7 }, () => h("span")),
+      ),
+    );
     try {
       const overview = await refreshOverview();
       await show(overview.held > 0 ? "review" : "memories");
+      main.classList.add("arrived");
     } catch (error) {
       if (!closed) say(errorText(error), "error");
     }
