@@ -38,6 +38,15 @@ export function terminalConfirm(): ConfirmIO {
 
 const PREVIEW_LINES = 5;
 
+/** Hidden characters as codes, plus C1 controls, which some terminals treat as escapes (U+009B). */
+function forTerminal(text: string): string {
+  return displayHiddenCodePoints(text).replace(
+    /[\u0080-\u009f]/gu,
+    (c) =>
+      `\\u{${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}}`,
+  );
+}
+
 interface NoteAction {
   readonly command: "approve" | "reject" | "delete";
   readonly read: (store: string, id: string) => Promise<ShownNote>;
@@ -62,7 +71,7 @@ function describe(note: ShownNote, heading: string): string {
   const lines = memory.body.split(/\r\n|\n|\r/u);
   const shown = lines
     .slice(0, PREVIEW_LINES)
-    .map((line) => `  | ${displayHiddenCodePoints(line)}`);
+    .map((line) => `  | ${forTerminal(line)}`);
   const more = lines.length - PREVIEW_LINES;
   return [
     heading,
