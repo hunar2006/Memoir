@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   CallToolRequestSchema,
@@ -8,6 +7,7 @@ import type { ToolContext } from "../tools/context.js";
 import { dispatchToolCall } from "../tools/dispatch.js";
 import { toolFailure } from "../tools/errors.js";
 import { isToolName, TOOL_DEFINITIONS } from "../tools/schemas.js";
+import { packageVersion } from "../version.js";
 
 const callParams = CallToolRequestSchema.shape.params;
 // Preserve every argument key for Ajv. The SDK's Zod record silently drops "__proto__".
@@ -17,19 +17,6 @@ const toolCall = CallToolRequestSchema.extend({
   }),
 });
 
-// Same relative path from src/server and dist/server, and package.json ships with
-// the package. A build elsewhere (tests) reports 0.0.0 rather than failing to start.
-function packageVersion(): string {
-  try {
-    const pkg: unknown = JSON.parse(
-      readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
-    );
-    const version = (pkg as { version?: unknown }).version;
-    return typeof version === "string" ? version : "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
-}
 const version = packageVersion();
 
 export function createMemoirServer(context: ToolContext): Server {

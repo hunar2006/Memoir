@@ -580,11 +580,17 @@ describe("memoir status", () => {
     "counts active, flagged and held notes and points at review",
     { timeout: 30_000 },
     async () => {
+      const fresh = formatStoreStatus(await readStoreStatus(store));
+      expect(fresh).toContain(
+        "Index:   not built yet (it builds when a tool first connects)",
+      );
+      expect(fresh).toContain("Active:  0");
+
+      await saveActive();
       const before = formatStoreStatus(await readStoreStatus(store));
       expect(before).toContain("Index:   missing (run memoir reindex)");
       expect(before).toContain("Active:  unknown");
 
-      await saveActive();
       await saveActive();
       await holdCommitted();
       await rebuildIndex(store);

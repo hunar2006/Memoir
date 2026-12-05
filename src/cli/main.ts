@@ -1,14 +1,35 @@
 #!/usr/bin/env node
 import { runInit } from "./init.js";
 import { silenceSqliteExperimentalWarning } from "./warnings.js";
+import { packageVersion } from "../version.js";
 
 silenceSqliteExperimentalWarning();
 
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
 
+const HELP = `Usage: memoir [serve|reindex|setup|init|import|approve|reject|delete|status|ui]
+
+  setup            Create the store and connect Claude, Cursor and Codex
+  status           Show the store, memory counts, index and git
+  ui               Open the review page in your browser
+  approve <id>     Move a held note into the store (asks first)
+  reject <id>      Delete a held note (asks first; git can restore it)
+  delete <id>      Delete a memory (asks first; git can restore it)
+  import claude    Import pasted Claude memory text, one memory per line
+  reindex          Rebuild the search index from the note files
+  init             Create the store without connecting any tools
+  serve            Run the MCP server (your AI tools start this)
+
+  memoir --version prints the version. Set MEMOIR_HOME to use another store folder.
+`;
+
 try {
-  if (args.length <= 1 && command === "serve") {
+  if (args.length === 1 && ["help", "--help", "-h"].includes(command)) {
+    process.stdout.write(HELP);
+  } else if (args.length === 1 && ["--version", "-v"].includes(command)) {
+    process.stdout.write(`${packageVersion()}\n`);
+  } else if (args.length <= 1 && command === "serve") {
     const [{ serve }, { resolveStorePath }] = await Promise.all([
       import("../server/stdio.js"),
       import("../store/index.js"),
@@ -67,9 +88,7 @@ try {
     const { runUi } = await import("./ui.js");
     process.exitCode = await runUi(args.slice(1));
   } else {
-    process.stderr.write(
-      "Usage: memoir [serve|reindex|setup|init|import|approve|reject|delete|status|ui]\n",
-    );
+    process.stderr.write(HELP);
     process.exitCode = 1;
   }
 } catch (error) {

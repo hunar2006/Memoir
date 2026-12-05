@@ -889,6 +889,16 @@ describe("Index and lock lifecycle", () => {
     ).output();
     expect(unknown).toMatchObject({ code: 1, stdout: "" });
     expect(unknown.stderr).toContain("Usage: memoir [serve|reindex|setup|init|import|approve|reject|delete|status|ui]");
+    const help = await new Child(
+      launchCli(store, undefined, ["--help"]),
+    ).output();
+    expect(help).toMatchObject({ code: 0, stderr: "" });
+    expect(help.stdout).toContain("setup            Create the store");
+    const version = await new Child(
+      launchCli(store, undefined, ["--version"]),
+    ).output();
+    expect(version).toMatchObject({ code: 0, stderr: "" });
+    expect(version.stdout).toMatch(/^\d+\.\d+\.\d+\n$/);
   }, 35_000);
 
   it.skipIf(process.platform === "win32")(

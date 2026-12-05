@@ -2,7 +2,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createStoreGit, type StoreGit } from "../git/index.js";
 import { indexFilePath, openIndex } from "../index/index.js";
-import { isValidId, resolveStorePath, reviewDir } from "../store/index.js";
+import {
+  isValidId,
+  projectsDir,
+  resolveStorePath,
+  reviewDir,
+} from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 
 export interface StoreStatus {
@@ -11,7 +16,7 @@ export interface StoreStatus {
   readonly active: number | null;
   readonly flagged: number | null;
   readonly held: number;
-  readonly index: "ready" | "missing" | "needs rebuild";
+  readonly index: "ready" | "not built yet" | "missing" | "needs rebuild";
   readonly git: "on" | "no repository yet" | "git not found";
 }
 
@@ -20,6 +25,13 @@ const exists = (p: string): Promise<boolean> =>
     () => true,
     () => false,
   );
+
+const hasNoteFiles = (dir: string): Promise<boolean> =>
+  fs
+    .readdir(dir, { recursive: true })
+    .then((names) => names.some((name) => name.endsWith(".md")))
+    // Unreadable folder: keep reporting the index as missing.
+    .catch(() => true);
 
 /** Reads only; takes no lock and changes nothing. */
 export async function readStoreStatus(
@@ -60,6 +72,14 @@ export async function readStoreStatus(
     }
   }
 
+  // A store with no notes yet has nothing to count; the server builds the index
+  // the first time a tool connects, so "missing" would only alarm a new user.
+  if (index === "missing" && !(await hasNoteFiles(projectsDir(store)))) {
+    index = "not built yet";
+    active = 0;
+    flagged = 0;
+  }
+
   const gitState: StoreStatus["git"] = !(await git.probe()).available
     ? "git not found"
     : (await exists(path.join(store, ".git")))
@@ -73,7 +93,11 @@ export function formatStoreStatus(status: StoreStatus): string {
   const count = (n: number | null): string =>
     n === null ? "unknown" : String(n);
   const indexLine =
-    status.index === "ready" ? "ready" : `${status.index} (run memoir reindex)`;
+    status.index === "ready"
+      ? "ready"
+      : status.index === "not built yet"
+        ? "not built yet (it builds when a tool first connects)"
+        : `${status.index} (run memoir reindex)`;
   const lines = [
     `Store:   ${status.store}`,
     `Active:  ${count(status.active)}`,
