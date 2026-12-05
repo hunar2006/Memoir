@@ -744,7 +744,7 @@
     const o = lastOverview;
     if (!o || o.active === null) return null;
     const stat = (n, label) =>
-      h("div", null, h("dd", null, n.toLocaleString()), h("dt", null, label));
+      h("div", null, h("dt", null, label), h("dd", null, n.toLocaleString()));
     return h(
       "section",
       { class: "summary", "aria-label": "Your store" },

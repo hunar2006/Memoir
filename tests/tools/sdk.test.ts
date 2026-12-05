@@ -98,6 +98,12 @@ it("checks built CLI results over SDK stdio", async (test) => {
       "get_project",
       "list_memories",
     ]);
+    expect(identified.getServerVersion()?.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(
+      tools
+        .filter((tool) => tool.annotations?.readOnlyHint)
+        .map(({ name }) => name),
+    ).toEqual(["search_memory", "get_project", "list_memories"]);
     expectError(
       await call("list_memories", { unknown: true }),
       "INVALID_INPUT",

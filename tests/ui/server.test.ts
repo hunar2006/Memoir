@@ -292,7 +292,7 @@ describe("memoir ui server: every request", () => {
     );
   });
 
-  it("serves only the three static files, and only to GET", async () => {
+  it("serves only the page's own static files, and only to GET", async () => {
     const page = await send();
     expect(page.status).toBe(200);
     expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
@@ -308,6 +308,9 @@ describe("memoir ui server: every request", () => {
       expect(reply.headers["content-type"]).toBe("font/woff2");
       expect(reply.headers["content-security-policy"]).toBe(CSP);
     }
+    expect((await send({ path: "/favicon.svg" })).headers["content-type"]).toBe(
+      "image/svg+xml",
+    );
     expect((await send({ path: "/fonts/OFL-atkinson-next.txt" })).status).toBe(
       404,
     );

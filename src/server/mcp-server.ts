@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   CallToolRequestSchema,
@@ -16,9 +17,24 @@ const toolCall = CallToolRequestSchema.extend({
   }),
 });
 
+// Same relative path from src/server and dist/server, and package.json ships with
+// the package. A build elsewhere (tests) reports 0.0.0 rather than failing to start.
+function packageVersion(): string {
+  try {
+    const pkg: unknown = JSON.parse(
+      readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+    );
+    const version = (pkg as { version?: unknown }).version;
+    return typeof version === "string" ? version : "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
+const version = packageVersion();
+
 export function createMemoirServer(context: ToolContext): Server {
   const server = new Server(
-    { name: "memoir", version: "0.0.0" },
+    { name: "memoir", version },
     { capabilities: { tools: {} } },
   );
   server.onerror = () => {
