@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parsePermissions, permissionsFilePath } from "../permissions/index.js";
 import { resolveStorePath, writeFileAtomic } from "../store/index.js";
@@ -208,6 +209,56 @@ async function configure(
   return { outcome: current === null ? "added" : "updated" };
 }
 
+// Same relative path from src/cli and dist/cli; the skill folder ships in the package.
+const SKILL_SOURCE = new URL("../../skill/memoir/SKILL.md", import.meta.url);
+
+/** D-70: copy the Memoir skill where skill reading tools look; never overwrite a different file. */
+async function installSkill(
+  homeDir: string,
+  found: readonly ClientTarget[],
+  dryRun: boolean,
+  stdout: OutputStream,
+): Promise<void> {
+  const ids = new Set(found.map((t) => t.id));
+  // Only folders a found tool reads: creating ~/.claude would make setup think Claude Code is installed.
+  const folders = [
+    ...(ids.has("claude-code") ? [".claude"] : []),
+    ...(ids.has("codex") || ids.has("cursor") ? [".agents"] : []),
+  ];
+  const text = await readOptional(fileURLToPath(SKILL_SOURCE)).catch(
+    () => null,
+  );
+  if (text === null) {
+    stdout.write("Skill: not found in this install; skipped\n");
+    return;
+  }
+  for (const folder of folders) {
+    const dir = path.join(homeDir, folder, "skills", "memoir");
+    const file = path.join(dir, "SKILL.md");
+    let verb: string;
+    try {
+      const current = await readOptional(file);
+      if (current === null) {
+        if (!dryRun) {
+          await fs.mkdir(dir, { recursive: true });
+          await writeFileAtomic(file, text);
+        }
+        verb = dryRun ? "would add" : "added";
+      } else if (current.replace(/\r\n/gu, "\n") === text) {
+        verb = "already set";
+      } else {
+        verb = "left as is, since it differs from Memoir's copy";
+      }
+    } catch {
+      verb = "skipped, could not read or write it";
+    }
+    stdout.write(`Skill: ${verb} (${file})\n`);
+  }
+  stdout.write(
+    `For the Claude desktop app, add the skill folder ${path.dirname(fileURLToPath(SKILL_SOURCE))} in its settings.\n`,
+  );
+}
+
 /** Run `memoir setup`: create the store if needed and connect every detected tool (D-67). */
 export async function runSetup(
   args: readonly string[],
@@ -221,14 +272,19 @@ export async function runSetup(
   const launch = options?.launch ?? currentLaunchCommand();
 
   let dryRun: boolean;
+  let skill: boolean;
   try {
-    dryRun =
-      parseArgs({
-        args: [...args],
-        options: { "dry-run": { type: "boolean" } },
-        strict: true,
-        allowPositionals: false,
-      }).values["dry-run"] ?? false;
+    const { values } = parseArgs({
+      args: [...args],
+      options: {
+        "dry-run": { type: "boolean" },
+        "no-skill": { type: "boolean" },
+      },
+      strict: true,
+      allowPositionals: false,
+    });
+    dryRun = values["dry-run"] ?? false;
+    skill = !(values["no-skill"] ?? false);
   } catch (error) {
     const first =
       error instanceof Error ? error.message.split(/\r?\n/u, 1)[0] : "";
@@ -306,6 +362,7 @@ export async function runSetup(
     if (result.outcome === "added" || result.outcome === "updated")
       restart.push(target.name);
   }
+  if (skill) await installSkill(homeDir, found, dryRun, stdout);
   if (restart.length > 0 && !dryRun) {
     stdout.write(
       `\nRestart ${new Intl.ListFormat("en").format(restart)} to load Memoir.\n`,

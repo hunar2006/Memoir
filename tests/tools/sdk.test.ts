@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Ajv } from "ajv";
 import { expect, it } from "vitest";
+import { SERVER_INSTRUCTIONS } from "../../src/server/instructions.js";
 import { writeFullAccessPermissions } from "./helpers.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -99,6 +100,7 @@ it("checks built CLI results over SDK stdio", async (test) => {
       "list_memories",
     ]);
     expect(identified.getServerVersion()?.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(identified.getInstructions()).toBe(SERVER_INSTRUCTIONS);
     expect(
       tools
         .filter((tool) => tool.annotations?.readOnlyHint)

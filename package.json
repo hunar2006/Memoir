@@ -27,6 +27,7 @@
     "!dist/**/*.tsbuildinfo",
     "!dist/eval",
     "ui",
+    "skill",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
