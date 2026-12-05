@@ -2,8 +2,10 @@
 
 ## 0.1.1 (2026-12-04)
 
-Fixes from the first Windows run of `memoir ui`.
+A redesigned `memoir ui`, plus fixes from its first Windows run.
 
+- New look: each tool keeps its own color on every note it wrote, held notes are amber and flagged ones violet, and the page follows Windows light or dark mode.
+- Approve and Reject carry equal weight on a held note, so neither choice is nudged.
 - The Tools page no longer shows a stray "null" above the table.
 - `memoir ui` builds the search index on start when a fresh store has none, instead of asking you to rebuild it.
 - The page keeps a readable width on wide screens.
