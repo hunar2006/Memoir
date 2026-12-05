@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runSetup } from "../../src/cli/setup.js";
+import { SERVER_INSTRUCTIONS } from "../../src/server/instructions.js";
 
 let root: string;
 let home: string;
@@ -86,7 +87,7 @@ describe("memoir setup", () => {
     expect(out).toContain("Restart Claude Desktop, Cursor, and Codex");
 
     expect(await run()).toBe(0);
-    expect(out.match(/already set/gu)).toHaveLength(3);
+    expect(out.match(/^(?!Skill).*already set/gmu)).toHaveLength(3);
     expect(out).not.toContain("Restart");
   });
 
@@ -146,6 +147,61 @@ describe("memoir setup", () => {
     await expect(fs.stat(store)).rejects.toThrow();
     await expect(
       fs.stat(path.join(home, ".cursor", "mcp.json")),
+    ).rejects.toThrow();
+  });
+
+  it("installs the Memoir skill for skill reading tools, once, and never over a different file", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+    await fs.mkdir(path.join(home, ".claude"), { recursive: true });
+    const claudeSkill = path.join(
+      home,
+      ".claude",
+      "skills",
+      "memoir",
+      "SKILL.md",
+    );
+    const agentsSkill = path.join(
+      home,
+      ".agents",
+      "skills",
+      "memoir",
+      "SKILL.md",
+    );
+
+    expect(await run(["--dry-run"])).toBe(0);
+    expect(out).toContain(`Skill: would add (${claudeSkill})`);
+    await expect(fs.stat(claudeSkill)).rejects.toThrow();
+
+    expect(await run()).toBe(0);
+    const text = await fs.readFile(claudeSkill, "utf8");
+    expect(text).toContain(SERVER_INSTRUCTIONS);
+    expect(await fs.readFile(agentsSkill, "utf8")).toBe(text);
+    expect(out).toContain("For the Claude desktop app");
+
+    expect(await run()).toBe(0);
+    expect(out).toContain(`Skill: already set (${claudeSkill})`);
+
+    await fs.writeFile(agentsSkill, "my own notes\n");
+    expect(await run()).toBe(0);
+    expect(out).toContain(
+      `Skill: left as is, since it differs from Memoir's copy (${agentsSkill})`,
+    );
+    expect(await fs.readFile(agentsSkill, "utf8")).toBe("my own notes\n");
+  });
+
+  it("writes a skill folder only for tools it found", async () => {
+    await fs.mkdir(path.join(home, ".codex"), { recursive: true });
+    expect(await run()).toBe(0);
+    await expect(fs.stat(path.join(home, ".claude"))).rejects.toThrow();
+    await fs.stat(path.join(home, ".agents", "skills", "memoir", "SKILL.md"));
+  });
+
+  it("skips the skill with --no-skill", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+    expect(await run(["--no-skill"])).toBe(0);
+    expect(out).not.toContain("Skill:");
+    await expect(
+      fs.stat(path.join(home, ".claude", "skills")),
     ).rejects.toThrow();
   });
 

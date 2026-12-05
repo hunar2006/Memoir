@@ -8,6 +8,7 @@ import { dispatchToolCall } from "../tools/dispatch.js";
 import { toolFailure } from "../tools/errors.js";
 import { isToolName, TOOL_DEFINITIONS } from "../tools/schemas.js";
 import { packageVersion } from "../version.js";
+import { SERVER_INSTRUCTIONS } from "./instructions.js";
 
 const callParams = CallToolRequestSchema.shape.params;
 // Preserve every argument key for Ajv. The SDK's Zod record silently drops "__proto__".
@@ -22,7 +23,7 @@ const version = packageVersion();
 export function createMemoirServer(context: ToolContext): Server {
   const server = new Server(
     { name: "memoir", version },
-    { capabilities: { tools: {} } },
+    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
   server.onerror = () => {
     process.stderr.write("[memoir] PROTOCOL_ERROR\n");
