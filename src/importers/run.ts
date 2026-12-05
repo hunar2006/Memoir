@@ -16,7 +16,7 @@ import {
 } from "../store/index.js";
 import { withWriteLock } from "../store/lock.js";
 
-export type ImporterWriter = "import-claude" | "import-chatgpt";
+export type ImporterWriter = "import-claude" | "import-chatgpt" | "user";
 
 export interface ImportRunOptions {
   readonly store: string;

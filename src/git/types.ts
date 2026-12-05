@@ -3,7 +3,11 @@ export const GIT_UNAVAILABLE_WARNING = "GIT_UNAVAILABLE" as const;
 export const GIT_UNAVAILABLE_STDERR_LINE =
   "Memoir: git is unavailable; history is off until Git is installed.\n" as const;
 
-export const IMPORTER_IDS = ["import-chatgpt", "import-claude"] as const;
+export const IMPORTER_IDS = [
+  "import-chatgpt",
+  "import-claude",
+  "user",
+] as const;
 
 export type ImporterId = (typeof IMPORTER_IDS)[number];
 

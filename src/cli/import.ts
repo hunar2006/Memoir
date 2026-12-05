@@ -34,6 +34,7 @@ async function readCapped(
 
 const USAGE =
   "usage: memoir import claude [--file <path>] --project <slug> [--dry-run]" +
+  " | memoir import chatgpt-memories [--file <path>] --project <slug> [--dry-run]" +
   " | memoir import chatgpt <export.zip> --project <slug> [--dry-run]";
 
 async function readClaudeText(
@@ -107,8 +108,12 @@ export async function runImportCommand(
         out(
           "No export entries are selected yet (OQ-19 is open), so nothing is imported.\n",
         );
-    } else if (source === "claude" && positionals.length === 1) {
-      importer = "import-claude";
+    } else if (
+      (source === "claude" || source === "chatgpt-memories") &&
+      positionals.length === 1
+    ) {
+      // D-72: pasted ChatGPT memory text splits by the same D-38 rules.
+      importer = source === "claude" ? "import-claude" : "import-chatgpt";
       items = splitClaudeMemoryText(await readClaudeText(values.file, io));
     } else {
       throw new ImportError("INVALID_INPUT", USAGE);
