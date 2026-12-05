@@ -25,7 +25,7 @@ import {
 // Every check below has its own test in tests/ui/server.test.ts.
 
 export const CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'";
 
 const SECURITY_HEADERS: readonly (readonly [string, string])[] = [
   ["Content-Security-Policy", CSP],
@@ -40,6 +40,9 @@ const STATIC_FILES: Readonly<Record<string, readonly [string, string]>> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.css": ["app.css", "text/css; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  // Atkinson Hyperlegible Next and Mono, OFL 1.1 (licenses in ui/fonts).
+  "/fonts/atkinson-next.woff2": ["fonts/atkinson-next.woff2", "font/woff2"],
+  "/fonts/atkinson-mono.woff2": ["fonts/atkinson-mono.woff2", "font/woff2"],
 };
 
 export const IDLE_MS = 15 * 60 * 1000;
