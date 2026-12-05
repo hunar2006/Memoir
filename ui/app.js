@@ -426,16 +426,6 @@
     );
   }
 
-  function labelChips(labels) {
-    return labels.length === 0
-      ? null
-      : h(
-          "ul",
-          { class: "labels", "aria-label": "Labels" },
-          labels.map((label) => h("li", { class: "label" }, label)),
-        );
-  }
-
   /** The framed note text. Memoir's own words stay outside the frame. */
   function bodyBlock(d, held) {
     let model = false;
@@ -703,7 +693,6 @@
             ),
           ),
         ),
-        labelChips(d.labels),
       ),
       provenance(d, "Would go to"),
       h(
@@ -1021,7 +1010,6 @@
             ),
           ),
         ),
-        labelChips(d.labels),
       ),
       provenance(d, "Project"),
       flagged && d.why.length > 0
