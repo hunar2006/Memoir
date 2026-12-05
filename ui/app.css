@@ -23,12 +23,25 @@
   --chip-bg: light-dark(#fff0d9, #3a2a10);
   --chip-text: var(--held);
   --focus: var(--accent);
-  --sans:
-    "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui,
-    -apple-system, sans-serif;
-  --mono:
-    "Cascadia Mono", "Cascadia Code", ui-monospace, Consolas, "SF Mono", Menlo,
-    monospace;
+  --sans: "Atkinson Next", "Segoe UI", system-ui, sans-serif;
+  --mono: "Atkinson Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
+}
+
+/* Atkinson Hyperlegible Next and Mono (Braille Institute, OFL 1.1, licenses in fonts/):
+   built so look-alike characters (l I 1, O 0, rn m) stay distinct, which is the point
+   when reading a note for tricks. Served from this machine; nothing loads from the web. */
+@font-face {
+  font-family: "Atkinson Next";
+  src: url("/fonts/atkinson-next.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atkinson Mono";
+  src: url("/fonts/atkinson-mono.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
 }
 
 /* One small dot of color per tool. Fixed for the known tools, hashed for others. */
@@ -70,7 +83,7 @@ body {
 body {
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 var(--sans);
+  font: 15px/1.55 var(--sans);
   display: flex;
   flex-direction: column;
   -webkit-font-smoothing: antialiased;
@@ -129,8 +142,8 @@ code {
 .brand {
   display: flex;
   align-items: center;
-  font-weight: 650;
-  font-size: 15px;
+  font-weight: 700;
+  font-size: 16px;
 }
 
 .tabs {
@@ -177,7 +190,7 @@ code {
   gap: 4px 20px;
   margin: 0 0 0 auto;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 
@@ -318,7 +331,7 @@ code {
 }
 
 .pane-title {
-  font-size: 15px;
+  font-size: 16px;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -391,7 +404,7 @@ code {
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 
@@ -409,7 +422,7 @@ code {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--held);
 }
 
@@ -446,7 +459,17 @@ code {
 }
 
 .detail-title {
-  font-size: 20px;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  color: var(--text);
 }
 
 .actions {
@@ -477,7 +500,7 @@ code {
 }
 
 .tag {
-  margin-right: 8px;
+  margin-right: 4px;
   color: var(--muted);
 }
 
@@ -493,7 +516,7 @@ code {
 }
 
 .why h3 {
-  font-size: 13px;
+  font-size: 14px;
   margin-bottom: 6px;
   color: var(--held);
 }
@@ -533,16 +556,20 @@ code {
 .caption {
   margin: 0;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
+}
+
+.caption:empty {
+  display: none;
 }
 
 .body {
   margin: 0;
-  padding: 14px 16px;
+  padding: 16px 18px;
   border-radius: 6px;
   background: var(--sunken);
   color: var(--text);
-  font: 13px/1.6 var(--mono);
+  font: 14px/1.65 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 4;
@@ -693,7 +720,7 @@ input.input {
   gap: 4px 16px;
   margin: 14px 16px 0 0;
   color: var(--faint);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .keys > span {
@@ -707,12 +734,12 @@ input.input {
 }
 
 kbd {
-  min-width: 18px;
-  padding: 0 4px;
+  min-width: 20px;
+  padding: 0 5px;
   border: 1px solid var(--line-strong);
   border-radius: 4px;
   color: var(--muted);
-  font: 11px/16px var(--mono);
+  font: 12px/18px var(--mono);
   text-align: center;
 }
 

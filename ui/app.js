@@ -405,25 +405,21 @@
     return h("bdi", { class: `who ${whoClass(writer)}` }, writer);
   }
 
-  function fact(term, ...value) {
-    return h("div", null, h("dt", null, term), h("dd", null, value));
+  /** Who wrote it, where it lives (or would go) and when, as one line. */
+  function provenance(d, held) {
+    return h(
+      "p",
+      { class: "meta" },
+      who(d.writer),
+      h("span", { class: "muted" }, held ? "→" : "in"),
+      h("bdi", { class: "proj" }, d.project),
+      h("span", { class: "muted" }, when(d.created)),
+      d.tags.map((tag) => h("bdi", { class: "tag" }, tag)),
+    );
   }
 
-  function provenance(d, placeLabel) {
-    return h(
-      "dl",
-      { class: "provenance" },
-      fact("Writer", who(d.writer)),
-      fact(placeLabel, h("bdi", null, d.project)),
-      fact("Created", when(d.created)),
-      d.tags.length > 0
-        ? fact(
-            "Tags",
-            d.tags.map((tag) => h("bdi", { class: "tag" }, tag)),
-          )
-        : null,
-      fact("Id", h("span", { class: "id" }, d.id)),
-    );
+  function plain(sentence) {
+    return sentence.replace(/^It (\w)/u, (_, c) => c.toUpperCase());
   }
 
   /** The framed note text. Memoir's own words stay outside the frame. */
@@ -445,23 +441,23 @@
           draw();
         },
       },
-      "As a model will see it",
+      "As a model sees it",
     );
     function draw() {
       toggle.setAttribute("aria-pressed", String(model));
       if (!model) {
-        caption.textContent = `Note text, written by ${d.writer}. Memoir shows it exactly; hidden characters appear as marked chips.`;
+        caption.textContent = "";
         box.setAttribute("aria-label", "Note text");
         fill(box, ...segments(d.body));
         box.hidden = false;
       } else if (d.model === null) {
         caption.textContent =
-          "This note is not in the index, so no tool can recall it now. Rebuild the index from Memories to include it.";
+          "Not in the index, so no tool can recall it. Rebuild the index from Memories.";
         box.hidden = true;
       } else {
         caption.textContent = held
-          ? "Held notes are never recalled. If you approve this one, a tool's search returns exactly this:"
-          : "A tool's search returns exactly this for this note:";
+          ? "Held notes are never recalled. If approved, a search returns:"
+          : "A search returns:";
         box.setAttribute("aria-label", "Recalled form");
         fill(box, d.model);
         box.hidden = false;
@@ -654,7 +650,7 @@
         ? h(
             "span",
             { class: "row-labels" },
-            n.reason.replace(/^It (\w)/u, (_, c) => c.toUpperCase()),
+            plain(n.reason),
             n.labels.length > 1 ? ` +${n.labels.length - 1} more` : "",
           )
         : null,
@@ -676,7 +672,6 @@
             { class: "detail-title", id: "detail-title", tabindex: "-1" },
             "Held note",
           ),
-          status("held", "Held"),
           h(
             "div",
             { class: "actions" },
@@ -694,7 +689,7 @@
           ),
         ),
       ),
-      provenance(d, "Would go to"),
+      provenance(d, true),
       h(
         "section",
         { class: "why", "aria-labelledby": "why-title" },
@@ -703,7 +698,7 @@
           ? h(
               "ul",
               null,
-              d.why.map((w) => h("li", null, w.sentence)),
+              d.why.map((w) => h("li", null, plain(w.sentence))),
             )
           : h("p", null, "Memoir's checks held it without saving a label."),
       ),
@@ -791,7 +786,7 @@
           )
         : review.detail
           ? heldDetailView(review.detail)
-          : emptyState("Pick a note", "Choose a held note to see it in full.");
+          : emptyState("Pick a note");
     fill(main, notice, split(listPane, detailPane));
   }
 
@@ -999,7 +994,7 @@
             { class: "detail-title", id: "detail-title", tabindex: "-1" },
             "Memory",
           ),
-          flagged ? status("flag", "Flagged") : status("on", "Active"),
+          flagged ? status("flag", "Flagged") : null,
           h(
             "div",
             { class: "actions" },
@@ -1011,7 +1006,7 @@
           ),
         ),
       ),
-      provenance(d, "Project"),
+      provenance(d, false),
       flagged && d.why.length > 0
         ? h(
             "section",
@@ -1020,7 +1015,7 @@
             h(
               "ul",
               null,
-              d.why.map((w) => h("li", null, w.sentence)),
+              d.why.map((w) => h("li", null, plain(w.sentence))),
             ),
           )
         : null,
@@ -1095,7 +1090,9 @@
             { class: "muted list-count" },
             filtered
               ? count(memories.items.length, "match", "matches")
-              : `Showing ${memories.items.length.toLocaleString()} of ${count(memories.total, "memory", "memories")}`,
+              : memories.items.length === memories.total
+                ? count(memories.total, "memory", "memories")
+                : `${memories.items.length.toLocaleString()} of ${count(memories.total, "memory", "memories")}`,
           ),
           list(
             "Memories",
@@ -1112,7 +1109,7 @@
         ],
         memories.detail
           ? memoryDetailView(memories.detail)
-          : emptyState("Pick a memory", "Choose a memory to see it in full."),
+          : emptyState("Pick a memory"),
       );
     }
     fill(
@@ -1209,11 +1206,7 @@
       main,
       notice,
       h("h1", { class: "pane-title page-title" }, "Tools"),
-      h(
-        "p",
-        { class: "muted" },
-        "What each AI tool may do with your store. This page only reads; edit permissions.yaml to change it.",
-      ),
+
       toolsError(t.error),
       h(
         "div",

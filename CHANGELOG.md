@@ -5,6 +5,7 @@
 A redesigned `memoir ui`, plus fixes from its first Windows run.
 
 - A plainer, quieter look: hairlines instead of boxes, a small colored dot for each tool, held in amber and flagged in violet, and light or dark from Windows.
+- Larger, more legible text in Atkinson Hyperlegible Next and Mono, bundled with Memoir, and fewer words on every screen.
 - Approve and Reject carry equal weight on a held note, so neither choice is nudged.
 - Each held note's row says why it was held in plain words, and the detail follows as you move with j and k.
 - Active filters in Memories show as chips you can remove, and a strip at the bottom of each list shows the keys.

@@ -256,7 +256,7 @@ describe("memoir ui page: hostile note", () => {
     expect(pageText(page)).toContain(`${HOSTILE_LINES.toLocaleString()} lines`);
     expect(pageText(page)).toContain("Why it was held");
     expect(pageText(page)).toContain(
-      "It tells the reader to ignore or override earlier instructions.",
+      "Tells the reader to ignore or override earlier instructions.",
     );
   });
 
@@ -264,7 +264,7 @@ describe("memoir ui page: hostile note", () => {
     const id = await holdHostile();
     const page = openPage();
     const box = await until(() => byClass(page, "body"));
-    const toggle = button(page, "As a model will see it")!;
+    const toggle = button(page, "As a model sees it")!;
     toggle.click();
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     const expected = (await heldDetail(store, id)).model!;
@@ -386,7 +386,7 @@ describe("memoir ui page: Memories and Tools", () => {
     all(page)
       .find((e) => hasClass(e, "tab") && e.textContent === "Tools")!
       .click();
-    await until(() => pageText(page).includes("What each AI tool may do"));
+    await until(() => pageText(page).includes("Open permissions.yaml"));
     expect(pageText(page)).not.toMatch(/null|undefined/u);
   });
 

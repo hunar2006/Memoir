@@ -302,6 +302,15 @@ describe("memoir ui server: every request", () => {
     expect((await send({ path: "/app.css" })).headers["content-type"]).toBe(
       "text/css; charset=utf-8",
     );
+    for (const font of ["atkinson-next", "atkinson-mono"]) {
+      const reply = await send({ path: `/fonts/${font}.woff2` });
+      expect(reply.status).toBe(200);
+      expect(reply.headers["content-type"]).toBe("font/woff2");
+      expect(reply.headers["content-security-policy"]).toBe(CSP);
+    }
+    expect((await send({ path: "/fonts/OFL-atkinson-next.txt" })).status).toBe(
+      404,
+    );
     for (const p of [
       "/package.json",
       "/../package.json",
@@ -353,7 +362,7 @@ describe("memoir ui server: every request", () => {
     await api("/api/held/get", { id: generateId() });
     await api("/api/session", { token });
     expect(CSP).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
     );
     expect(seen.length).toBeGreaterThan(10);
     for (const reply of seen) {
