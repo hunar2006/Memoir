@@ -206,6 +206,18 @@ describe("memoir ui page: hostile note", () => {
       "META",
     ])
       expect(created.has(tag)).toBe(false);
+    // The only namespaced elements are the page's fixed icon shapes, never in the note.
+    for (const made of new Set(page.doc.createdNS))
+      expect([
+        "http://www.w3.org/2000/svg svg",
+        "http://www.w3.org/2000/svg path",
+        "http://www.w3.org/2000/svg rect",
+        "http://www.w3.org/2000/svg circle",
+        "http://www.w3.org/2000/svg line",
+        "http://www.w3.org/2000/svg polyline",
+        "http://www.w3.org/2000/svg ellipse",
+      ]).toContain(made);
+    expect(elements(box).some((e) => e.tagName === "SVG")).toBe(false);
     for (const e of all(page))
       for (const name of e.attributeNames())
         expect(["href", "src", "srcdoc", "style"]).not.toContain(name);

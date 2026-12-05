@@ -166,6 +166,8 @@ export class StubElement {
 
 export class StubDocument {
   readonly created: string[] = [];
+  /** Elements made with createElementNS: only the page's own icons. */
+  readonly createdNS: string[] = [];
   activeElement: StubElement | null = null;
   readonly body: StubElement;
 
@@ -174,6 +176,10 @@ export class StubDocument {
   }
   createElement(tag: string): StubElement {
     this.created.push(tag.toUpperCase());
+    return new StubElement(this, tag.toUpperCase());
+  }
+  createElementNS(namespace: string, tag: string): StubElement {
+    this.createdNS.push(`${namespace} ${tag}`);
     return new StubElement(this, tag.toUpperCase());
   }
   write(): never {

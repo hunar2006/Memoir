@@ -188,42 +188,8 @@ code {
   white-space: nowrap;
 }
 
-.status::before {
-  display: inline-block;
-  width: 1em;
-  text-align: center;
-}
-
-.st-on::before {
-  content: "●" / "";
-  font-size: 0.7em;
-}
-
-.st-off::before {
-  content: "○" / "";
-  color: var(--faint);
-  font-size: 0.8em;
-}
-
 .st-off {
   color: var(--muted);
-}
-
-.st-warn::before {
-  content: "!" / "";
-  font-weight: 800;
-}
-
-.st-held::before {
-  content: "⏸" / "";
-}
-
-.st-flag::before {
-  content: "⚑" / "";
-}
-
-.st-done::before {
-  content: "✓" / "";
 }
 
 .st-warn,
@@ -236,17 +202,99 @@ code {
   font-weight: 800;
 }
 
-/* ---------- tool name: named, not color coded ---------- */
+/* ---------- icons: Lucide line icons in currentColor, never colored alone ---------- */
+
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tab .icon,
+.btn .icon {
+  margin-left: -2px;
+}
+
+.tab:not([aria-current="page"]) .icon {
+  color: var(--faint);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.facts dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.facts dt .icon,
+.status .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.status .icon {
+  stroke-width: 2;
+}
+
+/* Search field with its icon drawn inside. */
+.search-box {
+  position: relative;
+  display: flex;
+  flex: 1 1 280px;
+}
+
+.search-box .icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+.search-box .input {
+  flex: 1;
+  padding-left: 36px;
+}
+
+/* ---------- tool name with the icon for its kind of app ---------- */
 
 .who {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   max-width: 100%;
+  min-width: 0;
   color: var(--text);
-  unicode-bidi: isolate;
+  vertical-align: bottom;
+}
+
+.who .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.who bdi {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: bottom;
+  unicode-bidi: isolate;
+}
+
+.table .who .icon {
+  width: 16px;
+  height: 16px;
 }
 
 /* ---------- layout ---------- */
