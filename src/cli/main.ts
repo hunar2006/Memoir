@@ -52,11 +52,20 @@ try {
     const { runImportCommand } = await import("./import.js");
     process.exitCode = await runImportCommand(args.slice(1));
   } else if (command === "approve") {
-    const { runApprove } = await import("./approve.js");
+    const { runApprove } = await import("./note-actions.js");
     process.exitCode = await runApprove(args.slice(1));
+  } else if (command === "reject") {
+    const { runReject } = await import("./note-actions.js");
+    process.exitCode = await runReject(args.slice(1));
+  } else if (command === "delete") {
+    const { runDelete } = await import("./note-actions.js");
+    process.exitCode = await runDelete(args.slice(1));
+  } else if (command === "status") {
+    const { runStatus } = await import("./status.js");
+    process.exitCode = await runStatus(args.slice(1));
   } else {
     process.stderr.write(
-      "Usage: memoir [serve|reindex|setup|init|import|approve]\n",
+      "Usage: memoir [serve|reindex|setup|init|import|approve|reject|delete|status]\n",
     );
     process.exitCode = 1;
   }

@@ -9,7 +9,10 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir` or `memoir serve` | Runs the MCP server over stdio. Your AI tool starts this; you rarely run it yourself. Needs `MEMOIR_CLIENT`. |
 | `memoir reindex` | Rebuilds the search index from the files, checking every file again. |
 | `memoir import claude --project <slug> [--file <path>] [--dry-run]` | Imports pasted Claude memory text, one memory per bullet or line. Reads stdin when `--file` is missing. |
-| `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. |
+| `memoir status` | Shows the store path, how many notes are active, flagged and held, and the state of the index and git. Changes nothing. |
+| `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. Asks you to type `y`. |
+| `memoir reject <id>` | Deletes a memory held in `review/`. Asks you to type `y`. |
+| `memoir delete <id>` | Deletes an active or flagged memory from its project. Asks you to type `y`. |
 
 ## setup
 
@@ -44,22 +47,47 @@ memoir import claude --project global --file .\claude-memory.txt
 
 `memoir import chatgpt` is not available yet.
 
-## approve
+## status
+
+```powershell
+memoir status
+```
+
+Prints the store path, the counts of active, flagged and held notes, whether the index is ready, missing or needs a rebuild, and whether git history is on. Counts come from the index, so they read `unknown` until `memoir reindex` has run. When notes are held, the last line says how many. It takes no lock and writes nothing.
+
+## approve, reject and delete
 
 ```powershell
 memoir approve 01JF3K8Z9X2Q4M7N5P6R8S0T1V
+memoir reject 01JF3K8Z9X2Q4M7N5P6R8S0T1V
+memoir delete 01JF3K8Z9X2Q4M7N5P6R8S0T1V
 ```
 
-Moves `review/<id>.md` into its project with status `flagged`, keeps its flags and original writer, records the approval in `approvals.yaml`, and commits as `user`. If you later edit the memory's text, it is held again on the next index check. Approving a memory you did not read defeats the review step.
+Each command prints the note's writer, project, date and first lines (hidden and control characters shown as `\u{...}` escapes), then waits for you to type `y`. Anything else cancels and changes nothing. There is no flag to skip the question. When stdin or stdout is not an interactive terminal, the command stops with `CONFIRMATION_REQUIRED: run this yourself in a terminal`, so an AI tool or script that runs `memoir` cannot approve or delete on its own. This is a speed bump, not a lock: a determined program on your machine can still fake a terminal or edit the files directly.
+
+If the note's text changed between being shown and your `y`, the command stops with `BODY_CHANGED` and changes nothing; run it again to see the new text. All three take the store's write lock and commit as `user`.
+
+1. `approve` moves `review/<id>.md` into its project with status `flagged`, keeps its flags and original writer, records the approval in `approvals.yaml`, and commits `approve(user): <id> to <project> [flagged]`. If you later edit the memory's text, it is held again on the next index check. Approving a memory you did not read defeats the review step.
+2. `reject` deletes `review/<id>.md` and commits `reject(user): <id>`. It refuses ids that are not in `review/`.
+3. `delete` deletes `projects/<project>/<id>.md`, commits `delete(user): <id> from <project>`, then updates the index. It refuses held notes; use `reject` for those.
+
+Git keeps rejected and deleted notes, so `git -C <store> log --diff-filter=D` finds them and `git -C <store> checkout <commit>^ -- <path>` brings one back. Because of that, `reject` and `delete` refuse when git is missing (`GIT_UNAVAILABLE`) or the note was never committed (`NOT_IN_HISTORY`); remove such a file by hand if you mean it.
 
 ## Exit codes and error codes
 
 | Code | Meaning |
 |---|---|
 | `INVALID_INPUT` | Bad or missing arguments |
-| `NOT_FOUND` | No such held memory, or the `--file` cannot be read |
+| `NOT_FOUND` | No such memory in the folder the command works on, or the `--file` cannot be read |
+| `INVALID_RECORD` | The note's file does not parse or its id or project does not match its path |
 | `INPUT_TOO_LARGE` | Import input over 1 MiB |
 | `PERMISSIONS_EXISTS` | `init` found an existing `permissions.yaml` |
 | `ALREADY_EXISTS` | `approve` found the memory already in its project |
+| `CONFIRMATION_REQUIRED` | `approve`, `reject` or `delete` was not run at an interactive terminal |
+| `BODY_CHANGED` | The note changed after it was shown; nothing was changed |
 | `GIT_FAILED` | The commit failed; nothing was changed |
+| `GIT_UNAVAILABLE` | `reject` or `delete` needs git to keep the note restorable |
+| `NOT_IN_HISTORY` | `reject` or `delete` found a note git has never committed |
 | `STORE_UNAVAILABLE` | The store folder is missing or not writable |
+
+After a successful `approve` or `delete`, a line `[memoir] INDEX_STALE: run memoir reindex` on stderr means the change was committed but the index could not be updated; the exit code is still 0.

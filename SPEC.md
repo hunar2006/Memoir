@@ -536,7 +536,7 @@ status: <active|flagged|review>
 flags: <comma separated labels or none>
 ```
 
-Saves to review use `hold(<writer>): <id> to review [review]`. Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body. External files (10.1) use `adopt(external): <id> in <project> [<status>]`.
+Saves to review use `hold(<writer>): <id> to review [review]`. Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body. External files (10.1) use `adopt(external): <id> in <project> [<status>]`. User decisions (D-68, UI-01) are authored by `user`: `memoir approve` uses `approve(user): <id> to <project> [flagged]`, `memoir reject` uses `reject(user): <id>` for a held note deleted from `review/`, and `memoir delete` uses `delete(user): <id> from <project>` for a note deleted from `projects/`. Reject and delete commit only the removal, so git can restore the note; they refuse when git cannot record it.
 
 5. Run git with `execFile` and an argument array, never a shell string.
 6. If git is present and the commit fails: delete the just written file, return `GIT_FAILED`. The save is reported as failed, nothing half stored.

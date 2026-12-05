@@ -12,8 +12,10 @@ import {
   formatApproveCommitMessage,
   formatAuthorIdentity,
   formatCatchupCommitMessage,
+  formatDeleteCommitMessage,
   formatHoldCommitMessage,
   formatImportCommitMessage,
+  formatRejectCommitMessage,
   formatSaveCommitMessage,
   inspectStoreFilePath,
   isReservedWriter,
@@ -213,6 +215,16 @@ describe("git metadata validators and message formatting", () => {
         project: "palizade",
       }),
     ).toBe(`approve(user): ${VALID_ID} to palizade [flagged]`);
+    expect(formatRejectCommitMessage(VALID_ID)).toBe(
+      `reject(user): ${VALID_ID}`,
+    );
+    expect(
+      formatDeleteCommitMessage({ id: VALID_ID, project: "palizade" }),
+    ).toBe(`delete(user): ${VALID_ID} from palizade`);
+    expect(() => formatRejectCommitMessage("--all")).toThrow();
+    expect(() =>
+      formatDeleteCommitMessage({ id: VALID_ID, project: "a\nb" }),
+    ).toThrow();
   });
 
   it("rejects option-like values, CR, LF, NUL, and control chars without echoing them", () => {
