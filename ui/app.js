@@ -217,8 +217,11 @@
     "git not found": ["warn", "Not found"],
   };
 
+  let lastOverview = null;
+
   async function refreshOverview() {
     const o = await call("/api/overview");
+    lastOverview = o;
     const [indexKind, indexWord] = INDEX_WORDS[o.index] ?? ["warn", o.index];
     const [gitKind, gitWord] = GIT_WORDS[o.git] ?? ["warn", o.git];
     fill(
@@ -406,15 +409,32 @@
   }
 
   /** Who wrote it, where it lives (or would go) and when, as one line. */
+  /** The facts column beside the note: who, where, when, how big, which file. */
   function provenance(d, held) {
+    const row = (term, ...value) =>
+      h("div", null, h("dt", null, term), h("dd", null, value));
     return h(
-      "p",
-      { class: "meta" },
-      who(d.writer),
-      h("span", { class: "muted" }, held ? "→" : "in"),
-      h("bdi", { class: "proj" }, d.project),
-      h("span", { class: "muted" }, when(d.created)),
-      d.tags.map((tag) => h("bdi", { class: "tag" }, tag)),
+      "aside",
+      { class: "side", "aria-label": "Details" },
+      h(
+        "dl",
+        null,
+        row("Writer", who(d.writer)),
+        row(held ? "Would go to" : "Project", h("bdi", null, d.project)),
+        row("Created", when(d.created)),
+        row(
+          "Size",
+          `${count(d.lines, "line", "lines")}, ${count(d.bytes, "byte", "bytes")}`,
+        ),
+        d.tags.length > 0
+          ? row(
+              "Tags",
+              d.tags.map((tag) => h("bdi", { class: "tag" }, tag)),
+            )
+          : null,
+        row("Id", h("span", { class: "id" }, d.id)),
+        row("File", h("bdi", { class: "path" }, d.path)),
+      ),
     );
   }
 
@@ -467,19 +487,9 @@
     return h(
       "section",
       { class: "body-section", "aria-label": "Note" },
-      h(
-        "div",
-        { class: "body-meta" },
-        h(
-          "span",
-          null,
-          `${count(d.bytes, "byte", "bytes")}, ${count(d.lines, "line", "lines")}`,
-        ),
-        toggle,
-      ),
+      h("div", { class: "body-meta" }, h("h3", null, "Note"), toggle),
       caption,
       box,
-      h("p", { class: "path" }, "File: ", h("bdi", null, d.path)),
     );
   }
 
@@ -729,6 +739,26 @@
     );
   }
 
+  /** A quiet count of what the store holds, so an empty queue still says something. */
+  function storeSummary() {
+    const o = lastOverview;
+    if (!o || o.active === null) return null;
+    const stat = (n, label) =>
+      h("div", null, h("dd", null, n.toLocaleString()), h("dt", null, label));
+    return h(
+      "section",
+      { class: "summary", "aria-label": "Your store" },
+      h("h2", null, "Your store"),
+      h(
+        "dl",
+        null,
+        stat(o.active + o.flagged, "memories"),
+        stat(o.flagged, "flagged"),
+        stat(o.held, "held"),
+      ),
+    );
+  }
+
   function drawReview() {
     const listPane = [
       h(
@@ -777,6 +807,7 @@
             h("ul", { class: "left-list" }, review.left.map(leftItem)),
           )
         : null,
+      storeSummary(),
     ];
     const detailPane =
       review.items.length === 0
