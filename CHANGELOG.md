@@ -4,11 +4,14 @@
 
 First release. One local memory shared by Claude Desktop, Claude Code, Cursor and Codex.
 
+Install: `npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memoir.tgz`, then `memoir setup`.
+
 - MCP stdio server with four tools: `save_memory`, `search_memory`, `get_project`, `list_memories`.
 - Memories are markdown files in a folder you own, indexed with SQLite full text search.
 - `permissions.yaml` controls what each tool can read and write, per project. Missing or broken means everything is denied.
 - Every save is checked: secrets are refused, likely attacks are flagged or held in a review folder no tool can read, and every recalled memory is marked with its writer and status.
 - Git history: one commit per save, authored by the tool that made it. Works without git, minus history.
+- `memoir setup` finds your installed tools and adds Memoir to each one's config, with a backup.
 - CLI: `memoir init`, `memoir approve`, `memoir import claude`, `memoir reindex`.
 - Held out results for the pattern checks are in the README, stated as measured.
 

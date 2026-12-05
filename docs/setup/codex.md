@@ -1,17 +1,17 @@
 # Codex
 
-Do [Setup](README.md) steps 1 to 3 first, with `--client codex`.
+`memoir setup` adds Memoir here for you ([Setup](README.md)). Use this page to check it loaded, or to add it by hand.
 
-## Add Memoir
+## Add Memoir by hand
 
 1. Open `~/.codex/config.toml` (Windows: `%USERPROFILE%\.codex\config.toml`). Create it if it does not exist.
-2. Paste the `codex` block that `memoir init` printed. It looks like this, with your own paths:
+2. Paste the `codex` block that `memoir init --client codex` prints. It looks like this, with your own paths:
 
    ```toml
    [mcp_servers.memoir]
    command = 'C:\Program Files\nodejs\node.exe'
-   args = ['C:\Users\you\code\Memoir\dist\cli\main.js']
-   env = { MEMOIR_CLIENT = "codex", MEMOIR_HOME = 'C:\Users\you\MemoirStore' }
+   args = ['C:\Users\you\AppData\Roaming\npm\node_modules\@hunar2006\memoir\dist\cli\main.js']
+   env = { MEMOIR_CLIENT = "codex", MEMOIR_HOME = 'C:\Users\you\Memoir' }
    ```
 
    Single quoted TOML strings keep backslashes as they are, so Windows paths need no doubling.
@@ -26,6 +26,6 @@ Run `/mcp` in Codex. `memoir` should be listed with four tools. Then try [step 5
 
 ## Remove
 
-Delete the `[mcp_servers.memoir]` table and restart. Your store is untouched.
+Delete the `[mcp_servers.memoir]` table, or restore `config.toml.memoir-backup`, and restart. Your store is untouched.
 
 Source: [Model Context Protocol in Codex](https://learn.chatgpt.com/docs/extend/mcp), read 2026-12-03.

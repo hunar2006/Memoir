@@ -1,8 +1,8 @@
 # Claude Desktop
 
-Do [Setup](README.md) steps 1 to 3 first, with `--client claude-desktop`.
+`memoir setup` adds Memoir here for you ([Setup](README.md)). Use this page to check it loaded, or to add it by hand.
 
-## Add Memoir
+## Add Memoir by hand
 
 1. In Claude Desktop, open Settings > Developer > Edit Config. This opens `claude_desktop_config.json`:
 
@@ -11,7 +11,7 @@ Do [Setup](README.md) steps 1 to 3 first, with `--client claude-desktop`.
    | Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
    | macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 
-2. Paste the `claude-desktop` block that `memoir init` printed. If the file already has an `mcpServers` object, add only the `"memoir": { ... }` entry inside it.
+2. Paste the `claude-desktop` block that `memoir init --client claude-desktop` prints. If the file already has an `mcpServers` object, add only the `"memoir": { ... }` entry inside it.
 3. Save, then fully quit Claude Desktop (from the tray or menu bar, not just the window) and open it again.
 
 The block looks like this, with your own paths:
@@ -21,10 +21,10 @@ The block looks like this, with your own paths:
   "mcpServers": {
     "memoir": {
       "command": "C:\\Program Files\\nodejs\\node.exe",
-      "args": ["C:\\Users\\you\\code\\Memoir\\dist\\cli\\main.js"],
+      "args": ["C:\\Users\\you\\AppData\\Roaming\\npm\\node_modules\\@hunar2006\\memoir\\dist\\cli\\main.js"],
       "env": {
         "MEMOIR_CLIENT": "claude-desktop",
-        "MEMOIR_HOME": "C:\\Users\\you\\MemoirStore"
+        "MEMOIR_HOME": "C:\\Users\\you\\Memoir"
       }
     }
   }
@@ -46,6 +46,6 @@ If `memoir` is missing, read the logs:
 
 ## Remove
 
-Delete the `memoir` entry from the config and restart. Your store is untouched.
+Delete the `memoir` entry from the config, or restore `claude_desktop_config.json.memoir-backup`, and restart. Your store is untouched.
 
 Source: [Connect to local MCP servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers), read 2026-12-03.

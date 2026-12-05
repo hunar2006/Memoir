@@ -1,0 +1,167 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runSetup } from "../../src/cli/setup.js";
+
+let root: string;
+let home: string;
+let store: string;
+let out: string;
+let err: string;
+const launch = {
+  command: "/opt/node/bin/node",
+  args: ["/opt/memoir/dist/cli/main.js"],
+};
+
+const run = (args: string[] = []) => {
+  out = "";
+  err = "";
+  return runSetup(args, {
+    env: { MEMOIR_HOME: store, APPDATA: path.join(home, "AppData") },
+    homeDir: home,
+    platform: "linux",
+    launch,
+    stdout: { write: (c: string) => (out += c) },
+    stderr: { write: (c: string) => (err += c) },
+  });
+};
+const readJson = async (file: string) =>
+  JSON.parse(await fs.readFile(file, "utf8")) as {
+    [key: string]: unknown;
+    mcpServers: Record<
+      string,
+      { [key: string]: unknown; env: Record<string, string> }
+    >;
+  };
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-setup-"));
+  home = path.join(root, "home");
+  store = path.join(root, "store");
+  await fs.mkdir(home, { recursive: true });
+});
+afterEach(async () => {
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+describe("memoir setup", () => {
+  it("fails with a hint when no supported tool is installed", async () => {
+    expect(await run()).toBe(1);
+    expect(err).toContain("No supported tools found");
+    await expect(fs.stat(store)).rejects.toThrow();
+  });
+
+  it("creates the store for the detected tools and writes each config", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+    await fs.mkdir(path.join(home, ".codex"), { recursive: true });
+    await fs.mkdir(path.join(home, ".config", "Claude"), { recursive: true });
+
+    expect(await run()).toBe(0);
+
+    const perms = await fs.readFile(
+      path.join(store, "permissions.yaml"),
+      "utf8",
+    );
+    for (const id of ["cursor", "codex", "claude-desktop"])
+      expect(perms).toContain(`${id}:`);
+    expect(perms).not.toContain("claude-code:");
+
+    const cursor = await readJson(path.join(home, ".cursor", "mcp.json"));
+    expect(cursor.mcpServers.memoir).toEqual({
+      command: launch.command,
+      args: launch.args,
+      env: { MEMOIR_CLIENT: "cursor", MEMOIR_HOME: store },
+    });
+    const desktop = await readJson(
+      path.join(home, ".config", "Claude", "claude_desktop_config.json"),
+    );
+    expect(desktop.mcpServers.memoir.env.MEMOIR_CLIENT).toBe("claude-desktop");
+    const codex = await fs.readFile(
+      path.join(home, ".codex", "config.toml"),
+      "utf8",
+    );
+    expect(codex).toContain("[mcp_servers.memoir]");
+    expect(codex).toContain(`MEMOIR_HOME = '${store}'`);
+    expect(out).toContain("Restart Claude Desktop, Cursor, and Codex");
+
+    expect(await run()).toBe(0);
+    expect(out.match(/already set/gu)).toHaveLength(3);
+    expect(out).not.toContain("Restart");
+  });
+
+  it("keeps other servers and settings, backs up, and adds type for Claude Code", async () => {
+    await fs.mkdir(path.join(home, ".claude"), { recursive: true });
+    const file = path.join(home, ".claude.json");
+    const original = { theme: "dark", mcpServers: { other: { command: "x" } } };
+    await fs.writeFile(file, JSON.stringify(original));
+
+    expect(await run()).toBe(0);
+
+    const config = await readJson(file);
+    expect(config.theme).toBe("dark");
+    expect(config.mcpServers.other).toEqual({ command: "x" });
+    expect(config.mcpServers.memoir.type).toBe("stdio");
+    expect(await readJson(`${file}.memoir-backup`)).toEqual(original);
+  });
+
+  it("replaces only Memoir's tables in a Codex config", async () => {
+    const dir = path.join(home, ".codex");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, "config.toml"),
+      'model = "x"\n\n[mcp_servers.memoir]\ncommand = "old"\n\n[mcp_servers.memoir.env]\nA = "1"\n\n[mcp_servers.other]\ncommand = "y"\n',
+    );
+
+    expect(await run()).toBe(0);
+
+    const toml = await fs.readFile(path.join(dir, "config.toml"), "utf8");
+    expect(toml).toContain('model = "x"');
+    expect(toml).toContain('[mcp_servers.other]\ncommand = "y"');
+    expect(toml).not.toContain("old");
+    expect(toml).not.toContain("[mcp_servers.memoir.env]");
+    expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
+  });
+
+  it("leaves an unreadable JSON config untouched and reports it", async () => {
+    const dir = path.join(home, ".cursor");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, "mcp.json"), "{ not json");
+
+    expect(await run()).toBe(1);
+
+    expect(await fs.readFile(path.join(dir, "mcp.json"), "utf8")).toBe(
+      "{ not json",
+    );
+    expect(out).toContain("Cursor: skipped");
+  });
+
+  it("writes nothing on --dry-run", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+
+    expect(await run(["--dry-run"])).toBe(0);
+
+    expect(out).toContain("Would create the store");
+    expect(out).toContain("Cursor: would add");
+    await expect(fs.stat(store)).rejects.toThrow();
+    await expect(
+      fs.stat(path.join(home, ".cursor", "mcp.json")),
+    ).rejects.toThrow();
+  });
+
+  it("warns about tools missing from an existing store's permissions", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+    await fs.mkdir(store, { recursive: true });
+    await fs.writeFile(
+      path.join(store, "permissions.yaml"),
+      "version: 1\ndefaults:\n  read: false\n  write: false\n  projects: []\nclients: {}\n",
+    );
+
+    expect(await run()).toBe(0);
+
+    expect(err).toContain("denied until you add them: cursor");
+    expect(
+      await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
+    ).toContain("clients: {}");
+  });
+});

@@ -1,11 +1,11 @@
 # Cursor
 
-Do [Setup](README.md) steps 1 to 3 first, with `--client cursor`.
+`memoir setup` adds Memoir here for you ([Setup](README.md)). Use this page to check it loaded, or to add it by hand.
 
-## Add Memoir
+## Add Memoir by hand
 
 1. Open the global config, `~/.cursor/mcp.json` (Windows: `%USERPROFILE%\.cursor\mcp.json`). Create it if it does not exist.
-2. Paste the `cursor` block that `memoir init` printed. If the file already has an `mcpServers` object, add only the `"memoir": { ... }` entry inside it.
+2. Paste the `cursor` block that `memoir init --client cursor` prints. If the file already has an `mcpServers` object, add only the `"memoir": { ... }` entry inside it.
 3. Restart Cursor.
 
 Use the global file, not a project's `.cursor/mcp.json`: a project file is shared with the repo and would point everyone at your store.
@@ -16,6 +16,6 @@ Open Cursor Settings > MCP and look for `memoir` with four tools. Then try [step
 
 ## Remove
 
-Delete the `memoir` entry and restart. Your store is untouched.
+Delete the `memoir` entry, or restore `mcp.json.memoir-backup`, and restart. Your store is untouched.
 
 Source: [cursor.com/docs/mcp](https://cursor.com/docs/mcp), read 2026-12-03.

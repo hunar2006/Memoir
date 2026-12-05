@@ -45,6 +45,9 @@ try {
     );
   } else if (command === "init") {
     process.exitCode = await runInit(args.slice(1));
+  } else if (command === "setup") {
+    const { runSetup } = await import("./setup.js");
+    process.exitCode = await runSetup(args.slice(1));
   } else if (command === "import") {
     const { runImportCommand } = await import("./import.js");
     process.exitCode = await runImportCommand(args.slice(1));
@@ -52,7 +55,9 @@ try {
     const { runApprove } = await import("./approve.js");
     process.exitCode = await runApprove(args.slice(1));
   } else {
-    process.stderr.write("Usage: memoir [serve|reindex|init|import|approve]\n");
+    process.stderr.write(
+      "Usage: memoir [serve|reindex|setup|init|import|approve]\n",
+    );
     process.exitCode = 1;
   }
 } catch (error) {

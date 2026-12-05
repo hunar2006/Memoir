@@ -1,13 +1,13 @@
 # Claude Code
 
-Do [Setup](README.md) steps 1 to 3 first, with `--client claude-code`.
+`memoir setup` adds Memoir here for you ([Setup](README.md)). Use this page to check it loaded, or to add it by hand.
 
-## Add Memoir
+## Add Memoir by hand
 
-Use user scope, so every project shares one memory. Take the `command` and `args` from the `claude-code` block `memoir init` printed, and run:
+Use user scope, so every project shares one memory. Take the `command` and `args` from the block `memoir init --client claude-code` prints, and run:
 
 ```powershell
-claude mcp add --scope user --transport stdio --env MEMOIR_CLIENT=claude-code --env "MEMOIR_HOME=C:\Users\you\MemoirStore" memoir -- "C:\Program Files\nodejs\node.exe" "C:\Users\you\code\Memoir\dist\cli\main.js"
+claude mcp add --scope user --transport stdio --env MEMOIR_CLIENT=claude-code --env "MEMOIR_HOME=C:\Users\you\Memoir" memoir -- "C:\Program Files\nodejs\node.exe" "C:\Users\you\AppData\Roaming\npm\node_modules\@hunar2006\memoir\dist\cli\main.js"
 ```
 
 The part after `--` is the command and its arguments, exactly as `init` printed them. Quote any path with spaces.

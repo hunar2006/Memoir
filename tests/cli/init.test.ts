@@ -9,7 +9,6 @@ import {
   GITIGNORE_CONTENT,
   currentLaunchCommand,
   formatClientSnippet,
-  NPM_LAUNCH,
   runInit,
 } from "../../src/cli/init.js";
 import {
@@ -251,8 +250,8 @@ describe("permissions template helpers", () => {
     expect(JSON.parse(defaultDesktop)).toEqual({
       mcpServers: {
         memoir: {
-          command: "npx",
-          args: ["-y", "@hunar2006/memoir"],
+          command: process.execPath,
+          args: [expect.stringMatching(/main\.js$/u)],
           env: { MEMOIR_CLIENT: "claude-desktop" },
         },
       },
@@ -264,8 +263,8 @@ describe("permissions template helpers", () => {
     expect(JSON.parse(withHomeDesktop)).toEqual({
       mcpServers: {
         memoir: {
-          command: "npx",
-          args: ["-y", "@hunar2006/memoir"],
+          command: process.execPath,
+          args: [expect.stringMatching(/main\.js$/u)],
           env: { MEMOIR_CLIENT: "claude-desktop", MEMOIR_HOME: customHome },
         },
       },
@@ -283,7 +282,7 @@ describe("permissions template helpers", () => {
     );
   });
 
-  it("launches an installed package with npx and a local build with its own node and entry file", () => {
+  it("launches with this node and the given entry file, installed or not", () => {
     const installed = path.join(
       tempRoot,
       "node_modules",
@@ -293,7 +292,10 @@ describe("permissions template helpers", () => {
       "cli",
       "main.js",
     );
-    expect(currentLaunchCommand(installed)).toEqual(NPM_LAUNCH);
+    expect(currentLaunchCommand(installed)).toEqual({
+      command: process.execPath,
+      args: [installed],
+    });
 
     const local = path.join(
       tempRoot,
