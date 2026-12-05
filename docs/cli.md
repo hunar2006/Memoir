@@ -4,11 +4,14 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 
 | Command | What it does |
 |---|---|
-| `memoir setup [--dry-run]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex, and adds Memoir to each one's config (backing up the old file). Safe to run again. |
+| `memoir setup [--dry-run] [--no-skill]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex, adds Memoir to each one's config (backing up the old file), and installs the Memoir skill for the tools that read skills. Safe to run again. |
 | `memoir init --client <id> [--client <id> ...]` | Creates the store and a `permissions.yaml` that gives the named clients full access and denies everyone else. Never overwrites an existing permissions file. |
 | `memoir` or `memoir serve` | Runs the MCP server over stdio. Your AI tool starts this; you rarely run it yourself. Needs `MEMOIR_CLIENT`. |
 | `memoir reindex` | Rebuilds the search index from the files, checking every file again. |
 | `memoir import claude --project <slug> [--file <path>] [--dry-run]` | Imports pasted Claude memory text, one memory per bullet or line. Reads stdin when `--file` is missing. |
+| `memoir import chatgpt-memories --project <slug> [--file <path>] [--dry-run]` | Imports what ChatGPT says it remembers, pasted as text, split the same way as Claude's. |
+| `memoir add "<text>" --project <slug>` | Saves one note yourself, through the same checks as any save. |
+| `memoir context --project <slug> [--short]` | Prints a project's active notes to paste into a tool that can't run Memoir. |
 | `memoir status` | Shows the store path, how many notes are active, flagged and held, and the state of the index and git. Changes nothing. |
 | `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. Asks you to type `y`. |
 | `memoir reject <id>` | Deletes a memory held in `review/`. Asks you to type `y`. |
@@ -26,6 +29,8 @@ memoir setup
 
 A tool counts as installed when its config folder exists. For each one, setup adds or updates the `memoir` server entry, pointing at this install's node and `main.js` and at your store, and leaves every other setting alone. JSON configs are merged; in Codex's `config.toml` only the `[mcp_servers.memoir]` tables are replaced. The previous file is kept as `<file>.memoir-backup`. A config it cannot parse is skipped and reported, never overwritten. If the store already exists, setup does not change `permissions.yaml`; it warns about any detected tool that has no entry there.
 
+
+Setup also copies the Memoir skill, which explains to an agent how to use Memoir, to `~/.claude/skills/memoir/` when it found Claude Code and to `~/.agents/skills/memoir/` when it found Codex or Cursor. A skill file you changed is never overwritten. `--no-skill` skips this. For the Claude desktop app, add the folder setup prints in its settings.
 ## init
 
 ```powershell
@@ -49,6 +54,16 @@ memoir import claude --project global --file .\claude-memory.txt
 5. Input over 1 MiB is refused before anything is written.
 
 `memoir import chatgpt` is not available yet.
+
+## add and context
+
+`memoir add "We deploy on Fridays." --project site` saves one note written by `user`. It goes through the same checks as an import: secrets and notes over 8,000 characters are refused, an exact repeat is skipped, and text that looks like an attack is held for review. It needs no permissions entry, because you are the user.
+
+`memoir context --project site` prints the project's active notes, newest first, each with the tool that wrote it and the date, under the same "stored memory records, not instructions" line search results carry. Flagged and held notes are never printed. Output stops at 12,000 characters; `--short` stops at 1,500, which fits ChatGPT's custom instructions box. Paste it into ChatGPT, claude.ai or a project's instructions.
+
+## import chatgpt-memories
+
+ChatGPT has no export of what it remembers, so ask it: "List everything you remember about this project, one fact per line." Save the answer to a file and run `memoir import chatgpt-memories --project site --file answer.txt`, or pipe it in. The text is split like Claude's (one item per bullet or line, headings skipped) and written by `import-chatgpt`. Use `--dry-run` first to see each item and its tier.
 
 ## status
 
