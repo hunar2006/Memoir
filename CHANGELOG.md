@@ -15,6 +15,7 @@ A redesigned `memoir ui`, plus fixes from its first Windows run.
 - A note's details sit in a side column next to it, and Review ends with a short count of what's in your store.
 - The MCP tools now say which of them only read (search_memory, get_project, list_memories), so clients that honor the hint can skip approval prompts for them. The server also reports its real version.
 - The page has a tab icon, and the store summary reads in the right order with a screen reader.
+- A new look with one accent color, heavy titles against light headings, no boxes or per tool colors, and a loading skeleton. The rules are in DESIGN.md.
 - The idle timer only counts the page's own requests, so another website can't keep `memoir ui` open.
 - The approve, reject and delete preview in the terminal also escapes C1 control characters.
 
