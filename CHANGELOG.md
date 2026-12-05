@@ -12,6 +12,7 @@ A redesigned `memoir ui`, plus fixes from its first Windows run.
 - The Tools page no longer shows a stray "null" above the table.
 - `memoir ui` builds the search index on start when a fresh store has none, instead of asking you to rebuild it.
 - The page keeps a readable width on wide screens.
+- A note's details sit in a side column next to it, and Review ends with a short count of what's in your store.
 - The idle timer only counts the page's own requests, so another website can't keep `memoir ui` open.
 - The approve, reject and delete preview in the terminal also escapes C1 control characters.
 
