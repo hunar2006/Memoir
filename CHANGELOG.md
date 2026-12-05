@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1 (2026-12-04)
+
+Fixes from the first Windows run of `memoir ui`.
+
+- The Tools page no longer shows a stray "null" above the table.
+- `memoir ui` builds the search index on start when a fresh store has none, instead of asking you to rebuild it.
+- The page keeps a readable width on wide screens.
+- The idle timer only counts the page's own requests, so another website can't keep `memoir ui` open.
+- The approve, reject and delete preview in the terminal also escapes C1 control characters.
+
 ## 0.1.0 (2026-12-04)
 
 First release. One local memory shared by Claude Desktop, Claude Code, Cursor and Codex.
