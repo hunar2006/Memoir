@@ -16,6 +16,7 @@ A redesigned `memoir ui`, plus fixes from its first Windows run.
 - The MCP tools now say which of them only read (search_memory, get_project, list_memories), so clients that honor the hint can skip approval prompts for them. The server also reports its real version.
 - The page has a tab icon, and the store summary reads in the right order with a screen reader.
 - A new look with one accent color, heavy titles against light headings, no boxes or per tool colors, and a loading skeleton. The rules are in DESIGN.md.
+- Icons on the tabs, buttons, statuses and search field, and a plain icon for each kind of tool (window, terminal, pointer, code).
 - `memoir --help` describes every command, and `memoir --version` prints the version.
 - `memoir status` on a brand new store shows zero notes and an index that builds on first use, instead of "missing" and "unknown".
 - The idle timer only counts the page's own requests, so another website can't keep `memoir ui` open.

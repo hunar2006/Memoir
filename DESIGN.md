@@ -18,7 +18,7 @@ An inspection tool. You are reading what other programs wrote and deciding what 
 
 - One dominant pair: ink on paper (`--text` on `--bg`), with grays derived from it.
 - One accent, cobalt (`--accent`). It marks what needs you: held notes, the current tab, the selected row, focus.
-- Nothing else gets a hue. Flagged notes carry a ⚑ glyph and the word, not a second color. Tools are named, not color coded. Status always pairs a glyph with a word.
+- Nothing else gets a hue. Flagged notes carry a flag icon and the word, not a second color. Tools are named with a plain icon, not color coded. Status always pairs an icon with a word.
 - Text contrast 4.5:1 or better in both light and dark. Light and dark come from the OS through `light-dark()`.
 
 ## Space and structure
@@ -33,6 +33,13 @@ One of each. Do not add a second variant.
 
 - Button `.btn`: 1px ink border, 4px radius, weight 800. Hover inverts. `.btn.primary` is the accent fill, used only for the confirm button in a dialog.
 - Input `.input`, key hint `kbd`, filter chip `.filter-chip`, list row `.row`, dialog `.dialog`.
+
+## Icons
+
+- Lucide line icons (ISC, ui/LICENSE-lucide.txt), copied into app.js as shapes, so nothing loads at runtime. Add one by copying its SVG children into `ICONS`.
+- 16px in buttons and tabs, 14px beside small text, stroke 1.75 in `currentColor`. Always decorative (`aria-hidden`): the word next to an icon carries the meaning.
+- Tools get an icon for the kind of app they are (window, terminal, pointer, code), never a company logo.
+- Icons go where they speed up scanning: tabs, actions, statuses, tool names, the facts in the top bar and the search field. Not on every label.
 
 ## States
 

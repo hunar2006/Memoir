@@ -112,4 +112,4 @@ Opens a page on your own machine where you can read notes held for review and ap
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The detector files ported from [Palizade](https://github.com/hunar2006/palizade) keep their Apache 2.0 license; see `src/safety/vendor/palizade/`. `memoir ui` bundles the Atkinson Hyperlegible Next and Mono fonts by the Braille Institute under the SIL Open Font License 1.1; see `ui/fonts/`.
+MIT, see [LICENSE](LICENSE). The detector files ported from [Palizade](https://github.com/hunar2006/palizade) keep their Apache 2.0 license; see `src/safety/vendor/palizade/`. `memoir ui` bundles the Atkinson Hyperlegible Next and Mono fonts by the Braille Institute under the SIL Open Font License 1.1; see `ui/fonts/`. Its icons come from [Lucide](https://lucide.dev) under the ISC license; see `ui/LICENSE-lucide.txt`.

@@ -47,8 +47,201 @@
     );
   }
 
+  // Line icons from Lucide (ISC license, ui/LICENSE-lucide.txt), copied as shapes so
+  // nothing loads at runtime. Drawn in currentColor; always decorative.
+  const ICONS = {
+    window: [
+      ["rect", { x: "2", y: "4", width: "20", height: "16", rx: "2" }],
+      ["path", { d: "M14 4v4" }],
+      ["path", { d: "M18 4v4" }],
+      ["path", { d: "M2 8h20" }],
+    ],
+    terminal: [
+      ["path", { d: "m7 11 2-2-2-2" }],
+      ["path", { d: "M11 13h4" }],
+      ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", ry: "2" }],
+    ],
+    pointer: [
+      [
+        "path",
+        {
+          d: "M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z",
+        },
+      ],
+    ],
+    code: [
+      ["path", { d: "m18 16 4-4-4-4" }],
+      ["path", { d: "m6 8-4 4 4 4" }],
+      ["path", { d: "m14.5 4-5 16" }],
+    ],
+    user: [
+      ["path", { d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" }],
+      ["circle", { cx: "12", cy: "7", r: "4" }],
+    ],
+    download: [
+      ["path", { d: "M12 15V3" }],
+      ["path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }],
+      ["path", { d: "m7 10 5 5 5-5" }],
+    ],
+    plug: [
+      ["path", { d: "M12 22v-5" }],
+      ["path", { d: "M15 8V2" }],
+      [
+        "path",
+        {
+          d: "M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z",
+        },
+      ],
+      ["path", { d: "M9 8V2" }],
+    ],
+    inbox: [
+      ["polyline", { points: "22 12 16 12 14 15 10 15 8 12 2 12" }],
+      [
+        "path",
+        {
+          d: "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11",
+        },
+      ],
+    ],
+    library: [
+      ["path", { d: "m16 6 4 14" }],
+      ["path", { d: "M12 6v14" }],
+      ["path", { d: "M8 8v12" }],
+      ["path", { d: "M4 4v16" }],
+    ],
+    check: [["path", { d: "M20 6 9 17l-5-5" }]],
+    x: [
+      ["path", { d: "M18 6 6 18" }],
+      ["path", { d: "m6 6 12 12" }],
+    ],
+    trash: [
+      ["path", { d: "M10 11v6" }],
+      ["path", { d: "M14 11v6" }],
+      ["path", { d: "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" }],
+      ["path", { d: "M3 6h18" }],
+      ["path", { d: "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" }],
+    ],
+    "file-cog": [
+      [
+        "path",
+        {
+          d: "M15 8a1 1 0 0 1-1-1V2a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8z",
+        },
+      ],
+      ["path", { d: "M20 8v12a2 2 0 0 1-2 2h-4.182" }],
+      ["path", { d: "m3.305 19.53.923-.382" }],
+      ["path", { d: "M4 10.592V4a2 2 0 0 1 2-2h8" }],
+      ["path", { d: "m4.228 16.852-.924-.383" }],
+      ["path", { d: "m5.852 15.228-.383-.923" }],
+      ["path", { d: "m5.852 20.772-.383.924" }],
+      ["path", { d: "m8.148 15.228.383-.923" }],
+      ["path", { d: "m8.53 21.696-.382-.924" }],
+      ["path", { d: "m9.773 16.852.922-.383" }],
+      ["path", { d: "m9.773 19.148.922.383" }],
+      ["circle", { cx: "7", cy: "18", r: "3" }],
+    ],
+    eye: [
+      ["path", { d: "M3 7V5a2 2 0 0 1 2-2h2" }],
+      ["path", { d: "M17 3h2a2 2 0 0 1 2 2v2" }],
+      ["path", { d: "M21 17v2a2 2 0 0 1-2 2h-2" }],
+      ["path", { d: "M7 21H5a2 2 0 0 1-2-2v-2" }],
+      ["circle", { cx: "12", cy: "12", r: "1" }],
+      [
+        "path",
+        {
+          d: "M18.944 12.33a1 1 0 0 0 0-.66 7.5 7.5 0 0 0-13.888 0 1 1 0 0 0 0 .66 7.5 7.5 0 0 0 13.888 0",
+        },
+      ],
+    ],
+    folder: [
+      [
+        "path",
+        {
+          d: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+        },
+      ],
+    ],
+    database: [
+      ["ellipse", { cx: "12", cy: "5", rx: "9", ry: "3" }],
+      ["path", { d: "M3 5v14a9 3 0 0 0 18 0V5" }],
+      ["path", { d: "M3 12a9 3 0 0 0 18 0" }],
+    ],
+    git: [
+      ["circle", { cx: "12", cy: "12", r: "3" }],
+      ["line", { x1: "3", x2: "9", y1: "12", y2: "12" }],
+      ["line", { x1: "15", x2: "21", y1: "12", y2: "12" }],
+    ],
+    alert: [
+      [
+        "path",
+        {
+          d: "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z",
+        },
+      ],
+      ["path", { d: "M12 8v4" }],
+      ["path", { d: "M12 16h.01" }],
+    ],
+    flag: [
+      [
+        "path",
+        {
+          d: "M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528",
+        },
+      ],
+    ],
+    search: [
+      ["path", { d: "m21 21-4.34-4.34" }],
+      ["circle", { cx: "11", cy: "11", r: "8" }],
+    ],
+    minus: [["path", { d: "M5 12h14" }]],
+    warn: [
+      [
+        "path",
+        {
+          d: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+        },
+      ],
+      ["path", { d: "M12 9v4" }],
+      ["path", { d: "M12 17h.01" }],
+    ],
+  };
+
+  function icon(name) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    const attrs = {
+      class: "icon",
+      viewBox: "0 0 24 24",
+      "aria-hidden": "true",
+      focusable: "false",
+    };
+    for (const [key, value] of Object.entries(attrs))
+      svg.setAttribute(key, value);
+    for (const [tag, shape] of ICONS[name] ?? []) {
+      const node = document.createElementNS(ns, tag);
+      for (const [key, value] of Object.entries(shape))
+        node.setAttribute(key, value);
+      svg.append(node);
+    }
+    return svg;
+  }
+
+  const STATUS_ICONS = {
+    on: "check",
+    off: "minus",
+    warn: "warn",
+    held: "alert",
+    flag: "flag",
+    done: "check",
+  };
+
   function status(kind, word) {
-    return h("span", { class: `status st-${kind}` }, word);
+    return h(
+      "span",
+      { class: `status st-${kind}` },
+      STATUS_ICONS[kind] ? icon(STATUS_ICONS[kind]) : null,
+      word,
+    );
   }
 
   function count(n, one, many) {
@@ -139,17 +332,20 @@
     review: h(
       "button",
       { type: "button", class: "tab", onclick: () => show("review") },
+      icon("inbox"),
       "Review",
       badge,
     ),
     memories: h(
       "button",
       { type: "button", class: "tab", onclick: () => show("memories") },
+      icon("library"),
       "Memories",
     ),
     tools: h(
       "button",
       { type: "button", class: "tab", onclick: () => show("tools") },
+      icon("plug"),
       "Tools",
     ),
   };
@@ -229,19 +425,19 @@
       h(
         "div",
         null,
-        h("dt", null, "Store"),
+        h("dt", null, icon("folder"), "Store"),
         h("dd", { class: "path" }, o.store),
       ),
       h(
         "div",
         null,
-        h("dt", null, "Index"),
+        h("dt", null, icon("database"), "Index"),
         h("dd", null, status(indexKind, indexWord)),
       ),
       h(
         "div",
         null,
-        h("dt", null, "Git"),
+        h("dt", null, icon("git"), "Git"),
         h("dd", null, status(gitKind, gitWord)),
       ),
     );
@@ -387,10 +583,24 @@
       : h("bdi", { class: "row-line" }, segments(parts));
   }
 
-  // Each tool keeps one color everywhere it appears; unknown writers get a stable slot.
+  // A plain icon for the kind of app each tool is (no brand logos); others get a plug.
+  const WRITER_ICONS = {
+    "claude-desktop": "window",
+    "claude-code": "terminal",
+    cursor: "pointer",
+    codex: "code",
+    user: "user",
+    "import-claude": "download",
+    "import-chatgpt": "download",
+  };
 
   function who(writer) {
-    return h("bdi", { class: "who" }, writer);
+    return h(
+      "span",
+      { class: "who" },
+      icon(WRITER_ICONS[writer] ?? "plug"),
+      h("bdi", null, writer),
+    );
   }
 
   /** Who wrote it, where it lives (or would go) and when, as one line. */
@@ -446,6 +656,7 @@
           draw();
         },
       },
+      icon("eye"),
       "As a model sees it",
     );
     function draw() {
@@ -674,11 +885,13 @@
               "button",
               // Same weight as Reject: a held note may be an attack, so neither choice is nudged.
               { type: "button", class: "btn", onclick: () => askApprove(d) },
+              icon("check"),
               "Approve…",
             ),
             h(
               "button",
               { type: "button", class: "btn", onclick: () => askReject(d) },
+              icon("x"),
               "Reject…",
             ),
           ),
@@ -840,7 +1053,7 @@
   const filters = h(
     "div",
     { class: "filters", role: "search" },
-    search,
+    h("span", { class: "search-box" }, icon("search"), search),
     projectFilter,
     writerFilter,
     statusFilter,
@@ -1016,6 +1229,7 @@
             h(
               "button",
               { type: "button", class: "btn", onclick: () => askDelete(d) },
+              icon("trash"),
               "Delete…",
             ),
           ),
@@ -1189,6 +1403,7 @@
           open.setAttribute("aria-expanded", String(!pathBox.hidden));
         },
       },
+      icon("file-cog"),
       "Open permissions.yaml",
     );
     const rows = t.rows.map((r) =>
@@ -1198,7 +1413,12 @@
         h(
           "th",
           { scope: "row" },
-          h("bdi", { class: "who" }, r.name),
+          h(
+            "span",
+            { class: "who" },
+            icon(WRITER_ICONS[r.id] ?? "plug"),
+            h("bdi", null, r.name),
+          ),
           r.listed || t.error
             ? null
             : h("span", { class: "muted small" }, " (defaults)"),
