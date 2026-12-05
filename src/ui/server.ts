@@ -43,6 +43,7 @@ const STATIC_FILES: Readonly<Record<string, readonly [string, string]>> = {
   // Atkinson Hyperlegible Next and Mono, OFL 1.1 (licenses in ui/fonts).
   "/fonts/atkinson-next.woff2": ["fonts/atkinson-next.woff2", "font/woff2"],
   "/fonts/atkinson-mono.woff2": ["fonts/atkinson-mono.woff2", "font/woff2"],
+  "/favicon.svg": ["favicon.svg", "image/svg+xml"],
 };
 
 export const IDLE_MS = 15 * 60 * 1000;
