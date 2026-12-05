@@ -14,6 +14,8 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir reject <id>` | Deletes a memory held in `review/`. Asks you to type `y`. |
 | `memoir delete <id>` | Deletes an active or flagged memory from its project. Asks you to type `y`. |
 | `memoir ui [--no-open]` | Opens a local page to review held notes, browse and delete memories, and see which tools have access. Runs until Ctrl+C or 15 minutes without use. |
+| `memoir --help` | Lists the commands. |
+| `memoir --version` | Prints the installed version. |
 
 ## setup
 
@@ -54,7 +56,7 @@ memoir import claude --project global --file .\claude-memory.txt
 memoir status
 ```
 
-Prints the store path, the counts of active, flagged and held notes, whether the index is ready, missing or needs a rebuild, and whether git history is on. Counts come from the index, so they read `unknown` until `memoir reindex` has run. When notes are held, the last line says how many and suggests `memoir ui`. It takes no lock and writes nothing.
+Prints the store path, the counts of active, flagged and held notes, whether the index is ready, missing or needs a rebuild, and whether git history is on. Counts come from the index. A new store with no notes shows zero and an index that is not built yet; the server builds it the first time a tool connects. Once notes exist without an index, the counts read `unknown` until `memoir reindex` runs. When notes are held, the last line says how many and suggests `memoir ui`. It takes no lock and writes nothing.
 
 ## approve, reject and delete
 
