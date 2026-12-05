@@ -12,7 +12,8 @@ Install: `npm install -g https://github.com/hunar2006/Memoir/releases/latest/dow
 - Every save is checked: secrets are refused, likely attacks are flagged or held in a review folder no tool can read, and every recalled memory is marked with its writer and status.
 - Git history: one commit per save, authored by the tool that made it. Works without git, minus history.
 - `memoir setup` finds your installed tools and adds Memoir to each one's config, with a backup.
-- CLI: `memoir init`, `memoir approve`, `memoir import claude`, `memoir reindex`.
+- `memoir ui` opens a local page to review held notes (approve or reject), search and delete memories, and see each tool's access. It runs only on 127.0.0.1, with a one time link, and stops after 15 minutes unused.
+- CLI: `memoir status`, `memoir approve`, `memoir reject`, `memoir delete`, `memoir init`, `memoir import claude`, `memoir reindex`. Approve, reject and delete ask you to type y in a terminal.
 - Held out results for the pattern checks are in the README, stated as measured.
 
 Not in this release: importing a ChatGPT data export (the safe ZIP reader is built; which parts become memories is still open).
