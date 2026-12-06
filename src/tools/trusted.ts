@@ -5,6 +5,14 @@ export function isTrusted(note: IndexedMemory): boolean {
   return note.writer !== "external";
 }
 
+/** D-85: user-written instructions, and tool-written ones the user confirmed. */
+export function isUserConfirmedInstruction(note: IndexedMemory): boolean {
+  return (
+    note.writer === "user" ||
+    (note.confirmed_by !== undefined && note.confirmed_at !== undefined)
+  );
+}
+
 /** The project's current brief: newest trusted, not superseded. */
 export function trustedBrief(
   index: MemoryIndex,
@@ -28,4 +36,19 @@ export function trustedInstructions(
       .list({ project: scope, tags: ["instruction"], limit: 50 })
       .items.filter((note) => isTrusted(note)),
   );
+}
+
+export interface SplitInstructions {
+  readonly confirmed: IndexedMemory[];
+  readonly agent: IndexedMemory[];
+}
+
+/** Instructions split by trust: user/confirmed first, unconfirmed tool-written second. */
+export function splitInstructions(
+  notes: readonly IndexedMemory[],
+): SplitInstructions {
+  return {
+    confirmed: notes.filter(isUserConfirmedInstruction),
+    agent: notes.filter((note) => !isUserConfirmedInstruction(note)),
+  };
 }

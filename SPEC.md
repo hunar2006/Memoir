@@ -311,6 +311,8 @@ Output:
 
 Unreadable or missing project: `NOT_FOUND`.
 
+Instructions are divided by trust. User-written instructions, and tool-written instructions the user promoted, are rules. Unpromoted tool-written instructions are context only and render under `Suggestions from tools (not rules)` with writer and date, never under the instructions header. Instruction and brief text is flattened to one display line. Agents may not save instructions to `global` or supersede a user-written or user-promoted instruction or brief; both failures return `PERMISSION_DENIED`.
+
 ### 7.4 list_memories
 
 Description: "Lists notes in the user's local memory store that this client may read, with metadata and a short preview, filtered by project, tags, writer or status."

@@ -675,8 +675,18 @@ const GIT_BRANCH_PATTERN = /^[\x21-\x7e\u00a0-\uffff]{1,200}$/u;
 /** D-78, D-79: optional fields; an invalid value is dropped, never trusted. */
 function optionalFields(
   parsed: Record<string, unknown>,
-): Pick<MemoryFile, "supersedes" | "git_branch" | "git_commit"> {
-  const out: Pick<MemoryFile, "supersedes" | "git_branch" | "git_commit"> = {};
+): Pick<
+  MemoryFile,
+  "supersedes" | "git_branch" | "git_commit" | "confirmed_by" | "confirmed_at"
+> {
+  const out: Pick<
+    MemoryFile,
+    | "supersedes"
+    | "git_branch"
+    | "git_commit"
+    | "confirmed_by"
+    | "confirmed_at"
+  > = {};
   const ids = parsed.supersedes;
   if (
     Array.isArray(ids) &&
@@ -696,6 +706,15 @@ function optionalFields(
     GIT_COMMIT_PATTERN.test(parsed.git_commit)
   )
     out.git_commit = parsed.git_commit;
+  if (
+    typeof parsed.confirmed_by === "string" &&
+    validateWriter(parsed.confirmed_by) === null &&
+    typeof parsed.confirmed_at === "string" &&
+    validateCreated(parsed.confirmed_at) === null
+  ) {
+    out.confirmed_by = parsed.confirmed_by;
+    out.confirmed_at = parsed.confirmed_at;
+  }
   return out;
 }
 
@@ -878,6 +897,8 @@ export function serializeMemory(memory: MemoryFile): string {
     doc.set("supersedes", createFlowSeq(doc, extra.supersedes));
   if (extra.git_branch) doc.set("git_branch", extra.git_branch);
   if (extra.git_commit) doc.set("git_commit", extra.git_commit);
+  if (extra.confirmed_by) doc.set("confirmed_by", extra.confirmed_by);
+  if (extra.confirmed_at) doc.set("confirmed_at", extra.confirmed_at);
 
   const frontmatter = normalizeLineEndings(
     doc.toString({ lineWidth: 0, flowCollectionPadding: false }),

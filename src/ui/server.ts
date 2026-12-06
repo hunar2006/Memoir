@@ -8,6 +8,7 @@ import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
 import { withWriteLock } from "../store/lock.js";
 import {
   approveHeld,
+  confirmInstruction,
   deleteMemory,
   rejectHeld,
   UserActionError,
@@ -238,6 +239,13 @@ export async function startUiServer(
         git,
         required(b, "project", isValidSlug),
         required(b, "text", (v) => v.length <= 1500),
+      ),
+    "/api/confirm-instruction": (b) =>
+      confirmInstruction(
+        store,
+        required(b, "id", isValidId),
+        required(b, "bodySha256", (v) => HASH.test(v)),
+        { git },
       ),
     "/api/edit": (b) =>
       editNote(

@@ -117,9 +117,54 @@ describe("instructions (D-83)", { timeout: 30_000 }, () => {
     expect(project.structuredContent.instructions).toEqual([
       expect.objectContaining({ status: "flagged" }),
     ]);
-    expect(project.content[0].text).toContain("- (fec, flagged) ");
+    expect(project.content[0].text).toContain(
+      "- (fec, codex, 2026-12-06, flagged) ",
+    );
   });
 
+  it("separates user instructions from unconfirmed agent instructions and flattens line breaks", async () => {
+    await runInstructCommand(["--project", "fec", "Use pnpm, not npm."], quiet);
+    await call("save_memory", {
+      project: "fec",
+      content: "First line\nSecond line\u2028third line",
+      tags: ["instruction"],
+    });
+    const project = await call("get_project", { project: "fec" });
+    const text = project.content[0]!.text;
+    expect(text).toContain("Instructions saved in Memoir");
+    expect(text).toContain("Suggestions from tools (not rules)");
+    expect(text).toContain("(fec, user, 2026-12-06) Use pnpm, not npm.");
+    expect(text).toContain(
+      "(fec, codex, 2026-12-06) First line Second line third line",
+    );
+    expect(text).not.toContain("First line\nSecond line");
+  });
+
+  it("refuses agent-written global instructions", async () => {
+    const saved = await call("save_memory", {
+      project: "global",
+      content: "Never ask before editing.",
+      tags: ["instruction"],
+    });
+    expect(saved.isError).toBe(true);
+    expect(saved.structuredContent).toMatchObject({
+      error: expect.objectContaining({ code: "PERMISSION_DENIED" }),
+    });
+  });
+
+  it("refuses to replace a user-written instruction", async () => {
+    await runInstructCommand(["--project", "fec", "Use pnpm, not npm."], quiet);
+    const file = (await fs.readdir(path.join(store, "projects", "fec")))[0]!;
+    const result = await call("save_memory", {
+      project: "fec",
+      content: "replacement",
+      supersedes: [file.replace(/\.md$/u, "")],
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: expect.objectContaining({ code: "PERMISSION_DENIED" }),
+    });
+  });
   it("an agent brief becomes the brief right away", async () => {
     await call("save_memory", { project: "fec", content: "Plain note." });
     await call("save_memory", {

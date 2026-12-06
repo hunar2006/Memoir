@@ -82,6 +82,9 @@ export interface MemoryFrontmatter {
   /** D-79: the project folder's git state when the note was saved. */
   git_branch?: string;
   git_commit?: string;
+  /** D-85: user confirmation for an instruction written by a tool. */
+  confirmed_by?: string;
+  confirmed_at?: string;
 }
 
 export interface MemoryFile extends MemoryFrontmatter {

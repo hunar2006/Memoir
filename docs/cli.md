@@ -13,9 +13,9 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir add "<text>" --project <slug>` | Saves one note yourself, through the same checks as any save. |
 | `memoir context --project <slug> [--short]` | Prints a project's instructions, brief, latest handoff and active notes to paste into a tool that can't run Memoir. |
 | `memoir brief --project <slug> ["<text>"]` | Shows or sets a project's brief, the short summary agents get first when they read the project. |
-| `memoir instruct --project <slug\|global> ["<text>"]` | Lists a project's instructions or adds one as you: rules agents get apart from memories, for one project or every project. |
+| `memoir instruct --project <slug\|global> ["<text>"]` | Lists a project's instructions or adds one as you: rules agents get apart from memories, for one project or every project. Agent-written instructions stay suggestions until you make one a rule in the UI. |
 | `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
-| `memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]` | Writes the brief and instructions into a rules file such as AGENTS.md, inside a Memoir block. |
+| `memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]` | Writes the brief and user-approved instructions into a rules file such as AGENTS.md, inside a Memoir block. |
 | `memoir import repo [<dir>] --project <slug> [--yes]` | Imports a repo's AGENTS.md, CLAUDE.md, GEMINI.md, Copilot, Cline and Cursor rules, one note per section. |
 | `memoir status` | Shows the store path, how many notes are active, flagged and held, and the state of the index and git. Changes nothing. |
 | `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. Asks you to type `y`. |

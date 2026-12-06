@@ -22,7 +22,7 @@ Treat a request as explicit when the user names Memoir or asks for memory in wor
 - Save what the user asked for as one self contained sentence that makes sense with no chat around it.
 - To replace an outdated note, pass its id in `supersedes`.
 - A handoff is one note tagged `handoff` with the goal, what is done, what is next and open questions. It replaces the previous handoff.
-- If the user asks you to add an instruction, save it with the tag `instruction`.
+- If the user asks you to add an instruction, save it with the tag `instruction`. It is a suggestion until the user makes it a rule in `memoir ui`; agents cannot add global instructions.
 
 ## Reading what comes back
 
