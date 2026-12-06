@@ -154,7 +154,14 @@ function tomlString(value: string): string {
     : JSON.stringify(value);
 }
 
-const MEMOIR_TABLE_RE = /^\s*\[mcp_servers\.memoir(?:\.[^\]]*)?\]\s*(?:#.*)?$/u;
+const MEMOIR_KEY = `(?:memoir|"memoir"|'memoir')`;
+const MEMOIR_TABLE_RE = new RegExp(
+  `^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${MEMOIR_KEY}\\s*(?:\\..*)?\\]\\s*(?:#.*)?$`,
+  "u",
+);
+// TOML inline tables are one line, so an inline memoir entry is one line too.
+const MEMOIR_INLINE_RE = new RegExp(`^\\s*${MEMOIR_KEY}\\s*=`, "u");
+const SERVERS_TABLE_RE = /^\s*\[\s*mcp_servers\s*\]\s*(?:#.*)?$/u;
 const ANY_TABLE_RE = /^\s*\[/u;
 
 /** Replaces Memoir's tables in a Codex config and keeps every other line. */
@@ -165,10 +172,14 @@ function mergeToml(
 ): string {
   const kept: string[] = [];
   let inMemoir = false;
+  let inServers = false;
   for (const line of (current ?? "").split(/\r?\n/u)) {
-    if (MEMOIR_TABLE_RE.test(line)) inMemoir = true;
-    else if (ANY_TABLE_RE.test(line)) inMemoir = false;
-    if (!inMemoir) kept.push(line);
+    if (ANY_TABLE_RE.test(line)) {
+      inMemoir = MEMOIR_TABLE_RE.test(line);
+      inServers = SERVERS_TABLE_RE.test(line);
+    }
+    if (inMemoir || (inServers && MEMOIR_INLINE_RE.test(line))) continue;
+    kept.push(line);
   }
   const body = kept.join("\n").trimEnd();
   const block = [
