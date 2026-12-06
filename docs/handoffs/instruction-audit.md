@@ -17,9 +17,9 @@ Date: 2026-12-06   Role: Builder   Model: SWE-2.1   Branch: chore/instruction-au
 | `pnpm vitest run tests/repo/agent-rule-checks.test.ts` | pass (44 of 44) |
 | `pnpm typecheck` | pass |
 | `pnpm lint` | pass |
-| `node scripts/check-agent-rules.mjs` | pass (285 tracked files scanned outside evals/) |
+| `node scripts/check-agent-rules.mjs` | pass (291 tracked files scanned outside evals/) |
 | `git diff --check` | pass |
-| `pnpm test` | pending |
+| `pnpm test` | pass (701 passed, 10 skipped, 62 files) |
 
 ## Heavy commands skipped
 None. The owner explicitly authorized one full `pnpm test` run for this task.
