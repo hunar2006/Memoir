@@ -1,6 +1,6 @@
 # Memoir
 
-One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app read and write the same memory on your own machine. For ordinary ChatGPT and claude.ai chats, which run online, `memoir context` gives you the text to paste. Every save is checked before it is stored, and every memory shows which tool wrote it.
+One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app read and write the same memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
 
 **Status:** 0.2.0. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
 
