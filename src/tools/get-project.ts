@@ -70,6 +70,7 @@ export async function getProject(
             content: brief.content,
             writer: brief.writer,
             created: brief.created,
+            status: brief.status,
           },
         }
       : {}),

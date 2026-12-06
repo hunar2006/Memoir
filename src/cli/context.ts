@@ -146,7 +146,8 @@ export function formatContext(
     ? `${INSTRUCTIONS_NOTICE}\n${instructions.map((i) => instructionLine({ ...i, content: flat(i.content) })).join("\n")}\n\n`
     : "";
   text += `${MEMORY_NOTICE}\nProject ${project}.\n`;
-  if (brief) text += `\nBrief (${brief.writer}):\n  ${flat(brief.content)}\n`;
+  if (brief)
+    text += `\nBrief (${brief.writer}${brief.status === "flagged" ? ", flagged" : ""}):\n  ${flat(brief.content)}\n`;
   if (handoff)
     text += `\nLast handoff (${handoff.writer}, ${age(handoff.created, now)}):\n  ${flat(handoff.content)}\n`;
   if (notes.length === 0)
