@@ -18,7 +18,7 @@ export function isToolName(value: string): value is ToolName {
 // Copied character-for-character from SPEC.md section 7 (AGENTS.md hard rule 4).
 const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   save_memory:
-    "Saves a short note to the user's local memory store under a project. Each save is checked for secrets and prompt injection. Secrets are refused, and suspicious notes are flagged or held for the user's review. The writer is taken from the server configuration.",
+    "Saves a short note to the user's local memory store under a project. Each save is checked for secrets and prompt injection. Secrets are refused, and suspicious notes are saved with a visible flag. The writer is taken from the server configuration.",
   search_memory:
     "Full text search over notes in the user's local memory store that this client may read. Results include each note's writer, project, date and safety status.",
   get_project:
