@@ -1721,7 +1721,30 @@
                   "span",
                   { class: "row-meta" },
                   h("span", null, `by ${rule.writer}`),
+                  rule.confirmed ? null : h("span", null, "not a rule yet"),
                   rule.flagged ? status("flag", "Flagged") : null,
+                  !rule.confirmed && rule.writer !== "user"
+                    ? h(
+                        "button",
+                        {
+                          type: "button",
+                          class: "btn",
+                          onclick: async () => {
+                            try {
+                              await call("/api/confirm-instruction", {
+                                id: rule.id,
+                                bodySha256: rule.bodySha256,
+                              });
+                              say("Instruction is now a rule.", "done");
+                              await loadProjects();
+                            } catch (error) {
+                              if (!closed) say(errorText(error), "error");
+                            }
+                          },
+                        },
+                        "Make it a rule",
+                      )
+                    : null,
                   rule.flagged
                     ? h(
                         "button",

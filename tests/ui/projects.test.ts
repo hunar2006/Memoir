@@ -5,7 +5,15 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAddCommand } from "../../src/cli/add.js";
 import { createStoreGit } from "../../src/git/index.js";
-import { readStoredNote } from "../../src/store/user-actions.js";
+import {
+  formatCreated,
+  generateId,
+  writeMemoryFile,
+} from "../../src/store/index.js";
+import {
+  confirmInstruction,
+  readStoredNote,
+} from "../../src/store/user-actions.js";
 import {
   activity,
   addNote,
@@ -112,6 +120,33 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
       expect(log[0]).toMatchObject({ writer: "user", what: "signed" });
     },
   );
+
+  it("promotes an agent-written instruction without changing its writer", async () => {
+    const id = generateId();
+    await writeMemoryFile(store, {
+      id,
+      project: "fec",
+      tags: ["instruction"],
+      writer: "codex",
+      created: formatCreated(new Date()),
+      status: "active",
+      body: "Run the tests before committing.",
+    });
+    const shown = await readStoredNote(store, id);
+    const result = await confirmInstruction(store, id, shown.bodySha256, { git });
+    expect(result.commit).not.toBeNull();
+    const confirmed = await readStoredNote(store, id);
+    expect(confirmed.memory).toMatchObject({
+      writer: "codex",
+      confirmed_by: "user",
+    });
+    expect(confirmed.memory.confirmed_at).toBeTruthy();
+    const rows = await listProjectRows(store);
+    expect(rows.find((row) => row.project === "fec")?.instructions[0]).toMatchObject({
+      writer: "codex",
+      confirmed: true,
+    });
+  });
 
   it("refuses a secret and reports duplicates", async () => {
     await runAddCommand(["Plain fact.", "--project", "p"], { out: () => {} });

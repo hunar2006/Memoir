@@ -341,6 +341,62 @@ export async function rejectHeld(
   });
 }
 
+/** Marks an agent-written instruction as user confirmed, preserving its original writer. */
+export async function confirmInstruction(
+  storePath: string,
+  id: string,
+  expectedBodySha256: string,
+  options?: UserActionOptions,
+): Promise<UserActionResult> {
+  assertId(id);
+  const git = gitFor(options);
+  return withWriteLock(storePath, async (lock) => {
+    const note = await readStoredNote(storePath, id);
+    assertSameBody(note, expectedBodySha256);
+    const memory = note.memory;
+    if (!memory.tags.includes("instruction") || memory.writer === "user")
+      throw new UserActionError(
+        "INVALID_RECORD",
+        "only an agent-written instruction can be confirmed",
+      );
+    if (memory.confirmed_by !== undefined)
+      return { id, project: memory.project, commit: null, indexStale: false };
+    const bytes = await fs.readFile(note.filePath);
+    const confirmed = {
+      ...memory,
+      confirmed_by: "user",
+      confirmed_at: formatCreated(new Date()),
+    };
+    await lock.assertHeld();
+    await writeMemoryFile(storePath, confirmed);
+    const committed = await git.commitSave(storePath, {
+      filePath: note.filePath,
+      writer: memory.writer,
+      id,
+      project: memory.project,
+      status: memory.status === "flagged" ? "flagged" : "active",
+      flags: memory.flags,
+      beforeCommit: () => lock.assertHeld(),
+    });
+    if (committed.status !== "committed") {
+      await fs.writeFile(note.filePath, bytes);
+      throw new UserActionError(
+        committed.status === "unavailable" ? "GIT_UNAVAILABLE" : "GIT_FAILED",
+        "commit failed; the instruction was not confirmed",
+      );
+    }
+    const indexStale = await updateIndex(storePath, git, () =>
+      lock.assertHeld(),
+    );
+    return {
+      id,
+      project: memory.project,
+      commit: committed.commit,
+      indexStale,
+    };
+  });
+}
+
 /** Deletes an active or flagged note from projects/. Commit `delete(user): <id> from <project>`. */
 export async function deleteMemory(
   storePath: string,

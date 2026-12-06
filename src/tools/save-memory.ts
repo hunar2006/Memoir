@@ -92,6 +92,13 @@ export async function saveMemory(
 
   const { safety } = context;
   const tags = input.tags ?? [];
+  if (input.project === "global" && tags.includes("instruction")) {
+    throw new ToolError(
+      "PERMISSION_DENIED",
+      undefined,
+      "Agents may not write instructions to the global project. The user can add one with memoir instruct or memoir ui.",
+    );
+  }
   const scored = scoreMemory({
     content: input.content,
     tags,
@@ -170,6 +177,19 @@ export async function saveMemory(
               "INVALID_INPUT",
               undefined,
               "supersedes lists a note that is not in this project.",
+            );
+          const protectedRule = found.find(
+            (note) =>
+              (note.tags.includes("instruction") || note.tags.includes("brief")) &&
+              (note.writer === "user" ||
+                (note.confirmed_by !== undefined &&
+                  note.confirmed_at !== undefined)),
+          );
+          if (protectedRule)
+            throw new ToolError(
+              "PERMISSION_DENIED",
+              undefined,
+              "Agents may not replace a user-written or user-promoted instruction or brief.",
             );
         }
         // D-79: a new handoff replaces the project's previous one.

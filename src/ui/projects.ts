@@ -10,7 +10,12 @@ import {
 import type { StoreGit } from "../git/index.js";
 import { MAX_BRIEF_CODE_POINTS, runImport } from "../importers/run.js";
 import { countCodePoints } from "../store/index.js";
-import { trustedBrief, trustedInstructions } from "../tools/trusted.js";
+import { sha256Text } from "../index/hash.js";
+import {
+  isUserConfirmedInstruction,
+  trustedBrief,
+  trustedInstructions,
+} from "../tools/trusted.js";
 import { readStoredNote, UserActionError } from "../store/user-actions.js";
 
 const run = promisify(execFile);
@@ -31,6 +36,8 @@ export interface ProjectRow {
     text: string;
     writer: string;
     flagged: boolean;
+    confirmed: boolean;
+    bodySha256: string;
   }[];
 }
 
@@ -74,6 +81,8 @@ export async function listProjectRows(store: string): Promise<ProjectRow[]> {
             text: note.content,
             writer: note.writer,
             flagged: note.status === "flagged",
+            confirmed: isUserConfirmedInstruction(note),
+            bodySha256: sha256Text(note.content),
           }),
         ),
       };
