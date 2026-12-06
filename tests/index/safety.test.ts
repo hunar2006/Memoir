@@ -860,9 +860,13 @@ it("keeps ineligible files out of MCP reads and preserves save rows across start
     checkSkips(rpc.stderr);
 
     const held = success(
-      await rpc.call("save_memory", { project, content: heldText }),
+      await rpc.call("save_memory", {
+        project,
+        content: heldText.replace("held-marker", "agent-marker"),
+      }),
     );
-    expect(held).toMatchObject({ status: "review", searchable: false });
+    // D-84: saved flagged, not held.
+    expect(held).toMatchObject({ status: "flagged", searchable: true });
     expectError(
       await rpc.call("save_memory", { project, content: secret }),
       "SECRET_DETECTED",
@@ -906,13 +910,13 @@ it("keeps ineligible files out of MCP reads and preserves save rows across start
       expect(readRow()).toEqual(inserted);
       expect(await fs.readFile(savedPath)).toEqual(savedBytes);
     };
-    await checkReads(rpc, [clean.id, saved.id]);
+    await checkReads(rpc, [clean.id, held.id, saved.id]);
     await checkSaved(rpc);
 
     const restarted = new Rpc(store, "index-restart");
     try {
       await restarted.initialize();
-      await checkReads(restarted, [clean.id, saved.id]);
+      await checkReads(restarted, [clean.id, held.id, saved.id]);
       await checkSaved(restarted);
       checkSkips(restarted.stderr);
     } finally {
@@ -921,15 +925,15 @@ it("keeps ineligible files out of MCP reads and preserves save rows across start
 
     const late = note("Maple late arrival");
     await writeMemoryFile(store, late);
-    await checkReads(rpc, [clean.id, saved.id]);
+    await checkReads(rpc, [clean.id, held.id, saved.id]);
 
     const rebuilt = await runReindex();
     expect(rebuilt).toMatchObject({
       code: 0,
-      stdout: "Indexed 3 memories. Skipped 3.\n",
+      stdout: "Indexed 4 memories. Skipped 3.\n",
     });
     checkSkips(rebuilt.stderr);
-    await checkReads(rpc, [clean.id, saved.id, late.id]);
+    await checkReads(rpc, [clean.id, held.id, saved.id, late.id]);
     await checkSaved(rpc);
   } finally {
     await rpc.close();

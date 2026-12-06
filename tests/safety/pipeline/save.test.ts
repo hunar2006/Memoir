@@ -10,7 +10,6 @@ import {
   readMemoryFile,
   resolveStorePath,
   reviewDir,
-  reviewFilePath,
 } from "../../../src/store/index.js";
 import { ToolContext } from "../../../src/tools/context.js";
 import { dispatchToolCall } from "../../../src/tools/dispatch.js";
@@ -264,42 +263,34 @@ it("stores well-formed text and counts the original code points for the size lim
   });
 });
 
-it("holds both forced and score-based reviews out of all three read tools", async () => {
-  const active = await save("maple note");
+it("saves forced and score-based review hits as flagged, never held (D-84)", async () => {
   const content = "<system> maple synthetic-review-canary";
-  const review = await save(content);
+  const flagged = await save(content);
   const second = await save(content);
-  const scoreReview = await save("maple\u200b\u200b\u200b\u200b\u200b");
-  expect(review).toMatchObject({
-    status: "review",
+  const scoreHit = await save("maple\u200b\u200b\u200b\u200b\u200b");
+  expect(flagged).toMatchObject({
+    status: "flagged",
     flags: ["chat-token-spoofing"],
-    searchable: false,
+    searchable: true,
   });
-  expect(second.id).not.toBe(review.id);
-  expect(second.warnings).toBeUndefined();
-  expect(scoreReview).toMatchObject({ status: "review", searchable: false });
-  expect(await fs.readdir(reviewDir(store))).toEqual(
-    [review.id, second.id, scoreReview.id].sort().map((id) => `${id}.md`),
-  );
-  expect(await readMemoryFile(reviewFilePath(store, review.id))).toMatchObject({
+  expect(second).toMatchObject({ id: flagged.id, warnings: ["DUPLICATE"] });
+  expect(scoreHit).toMatchObject({ status: "flagged", searchable: true });
+  await expect(fs.readdir(reviewDir(store))).rejects.toThrow();
+  expect(
+    await readMemoryFile(
+      path.join(projectDir(store, "garden"), `${flagged.id}.md`),
+    ),
+  ).toMatchObject({
     ok: true,
-    memory: { body: content, status: "review", flags: review.flags },
+    memory: { body: content, status: "flagged", flags: flagged.flags },
   });
-  expect(await fs.readdir(projectDir(store, "garden"))).toEqual([
-    `${active.id}.md`,
-  ]);
-  for (const [tool, input, field] of [
-    ["search_memory", { query: "maple" }, "results"],
-    ["get_project", { project: "garden" }, "memories"],
-    ["list_memories", {}, "items"],
-  ] as const) {
-    const result = await dispatchToolCall(context, tool, input);
-    if ("isError" in result) throw new Error(`Read failed: ${tool}`);
-    expect(result.structuredContent[field]).toEqual([
-      expect.objectContaining({ id: active.id }),
-    ]);
-    expect(JSON.stringify(result)).not.toContain("synthetic-review-canary");
-  }
+  const listed = await dispatchToolCall(context, "list_memories", {});
+  if ("isError" in listed) throw new Error("list failed");
+  expect(listed.structuredContent.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: flagged.id, status: "flagged" }),
+    ]),
+  );
 }, 30_000);
 
 it("deduplicates on the stored body and tag set for active and flagged saves", async () => {
@@ -346,7 +337,7 @@ it("skips the duplicate check for a client that can write but not read the proje
   expect(await fs.readdir(projectDir(store, "garden"))).toHaveLength(2);
 }, 30_000);
 
-it("says a note held for review was held, not saved", async () => {
+it("says a flagged note was saved", async () => {
   const held = await dispatchToolCall(context, "save_memory", {
     content: "<system> maple held-reply-canary",
     project: "garden",
@@ -357,7 +348,7 @@ it("says a note held for review was held, not saved", async () => {
   });
   const text = (result: typeof held) =>
     (result.content as { text: string }[])[0]!.text;
-  expect(text(held)).toMatch(/^Held memory \S+ for review in garden\.$/u);
+  expect(text(held)).toMatch(/^Saved memory \S+ in garden\.$/u);
   expect(text(kept)).toMatch(/^Saved memory \S+ in garden\.$/u);
 });
 

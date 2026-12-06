@@ -61,10 +61,8 @@ export async function runInstructCommand(
     });
     if (counts.active || counts.flagged)
       out(
-        `Added an instruction for ${project === "global" ? "every project" : project}.\n`,
+        `Added an instruction for ${project === "global" ? "every project" : project}${counts.flagged ? ", flagged since a safety check matched. Check it in memoir ui" : ""}.\n`,
       );
-    else if (counts.review)
-      out("Held for review, since it looks like an attack. Open memoir ui.\n");
     else if (counts.duplicate) out("That instruction already exists.\n");
     else {
       err(

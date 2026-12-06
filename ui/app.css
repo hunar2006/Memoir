@@ -900,7 +900,12 @@ textarea.input {
 }
 
 .rules li + li {
-  margin-top: 4px;
+  margin-top: 8px;
+}
+
+.rules li {
+  display: grid;
+  gap: 4px;
 }
 
 .editor {

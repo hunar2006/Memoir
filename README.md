@@ -9,7 +9,7 @@ One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor and 
 1. **Shared memory.** Save a decision in Claude Code, find it later in Cursor. All connected tools use one store.
 2. **Plain files you own.** Each memory is a markdown file with a small header, in a folder on your machine. Read it, edit it, back it up, delete it.
 3. **You decide who sees what.** A permissions file says, per tool, whether it can read, write, and which projects.
-4. **Every save is checked.** Secrets are refused. Text that looks like an attack on the AI is flagged or held for your review.
+4. **Every save is checked.** Secrets are refused. Text that looks like an attack on the AI is saved but marked flagged, so you can check it in `memoir ui`.
 5. **History.** Each save is a git commit authored by the tool that made it, so any change can be seen and undone.
 
 Nothing leaves your machine. There is no account, no server and no cloud copy.
@@ -81,7 +81,7 @@ The main protection is structural, and it does not depend on catching attacks:
 1. **Permissions** limit what each tool can read and write.
 2. **Writer tags** come from each tool's config, not from the AI.
 3. **Result marking** labels every note as stored data with its writer and status.
-4. **Review folder:** notes that score as likely attacks are held in a review folder that no tool can read, until you look at them.
+4. **Flagged, not held:** notes that score as likely attacks are saved and marked flagged everywhere they appear, including instructions, so nothing waits on you. Only a note edited by hand outside Memoir that turns into a likely attack is held in a review folder.
 5. **History** lets you see and undo any change.
 
 On top of that, every save runs pattern checks ported from [Palizade](https://github.com/hunar2006/palizade): instruction overrides, role and chat token spoofing, exfiltration phrasing, hidden Unicode, encoded blobs, and secrets such as API keys and private keys.

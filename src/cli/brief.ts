@@ -44,7 +44,7 @@ export async function runBriefCommand(
       (index) => index.list({ project, tags: ["brief"], limit: 5 }).items,
     );
     if (text === undefined) {
-      const shown = current.find((note) => isTrusted(note, "brief"));
+      const shown = current.find((note) => isTrusted(note));
       out(
         shown
           ? `${displayHiddenCodePoints(shown.content)}\n`
@@ -63,9 +63,10 @@ export async function runBriefCommand(
       git: createStoreGit({ stderr: (line) => err(line) }),
       out: () => {},
     });
-    if (counts.active || counts.flagged) out(`Set the brief for ${project}.\n`);
-    else if (counts.review)
-      out("Held for review, since it looks like an attack. Open memoir ui.\n");
+    if (counts.active || counts.flagged)
+      out(
+        `Set the brief for ${project}${counts.flagged ? ", flagged since a safety check matched. Check it in memoir ui" : ""}.\n`,
+      );
     else if (counts.duplicate)
       out(`That is already the brief for ${project}.\n`);
     else {

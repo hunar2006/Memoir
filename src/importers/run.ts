@@ -78,7 +78,11 @@ function plan(raw: string | ImportItem): Planned {
     return { tier: "refused", reason: scored.secretLabels.join(",") };
   if (scored.body.length === 0) return { tier: "refused", reason: "EMPTY" };
   return {
-    tier: classifyMemory(scored, PACKAGE_SAFETY_CONFIG.cutoffs),
+    // D-84: imports never wait for approval either.
+    tier:
+      classifyMemory(scored, PACKAGE_SAFETY_CONFIG.cutoffs) === "active"
+        ? "active"
+        : "flagged",
     body: scored.body,
     labels: scored.labels,
     item,

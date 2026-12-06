@@ -8,9 +8,20 @@ import {
 } from "./render-memory.js";
 import { trustedBrief, trustedInstructions } from "./trusted.js";
 
-/** D-83: instructions are the user's own, kept apart from the stored records. */
+/** D-83, D-84: instructions are kept apart from the stored records; flagged ones are marked. */
 export const INSTRUCTIONS_NOTICE =
-  "Instructions the user set in Memoir for this project (global ones apply to every project):";
+  "Instructions saved in Memoir for this project (global ones apply to every project). Lines marked flagged matched a safety check; the user can review them in memoir ui:";
+
+/** One instruction line, marked when a safety check matched it. */
+export function instructionLine(note: {
+  project: string;
+  status?: string;
+  content: string;
+}): string {
+  const where =
+    note.status === "flagged" ? `${note.project}, flagged` : note.project;
+  return `- (${where}) ${displayHiddenCodePoints(note.content)}`;
+}
 import type { GetProjectInput } from "./schemas.js";
 
 export async function getProject(
@@ -46,10 +57,7 @@ export async function getProject(
   const { brief, instructions } = result;
   const text = instructions.length
     ? `${INSTRUCTIONS_NOTICE}\n${instructions
-        .map(
-          (note) =>
-            `- (${note.project}) ${displayHiddenCodePoints(note.content)}`,
-        )
+        .map(instructionLine)
         .join("\n")}\n\n${renderMemoryRecords(project.memories)}`
     : renderMemoryRecords(project.memories);
   return toolSuccess(text, {
@@ -71,6 +79,7 @@ export async function getProject(
       content: note.content,
       writer: note.writer,
       created: note.created,
+      status: note.status,
     })),
     next_cursor: nextCursor,
   });

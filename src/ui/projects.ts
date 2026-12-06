@@ -25,7 +25,13 @@ export interface ProjectRow {
   readonly writers: readonly string[];
   readonly lastWrite: string | null;
   readonly brief: string | null;
-  readonly instructions: readonly string[];
+  readonly briefFlagged: boolean;
+  readonly instructions: readonly {
+    id: string;
+    text: string;
+    writer: string;
+    flagged: boolean;
+  }[];
 }
 
 export async function listProjectRows(store: string): Promise<ProjectRow[]> {
@@ -37,6 +43,7 @@ export async function listProjectRows(store: string): Promise<ProjectRow[]> {
     writers: [],
     lastWrite: null,
     brief: null,
+    briefFlagged: false,
     instructions: [],
   });
   const rows = await readIndex(store, [] as ProjectRow[], (index) =>
@@ -59,8 +66,15 @@ export async function listProjectRows(store: string): Promise<ProjectRow[]> {
         writers: summary?.writers ?? [],
         lastWrite: newest?.created ?? null,
         brief: brief?.content ?? null,
+        briefFlagged: brief?.status === "flagged",
+        // D-84: flagged instructions still apply; the UI marks them for the user to check.
         instructions: trustedInstructions(index, project, false).map(
-          (note) => note.content,
+          (note) => ({
+            id: note.id,
+            text: note.content,
+            writer: note.writer,
+            flagged: note.status === "flagged",
+          }),
         ),
       };
     }),
@@ -102,7 +116,6 @@ async function write(
   });
   if (counts.active) return { outcome: "saved" };
   if (counts.flagged) return { outcome: "flagged" };
-  if (counts.review) return { outcome: "held" };
   if (counts.duplicate) return { outcome: "duplicate" };
   throw new UserActionError(
     "REFUSED",

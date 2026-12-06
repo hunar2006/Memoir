@@ -47,10 +47,6 @@ export async function runAddCommand(
       out(
         `Saved to ${project}${counts.flagged ? " as flagged, since a safety check matched" : ""}.\n`,
       );
-    else if (counts.review)
-      out(
-        `Held for review, since it looks like an attack. Open memoir ui to approve or reject it.\n`,
-      );
     else if (counts.duplicate) out(`Already saved in ${project}.\n`);
     else {
       err(

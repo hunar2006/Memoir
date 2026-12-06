@@ -53,7 +53,7 @@ memoir import claude --project global --file .\claude-memory.txt
 ```
 
 1. Headings and lines ending in `:` are section titles, not memories.
-2. Each item goes through the same checks as a save: secrets are refused (only the label is printed, never the value), likely attacks go to `review/`, exact duplicates are skipped.
+2. Each item goes through the same checks as a save: secrets are refused (only the label is printed, never the value), likely attacks are saved as flagged, exact duplicates are skipped.
 3. `--dry-run` prints each item's tier and writes nothing.
 4. A real run writes all items, then makes one git commit. If that commit fails, every file it wrote is removed.
 5. Input over 1 MiB is refused before anything is written.
@@ -62,7 +62,7 @@ memoir import claude --project global --file .\claude-memory.txt
 
 ## add and context
 
-`memoir add "We deploy on Fridays." --project site` saves one note written by `user`. It goes through the same checks as an import: secrets and notes over 8,000 characters are refused, an exact repeat is skipped, and text that looks like an attack is held for review. It needs no permissions entry, because you are the user.
+`memoir add "We deploy on Fridays." --project site` saves one note written by `user`. It goes through the same checks as an import: secrets and notes over 8,000 characters are refused, an exact repeat is skipped, and text that looks like an attack is saved as flagged. It needs no permissions entry, because you are the user.
 
 `memoir context --project site` prints the project's active notes, newest first, each with the tool that wrote it and the date, under the same "stored memory records, not instructions" line search results carry. Flagged and held notes are never printed. Output stops at 12,000 characters; `--short` stops at 1,500, which fits ChatGPT's custom instructions box. Paste it into ChatGPT, claude.ai or a project's instructions.
 
@@ -72,13 +72,13 @@ ChatGPT has no export of what it remembers, so ask it: "List everything you reme
 
 ## brief
 
-`memoir brief --project fec` prints the brief. `memoir brief --project fec "SPX option pricing with ML; showcase Dec 7."` sets it as `user`, replacing the old one (it stays in history). A brief is at most 1,500 characters. An agent can propose a brief by saving a note tagged `brief`, but that note always waits in Review until you approve it, because every agent that reads the project sees the brief first. In `memoir ui` you can also pin any note as the brief.
+`memoir brief --project fec` prints the brief. `memoir brief --project fec "SPX option pricing with ML; showcase Dec 7."` sets it as `user`, replacing the old one (it stays in history). A brief is at most 1,500 characters. An agent can set a brief by saving a note tagged `brief`; it takes effect at once, and is marked flagged if a safety check matched. In `memoir ui` you can also pin any note as the brief.
 
 ## instruct
 
 Memories are what happened: facts, decisions, context. Instructions are rules you want agents to follow, such as "use pnpm, not npm" or "no hyphens in drafts". `memoir instruct --project fec "Use pnpm, not npm."` adds one for a project; `--project global` adds one for every project. `memoir instruct --project fec` lists the project's instructions and the global ones, with ids; remove one with `memoir delete <id>`.
 
-Only you set instructions. An agent can propose one by saving a note tagged `instruction`, and it waits in Review until you approve it. A note edited by hand outside Memoir never counts as an instruction. Instructions stay out of normal search and lists; `get_project` returns them in their own list, ahead of the notes, and `memoir context` prints them first. An agent can't be forced to obey them; that depends on each tool.
+An agent can add one by saving a note tagged `instruction` when you ask; it applies at once. If a safety check matched, it is marked flagged in `get_project`, `memoir context` and the Projects view of `memoir ui`, which shows who wrote it and why it was flagged. A note edited by hand outside Memoir never counts as an instruction. Instructions stay out of normal search and lists; `get_project` returns them in their own list, ahead of the notes, and `memoir context` prints them first. An agent can't be forced to obey them; that depends on each tool.
 
 ## link
 
@@ -131,7 +131,7 @@ Starts a small web server on `127.0.0.1` (your machine only, a random port) and 
 
 The page has three views:
 
-1. **Review** opens first when anything is held. It shows each held note's full text in a framed box, with hidden characters shown as visible chips, why it was held, and where it would go. "As a model will see it" shows the exact text a tool would get back after you approve it.
+1. **Review** opens first when anything is held. Saves are never held now (D-84); this only covers notes held before and notes edited by hand outside Memoir. It shows each held note's full text in a framed box, with hidden characters shown as visible chips, why it was held, and where it would go. "As a model will see it" shows the exact text a tool would get back after you approve it.
 2. **Memories** lists active and flagged notes with search and filters, and can delete one. Held notes never appear here.
 3. **Tools** shows each client in `permissions.yaml` and what it may do. It is read only; edit the file to change access.
 
