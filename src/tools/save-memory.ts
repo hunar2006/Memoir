@@ -22,6 +22,7 @@ import {
   toolSuccess,
 } from "./errors.js";
 import type { SaveMemoryInput } from "./schemas.js";
+import { gitStamp } from "./git-stamp.js";
 import { findSimilar } from "./similar.js";
 
 type SaveWarning = "DUPLICATE" | "INDEX_STALE" | "GIT_UNAVAILABLE" | "SIMILAR";
@@ -99,6 +100,9 @@ export async function saveMemory(
   const status = classifyMemory(scored, safety.cutoffs);
   // D-57: a duplicate hit would reveal notes to a client that cannot read the project.
   const checkDuplicates = canReadProject(permission, input.project);
+  if (input.supersedes && !checkDuplicates)
+    throw new ToolError("INVALID_INPUT");
+  const stamp = await gitStamp(context.storePath, input.project);
 
   let written:
     | {
@@ -141,6 +145,32 @@ export async function saveMemory(
           }));
         }
 
+        let supersedes = input.supersedes ?? [];
+        if (index && supersedes.length > 0) {
+          const found = index.findInProject(input.project, supersedes);
+          if (found.length !== supersedes.length)
+            throw new ToolError(
+              "INVALID_INPUT",
+              undefined,
+              "supersedes lists a note that is not in this project.",
+            );
+        }
+        // D-79: a new handoff replaces the project's previous one.
+        if (index && tags.includes("handoff") && checkDuplicates) {
+          const previous = index.list({
+            project: input.project,
+            tags: ["handoff"],
+            status: "active",
+            limit: 1,
+          }).items[0];
+          if (
+            previous &&
+            !supersedes.includes(previous.id) &&
+            supersedes.length < 5
+          )
+            supersedes = [...supersedes, previous.id];
+        }
+
         // D-73: looked up before the new note is indexed, so it can't match itself.
         const similar =
           index && checkDuplicates
@@ -156,6 +186,8 @@ export async function saveMemory(
           status,
           body,
           ...(status === "active" ? {} : { flags: [...scored.labels] }),
+          ...(supersedes.length > 0 ? { supersedes } : {}),
+          ...stamp,
         };
         if (status === "review") {
           await ensureDirectory(reviewDir(context.storePath));

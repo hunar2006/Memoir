@@ -1,7 +1,7 @@
 import type { StoreGit } from "../git/index.js";
 import type { SaveSafetyConfig } from "../safety/config.js";
 
-export const INDEX_SCHEMA_VERSION = 2;
+export const INDEX_SCHEMA_VERSION = 3;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 export const DEFAULT_SEARCH_LIMIT = 10;
 export const DEFAULT_LIST_LIMIT = 50;
@@ -17,6 +17,10 @@ export interface IndexedMemory {
   status: IndexedMemoryStatus;
   flags: string[];
   content: string;
+  supersedes?: string[];
+  superseded_by?: string;
+  git_branch?: string;
+  git_commit?: string;
 }
 
 export interface IndexMeta {
@@ -59,6 +63,8 @@ export interface MemoryFilter {
   tags?: readonly string[];
   writer?: string;
   status?: IndexedMemoryStatus;
+  /** D-78: also return notes hidden by a newer active note. */
+  includeSuperseded?: boolean;
 }
 
 export interface SearchMemoriesOptions extends MemoryFilter {
@@ -98,6 +104,7 @@ export interface GetProjectOptions {
   allowedProjects?: readonly string[];
   limit?: number;
   cursor?: string;
+  includeSuperseded?: boolean;
 }
 
 export interface GetProjectResult extends ProjectSummary {

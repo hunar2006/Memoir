@@ -207,17 +207,15 @@ Input:
   "additionalProperties": false,
   "required": ["content"],
   "properties": {
-    "content": { "type": "string", "minLength": 1 },
-    "project": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
-    "tags": {
-      "type": "array", "maxItems": 10, "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" }
-    }
+    "content": {"type": "string", "minLength": 1},
+    "project": {"type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"},
+    "tags": {"type": "array", "maxItems": 10, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"}},
+    "supersedes": {"type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true, "items": {"type": "string", "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"}}
   }
 }
 ```
 
-`content` has no `maxLength` in the schema: the 8,000 character limit (section 4) is checked in code right after schema validation and returns `CONTENT_TOO_LARGE`, not `INVALID_INPUT` (D-30). `project` is required. `global` is the slug for notes that apply everywhere; it is a normal project for permissions (D-25).
+`content` has no `maxLength` in the schema: the 8,000 character limit (section 4) is checked in code right after schema validation and returns `CONTENT_TOO_LARGE`, not `INVALID_INPUT` (D-30). `project` may be left out when the server detects the project from the folder (D-74); otherwise `INVALID_INPUT`. `supersedes` lists older notes this one replaces (D-78). `global` is the slug for notes that apply everywhere; it is a normal project for permissions (D-25).
 
 Output:
 
@@ -246,10 +244,11 @@ Input:
   "additionalProperties": false,
   "required": ["query"],
   "properties": {
-    "query": { "type": "string", "minLength": 1, "maxLength": 500 },
-    "project": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
-    "tags": { "type": "array", "maxItems": 10, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" } },
-    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 10 }
+    "query": {"type": "string", "minLength": 1, "maxLength": 500},
+    "project": {"type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"},
+    "tags": {"type": "array", "maxItems": 10, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"}},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
+    "include_superseded": {"type": "boolean"}
   }
 }
 ```
@@ -288,9 +287,10 @@ Input:
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "project": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
-    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 },
-    "cursor": { "type": "string" }
+    "project": {"type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+    "cursor": {"type": "string"},
+    "include_superseded": {"type": "boolean"}
   }
 }
 ```
@@ -322,12 +322,13 @@ Input:
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "project": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
-    "tags": { "type": "array", "maxItems": 10, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" } },
-    "writer": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
-    "status": { "enum": ["active", "flagged"] },
-    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 },
-    "cursor": { "type": "string" }
+    "project": {"type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"},
+    "tags": {"type": "array", "maxItems": 10, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"}},
+    "writer": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"},
+    "status": {"enum": ["active", "flagged"]},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+    "cursor": {"type": "string"},
+    "include_superseded": {"type": "boolean"}
   }
 }
 ```

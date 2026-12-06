@@ -77,6 +77,11 @@ export interface MemoryFrontmatter {
   created: string;
   status: MemoryStatus;
   flags?: string[];
+  /** D-78: ids of older notes in the same project this note replaces. */
+  supersedes?: string[];
+  /** D-79: the project folder's git state when the note was saved. */
+  git_branch?: string;
+  git_commit?: string;
 }
 
 export interface MemoryFile extends MemoryFrontmatter {

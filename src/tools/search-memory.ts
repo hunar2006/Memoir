@@ -19,7 +19,11 @@ export async function searchMemory(
       if (index.listProjects([project]).length === 0) {
         throw new ToolError("NOT_FOUND");
       }
-      return index.search({ ...input, projects: [project] });
+      return index.search({
+        ...input,
+        includeSuperseded: input.include_superseded,
+        projects: [project],
+      });
     });
     return toolSuccess(renderMemoryRecords(result.results), {
       notice: MEMORY_NOTICE,
@@ -38,7 +42,13 @@ export async function searchMemory(
 
   const result = await context.read((index) =>
     index.search(
-      scope.kind === "all" ? input : { ...input, projects: scope.projects },
+      scope.kind === "all"
+        ? { ...input, includeSuperseded: input.include_superseded }
+        : {
+            ...input,
+            includeSuperseded: input.include_superseded,
+            projects: scope.projects,
+          },
     ),
   );
   return toolSuccess(renderMemoryRecords(result.results), {

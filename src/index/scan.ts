@@ -66,6 +66,8 @@ export interface ScannedMemoryRecord {
   readonly mtime: number;
   readonly hash: string;
   readonly bodyHash: string;
+  /** JSON of the optional D-78/D-79 fields, `{}` when none. */
+  readonly extra: string;
 }
 
 export interface StoreScanResult {
@@ -334,6 +336,11 @@ export function checkMemoryCandidate(
       mtime: candidate.mtime,
       hash: candidate.hash,
       bodyHash: sha256Text(memory.body),
+      extra: JSON.stringify({
+        ...(memory.supersedes ? { supersedes: memory.supersedes } : {}),
+        ...(memory.git_branch ? { git_branch: memory.git_branch } : {}),
+        ...(memory.git_commit ? { git_commit: memory.git_commit } : {}),
+      }),
     },
   };
 }

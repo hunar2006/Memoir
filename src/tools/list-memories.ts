@@ -79,6 +79,7 @@ export async function listMemories(
         projects: index.listProjects(allowed),
         ...index.list({
           ...input,
+          includeSuperseded: input.include_superseded,
           ...(innerCursor === undefined ? {} : { cursor: innerCursor }),
           projects: [project],
         }),
@@ -113,6 +114,7 @@ export async function listMemories(
       projects: visibleProjects,
       ...index.list({
         ...input,
+        includeSuperseded: input.include_superseded,
         ...(innerCursor === undefined ? {} : { cursor: innerCursor }),
         projects: visibleProjects,
       }),

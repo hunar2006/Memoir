@@ -44,6 +44,13 @@ const SAVE_MEMORY_INPUT_SCHEMA = {
       uniqueItems: true,
       items: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,31}$" },
     },
+    supersedes: {
+      type: "array",
+      minItems: 1,
+      maxItems: 5,
+      uniqueItems: true,
+      items: { type: "string", pattern: "^[0-7][0-9A-HJKMNP-TV-Z]{25}$" },
+    },
   },
 };
 
@@ -63,6 +70,7 @@ const SEARCH_MEMORY_INPUT_SCHEMA = {
       items: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,31}$" },
     },
     limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
+    include_superseded: { type: "boolean" },
   },
 };
 
@@ -76,6 +84,7 @@ const GET_PROJECT_INPUT_SCHEMA = {
     },
     limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
     cursor: { type: "string" },
+    include_superseded: { type: "boolean" },
   },
 };
 
@@ -96,6 +105,7 @@ const LIST_MEMORIES_INPUT_SCHEMA = {
     status: { enum: ["active", "flagged"] },
     limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
     cursor: { type: "string" },
+    include_superseded: { type: "boolean" },
   },
 };
 
@@ -128,6 +138,10 @@ const MEMORY_RECORD_OUTPUT_SCHEMA = {
     status: { type: "string", enum: ["active", "flagged"] },
     flags: { type: "array", items: { type: "string" } },
     content: { type: "string" },
+    supersedes: { type: "array", items: { type: "string" } },
+    superseded_by: { type: "string" },
+    git_branch: { type: "string" },
+    git_commit: { type: "string" },
   },
 };
 
@@ -153,6 +167,10 @@ const LIST_MEMORY_ITEM_OUTPUT_SCHEMA = {
     status: { type: "string", enum: ["active", "flagged"] },
     flags: { type: "array", items: { type: "string" } },
     preview: { type: "string" },
+    supersedes: { type: "array", items: { type: "string" } },
+    superseded_by: { type: "string" },
+    git_branch: { type: "string" },
+    git_commit: { type: "string" },
   },
 };
 
@@ -280,6 +298,7 @@ export interface SaveMemoryInput {
   content: string;
   project: string;
   tags?: string[];
+  supersedes?: string[];
 }
 
 export interface SearchMemoryInput {
@@ -287,12 +306,14 @@ export interface SearchMemoryInput {
   project?: string;
   tags?: string[];
   limit: number;
+  include_superseded?: boolean;
 }
 
 export interface GetProjectInput {
   project: string;
   limit: number;
   cursor?: string;
+  include_superseded?: boolean;
 }
 
 export interface ListMemoriesInput {
@@ -302,6 +323,7 @@ export interface ListMemoriesInput {
   status?: "active" | "flagged";
   limit: number;
   cursor?: string;
+  include_superseded?: boolean;
 }
 
 export interface ToolInputs {

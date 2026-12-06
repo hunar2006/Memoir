@@ -19,6 +19,8 @@ export async function getProject(
     }
     return index.getProject({
       ...input,
+      project: input.project,
+      includeSuperseded: input.include_superseded,
       allowedProjects: [input.project],
     });
   });
