@@ -853,6 +853,51 @@ describe(
       ).rejects.toMatchObject({ code: "ENOENT" });
     });
 
+    it("refuses a store folder that is already a git repository with other files", async () => {
+      const store = path.join(tempRoot, "code-repo");
+      await fs.mkdir(path.join(store, "src"), { recursive: true });
+      await fs.writeFile(path.join(store, "package.json"), "{}\n", "utf8");
+      await fs.writeFile(path.join(store, "src", "a.ts"), "export {};\n");
+      const git = (args: string[]) =>
+        execFileSync("git", args, {
+          cwd: store,
+          encoding: "utf8",
+          windowsHide: true,
+        }).trim();
+      git(["init", "-q"]);
+      git(["add", "."]);
+      git([
+        "-c",
+        "user.name=dev",
+        "-c",
+        "user.email=dev@example.com",
+        "commit",
+        "-q",
+        "-m",
+        "dev work",
+      ]);
+      const stdout = createMemoryStream();
+      const stderr = createMemoryStream();
+
+      const code = await runInit(["--client", "claude-code"], {
+        env: { MEMOIR_HOME: store },
+        homeDir: tempRoot,
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+      });
+
+      expect(code).toBe(1);
+      expect(stdout.read()).toBe("");
+      expect(stderr.read()).toContain("[memoir] STORE_UNAVAILABLE:");
+      expect(git(["log", "--format=%s"])).toBe("dev work");
+      await expect(fs.stat(permissionsFilePath(store))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await expect(fs.stat(projectsDir(store))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    });
+
     it("fails with GIT_FAILED and cleans up permissions.yaml when git init fails", async () => {
       const store = path.join(tempRoot, "broken-git-store");
       await fs.mkdir(store, { recursive: true });
