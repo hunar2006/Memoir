@@ -127,6 +127,25 @@ describe("memoir setup", () => {
     expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
   });
 
+  it("drops inline and quoted memoir entries in a Codex config", async () => {
+    const dir = path.join(home, ".codex");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, "config.toml"),
+      '[mcp_servers]\nmemoir = { command = "old1" }\nother = { command = "y" }\n\n[mcp_servers."memoir".env]\nA = "old2"\n',
+    );
+
+    expect(await run()).toBe(0);
+
+    const toml = await fs.readFile(path.join(dir, "config.toml"), "utf8");
+    expect(toml).toContain('other = { command = "y" }');
+    expect(toml).not.toContain("old1");
+    expect(toml).not.toContain("old2");
+    expect(toml).not.toContain("memoir = {");
+    expect(toml).not.toContain('"memoir"');
+    expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
+  });
+
   it("leaves an unreadable JSON config untouched and reports it", async () => {
     const dir = path.join(home, ".cursor");
     await fs.mkdir(dir, { recursive: true });
