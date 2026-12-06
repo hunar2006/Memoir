@@ -1,5 +1,9 @@
 import fs from "node:fs/promises";
-import { GIT_FAILURE_REASONS, type GitCommitResult } from "../git/index.js";
+import {
+  GIT_FAILURE_REASONS,
+  type GitCommitResult,
+  type SaveMemoryStatus,
+} from "../git/index.js";
 import type { MemoryIndex } from "../index/index.js";
 import { canReadProject, canWriteProject } from "../permissions/index.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
@@ -12,7 +16,6 @@ import {
   projectsDir,
   writeMemoryFile,
   type MemoryFile,
-  type MemoryStatus,
 } from "../store/index.js";
 import { LOCK_TIMEOUT_CODE, withWriteLock } from "../store/lock.js";
 import type { ToolContext } from "./context.js";
@@ -28,11 +31,14 @@ import { findSimilar } from "./similar.js";
 
 type SaveWarning = "DUPLICATE" | "INDEX_STALE" | "GIT_UNAVAILABLE" | "SIMILAR";
 
+// D-84: a new save is never held, so it is always active or flagged.
+type SavedMemory = MemoryFile & { status: SaveMemoryStatus };
+
 function saveResult(
   record: {
     id: string;
     project: string;
-    status: MemoryStatus;
+    status: SaveMemoryStatus;
     flags?: string[];
   },
   options?: {
@@ -48,10 +54,7 @@ function saveResult(
     ...(similar.length > 0 ? (["SIMILAR"] as const) : []),
   ];
   const duplicate = warnings.includes("DUPLICATE");
-  const summary =
-    status === "review"
-      ? `${duplicate ? "Already held" : "Held"} memory ${id} for review in ${project}.`
-      : `${duplicate ? "Already saved" : "Saved"} memory ${id} in ${project}.`;
+  const summary = `${duplicate ? "Already saved" : "Saved"} memory ${id} in ${project}.`;
   return toolSuccess(
     `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}`,
     {
@@ -59,7 +62,7 @@ function saveResult(
       project,
       status,
       flags,
-      searchable: status !== "review",
+      searchable: true,
       ...(options?.commit !== undefined ? { commit: options.commit } : {}),
       ...(warnings.length > 0 ? { warnings: [...warnings] } : {}),
       ...(similar.length > 0 ? { similar: [...similar] } : {}),
@@ -120,7 +123,7 @@ export async function saveMemory(
 
   let written:
     | {
-        memory: MemoryFile;
+        memory: SavedMemory;
         commit?: string;
         gitWarning?: "GIT_UNAVAILABLE";
       }
@@ -191,7 +194,7 @@ export async function saveMemory(
             ? findSimilar(index, input.project, body)
             : [];
 
-        const memory: MemoryFile = {
+        const memory: SavedMemory = {
           id: generateId(),
           project: input.project,
           tags,
@@ -254,32 +257,22 @@ export async function saveMemory(
 
 async function commitWrittenMemory(
   context: ToolContext,
-  memory: MemoryFile,
+  memory: SavedMemory,
   filePath: string,
   assertHeld: () => Promise<void>,
 ): Promise<{ commit?: string; gitWarning?: "GIT_UNAVAILABLE" }> {
   let result: GitCommitResult;
   try {
     await assertHeld();
-    result =
-      memory.status === "review"
-        ? await context.git.commitHold(context.storePath, {
-            filePath,
-            writer: memory.writer,
-            id: memory.id,
-            project: memory.project,
-            flags: memory.flags,
-            beforeCommit: assertHeld,
-          })
-        : await context.git.commitSave(context.storePath, {
-            filePath,
-            writer: memory.writer,
-            id: memory.id,
-            project: memory.project,
-            status: memory.status,
-            flags: memory.flags,
-            beforeCommit: assertHeld,
-          });
+    result = await context.git.commitSave(context.storePath, {
+      filePath,
+      writer: memory.writer,
+      id: memory.id,
+      project: memory.project,
+      status: memory.status,
+      flags: memory.flags,
+      beforeCommit: assertHeld,
+    });
   } catch (error) {
     await fs.rm(filePath, { force: true }).catch(() => {});
     if (errorCode(error) === LOCK_TIMEOUT_CODE || storeUnavailable(error)) {
@@ -309,7 +302,7 @@ async function commitWrittenMemory(
 }
 
 function staleSave(
-  memory: MemoryFile,
+  memory: SavedMemory,
   commit?: string,
   gitWarning?: "GIT_UNAVAILABLE",
 ) {

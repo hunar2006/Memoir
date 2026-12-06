@@ -10,7 +10,6 @@ import {
   isValidSlug,
   MAX_BODY_CODE_POINTS,
   projectDir,
-  reviewDir,
   writeMemoryFile,
   type MemoryFile,
 } from "../store/index.js";
@@ -52,7 +51,7 @@ type Planned =
   | { readonly tier: "refused"; readonly reason: string }
   | { readonly tier: "duplicate" }
   | {
-      readonly tier: "active" | "flagged" | "review";
+      readonly tier: "active" | "flagged";
       readonly body: string;
       readonly labels: readonly string[];
       readonly item: ImportItem;
@@ -134,10 +133,7 @@ export async function runImport(options: ImportRunOptions) {
           // D-40: the user can read every project, so exact duplicates are skipped.
           const tags = [...(p.item.tags ?? [])];
           const key = `${p.body}\u0000${tags.join(",")}`;
-          if (
-            seen.has(key) ||
-            (p.tier !== "review" && index.findDuplicate(project, p.body, tags))
-          ) {
+          if (seen.has(key) || index.findDuplicate(project, p.body, tags)) {
             counts.duplicate += 1;
             continue;
           }
@@ -155,12 +151,7 @@ export async function runImport(options: ImportRunOptions) {
             body: p.body,
             ...(p.tier === "active" ? {} : { flags: [...p.labels] }),
           };
-          await fs.mkdir(
-            p.tier === "review" ? reviewDir(store) : projectDir(store, project),
-            {
-              recursive: true,
-            },
-          );
+          await fs.mkdir(projectDir(store, project), { recursive: true });
           await lock.assertHeld();
           written.push(await writeMemoryFile(store, memory));
           counts[p.tier] += 1;

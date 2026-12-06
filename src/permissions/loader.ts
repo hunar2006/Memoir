@@ -206,10 +206,6 @@ export class PermissionsLoader {
     this.parse = options?.parse ?? parsePermissions;
   }
 
-  invalidate(): void {
-    this.cached = null;
-  }
-
   private fail(error: PermissionsErrorInfo): LoadPermissionsResult {
     this.cached = null;
     this.logger(formatPermissionsLogLine(error));

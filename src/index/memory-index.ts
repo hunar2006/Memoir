@@ -21,7 +21,6 @@ import {
 import { indexDir, indexFilePath, memoryRelativePath } from "./paths.js";
 import { buildFtsMatchExpressions } from "./query.js";
 import { resolveIndexSafety, type ScanSafety } from "./safety.js";
-import { createApprovalChecker } from "../store/approvals.js";
 import {
   checkMemoryCandidate,
   isDirectChildInside,
@@ -801,13 +800,7 @@ export class MemoryIndex {
   ) {
     this.storePath = storePath;
     this.db = db;
-    this.config = {
-      ...config,
-      safety: {
-        ...config.safety,
-        isApproved: createApprovalChecker(storePath),
-      },
-    };
+    this.config = config;
     this.readOnly = readOnly;
   }
 
