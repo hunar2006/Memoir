@@ -1,6 +1,6 @@
 # Handoff: instruction-audit Agent instruction audit
 
-Date: 2026-12-06   Role: Builder   Model: SWE-2.1   Branch: chore/instruction-audit   PR: pending
+Date: 2026-12-06   Role: Builder   Model: SWE-2.1   Branch: chore/instruction-audit   PR: https://github.com/hunar2006/Memoir/pull/112
 
 ## Done
 1. Added dependency-free static and pull request rule checks with violation-catching unit tests.
