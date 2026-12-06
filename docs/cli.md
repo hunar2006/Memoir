@@ -43,7 +43,7 @@ $env:MEMOIR_HOME = 'C:\Users\you\Memoir'
 memoir init --client claude-desktop --client claude-code
 ```
 
-Prints the config snippet for each client. Warns if the store is inside a git working tree; keep it outside any folder a coding agent works in.
+Prints the config snippet for each client. Warns if the store is inside a git working tree; keep it outside any folder a coding agent works in. Refuses if the store folder is itself a git repository that already holds other files.
 
 ## import claude
 
@@ -154,6 +154,6 @@ The server answers only requests whose Host and Origin are exactly `127.0.0.1:<p
 | `GIT_FAILED` | The commit failed; nothing was changed |
 | `GIT_UNAVAILABLE` | `reject` or `delete` needs git to keep the note restorable |
 | `NOT_IN_HISTORY` | `reject` or `delete` found a note git has never committed |
-| `STORE_UNAVAILABLE` | The store folder is missing or not writable |
+| `STORE_UNAVAILABLE` | The store folder is missing or not writable, or `memoir init` found a git repository with other files there |
 
 After a successful `approve` or `delete`, a line `[memoir] INDEX_STALE: run memoir reindex` on stderr means the change was committed but the index could not be updated; the exit code is still 0.

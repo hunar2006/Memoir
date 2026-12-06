@@ -128,6 +128,31 @@ async function pathExists(targetPath: string): Promise<boolean | "error"> {
   }
 }
 
+// Top-level names a fresh or half-made Memoir store may already hold.
+const STORE_ENTRY_NAMES = new Set([
+  ".git",
+  ".gitignore",
+  ".gitattributes",
+  ".index",
+  "projects",
+  "review",
+  "permissions.yaml",
+  "approvals.yaml",
+  "links.yaml",
+  ".DS_Store",
+  "desktop.ini",
+  "Thumbs.db",
+]);
+
+/** True when storePath is already a git repo holding files that are not Memoir's. */
+async function isForeignGitRepo(storePath: string): Promise<boolean> {
+  if ((await pathExists(path.join(storePath, ".git"))) !== true) return false;
+  const names = await fs.readdir(storePath).catch(() => []);
+  return names.some(
+    (name) => !STORE_ENTRY_NAMES.has(name) && !name.startsWith(".write.lock"),
+  );
+}
+
 async function writeExclusiveFile(
   filePath: string,
   content: string,
@@ -247,6 +272,12 @@ export async function runInit(
   }
   if (permStatus === "error") {
     stderr.write("[memoir] STORE_UNAVAILABLE\n");
+    return 1;
+  }
+  if (await isForeignGitRepo(storePath)) {
+    stderr.write(
+      `[memoir] STORE_UNAVAILABLE: ${storePath} is already a git repository with other files in it. Point MEMOIR_HOME at an empty folder.\n`,
+    );
     return 1;
   }
 
