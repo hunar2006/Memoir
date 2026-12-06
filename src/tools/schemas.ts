@@ -31,7 +31,7 @@ const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
 const SAVE_MEMORY_INPUT_SCHEMA = {
   type: "object" as const,
   additionalProperties: false,
-  required: ["content", "project"],
+  required: ["content"],
   properties: {
     content: { type: "string", minLength: 1 },
     project: {
@@ -69,7 +69,6 @@ const SEARCH_MEMORY_INPUT_SCHEMA = {
 const GET_PROJECT_INPUT_SCHEMA = {
   type: "object" as const,
   additionalProperties: false,
-  required: ["project"],
   properties: {
     project: {
       type: "string",

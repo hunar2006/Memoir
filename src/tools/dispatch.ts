@@ -1,6 +1,8 @@
 import {
   countCodePoints,
+  detectProject,
   MAX_BODY_CODE_POINTS,
+  serverCandidates,
   WINDOWS_DEVICE_NAMES,
 } from "../store/index.js";
 import { assertStoreAvailable, type ToolContext } from "./context.js";
@@ -43,7 +45,20 @@ export async function dispatchToolCall<Name extends ToolName>(
   try {
     return await context.run(async () => {
       const client = requireClientIdentity();
-      const input = validateToolInput(name, raw);
+      let input = validateToolInput(name, raw);
+      // D-74: save_memory and get_project fall back to the detected project.
+      if (
+        (name === "save_memory" || name === "get_project") &&
+        input.project === undefined
+      ) {
+        const found = await detectProject(
+          context.storePath,
+          serverCandidates(),
+        );
+        if (!found.ok)
+          throw new ToolError("INVALID_INPUT", undefined, found.reason);
+        input = { ...input, project: found.project };
+      }
       if (input.project && WINDOWS_DEVICE_NAMES.has(input.project)) {
         throw new ToolError("INVALID_INPUT");
       }
@@ -63,6 +78,7 @@ export async function dispatchToolCall<Name extends ToolName>(
     return toolFailure(
       failureCode(error),
       error instanceof ToolError ? error.secretLabels : undefined,
+      error instanceof ToolError ? error.detail : undefined,
     );
   }
 }
