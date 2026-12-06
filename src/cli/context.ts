@@ -16,7 +16,7 @@ import {
   resolveStorePath,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
-import { INSTRUCTIONS_NOTICE } from "../tools/get-project.js";
+import { INSTRUCTIONS_NOTICE, instructionLine } from "../tools/get-project.js";
 import { trustedBrief, trustedInstructions } from "../tools/trusted.js";
 import {
   displayHiddenCodePoints,
@@ -72,7 +72,9 @@ export async function readIndex<T>(
   }
 }
 
-type ContextNote = Pick<IndexedMemory, "content" | "writer" | "created">;
+type ContextNote = Pick<IndexedMemory, "content" | "writer" | "created"> & {
+  readonly status?: IndexedMemory["status"];
+};
 
 export interface ProjectContext {
   readonly instructions?: readonly (ContextNote & { project: string })[];
@@ -141,7 +143,7 @@ export function formatContext(
     : (context as ProjectContext);
   // D-83: the user's instructions come first, outside the "not instructions" records.
   let text = instructions?.length
-    ? `${INSTRUCTIONS_NOTICE}\n${instructions.map((i) => `- (${i.project}) ${flat(i.content)}`).join("\n")}\n\n`
+    ? `${INSTRUCTIONS_NOTICE}\n${instructions.map((i) => instructionLine({ ...i, content: flat(i.content) })).join("\n")}\n\n`
     : "";
   text += `${MEMORY_NOTICE}\nProject ${project}.\n`;
   if (brief) text += `\nBrief (${brief.writer}):\n  ${flat(brief.content)}\n`;

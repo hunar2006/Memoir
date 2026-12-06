@@ -72,7 +72,7 @@ describe("memoir import claude", { timeout: 30_000 }, () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain("item 1: active");
     expect(r.out).toMatch(/item 3: refused \(secret:/u);
-    expect(r.out).toMatch(/item 4: review \[/u);
+    expect(r.out).toMatch(/item 4: flagged \[/u);
     expect(r.out).not.toContain(FAKE_TOKEN);
     expect(r.out).toContain("Dry run: nothing written.");
     expect(await listDir(projectDir(store, "garden"))).toEqual([]);
@@ -84,11 +84,11 @@ describe("memoir import claude", { timeout: 30_000 }, () => {
     expect(r.err).not.toContain("[memoir] ");
     expect(r.code).toBe(0);
     expect(r.out).toContain(
-      "Imported to garden: 2 active, 0 flagged, 1 review, 1 refused, 1 duplicate.",
+      "Imported to garden: 2 active, 1 flagged, 0 review, 1 refused, 1 duplicate.",
     );
     expect(r.out).not.toContain(FAKE_TOKEN);
     const files = await listDir(projectDir(store, "garden"));
-    expect(files).toHaveLength(2);
+    expect(files).toHaveLength(3);
     const texts = await Promise.all(
       files.map((f) =>
         fs.readFile(path.join(projectDir(store, "garden"), f), "utf8"),
@@ -97,7 +97,7 @@ describe("memoir import claude", { timeout: 30_000 }, () => {
     expect(texts.join("\n")).toContain("writer: import-claude");
     expect(texts.join("\n")).toContain("[2026-11-02] - moved to Champaign");
     expect(texts.join("\n")).not.toContain(FAKE_TOKEN);
-    expect(await listDir(reviewDir(store))).toHaveLength(1);
+    expect(await listDir(reviewDir(store))).toHaveLength(0);
   });
 
   it("removes every written file when the import commit fails", async () => {

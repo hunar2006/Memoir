@@ -10,7 +10,6 @@ import {
   generateId,
   projectDir,
   projectsDir,
-  reviewDir,
   writeMemoryFile,
   type MemoryFile,
   type MemoryStatus,
@@ -99,7 +98,6 @@ export async function saveMemory(
     throw new ToolError("SECRET_DETECTED", scored.secretLabels);
   const { body } = scored;
   if (body.length === 0) throw new ToolError("INVALID_INPUT");
-  // D-76, D-83: briefs and instructions steer every agent, so only the user makes them live.
   const reserved = tags.includes("instruction")
     ? "instruction"
     : tags.includes("brief")
@@ -111,7 +109,9 @@ export async function saveMemory(
       undefined,
       `A ${reserved === "instruction" ? "instruction" : "project brief"} is at most 1,500 characters.`,
     );
-  const status = reserved ? "review" : classifyMemory(scored, safety.cutoffs);
+  // D-84: nothing waits for approval; a note that looks like an attack is saved flagged.
+  const status: "active" | "flagged" =
+    classifyMemory(scored, safety.cutoffs) === "active" ? "active" : "flagged";
   // D-57: a duplicate hit would reveal notes to a client that cannot read the project.
   const checkDuplicates = canReadProject(permission, input.project);
   if (input.supersedes && !checkDuplicates)
@@ -132,7 +132,7 @@ export async function saveMemory(
       async (lock) => {
         let index: MemoryIndex | undefined;
         let existing;
-        if (status !== "review") {
+        {
           try {
             index = await context.writableIndex(lock);
             try {
@@ -202,17 +202,13 @@ export async function saveMemory(
           ...(status === "active"
             ? {}
             : {
-                flags: [...(reserved ? [reserved] : []), ...scored.labels],
+                flags: [...scored.labels],
               }),
           ...(supersedes.length > 0 ? { supersedes } : {}),
           ...stamp,
         };
-        if (status === "review") {
-          await ensureDirectory(reviewDir(context.storePath));
-        } else {
-          await ensureDirectory(projectsDir(context.storePath));
-          await ensureDirectory(projectDir(context.storePath, memory.project));
-        }
+        await ensureDirectory(projectsDir(context.storePath));
+        await ensureDirectory(projectDir(context.storePath, memory.project));
         await lock.assertHeld();
         const filePath = await writeMemoryFile(context.storePath, memory, {
           beforeRename: () => lock.assertHeld(),
@@ -225,12 +221,6 @@ export async function saveMemory(
           () => lock.assertHeld(),
         );
         const { commit, gitWarning } = committed;
-        if (status === "review") {
-          return (completed = saveResult(memory, {
-            commit,
-            warnings: gitWarning ? [gitWarning] : undefined,
-          }));
-        }
         written = { memory, commit, gitWarning };
 
         if (!index) {

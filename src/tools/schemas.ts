@@ -245,13 +245,14 @@ const GET_PROJECT_OUTPUT_SCHEMA = {
       items: {
         type: "object" as const,
         additionalProperties: false,
-        required: ["id", "project", "content", "writer", "created"],
+        required: ["id", "project", "content", "writer", "created", "status"],
         properties: {
           id: { type: "string" },
           project: { type: "string" },
           content: { type: "string" },
           writer: { type: "string" },
           created: { type: "string" },
+          status: { enum: ["active", "flagged"] },
         },
       },
     },

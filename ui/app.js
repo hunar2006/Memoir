@@ -1535,6 +1535,9 @@
         count(p.active + p.flagged, "note", "notes"),
         p.lastWrite ? h("span", { class: "when" }, when(p.lastWrite)) : null,
         p.brief ? h("span", null, "Has a brief") : null,
+        p.briefFlagged || p.instructions.some((r) => r.flagged)
+          ? status("flag", "Flagged rules")
+          : null,
       ),
     ];
   }
@@ -1635,7 +1638,12 @@
       h(
         "section",
         { class: "body-section" },
-        h("h3", null, "Brief"),
+        h(
+          "h3",
+          null,
+          "Brief ",
+          p.briefFlagged ? status("flag", "Flagged") : null,
+        ),
         p.brief
           ? h("pre", { class: "body" }, p.brief)
           : h(
@@ -1705,7 +1713,33 @@
         ? h(
             "ul",
             { class: "rules" },
-            p.instructions.map((rule) => h("li", null, rule)),
+            p.instructions.map((rule) =>
+              h(
+                "li",
+                { class: rule.flagged ? "is-flagged" : null },
+                h("span", null, rule.text),
+                h(
+                  "span",
+                  { class: "row-meta" },
+                  h("span", null, `by ${rule.writer}`),
+                  rule.flagged ? status("flag", "Flagged") : null,
+                  rule.flagged
+                    ? h(
+                        "button",
+                        {
+                          type: "button",
+                          class: "btn",
+                          onclick: async () => {
+                            await show("memories");
+                            await openMemory({ id: rule.id });
+                          },
+                        },
+                        "Check why",
+                      )
+                    : null,
+                ),
+              ),
+            ),
           )
         : h(
             "p",

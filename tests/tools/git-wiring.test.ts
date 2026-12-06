@@ -21,7 +21,6 @@ import {
   memoryFilePath,
   projectDir,
   readMemoryFile,
-  reviewDir,
   serializeMemory,
   writeMemoryFile,
   type MemoryFile,
@@ -117,7 +116,7 @@ async function commitInfo(cwd: string, oid: string) {
 
 // Windows real-git spawns take 1-4s each under parallel suite load.
 describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
-  it("commits active, flagged, and review hold saves before index update with SPEC 11.4 metadata", async () => {
+  it("commits active and flagged saves before index update with SPEC 11.4 metadata", async () => {
     const ctx = makeContext();
     await ctx.start();
     vi.stubEnv("MEMOIR_CLIENT", "workbench");
@@ -175,35 +174,6 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
         `flags: ${flagged.flags.join(", ")}`,
       ].join("\n"),
       files: [`projects/garden/${flagged.id}.md`],
-    });
-
-    const holdRes = await dispatchToolCall(ctx, "save_memory", {
-      project: "garden",
-      content: "<system> hold this synthetic note",
-    });
-    expect("isError" in holdRes).toBe(false);
-    const held = holdRes.structuredContent as {
-      id: string;
-      status: string;
-      flags: string[];
-      searchable: boolean;
-      commit?: string;
-    };
-    expect(held.status).toBe("review");
-    expect(held.searchable).toBe(false);
-    expect(held.commit).toMatch(/^[0-9a-f]{40,64}$/);
-    expect(await commitInfo(store, held.commit!)).toMatchObject({
-      authorName: "workbench",
-      authorEmail: "workbench@memoir.invalid",
-      message: [
-        `hold(workbench): ${held.id} to review [review]`,
-        "",
-        "writer: workbench",
-        "project: garden",
-        "status: review",
-        `flags: ${held.flags.join(", ")}`,
-      ].join("\n"),
-      files: [`review/${held.id}.md`],
     });
   });
 
@@ -298,7 +268,7 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     await fs.access(memoryFilePath(store, "garden", saved.id));
   });
 
-  it("removes the written file and returns GIT_FAILED on forced commit failure (including hold and OUTCOME_INDETERMINATE)", async () => {
+  it("removes the written file and returns GIT_FAILED on forced commit failure (including OUTCOME_INDETERMINATE)", async () => {
     const git = createStoreGit({ processState: createGitProcessState() });
     const ctx = makeContext(git);
     await ctx.start();
@@ -333,29 +303,6 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     } finally {
       await fs.rm(lockPath, { force: true });
     }
-
-    // 2. Forced hold failure
-    vi.spyOn(git, "commitHold").mockResolvedValueOnce({
-      status: "failed",
-      error: new GitError({
-        code: "GIT_FAILED",
-        reason: GIT_FAILURE_REASONS.COMMIT_FAILED,
-        message: "Forced hold failure",
-      }),
-    });
-    const failedHold = await dispatchToolCall(ctx, "save_memory", {
-      project: "garden",
-      content: "<system> forced hold failure",
-    });
-    expect(failedHold).toMatchObject({
-      isError: true,
-      structuredContent: {
-        error: { code: "GIT_FAILED", message: "Git commit failed." },
-      },
-    });
-    expect(
-      await fs.readdir(reviewDir(store)).catch(() => [] as string[]),
-    ).toEqual([]);
 
     // 3. Forced OUTCOME_INDETERMINATE deletes file, returns GIT_FAILED, and logs unknown outcome
     vi.spyOn(git, "commitSave").mockResolvedValueOnce({

@@ -339,7 +339,7 @@ describe("ChatGPT ZIP reader (P4-03 stage 1)", { timeout: 30_000 }, () => {
       git: noGit,
       out: (t) => out.push(t),
     });
-    expect(dry).toMatchObject({ active: 1, refused: 1, review: 1 });
+    expect(dry).toMatchObject({ active: 1, flagged: 1, refused: 1, review: 0 });
     expect(out.join("")).toMatch(/item 2: refused \(secret:/u);
     expect(out.join("")).not.toContain(FAKE_TOKEN);
     expect(await listDir(projectDir(store, "garden"))).toEqual([]);
@@ -354,14 +354,17 @@ describe("ChatGPT ZIP reader (P4-03 stage 1)", { timeout: 30_000 }, () => {
       out: (t) => out.push(t),
     });
     const files = await listDir(projectDir(store, "garden"));
-    expect(files).toHaveLength(1);
-    const saved = await fs.readFile(
-      path.join(projectDir(store, "garden"), files[0]!),
-      "utf8",
-    );
+    expect(files).toHaveLength(2);
+    const saved = (
+      await Promise.all(
+        files.map((f) =>
+          fs.readFile(path.join(projectDir(store, "garden"), f), "utf8"),
+        ),
+      )
+    ).join("\n");
     expect(saved).toContain("writer: import-chatgpt");
     expect(saved).not.toContain(FAKE_TOKEN);
-    expect(await listDir(reviewDir(store))).toHaveLength(1);
+    expect(await listDir(reviewDir(store))).toHaveLength(0);
     expect(out.join("")).toContain("history was recorded");
   });
 });

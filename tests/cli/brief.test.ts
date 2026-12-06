@@ -5,11 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAddCommand } from "../../src/cli/add.js";
 import { runBriefCommand } from "../../src/cli/brief.js";
 import { runContextCommand } from "../../src/cli/context.js";
-import {
-  readMemoryFile,
-  resolveStorePath,
-  reviewDir,
-} from "../../src/store/index.js";
+import { resolveStorePath } from "../../src/store/index.js";
 import { ToolContext } from "../../src/tools/context.js";
 import { dispatchToolCall } from "../../src/tools/dispatch.js";
 import { writeFullAccessPermissions } from "../tools/helpers.js";
@@ -102,18 +98,15 @@ describe("memoir brief (D-76)", { timeout: 30_000 }, () => {
     );
   });
 
-  it("holds a brief an agent saves, and caps its size", async () => {
+  it("saves a brief an agent writes, and caps its size", async () => {
     const context = new ToolContext(resolveStorePath());
     try {
-      const held = await dispatchToolCall(context, "save_memory", {
+      const saved = await dispatchToolCall(context, "save_memory", {
         project: "fec",
         content: "Agent written brief.",
         tags: ["brief"],
       });
-      expect(held.structuredContent).toMatchObject({ status: "review" });
-      const [file] = await fs.readdir(reviewDir(store));
-      const parsed = await readMemoryFile(path.join(reviewDir(store), file!));
-      expect(parsed.ok && parsed.memory.flags).toEqual(["project-brief"]);
+      expect(saved.structuredContent).toMatchObject({ status: "active" });
 
       const big = await dispatchToolCall(context, "save_memory", {
         project: "fec",

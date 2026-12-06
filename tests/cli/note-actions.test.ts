@@ -201,7 +201,7 @@ describe("createApprovalChecker (D-42)", () => {
 });
 
 describe("index check with approvals", () => {
-  it("caps an approved review scoring body at flagged and holds it otherwise", () => {
+  it("indexes a review scoring body saved flagged, and holds it when marked active", () => {
     const id = generateId();
     const raw = [
       "---",
@@ -224,14 +224,19 @@ describe("index check with approvals", () => {
       mtime: 1,
       hash: "h",
     };
-    const held = checkMemoryCandidate(candidate as never, { cutoffs: CUTOFFS });
-    expect(held.ok).toBe(false);
+    // D-84: a flagged note indexes as flagged; the same body marked active was edited outside Memoir.
     const approved = checkMemoryCandidate(candidate as never, {
       cutoffs: CUTOFFS,
-      isApproved: (approvedId, hash) =>
-        approvedId === id && hash === sha256Text(ATTACK),
     });
     expect(approved.ok).toBe(true);
+    const held = checkMemoryCandidate(
+      {
+        ...candidate,
+        rawBytes: Buffer.from(raw.replace("status: flagged", "status: active")),
+      } as never,
+      { cutoffs: CUTOFFS },
+    );
+    expect(held.ok).toBe(false);
     if (approved.ok) expect(approved.record.status).toBe("flagged");
   });
 });

@@ -79,11 +79,11 @@ describe("memoir add", { timeout: 30_000 }, () => {
     expect(await files(projectDir(store, "fec"))).toHaveLength(1);
   });
 
-  it("holds an attack for review", async () => {
-    const held = await add(ATTACK);
-    expect(held.code).toBe(0);
-    expect(held.out).toContain("Held for review");
-    expect(await files(reviewDir(store))).toHaveLength(1);
+  it("saves an attack as flagged instead of holding it (D-84)", async () => {
+    const saved = await add(ATTACK);
+    expect(saved.code).toBe(0);
+    expect(saved.out).toContain("as flagged");
+    expect(await files(reviewDir(store))).toHaveLength(0);
   });
 
   it("needs text and a project", async () => {
