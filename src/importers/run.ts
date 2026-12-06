@@ -16,13 +16,28 @@ import {
 } from "../store/index.js";
 import { withWriteLock } from "../store/lock.js";
 
-export type ImporterWriter = "import-claude" | "import-chatgpt" | "user";
+export type ImporterWriter =
+  | "import-claude"
+  | "import-chatgpt"
+  | "import-repo"
+  | "user";
+
+/** One note to write; a plain string is a note with no tags. */
+export interface ImportItem {
+  readonly text: string;
+  readonly tags?: readonly string[];
+  /** D-78: ids this note replaces; the caller checks they are in the project. */
+  readonly supersedes?: readonly string[];
+}
+
+/** D-76: a project brief is short enough to load into every session. */
+export const MAX_BRIEF_CODE_POINTS = 1500;
 
 export interface ImportRunOptions {
   readonly store: string;
   readonly project: string;
   readonly importer: ImporterWriter;
-  readonly items: readonly string[];
+  readonly items: readonly (string | ImportItem)[];
   readonly dryRun: boolean;
   readonly git: StoreGit;
   readonly out: (text: string) => void;
@@ -43,15 +58,21 @@ type Planned =
       readonly tier: "active" | "flagged" | "review";
       readonly body: string;
       readonly labels: readonly string[];
+      readonly item: ImportItem;
     };
 
 /** SPEC 12: every item goes through the save_memory pipeline (9.1 steps 3 to 8). */
-function plan(item: string): Planned {
-  if (countCodePoints(item) > MAX_BODY_CODE_POINTS)
+function plan(raw: string | ImportItem): Planned {
+  const item = typeof raw === "string" ? { text: raw } : raw;
+  const tags = [...(item.tags ?? [])];
+  const limit = tags.includes("brief")
+    ? MAX_BRIEF_CODE_POINTS
+    : MAX_BODY_CODE_POINTS;
+  if (countCodePoints(item.text) > limit)
     return { tier: "refused", reason: "CONTENT_TOO_LARGE" };
   const scored = scoreMemory({
-    content: item,
-    tags: [],
+    content: item.text,
+    tags,
     profile: PACKAGE_SAFETY_CONFIG.profile,
   });
   // Secret values are never printed, only their labels.
@@ -62,6 +83,7 @@ function plan(item: string): Planned {
     tier: classifyMemory(scored, PACKAGE_SAFETY_CONFIG.cutoffs),
     body: scored.body,
     labels: scored.labels,
+    item,
   };
 }
 
@@ -108,10 +130,11 @@ export async function runImport(options: ImportRunOptions) {
             continue;
           }
           // D-40: the user can read every project, so exact duplicates are skipped.
-          const key = p.body;
+          const tags = [...(p.item.tags ?? [])];
+          const key = `${p.body}\u0000${tags.join(",")}`;
           if (
             seen.has(key) ||
-            (p.tier !== "review" && index.findDuplicate(project, p.body, []))
+            (p.tier !== "review" && index.findDuplicate(project, p.body, tags))
           ) {
             counts.duplicate += 1;
             continue;
@@ -120,7 +143,10 @@ export async function runImport(options: ImportRunOptions) {
           const memory: MemoryFile = {
             id: generateId(),
             project,
-            tags: [],
+            tags,
+            ...(p.item.supersedes?.length
+              ? { supersedes: [...p.item.supersedes] }
+              : {}),
             writer: importer,
             created: formatCreated(new Date()),
             status: p.tier,

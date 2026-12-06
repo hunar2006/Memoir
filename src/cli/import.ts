@@ -8,7 +8,7 @@ import {
   runImport,
   type ImporterWriter,
 } from "../importers/run.js";
-import { resolveStorePath } from "../store/index.js";
+import { isValidSlug, resolveStorePath } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 
 // Pasted memory text is small; anything bigger is refused before any write.
@@ -35,7 +35,8 @@ async function readCapped(
 const USAGE =
   "usage: memoir import claude [--file <path>] --project <slug> [--dry-run]" +
   " | memoir import chatgpt-memories [--file <path>] --project <slug> [--dry-run]" +
-  " | memoir import chatgpt <export.zip> --project <slug> [--dry-run]";
+  " | memoir import chatgpt <export.zip> --project <slug> [--dry-run]" +
+  " | memoir import repo [<dir>] --project <slug> [--yes]";
 
 async function readClaudeText(
   file: string | undefined,
@@ -82,6 +83,7 @@ export async function runImportCommand(
             file: { type: "string" },
             project: { type: "string" },
             "dry-run": { type: "boolean", default: false },
+            yes: { type: "boolean", default: false },
           },
         });
       } catch {
@@ -91,6 +93,20 @@ export async function runImportCommand(
     const [source, zipPath] = positionals;
     if (values.project === undefined)
       throw new ImportError("INVALID_INPUT", USAGE);
+    if (source === "repo" && positionals.length <= 2) {
+      if (!isValidSlug(values.project))
+        throw new ImportError(
+          "INVALID_INPUT",
+          "--project must be a valid slug",
+        );
+      const { runImportRepo } = await import("./rules.js");
+      return runImportRepo(
+        zipPath ?? ".",
+        values.project,
+        values.yes === true,
+        { out, err },
+      );
+    }
 
     let importer: ImporterWriter;
     let items: string[];

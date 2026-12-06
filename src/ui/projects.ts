@@ -1,0 +1,171 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  CONTEXT_FULL_LIMIT,
+  CONTEXT_SHORT_LIMIT,
+  formatContext,
+  loadProjectContext,
+  readIndex,
+} from "../cli/context.js";
+import type { StoreGit } from "../git/index.js";
+import { MAX_BRIEF_CODE_POINTS, runImport } from "../importers/run.js";
+import { countCodePoints } from "../store/index.js";
+import { readStoredNote, UserActionError } from "../store/user-actions.js";
+
+const run = promisify(execFile);
+
+// D-80: the Projects view, copy context, add, edit, pin and activity. Writes go through the
+// import pipeline as `user`, so they get the same checks as `memoir add`.
+
+export interface ProjectRow {
+  readonly project: string;
+  readonly active: number;
+  readonly flagged: number;
+  readonly writers: readonly string[];
+  readonly lastWrite: string | null;
+  readonly brief: string | null;
+}
+
+export async function listProjectRows(store: string): Promise<ProjectRow[]> {
+  return readIndex(store, [], (index) =>
+    index.listProjects().map((project) => {
+      const summary = index.getProjectSummary(project, [project]);
+      const newest = index.list({ project, limit: 1 }).items[0];
+      const brief = index.list({ project, tags: ["brief"], limit: 1 }).items[0];
+      return {
+        project,
+        active: summary?.counts.active ?? 0,
+        flagged: summary?.counts.flagged ?? 0,
+        writers: summary?.writers ?? [],
+        lastWrite: newest?.created ?? null,
+        brief: brief?.content ?? null,
+      };
+    }),
+  );
+}
+
+export async function projectContextText(
+  store: string,
+  project: string,
+): Promise<{ full: string; short: string }> {
+  const ctx = await readIndex(store, { notes: [] }, (index) =>
+    loadProjectContext(index, project),
+  );
+  return {
+    full: formatContext(project, ctx, CONTEXT_FULL_LIMIT),
+    short: formatContext(project, ctx, CONTEXT_SHORT_LIMIT),
+  };
+}
+
+type Outcome = "saved" | "flagged" | "held" | "duplicate";
+
+async function write(
+  store: string,
+  git: StoreGit,
+  project: string,
+  item: { text: string; tags?: string[]; supersedes?: string[] },
+): Promise<{ outcome: Outcome }> {
+  const counts = await runImport({
+    store,
+    project,
+    importer: "user",
+    items: [item],
+    dryRun: false,
+    git,
+    out: () => {},
+  });
+  if (counts.active) return { outcome: "saved" };
+  if (counts.flagged) return { outcome: "flagged" };
+  if (counts.review) return { outcome: "held" };
+  if (counts.duplicate) return { outcome: "duplicate" };
+  throw new UserActionError(
+    "REFUSED",
+    "Not saved: it is empty, too long, or contains a secret.",
+  );
+}
+
+export const addNote = (
+  store: string,
+  git: StoreGit,
+  project: string,
+  text: string,
+) => write(store, git, project, { text });
+
+/** The note as it is now, refused if it changed since the page showed it. */
+async function current(store: string, id: string, bodySha256: string) {
+  const note = await readStoredNote(store, id);
+  if (note.bodySha256 !== bodySha256)
+    throw new UserActionError(
+      "CHANGED",
+      "The note changed since you opened it. Reload and try again.",
+    );
+  return note.memory;
+}
+
+/** Edit never changes a file: the new text is a `user` note that supersedes the old one. */
+export async function editNote(
+  store: string,
+  git: StoreGit,
+  id: string,
+  bodySha256: string,
+  text: string,
+) {
+  const old = await current(store, id, bodySha256);
+  return write(store, git, old.project, {
+    text,
+    tags: old.tags,
+    supersedes: [id],
+  });
+}
+
+/** Pin makes a note the brief: a `user` copy tagged brief replacing the note and old briefs. */
+export async function pinNote(
+  store: string,
+  git: StoreGit,
+  id: string,
+  bodySha256: string,
+) {
+  const old = await current(store, id, bodySha256);
+  if (countCodePoints(old.body) > MAX_BRIEF_CODE_POINTS)
+    throw new UserActionError(
+      "TOO_LONG",
+      "A brief is at most 1,500 characters. Edit the note shorter first.",
+    );
+  const briefs = await readIndex(
+    store,
+    [],
+    (index) =>
+      index.list({ project: old.project, tags: ["brief"], limit: 4 }).items,
+  );
+  return write(store, git, old.project, {
+    text: old.body,
+    tags: [...new Set([...old.tags, "brief"])],
+    supersedes: [...new Set([id, ...briefs.map((b) => b.id)])],
+  });
+}
+
+export interface ActivityRow {
+  readonly writer: string;
+  readonly when: string;
+  readonly what: string;
+}
+
+/** Writes only, from the store's git log; reads are not logged (D-68). */
+export async function activity(store: string): Promise<ActivityRow[]> {
+  try {
+    const { stdout } = await run(
+      "git",
+      ["-C", store, "log", "-n", "60", "--format=%an%x1f%aI%x1f%s"],
+      { timeout: 5000, windowsHide: true, maxBuffer: 1 << 20 },
+    );
+    return stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [writer = "", when = "", what = ""] = line.split("\x1f");
+        return { writer, when, what };
+      });
+  } catch {
+    return [];
+  }
+}

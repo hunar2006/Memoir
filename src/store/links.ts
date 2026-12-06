@@ -100,10 +100,10 @@ export async function detectProject(
   for (const { folder, explicit, source } of candidates) {
     if (!folder) continue;
     const top = await gitTopLevel(folder);
-    if (!top && !explicit) continue;
     const root = top ?? path.resolve(folder);
     const links = await readLinks(store);
     const linked = links.get(key(root));
+    if (!linked && !top && !explicit) continue;
     if (linked)
       return {
         ok: true,

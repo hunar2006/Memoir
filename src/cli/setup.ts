@@ -259,6 +259,73 @@ async function installSkill(
   );
 }
 
+const quote = (arg: string) => `"${arg.replace(/"/gu, '\\"')}"`;
+
+/** D-77: add or refresh Memoir's SessionStart hook in Claude Code's user settings. */
+async function installHook(
+  homeDir: string,
+  launch: LaunchCommand,
+  storePath: string,
+  dryRun: boolean,
+): Promise<{ outcome: Outcome; file: string; detail?: string }> {
+  const file = path.join(homeDir, ".claude", "settings.json");
+  const command = [
+    launch.command,
+    ...launch.args,
+    "context",
+    "--hook",
+    "--home",
+    storePath,
+  ]
+    .map(quote)
+    .join(" ");
+  const current = await readOptional(file);
+  let settings: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(current ?? "{}");
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      throw new Error();
+    settings = parsed as Record<string, unknown>;
+  } catch {
+    return {
+      outcome: "skipped",
+      file,
+      detail: "settings are not a JSON object; left untouched",
+    };
+  }
+  const hooks = (settings.hooks ?? {}) as Record<string, unknown>;
+  if (typeof hooks !== "object" || Array.isArray(hooks))
+    return {
+      outcome: "skipped",
+      file,
+      detail: "hooks is not an object; left untouched",
+    };
+  const groups = Array.isArray(hooks.SessionStart)
+    ? [...hooks.SessionStart]
+    : [];
+  // Our entry is the one whose command runs `context --hook`; replace it, keep the rest.
+  const ours = (group: unknown) =>
+    JSON.stringify(group).includes('context\\" \\"--hook');
+  const kept = groups.filter((g) => !ours(g));
+  const entry = { hooks: [{ type: "command", command }] };
+  if (
+    kept.length !== groups.length &&
+    JSON.stringify(groups.find(ours)) === JSON.stringify(entry)
+  )
+    return { outcome: "unchanged", file };
+  const next = JSON.stringify(
+    { ...settings, hooks: { ...hooks, SessionStart: [...kept, entry] } },
+    null,
+    2,
+  );
+  if (!dryRun) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    if (current !== null) await fs.copyFile(file, `${file}.memoir-backup`);
+    await writeFileAtomic(file, `${next}\n`);
+  }
+  return { outcome: current === null ? "added" : "updated", file };
+}
+
 /** Run `memoir setup`: create the store if needed and connect every detected tool (D-67). */
 export async function runSetup(
   args: readonly string[],
@@ -273,18 +340,21 @@ export async function runSetup(
 
   let dryRun: boolean;
   let skill: boolean;
+  let hooks: boolean;
   try {
     const { values } = parseArgs({
       args: [...args],
       options: {
         "dry-run": { type: "boolean" },
         "no-skill": { type: "boolean" },
+        hooks: { type: "boolean" },
       },
       strict: true,
       allowPositionals: false,
     });
     dryRun = values["dry-run"] ?? false;
     skill = !(values["no-skill"] ?? false);
+    hooks = values.hooks ?? false;
   } catch (error) {
     const first =
       error instanceof Error ? error.message.split(/\r?\n/u, 1)[0] : "";
@@ -363,6 +433,29 @@ export async function runSetup(
       restart.push(target.name);
   }
   if (skill) await installSkill(homeDir, found, dryRun, stdout);
+  if (hooks) {
+    if (!found.some((t) => t.id === "claude-code")) {
+      stdout.write("Session hook: skipped, since Claude Code was not found\n");
+    } else {
+      const hook = await installHook(homeDir, launch, storePath, dryRun).catch(
+        () => ({
+          outcome: "skipped" as const,
+          file: "",
+          detail: "could not read or write the settings",
+        }),
+      );
+      const verb = {
+        added: dryRun ? "would add" : "added",
+        updated: dryRun ? "would update" : "updated",
+        unchanged: "already set",
+        skipped: "skipped",
+      }[hook.outcome];
+      stdout.write(
+        `Session hook: ${verb} (${hook.file})${hook.detail ? `: ${hook.detail}` : ""}\n`,
+      );
+      if (hook.outcome === "skipped") failed = true;
+    }
+  }
   if (restart.length > 0 && !dryRun) {
     stdout.write(
       `\nRestart ${new Intl.ListFormat("en").format(restart)} to load Memoir.\n`,

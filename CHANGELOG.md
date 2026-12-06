@@ -2,6 +2,14 @@
 
 ## 0.2.0 (unreleased)
 
+- Memoir acts only when you ask: agents read, search or save it when your request says so, never on their own at the start of a session.
+- In a code repo, agents can leave out the project: Memoir works it out from the folder. `memoir link` picks another name.
+- Each project can have a brief, a short summary agents get first (`memoir brief`, or Pin in the UI). Agents can only propose one.
+- A new note can replace an outdated one, and a handoff note replaces the previous handoff. Saves record the repo's branch and commit.
+- `memoir ui` adds Projects (brief, copy context, add a note) and Activity, and lets you edit a note or pin it as the brief.
+- `memoir export` writes your notes into AGENTS.md or another rules file, and `memoir import repo` brings a repo's rule files in.
+- An optional Claude Code hook (`memoir setup --hooks`) shows the project's brief when a session opens.
+
 - Agents use Memoir without being told: the server sends a short published description to every tool, and `memoir setup` installs a Memoir skill for Claude Code, Codex and Cursor.
 - `memoir add` saves a note yourself, and `memoir context` prints a project's notes to paste into ChatGPT or claude.ai.
 - `memoir import chatgpt-memories` brings in what ChatGPT says it remembers, pasted as text.

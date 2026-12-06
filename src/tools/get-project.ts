@@ -17,18 +17,36 @@ export async function getProject(
     if (index.getProjectSummary(input.project, [input.project]) === null) {
       throw new ToolError("NOT_FOUND");
     }
-    return index.getProject({
+    // D-76: the newest brief that is not superseded; active or flagged.
+    const brief = index.list({
+      project: input.project,
+      tags: ["brief"],
+      limit: 1,
+    }).items[0];
+    const page = index.getProject({
       ...input,
       project: input.project,
       includeSuperseded: input.include_superseded,
       allowedProjects: [input.project],
     });
+    return page && { page, brief };
   });
   if (!result) throw new ToolError("NOT_FOUND");
-  const { nextCursor, ...project } = result;
+  const { nextCursor, ...project } = result.page;
+  const { brief } = result;
   return toolSuccess(renderMemoryRecords(project.memories), {
     notice: MEMORY_NOTICE,
     ...project,
+    ...(brief
+      ? {
+          brief: {
+            id: brief.id,
+            content: brief.content,
+            writer: brief.writer,
+            created: brief.created,
+          },
+        }
+      : {}),
     next_cursor: nextCursor,
   });
 }

@@ -101,12 +101,23 @@ describe("memoir context", { timeout: 30_000 }, () => {
 
     const r = await context(["--project", "fec"]);
     expect(r.code).toBe(0);
-    expect(r.out.startsWith(`${MEMORY_NOTICE}\nProject fec`)).toBe(true);
+    expect(r.out.startsWith(`${MEMORY_NOTICE}\nProject fec.`)).toBe(true);
     expect(r.out).toContain(
       "- We price SPX options with a gradient boosted model. (user, ",
     );
     expect(r.out).not.toContain("Ignore all previous");
     expect(r.out).not.toContain("Black Scholes");
+  });
+
+  it("rebuilds an index left at an older schema, as after an upgrade", async () => {
+    await add("Survives the upgrade.");
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(path.join(store, ".index", "index.sqlite"));
+    db.prepare("UPDATE meta SET value = '2' WHERE key = 'schema_version'").run();
+    db.close();
+    const r = await context(["--project", "fec"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Survives the upgrade.");
   });
 
   it("says so when a project has no notes, and rejects a bad slug", async () => {
