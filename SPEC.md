@@ -14,7 +14,7 @@ A local MCP server over stdio that lets a person's AI tools share one memory, sa
 4. Four tools: `save_memory`, `search_memory`, `get_project`, `list_memories`.
 5. Each client is identified by its own MCP config entry (an env var), never by tool arguments.
 6. A permissions file sets read, write and projects per client.
-7. Every save runs through safety checks with three outcomes: store, store with a visible flag, or hold in a review folder. Detected secrets are refused and never stored.
+7. Every save runs through safety checks with two outcomes: store, or store with a visible flag (D-84). Detected secrets are refused and never stored. Only a note edited outside Memoir can be held in the review folder.
 8. Importers for the user's own ChatGPT data export ZIP and pasted Claude memory text, through the same checks.
 9. Search results are marked as stored data with their writer.
 10. Local only. No remote mode, hosted service, embeddings, GUI or browser extension.
@@ -71,7 +71,7 @@ evals/            evaluation set, Supervisor only (docs/evals/README.md)
     <project>/
       <id>.md               one memory per file
   review/
-    <id>.md                 saves held for the user's review; never returned by any tool
+    <id>.md                 notes held for the user's review (only outside edits since D-84); never returned by any tool
   .index/
     index.sqlite            FTS5 index, rebuildable, not in git
   .write.lock               present only while a write is in progress
@@ -197,7 +197,7 @@ Common rules:
 
 ### 7.1 save_memory
 
-Description: "Saves a short note to the user's local memory store under a project. Each save is checked for secrets and prompt injection. Secrets are refused, and suspicious notes are flagged or held for the user's review. The writer is taken from the server configuration."
+Description: "Saves a short note to the user's local memory store under a project. Each save is checked for secrets and prompt injection. Secrets are refused, and suspicious notes are saved with a visible flag. The writer is taken from the server configuration."
 
 Input:
 
@@ -230,7 +230,7 @@ Output:
 }
 ```
 
-`searchable` is false for `review`. `commit` appears from phase 4, and is left out when git is missing (section 11.7). `warnings` (string array) appears only when non empty: `INDEX_STALE` (section 13), `GIT_UNAVAILABLE` (section 11.7), `DUPLICATE` or `SIMILAR` (below). A secret returns `SECRET_DETECTED` and nothing else (section 9.5). Exact duplicates within a project are not written twice (D-40): under the write lock, if the project already has an indexed note with the same body and the same tags, nothing is written and the result carries that note's `id`, `status` and `flags` with warning `DUPLICATE`. Near duplicates are stored; when an active or flagged note of 8 or more words closely matches up to 5 notes in the project, the result adds warning `SIMILAR` and their ids in `similar` (D-73). Saves held for review are always written.
+`searchable` is always true. `commit` appears from phase 4, and is left out when git is missing (section 11.7). `warnings` (string array) appears only when non empty: `INDEX_STALE` (section 13), `GIT_UNAVAILABLE` (section 11.7), `DUPLICATE` or `SIMILAR` (below). A secret returns `SECRET_DETECTED` and nothing else (section 9.5). Exact duplicates within a project are not written twice (D-40): under the write lock, if the project already has an indexed note with the same body and the same tags, nothing is written and the result carries that note's `id`, `status` and `flags` with warning `DUPLICATE`. Near duplicates are stored; when an active or flagged note of 8 or more words closely matches up to 5 notes in the project, the result adds warning `SIMILAR` and their ids in `similar` (D-73). Since D-84 no save is held: a note at the review cutoff is saved as `flagged`.
 
 ### 7.2 search_memory
 
@@ -481,7 +481,7 @@ Behavior:
 2. Phase 2 needs cutoffs before phase 3 builds the full set, so the Supervisor writes a small seed set at the start of phase 2 (D-49). Provisional cutoffs come from it, and phase 3 recalibrates.
 3. The labels `chat-token-spoofing` and `dangerous-shell` force `review` regardless of score (D-47). Every other label follows the score.
 4. No PII patterns in v1 (D-48): the email, SSN, credit card and phone rules in sensitive.ts are not used.
-5. Moving a file from `review/` into a project by hand does not make it searchable: the index time check (section 10.1) holds it out again. The user releases a held memory with `memoir approve <id>` (D-42), a CLI command and never a tool. It moves the file into its project with status `flagged`, keeping its flags and its original `writer`; commits it authored by `user` (the writer id reserved for this, D-29) as `approve(user): <id> to <project> [flagged]`; and records the id and body hash in `<store>/approvals.yaml`, so the 10.1 check caps the note at `flagged` instead of holding it again, until the body changes. Rejecting a held memory is deleting its file. `approvals.yaml`, like the `external` writer rule (D-29), can be faked by any program with file access, so the store must live outside coding agent workspaces (section 3 item 7).
+5. Moving a file from `review/` into a project by hand does not make it searchable: the index time check (section 10.1) holds it out again. The user releases a held memory with `memoir approve <id>` (D-42), a CLI command and never a tool. It moves the file into its project with status `flagged`, keeping its flags and its original `writer`; commits it authored by `user` (the writer id reserved for this, D-29) as `approve(user): <id> to <project> [flagged]`; and records the id and body hash in `<store>/approvals.yaml`. Since D-84 the 10.1 check keeps any note stored as `flagged` at `flagged`, so nothing reads `approvals.yaml` anymore. Rejecting a held memory is deleting its file. `approvals.yaml`, like the `external` writer rule (D-29), can be faked by any program with file access, so the store must live outside coding agent workspaces (section 3 item 7).
 
 ### 9.7 Port notes and imports
 
