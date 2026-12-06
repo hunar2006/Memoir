@@ -259,12 +259,13 @@ const GET_PROJECT_OUTPUT_SCHEMA = {
     brief: {
       type: "object" as const,
       additionalProperties: false,
-      required: ["id", "content", "writer", "created"],
+      required: ["id", "content", "writer", "created", "status"],
       properties: {
         id: { type: "string" },
         content: { type: "string" },
         writer: { type: "string" },
         created: { type: "string" },
+        status: { enum: ["active", "flagged"] },
       },
     },
     next_cursor: { type: ["string", "null"] },
