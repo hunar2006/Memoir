@@ -140,6 +140,17 @@ describe("memoir setup", () => {
     expect(out).toContain("Cursor: skipped");
   });
 
+  it("fills in an empty JSON config", async () => {
+    const dir = path.join(home, ".cursor");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, "mcp.json"), "");
+
+    expect(await run()).toBe(0);
+
+    const config = await readJson(path.join(dir, "mcp.json"));
+    expect(config.mcpServers.memoir.command).toBe(launch.command);
+  });
+
   it("writes nothing on --dry-run", async () => {
     await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
 
