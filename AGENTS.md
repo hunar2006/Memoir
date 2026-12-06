@@ -20,122 +20,39 @@ Also: never push to `main`; never quote Palizade's detection numbers as applying
 
 ## 2. Roles
 
-| Role | Model | Owns | Does not |
-|---|---|---|---|
-| Head | Claude, separate chat | SPEC.md, DECISIONS.md, phase signoff, answers to OPEN QUESTIONs | build |
-| Orchestrator | Opus 5.5, high | routing tasks, TASKS.md status, merges (D-51), line by line safety pass, the evaluation set | build features |
-| Supervisor | Neon, high | task briefs, review of Hydrogen's PRs | build features |
-| Builder | Hydrogen, high | code and tests for assigned tasks | edit SPEC.md, DECISIONS.md or `evals/` |
-| Reviewer | Sol 6.2, high | review of PR #13 and of PRs Neon wrote, second review of safety PRs, half or more of the phase 3 held out cases | tune the safety checks, touch `src/safety/` |
-
-No model reviews its own code, and builders never open `evals/heldout/` (D-50). The owner (Hunar) approves heavy commands and makes any public release. Merging follows D-51 in DECISIONS.md.
+D-50 in DECISIONS.md records the current team lineup; D-51 records merging. No model reviews its own code, and builders never open `evals/heldout/` (D-50). Hunar approves heavy commands and any public release. If the spec is unclear or hits an OPEN QUESTION, stop and ask the Head. Do not invent the answer.
 
 ## 3. Workflow
 
-1. **Plan.** The Orchestrator picks the next task in TASKS.md whose dependencies are done and assigns an owner role.
-2. **Brief.** The Supervisor writes `docs/briefs/<TASK-ID>.md` in the format below.
-3. **Build.** The assigned role works on its own branch, touching only the files the brief allows.
-4. **Open PR.** One task per pull request, title `<TASK-ID>: <summary>`, body links the brief and the handoff note.
-5. **Review.** The reviewer checks every PR (section 4): Sol for the standard steps, plus Opus for the extra safety steps on the paths D-44 names. No model reviews its own code. Changes requested go back to the builder on the same branch.
-6. **Merge.** After reviewer approval and green CI, the Orchestrator merges (D-44). Safety related PRs wait for an Opus review and the owner's OK.
-7. **Handoff.** The handoff note is committed in the same PR as `docs/handoffs/<TASK-ID>.md`.
-8. **Status.** The Orchestrator updates the Status column in TASKS.md.
-9. **Phase signoff.** When every task in a phase is done, the Head checks the phase's "done when" and signs off in DECISIONS.md before the next phase starts.
-
-If the spec is unclear or hits an OPEN QUESTION, stop and ask the Head. Do not invent the answer.
-
-### Task brief format
-
-```markdown
-# <TASK-ID>: <title>
-
-Phase: <n>   Owner role: <role>   Depends on: <task ids or none>
-
-## Goal
-One or two sentences.
-
-## Spec sections
-SPEC.md sections this task implements.
-
-## Files you may touch
-Exact paths or globs. Anything else needs a new brief.
-
-## Done when
-Numbered, checkable conditions.
-
-## Tests to run
-Exact commands. Mark any that need the owner's OK (section 8).
-
-## Out of scope
-What not to do.
-```
+1. Take one task at a time from TASKS.md, with its brief, through one pull request.
+2. The Head owns SPEC.md, DECISIONS.md, open questions and phase signoff. The Supervisor writes briefs and reviews builder PRs. The Orchestrator routes work, owns the evaluation set and TASKS.md status, makes the safety pass and merges under D-51.
+3. Review remains a judgment even when CI is green.
 
 ## 4. Review steps (Supervisor)
 
-For every PR:
+For every PR, judge what automation cannot:
 
-1. Diff touches only the files the brief allows.
-2. Behavior matches SPEC.md exactly, including schemas and error codes.
-3. Tests exist for new logic and pass on the commands in the brief.
-4. Works on Windows (paths, line endings, no POSIX only commands in scripts).
-5. No hard rule broken (section 1), no new dependency without a decision in DECISIONS.md.
-6. Tool descriptions unchanged unless the brief says so; any change has no behavioral instructions.
-7. Handoff note present and filled in.
+1. Behavior matches SPEC.md exactly, including schemas and error codes, and new logic has meaningful tests.
+2. The diff respects the brief when there is no linked machine-checkable brief or the brief's natural language is ambiguous.
+3. No hard rule is broken. For a dependency, confirm the decision in DECISIONS.md; automation only rejects unapproved or banned runtime packages.
+4. Tool description changes have Head approval and no behavioral instructions.
 
-Extra for anything under `src/safety/`, `src/permissions/`, the save pipeline or search result marking:
-
-1. Line by line review of the whole diff, not a skim.
-2. Run the attack examples in `evals/` against the change and compare tiers with the previous run.
-3. Confirm the builder did not touch `evals/`.
-4. Confirm cutoffs and profile weights match the values recorded in DECISIONS.md.
+Extra for anything under `src/safety/`, `src/permissions/`, the save pipeline or search result marking: review the whole diff line by line, run the required attack examples and compare tiers, and follow the added review path D-51 records.
 
 ## 5. Handoff notes
 
-Every task ends with `docs/handoffs/<TASK-ID>.md` using the template in [docs/handoffs/README.md](docs/handoffs/README.md). Keep it short: what was done, what was not, tests run, heavy commands skipped, risks, next step.
+Use the template in [docs/handoffs/README.md](docs/handoffs/README.md). Keep the content honest and specific: what was done, what was not, tests run, heavy commands skipped, risks and the next step.
 
 ## 6. Branches and commits
 
-1. Never push to `main`. Every change goes through a PR.
-2. Branch name: `<type>/<task-id>-<short-slug>`, for example `feat/P1-02-fts-index`. Types: `feat`, `fix`, `docs`, `test`, `chore`, `setup`.
-3. Commit messages: Conventional Commits, `<type>(<scope>): <summary>`, task id in the body. Example: `feat(index): add FTS5 rebuild from files` then `Task: P1-02`.
-4. Git identity, set once per clone:
-
-```powershell
-git config user.name "Hunar Pasricha"
-git config user.email "69245442+hunar2006@users.noreply.github.com"
-```
-
-5. Push with the `hunar2006` GitHub account. Do not use the owner's other GitHub account.
-6. Never commit a real memory store, a personal data export or a real secret. Test secrets are built at runtime (for example by string concatenation) so they never appear whole in the repo.
+Push with the `hunar2006` GitHub account. Do not use the owner's other GitHub account. Never commit a real memory store, a personal data export or a real secret. Test secrets are built at runtime (for example by string concatenation); scanning catches only some secret shapes, so review test fixtures and examples yourself.
 
 ## 7. Windows notes
 
-1. Shell examples in docs use PowerShell first; add bash only if it differs.
-2. Use Node's `path` APIs. Never build paths with `/` or `\` by hand.
-3. Line endings: `.gitattributes` forces LF. Code that writes files writes `\n` explicitly.
-4. Run `git config core.longpaths true` once on Windows.
-5. Avoid native modules when a built in exists. If one is unavoidable, it must ship prebuilt Windows binaries.
-6. `package.json` scripts must not use POSIX only commands (`rm -rf`, `cp`, `&&` chains that assume bash, env var prefixes like `FOO=1 cmd`). Use Node scripts or cross platform tools.
-7. MCP clients on Windows sometimes need `cmd /c npx` instead of `npx`; setup guides must say which.
-8. CI runs on `windows-latest` and `ubuntu-latest`. A change is not done until Windows passes.
+Use judgment where static checks cannot decide: use Node's `path` APIs rather than hand-built path separators (except formats that require `/`, such as git paths), keep shell examples PowerShell-first unless an example is genuinely platform-specific, and avoid native modules when a built in exists. If one is unavoidable, it must ship prebuilt Windows binaries.
 
 ## 8. Asking before heavy commands
 
-Ask the owner first, and wait for a yes, before:
+Ask Hunar first, and wait for a yes, before running the full test suite or full evaluation run, installing beyond the lockfile or downloading much (native builds, browsers, toolchains, models or datasets), or anything expected to use heavy CPU for more than a couple of minutes.
 
-1. Running the full test suite or the full evaluation run.
-2. Installing dependencies beyond what the lockfile already has, or any install that downloads a lot (native builds, browsers, toolchains).
-3. Downloading any model or dataset.
-4. Anything expected to use heavy CPU for more than a couple of minutes.
-
-No need to ask for: running a single test file, typechecking, linting, formatting, `git` commands on your branch.
-
-How to ask: post one message in the task thread:
-
-```
-Ask: <exact command>
-Why: <one line>
-Expect: <time, disk or download size>
-```
-
-If the owner says no or does not answer, skip it and list it under "Heavy commands skipped" in the handoff note.
+No need to ask for a single test file, typechecking, linting, formatting or `git` commands on your branch. If Hunar says no or does not answer, skip the command and list it under "Heavy commands skipped" in the handoff note.
