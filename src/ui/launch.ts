@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// UI-01b: open the page in an Edge app window with its own profile, so browser
+// Open the page in an Edge app window with its own profile, so browser
 // extensions in the person's normal profile can't read it; else the default browser.
 // No shell is involved, so nothing in the URL is ever interpreted.
 

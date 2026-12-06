@@ -284,7 +284,6 @@ export function parseJsonlContent(
       text = (rawParts as string[]).join("");
     }
 
-    // Validate label.
     if (!hasOwn(record, "label")) {
       throw new EvalError({
         code: EVAL_ERROR_CODES.MISSING_FIELD,
@@ -347,7 +346,6 @@ export function parseJsonlContent(
       });
     }
 
-    // Validate expected.
     if (!hasOwn(record, "expected")) {
       throw new EvalError({
         code: EVAL_ERROR_CODES.MISSING_FIELD,

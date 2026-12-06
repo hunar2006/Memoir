@@ -94,7 +94,6 @@ export interface EvalCutoffs {
 
 /**
  * SPEC 9.3 item 1: per-label weight overrides plus an imperative density cap.
- * Passed through to the real P2-03/P2-04 pure save scorer once available.
  */
 export interface MemoryProfile {
   readonly labelWeights?: Readonly<Record<string, number>>;

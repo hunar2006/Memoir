@@ -4,7 +4,8 @@ import { parse, stringify } from "yaml";
 import { writeFileAtomic } from "./files.js";
 import { isValidId } from "./id.js";
 
-// D-42: memories the user released from review with `memoir approve`. Tools never read this file.
+// D-42: memories the user released from review with `memoir approve`. Tools never read
+// this file, and since D-84 neither does the index; it is kept as a record.
 const APPROVALS_FILE_NAME = "approvals.yaml";
 const HASH_PATTERN = /^[0-9a-f]{64}$/u;
 

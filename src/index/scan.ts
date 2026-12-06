@@ -296,8 +296,8 @@ export function checkMemoryCandidate(
     return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
   }
   const computedStatus = classifyMemory(scored, safety.cutoffs);
-  // D-42: an approved body is capped at flagged instead of held again, until it changes.
-  // D-84: Memoir saves such notes as flagged; only an active note edited outside Memoir is held.
+  // D-42, D-84: a note marked flagged was saved or approved through Memoir, so a review
+  // score keeps it flagged. The same body marked active was edited outside Memoir: held.
   const approved = computedStatus === "review" && memory.status === "flagged";
   if (
     memory.status === "review" ||

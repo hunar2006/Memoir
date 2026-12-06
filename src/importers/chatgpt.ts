@@ -10,7 +10,7 @@ export const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024;
 export const MAX_ZIP_READ_BYTES = 256 * 1024 * 1024;
 
 /**
- * The "which entries become items" step (P4-03 stage 2, OQ-19). `wants` sees only the
+ * The "which entries become items" step (OQ-19). `wants` sees only the
  * entry name; `items` turns one selected entry's text into memory items.
  */
 export interface ZipSelection {

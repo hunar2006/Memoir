@@ -842,7 +842,7 @@ export class MemoryIndex {
   }
 
   // ---------------------------------------------------------------------------
-  // Modifying operations (caller owns the write lock in P1-04)
+  // Modifying operations (the caller holds the write lock)
   // ---------------------------------------------------------------------------
 
   async reconcile(): Promise<IndexSyncStats> {
@@ -1225,7 +1225,7 @@ export class MemoryIndex {
       return { results: [], truncated: false };
     }
 
-    // P2-10: rank against only the projects in scope, so notes outside it
+    // Rank against only the projects in scope, so notes outside it
     // cannot shift bm25 corpus statistics and leak through result order.
     const scoped = filter.project !== null || filter.projects !== null;
     const fts = scoped ? "scoped_fts" : "memories_fts";

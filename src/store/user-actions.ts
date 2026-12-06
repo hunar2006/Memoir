@@ -22,7 +22,7 @@ import type { MemoryFile } from "./types.js";
 import { formatCreated, isValidSlug } from "./validate.js";
 import { withWriteLock } from "./lock.js";
 
-// UI-01 (D-68): the one place user decisions on notes are carried out. `memoir approve`,
+// D-68: the one place user decisions on notes are carried out. `memoir approve`,
 // `memoir reject`, `memoir delete` and `memoir ui` all call these, always as `user`.
 
 export class UserActionError extends Error {

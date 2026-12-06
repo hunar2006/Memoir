@@ -9,7 +9,7 @@ import { readIndex } from "./context.js";
 
 const USAGE = 'usage: memoir instruct --project <slug|global> ["<text>"]';
 
-/** D-83: list or add the user's instructions for a project, or for every project via global. */
+/** D-83: list a project's instructions (and global's), or add one as the user. */
 export async function runInstructCommand(
   args: readonly string[],
   io: { out?: (t: string) => void; err?: (t: string) => void } = {},
