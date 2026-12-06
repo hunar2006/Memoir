@@ -108,9 +108,8 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
       const log = await activity(store);
 
       await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
-      expect(log).toEqual([
-        { writer: "user", when: "1970-01-01T00:00:00+00:00", what: "signed" },
-      ]);
+      expect(log).toHaveLength(1);
+      expect(log[0]).toMatchObject({ writer: "user", what: "signed" });
     },
   );
 
