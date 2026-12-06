@@ -2,7 +2,7 @@ import yauzl from "yauzl";
 import { ImportError } from "./run.js";
 
 // Caps on the user's own export (D-37). Exceeding any of them aborts the run before any write.
-// Revisit after P4-02 if a real export legitimately needs more.
+// Revisit when OQ-19 is decided, if a real export needs more.
 export const MAX_ZIP_ENTRIES = 10_000;
 /** Sum of the declared uncompressed sizes of every entry, read or not. */
 export const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024;
