@@ -201,7 +201,8 @@ async function configure(
     const same =
       target.format === "toml"
         ? current.replace(/\r\n/gu, "\n") === next
-        : isDeepStrictEqual(JSON.parse(current), JSON.parse(next));
+        : current.trim() !== "" &&
+          isDeepStrictEqual(JSON.parse(current), JSON.parse(next));
     if (same) return { outcome: "unchanged" };
   }
   if (!dryRun) {
