@@ -6,6 +6,12 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parsePermissions, permissionsFilePath } from "../permissions/index.js";
 import { resolveStorePath, writeFileAtomic } from "../store/index.js";
 import {
+  runPowerShell,
+  shortcutPaths,
+  shortcutScript,
+  type ScriptRunner,
+} from "./shortcut.js";
+import {
   currentLaunchCommand,
   type InitOptions,
   type LaunchCommand,
@@ -16,6 +22,7 @@ import {
 export interface SetupOptions extends InitOptions {
   readonly platform?: NodeJS.Platform;
   readonly launch?: LaunchCommand;
+  readonly runScript?: ScriptRunner;
 }
 
 interface ClientTarget {
@@ -455,6 +462,22 @@ export async function runSetup(
         `Session hook: ${verb} (${hook.file})${hook.detail ? `: ${hook.detail}` : ""}\n`,
       );
       if (hook.outcome === "skipped") failed = true;
+    }
+  }
+  if (platform === "win32") {
+    const lnks = shortcutPaths(homeDir, env);
+    if (lnks.length > 0) {
+      if (dryRun) stdout.write(`Memoir icon: would add (${lnks.join(", ")})\n`);
+      else
+        await (options?.runScript ?? runPowerShell)(
+          shortcutScript(launch, storePath, lnks),
+        ).then(
+          () =>
+            stdout.write(
+              "Memoir icon: added to the Start menu and desktop. Click it to open Memoir.\n",
+            ),
+          () => stdout.write("Memoir icon: skipped, run memoir ui instead\n"),
+        );
     }
   }
   if (restart.length > 0 && !dryRun) {

@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## Unreleased
+
+- On Windows, `memoir setup` adds a Memoir icon to the Start menu and desktop that opens the Memoir page with no PowerShell window.
+
+## 0.2.0 (2026-12-06)
 
 - New guide, docs/setup/other-apps.md: which apps can use Memoir, how to add another tool by hand, how to paste your context into web chats, and fixes when a tool does not see Memoir.
 - `memoir setup` names the ChatGPT desktop app next to Codex, since the app reads Codex's config, and says Memoir works in its Codex threads but not in normal online chats.
