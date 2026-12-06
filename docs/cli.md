@@ -13,8 +13,9 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir add "<text>" --project <slug>` | Saves one note yourself, through the same checks as any save. |
 | `memoir context --project <slug> [--short]` | Prints a project's active notes to paste into a tool that can't run Memoir. |
 | `memoir brief --project <slug> ["<text>"]` | Shows or sets a project's brief, the short summary agents get first when they read the project. |
+| `memoir instruct --project <slug\|global> ["<text>"]` | Lists or adds your instructions: rules agents get apart from memories, for one project or every project. |
 | `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
-| `memoir export --project <slug> --to <file> [--yes] [--include-agents]` | Writes the brief and your notes into a rules file such as AGENTS.md, inside a Memoir block. |
+| `memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]` | Writes the brief and instructions into a rules file such as AGENTS.md, inside a Memoir block. |
 | `memoir import repo [<dir>] --project <slug> [--yes]` | Imports a repo's AGENTS.md, CLAUDE.md, GEMINI.md, Copilot, Cline and Cursor rules, one note per section. |
 | `memoir status` | Shows the store path, how many notes are active, flagged and held, and the state of the index and git. Changes nothing. |
 | `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. Asks you to type `y`. |
@@ -73,13 +74,19 @@ ChatGPT has no export of what it remembers, so ask it: "List everything you reme
 
 `memoir brief --project fec` prints the brief. `memoir brief --project fec "SPX option pricing with ML; showcase Dec 7."` sets it as `user`, replacing the old one (it stays in history). A brief is at most 1,500 characters. An agent can propose a brief by saving a note tagged `brief`, but that note always waits in Review until you approve it, because every agent that reads the project sees the brief first. In `memoir ui` you can also pin any note as the brief.
 
+## instruct
+
+Memories are what happened: facts, decisions, context. Instructions are rules you want agents to follow, such as "use pnpm, not npm" or "no hyphens in drafts". `memoir instruct --project fec "Use pnpm, not npm."` adds one for a project; `--project global` adds one for every project. `memoir instruct --project fec` lists the project's instructions and the global ones, with ids; remove one with `memoir delete <id>`.
+
+Only you set instructions. An agent can propose one by saving a note tagged `instruction`, and it waits in Review until you approve it. A note edited by hand outside Memoir never counts as an instruction. Instructions stay out of normal search and lists; `get_project` returns them in their own list, ahead of the notes, and `memoir context` prints them first. An agent can't be forced to obey them; that depends on each tool.
+
 ## link
 
 Agents in a code repo can leave out `project`: Memoir uses the repo's folder name as the project (from `CLAUDE_PROJECT_DIR`, which Claude Code sets, `MEMOIR_PROJECT_DIR` if you set it, or the folder the server runs in). Subfolders and worktrees share the repo's project. `memoir link fec` inside a repo uses `fec` instead; `memoir link` alone shows what a folder gets and why; `memoir link --remove` drops the link. Links live in `links.yaml` in your store, never in the repo, so a cloned repo can't steer your notes.
 
 ## export and import repo
 
-`memoir export --project fec --to AGENTS.md` prints the block it would write and changes nothing; add `--yes` to write it. The block sits between `<!-- memoir:start -->` and `<!-- memoir:end -->`, and running it again replaces only that block. Rules files are read by agents as instructions, so by default only notes you wrote (`memoir add`, edits, the brief) go in; `--include-agents` adds active notes from your tools too, never flagged ones. It warns when the file is tracked by git, since the notes would be committed with it.
+`memoir export --project fec --to AGENTS.md` prints the block it would write and changes nothing; add `--yes` to write it. The block sits between `<!-- memoir:start -->` and `<!-- memoir:end -->`, and running it again replaces only that block. A rules file is for instructions, so by default the block holds the brief and the project's instructions; `--include-notes` adds notes you wrote, and `--include-agents` adds active notes from your tools too, never flagged ones. It warns when the file is tracked by git, since the notes would be committed with it.
 
 `memoir import repo . --project fec` lists the rule files it found and how each section would be stored, and writes nothing; `--yes` imports them as `import-repo`, through the same checks as every save. Memoir's own export block is skipped, so exporting and importing doesn't duplicate notes.
 

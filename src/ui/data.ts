@@ -232,6 +232,7 @@ export interface MemoryQuery {
   readonly project?: string;
   readonly writer?: string;
   readonly status?: "active" | "flagged";
+  readonly tag?: string;
   readonly query?: string;
   readonly cursor?: string;
 }
@@ -242,6 +243,7 @@ export interface MemoryList {
   readonly nextCursor: string | null;
   readonly projects: string[];
   readonly writers: string[];
+  readonly tags: string[];
   readonly total: number;
 }
 
@@ -252,16 +254,21 @@ export async function listMemories(
   const { state, value } = await withIndex(store, (index) => {
     const projects = index.listProjects();
     const writers = new Set<string>();
+    const tags = new Set<string>();
     let total = 0;
     for (const project of projects) {
       const s = index.getProjectSummary(project);
       s?.writers.forEach((w) => writers.add(w));
+      s?.tags.forEach((t) => tags.add(t));
       total += (s?.counts.active ?? 0) + (s?.counts.flagged ?? 0);
     }
+    // Totals count memories; instructions are kept apart (D-83).
+    total -= index.list({ tags: ["instruction"], limit: 500 }).items.length;
     const filter = {
       ...(query.project ? { project: query.project } : {}),
       ...(query.writer ? { writer: query.writer } : {}),
       ...(query.status ? { status: query.status } : {}),
+      ...(query.tag ? { tags: [query.tag] } : {}),
     };
     const result = query.query?.trim()
       ? {
@@ -279,6 +286,7 @@ export async function listMemories(
       nextCursor: result.nextCursor,
       projects,
       writers: [...writers].sort(),
+      tags: [...tags].sort(),
       total,
     };
   });
@@ -289,6 +297,7 @@ export async function listMemories(
         nextCursor: null,
         projects: [],
         writers: [],
+        tags: [],
         total: 0,
       }
     : { index: state, ...value };

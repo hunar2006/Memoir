@@ -7,7 +7,11 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { indexDir, indexFilePath, rebuildIndex } from "../../src/index/index.js";
+import {
+  indexDir,
+  indexFilePath,
+  rebuildIndex,
+} from "../../src/index/index.js";
 import {
   generateId,
   memoryFilePath,
@@ -888,7 +892,9 @@ describe("Index and lock lifecycle", () => {
       launchCli(store, undefined, ["other-command"]),
     ).output();
     expect(unknown).toMatchObject({ code: 1, stdout: "" });
-    expect(unknown.stderr).toContain("Usage: memoir [serve|reindex|setup|init|import|export|add|brief|context|link|approve|reject|delete|status|ui]");
+    expect(unknown.stderr).toContain(
+      "Usage: memoir [serve|reindex|setup|init|import|export|add|brief|instruct|context|link|approve|reject|delete|status|ui]",
+    );
     const help = await new Child(
       launchCli(store, undefined, ["--help"]),
     ).output();

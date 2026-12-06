@@ -11,10 +11,7 @@ import {
   formatClientSnippet,
   runInit,
 } from "../../src/cli/init.js";
-import {
-  createGitProcessState,
-  createStoreGit,
-} from "../../src/git/index.js";
+import { createGitProcessState, createStoreGit } from "../../src/git/index.js";
 import {
   PERMISSIONS_TEMPLATE_COMMENT,
   PermissionsLoader,
@@ -770,104 +767,112 @@ describe("memoir init CLI subprocess", () => {
 });
 
 // Windows real-git spawns take 1-4s each under parallel suite load.
-describe("memoir init git repository initialization", { timeout: 30_000 }, () => {
-  it("creates an isolated store git repository when git is present", async () => {
-    const store = path.join(tempRoot, "git-store");
-    const stdout = createMemoryStream();
-    const stderr = createMemoryStream();
+describe(
+  "memoir init git repository initialization",
+  { timeout: 30_000 },
+  () => {
+    it("creates an isolated store git repository when git is present", async () => {
+      const store = path.join(tempRoot, "git-store");
+      const stdout = createMemoryStream();
+      const stderr = createMemoryStream();
 
-    const code = await runInit(["--client", "claude-code"], {
-      env: { MEMOIR_HOME: store },
-      homeDir: tempRoot,
-      stdout: stdout.stream,
-      stderr: stderr.stream,
-    });
+      const code = await runInit(["--client", "claude-code"], {
+        env: { MEMOIR_HOME: store },
+        homeDir: tempRoot,
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+      });
 
-    expect(code).toBe(0);
-    expect(stderr.read()).toBe("");
-    expect((await fs.stat(path.join(store, ".git"))).isDirectory()).toBe(true);
-    const topLevel = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd: store,
-      encoding: "utf8",
-      windowsHide: true,
-    }).trim();
-    expect(await fs.realpath(topLevel)).toBe(await fs.realpath(store));
-
-    const git = (args: string[]) =>
-      execFileSync("git", args, {
+      expect(code).toBe(0);
+      expect(stderr.read()).toBe("");
+      expect((await fs.stat(path.join(store, ".git"))).isDirectory()).toBe(
+        true,
+      );
+      const topLevel = execFileSync("git", ["rev-parse", "--show-toplevel"], {
         cwd: store,
         encoding: "utf8",
         windowsHide: true,
       }).trim();
-    expect(git(["status", "--porcelain"])).toBe("");
-    expect(git(["log", "--format=%an|%s"])).toBe(
-      "user|init(user): store setup",
-    );
-    expect(git(["ls-files"]).split("\n").sort()).toEqual([
-      ".gitattributes",
-      ".gitignore",
-      "permissions.yaml",
-    ]);
-  });
+      expect(await fs.realpath(topLevel)).toBe(await fs.realpath(store));
 
-  it("still succeeds without creating .git when git is unavailable", async () => {
-    const store = path.join(tempRoot, "no-git-store");
-    const stdout = createMemoryStream();
-    const stderr = createMemoryStream();
-    const missingGit = createStoreGit({
-      gitExecutable: path.join(tempRoot, "missing-git-executable"),
-      processState: createGitProcessState(),
+      const git = (args: string[]) =>
+        execFileSync("git", args, {
+          cwd: store,
+          encoding: "utf8",
+          windowsHide: true,
+        }).trim();
+      expect(git(["status", "--porcelain"])).toBe("");
+      expect(git(["log", "--format=%an|%s"])).toBe(
+        "user|init(user): store setup",
+      );
+      expect(git(["ls-files"]).split("\n").sort()).toEqual([
+        ".gitattributes",
+        ".gitignore",
+        "permissions.yaml",
+      ]);
     });
 
-    const code = await runInit(["--client", "claude-code"], {
-      env: { MEMOIR_HOME: store },
-      homeDir: tempRoot,
-      stdout: stdout.stream,
-      stderr: stderr.stream,
-      git: missingGit,
+    it("still succeeds without creating .git when git is unavailable", async () => {
+      const store = path.join(tempRoot, "no-git-store");
+      const stdout = createMemoryStream();
+      const stderr = createMemoryStream();
+      const missingGit = createStoreGit({
+        gitExecutable: path.join(tempRoot, "missing-git-executable"),
+        processState: createGitProcessState(),
+      });
+
+      const code = await runInit(["--client", "claude-code"], {
+        env: { MEMOIR_HOME: store },
+        homeDir: tempRoot,
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        git: missingGit,
+      });
+
+      expect(code).toBe(0);
+      expect(stderr.read()).toBe("");
+      expect(stdout.read()).toContain(
+        `Created ${permissionsFilePath(store)}\n`,
+      );
+      expect((await fs.stat(permissionsFilePath(store))).isFile()).toBe(true);
+      await expect(fs.stat(path.join(store, ".git"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+
+      // Subprocess check with empty PATH also succeeds when git cannot be found.
+      const emptyPathStore = path.join(tempRoot, "empty-path-store");
+      const sub = await runCliSubprocess(["init", "--client", "codex"], {
+        MEMOIR_HOME: emptyPathStore,
+        PATH: path.join(tempRoot, "empty-bin"),
+        Path: path.join(tempRoot, "empty-bin"),
+      });
+      expect(sub.code).toBe(0);
+      expect(sub.stderr).toBe("");
+      await expect(
+        fs.stat(path.join(emptyPathStore, ".git")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
     });
 
-    expect(code).toBe(0);
-    expect(stderr.read()).toBe("");
-    expect(stdout.read()).toContain(`Created ${permissionsFilePath(store)}\n`);
-    expect((await fs.stat(permissionsFilePath(store))).isFile()).toBe(true);
-    await expect(fs.stat(path.join(store, ".git"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    it("fails with GIT_FAILED and cleans up permissions.yaml when git init fails", async () => {
+      const store = path.join(tempRoot, "broken-git-store");
+      await fs.mkdir(store, { recursive: true });
+      await fs.writeFile(path.join(store, ".git"), "not-a-directory", "utf8");
+      const stdout = createMemoryStream();
+      const stderr = createMemoryStream();
 
-    // Subprocess check with empty PATH also succeeds when git cannot be found.
-    const emptyPathStore = path.join(tempRoot, "empty-path-store");
-    const sub = await runCliSubprocess(["init", "--client", "codex"], {
-      MEMOIR_HOME: emptyPathStore,
-      PATH: path.join(tempRoot, "empty-bin"),
-      Path: path.join(tempRoot, "empty-bin"),
-    });
-    expect(sub.code).toBe(0);
-    expect(sub.stderr).toBe("");
-    await expect(
-      fs.stat(path.join(emptyPathStore, ".git")),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-  });
+      const code = await runInit(["--client", "claude-code"], {
+        env: { MEMOIR_HOME: store },
+        homeDir: tempRoot,
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+      });
 
-  it("fails with GIT_FAILED and cleans up permissions.yaml when git init fails", async () => {
-    const store = path.join(tempRoot, "broken-git-store");
-    await fs.mkdir(store, { recursive: true });
-    await fs.writeFile(path.join(store, ".git"), "not-a-directory", "utf8");
-    const stdout = createMemoryStream();
-    const stderr = createMemoryStream();
-
-    const code = await runInit(["--client", "claude-code"], {
-      env: { MEMOIR_HOME: store },
-      homeDir: tempRoot,
-      stdout: stdout.stream,
-      stderr: stderr.stream,
+      expect(code).toBe(1);
+      expect(stdout.read()).toBe("");
+      expect(stderr.read()).toContain("[memoir] GIT_FAILED:");
+      await expect(fs.stat(permissionsFilePath(store))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     });
-
-    expect(code).toBe(1);
-    expect(stdout.read()).toBe("");
-    expect(stderr.read()).toContain("[memoir] GIT_FAILED:");
-    await expect(fs.stat(permissionsFilePath(store))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  });
-});
+  },
+);

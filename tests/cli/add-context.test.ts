@@ -113,7 +113,9 @@ describe("memoir context", { timeout: 30_000 }, () => {
     await add("Survives the upgrade.");
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(path.join(store, ".index", "index.sqlite"));
-    db.prepare("UPDATE meta SET value = '2' WHERE key = 'schema_version'").run();
+    db.prepare(
+      "UPDATE meta SET value = '2' WHERE key = 'schema_version'",
+    ).run();
     db.close();
     const r = await context(["--project", "fec"]);
     expect(r.code).toBe(0);

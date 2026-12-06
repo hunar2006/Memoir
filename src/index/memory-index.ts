@@ -50,6 +50,7 @@ import {
   parseSqliteJsonStringArray,
   retrySqliteLocked,
   rowDigest,
+  NOT_INSTRUCTION,
   SUPERSEDED_BY_EXPR,
   selectSqliteTextAsBlob,
 } from "./schema.js";
@@ -297,6 +298,8 @@ function appendFilterClauses(
 
   // shortcut: cursors don't bind include_superseded; mixing modes across pages can skip notes.
   if (!filter.includeSuperseded) clauses.push(`${SUPERSEDED_BY_EXPR} IS NULL`);
+  // D-83: instructions are kept apart from memories unless asked for by tag.
+  if (!filter.tags?.includes("instruction")) clauses.push(NOT_INSTRUCTION);
 }
 
 function compareCodeUnitOrder(a: string, b: string): number {
@@ -1458,6 +1461,7 @@ export class MemoryIndex {
         const params: SQLInputValue[] = [options.project];
         if (options.includeSuperseded !== true)
           clauses.push(`${SUPERSEDED_BY_EXPR} IS NULL`);
+        clauses.push(NOT_INSTRUCTION);
         if (decodedCursor !== null) {
           clauses.push("(m.created < ? OR (m.created = ? AND m.id < ?))");
           params.push(

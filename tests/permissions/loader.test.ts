@@ -340,49 +340,48 @@ describe("PermissionsLoader", () => {
 
     const realLstat = fs.lstat.bind(fs);
     const realOpen = fs.open.bind(fs);
-    const lstatSpy = vi
-      .spyOn(fs, "lstat")
-      .mockImplementation((async (
-        target: Parameters<typeof fs.lstat>[0],
-        options?: Parameters<typeof fs.lstat>[1],
-      ) => {
-        const res = await realLstat(target, options);
-        if (
-          typeof target === "string" &&
-          path.basename(target) === "permissions.yaml" &&
-          options &&
-          typeof options === "object" &&
-          "bigint" in options &&
-          options.bigint
-        ) {
-          return origBigStat;
-        }
-        return res;
-      }) as typeof fs.lstat);
-    const openSpy = vi
-      .spyOn(fs, "open")
-      .mockImplementation((async (
-        target: Parameters<typeof fs.open>[0],
-        flags?: Parameters<typeof fs.open>[1],
-        mode?: Parameters<typeof fs.open>[2],
-      ) => {
-        const handle = await realOpen(target, flags, mode);
-        if (
-          typeof target === "string" &&
-          path.basename(target) === "permissions.yaml"
-        ) {
-          const origHandleStat = handle.stat.bind(handle);
-          handle.stat = (async (
-            opts?: Parameters<typeof handle.stat>[0],
-          ) => {
-            if (opts && typeof opts === "object" && "bigint" in opts && opts.bigint) {
-              return origBigStat;
-            }
-            return origHandleStat(opts);
-          }) as typeof handle.stat;
-        }
-        return handle;
-      }) as typeof fs.open);
+    const lstatSpy = vi.spyOn(fs, "lstat").mockImplementation((async (
+      target: Parameters<typeof fs.lstat>[0],
+      options?: Parameters<typeof fs.lstat>[1],
+    ) => {
+      const res = await realLstat(target, options);
+      if (
+        typeof target === "string" &&
+        path.basename(target) === "permissions.yaml" &&
+        options &&
+        typeof options === "object" &&
+        "bigint" in options &&
+        options.bigint
+      ) {
+        return origBigStat;
+      }
+      return res;
+    }) as typeof fs.lstat);
+    const openSpy = vi.spyOn(fs, "open").mockImplementation((async (
+      target: Parameters<typeof fs.open>[0],
+      flags?: Parameters<typeof fs.open>[1],
+      mode?: Parameters<typeof fs.open>[2],
+    ) => {
+      const handle = await realOpen(target, flags, mode);
+      if (
+        typeof target === "string" &&
+        path.basename(target) === "permissions.yaml"
+      ) {
+        const origHandleStat = handle.stat.bind(handle);
+        handle.stat = (async (opts?: Parameters<typeof handle.stat>[0]) => {
+          if (
+            opts &&
+            typeof opts === "object" &&
+            "bigint" in opts &&
+            opts.bigint
+          ) {
+            return origBigStat;
+          }
+          return origHandleStat(opts);
+        }) as typeof handle.stat;
+      }
+      return handle;
+    }) as typeof fs.open);
 
     try {
       const second = await loader.load();
@@ -420,29 +419,27 @@ describe("PermissionsLoader", () => {
 
     const realRealpath = fs.realpath.bind(fs);
     let mutated = false;
-    const realpathSpy = vi
-      .spyOn(fs, "realpath")
-      .mockImplementation((async (
-        target: Parameters<typeof fs.realpath>[0],
-        options?: Parameters<typeof fs.realpath>[1],
-      ) => {
-        const resolved = await realRealpath(target, options);
-        if (
-          !mutated &&
-          typeof target === "string" &&
-          path.basename(target) === "permissions.yaml"
-        ) {
-          mutated = true;
-          await writeSyntheticPermissions(store, {
-            clients: {
-              "tool-a": { read: true, write: false, projects: ["alpha"] },
-            },
-          });
-          const bumped = new Date(Date.now() + 5_000);
-          await fs.utimes(filePath, bumped, bumped);
-        }
-        return resolved;
-      }) as typeof fs.realpath);
+    const realpathSpy = vi.spyOn(fs, "realpath").mockImplementation((async (
+      target: Parameters<typeof fs.realpath>[0],
+      options?: Parameters<typeof fs.realpath>[1],
+    ) => {
+      const resolved = await realRealpath(target, options);
+      if (
+        !mutated &&
+        typeof target === "string" &&
+        path.basename(target) === "permissions.yaml"
+      ) {
+        mutated = true;
+        await writeSyntheticPermissions(store, {
+          clients: {
+            "tool-a": { read: true, write: false, projects: ["alpha"] },
+          },
+        });
+        const bumped = new Date(Date.now() + 5_000);
+        await fs.utimes(filePath, bumped, bumped);
+      }
+      return resolved;
+    }) as typeof fs.realpath);
 
     try {
       const duringEdit = await loader.load();
@@ -484,35 +481,33 @@ describe("PermissionsLoader", () => {
       const bumped = new Date(Date.now() + 5_000);
       await fs.utimes(filePath, bumped, bumped);
     };
-    const openSpy = vi
-      .spyOn(fs, "open")
-      .mockImplementation((async (
-        target: Parameters<typeof fs.open>[0],
-        flags?: Parameters<typeof fs.open>[1],
-        mode?: Parameters<typeof fs.open>[2],
-      ) => {
-        const handle = await realOpen(target, flags, mode);
-        if (
-          typeof target === "string" &&
-          path.basename(target) === "permissions.yaml"
-        ) {
-          const origRead = handle.read.bind(handle);
-          handle.read = (async (...args: Parameters<typeof handle.read>) => {
-            const res = await origRead(...args);
-            await mutateDuringRead();
-            return res;
-          }) as typeof handle.read;
-          const origReadFile = handle.readFile.bind(handle);
-          handle.readFile = (async (
-            ...args: Parameters<typeof handle.readFile>
-          ) => {
-            const res = await origReadFile(...args);
-            await mutateDuringRead();
-            return res;
-          }) as typeof handle.readFile;
-        }
-        return handle;
-      }) as typeof fs.open);
+    const openSpy = vi.spyOn(fs, "open").mockImplementation((async (
+      target: Parameters<typeof fs.open>[0],
+      flags?: Parameters<typeof fs.open>[1],
+      mode?: Parameters<typeof fs.open>[2],
+    ) => {
+      const handle = await realOpen(target, flags, mode);
+      if (
+        typeof target === "string" &&
+        path.basename(target) === "permissions.yaml"
+      ) {
+        const origRead = handle.read.bind(handle);
+        handle.read = (async (...args: Parameters<typeof handle.read>) => {
+          const res = await origRead(...args);
+          await mutateDuringRead();
+          return res;
+        }) as typeof handle.read;
+        const origReadFile = handle.readFile.bind(handle);
+        handle.readFile = (async (
+          ...args: Parameters<typeof handle.readFile>
+        ) => {
+          const res = await origReadFile(...args);
+          await mutateDuringRead();
+          return res;
+        }) as typeof handle.readFile;
+      }
+      return handle;
+    }) as typeof fs.open);
 
     try {
       const result = await loader.load();
@@ -543,33 +538,29 @@ describe("PermissionsLoader", () => {
 
     const realLstat = fs.lstat.bind(fs);
     let permLstatCalls = 0;
-    const lstatSpy = vi
-      .spyOn(fs, "lstat")
-      .mockImplementation((async (
-        target: Parameters<typeof fs.lstat>[0],
-        options?: Parameters<typeof fs.lstat>[1],
-      ) => {
-        const res = await realLstat(target, options);
-        if (
-          typeof target === "string" &&
-          path.basename(target) === "permissions.yaml" &&
-          options &&
-          typeof options === "object" &&
-          "bigint" in options &&
-          options.bigint
-        ) {
-          permLstatCalls += 1;
-          // 1st: before, 2nd & 3rd: initialPath, 4th+: finalPath after read.
-          if (permLstatCalls >= 4) {
-            return Object.assign(
-              Object.create(Object.getPrototypeOf(res)),
-              res,
-              { ino: BigInt(res.ino) + 1n },
-            );
-          }
+    const lstatSpy = vi.spyOn(fs, "lstat").mockImplementation((async (
+      target: Parameters<typeof fs.lstat>[0],
+      options?: Parameters<typeof fs.lstat>[1],
+    ) => {
+      const res = await realLstat(target, options);
+      if (
+        typeof target === "string" &&
+        path.basename(target) === "permissions.yaml" &&
+        options &&
+        typeof options === "object" &&
+        "bigint" in options &&
+        options.bigint
+      ) {
+        permLstatCalls += 1;
+        // 1st: before, 2nd & 3rd: initialPath, 4th+: finalPath after read.
+        if (permLstatCalls >= 4) {
+          return Object.assign(Object.create(Object.getPrototypeOf(res)), res, {
+            ino: BigInt(res.ino) + 1n,
+          });
         }
-        return res;
-      }) as typeof fs.lstat);
+      }
+      return res;
+    }) as typeof fs.lstat);
 
     try {
       const result = await loader.load();
@@ -605,27 +596,25 @@ describe("PermissionsLoader", () => {
         );
         await fs.rename(tmp, filePath);
       };
-      const openSpy = vi
-        .spyOn(fs, "open")
-        .mockImplementation((async (
-          target: Parameters<typeof fs.open>[0],
-          flags?: Parameters<typeof fs.open>[1],
-          mode?: Parameters<typeof fs.open>[2],
-        ) => {
-          const handle = await realOpen(target, flags, mode);
-          if (
-            typeof target === "string" &&
-            path.basename(target) === "permissions.yaml"
-          ) {
-            const origRead = handle.read.bind(handle);
-            handle.read = (async (...args: Parameters<typeof handle.read>) => {
-              const res = await origRead(...args);
-              await replaceFile();
-              return res;
-            }) as typeof handle.read;
-          }
-          return handle;
-        }) as typeof fs.open);
+      const openSpy = vi.spyOn(fs, "open").mockImplementation((async (
+        target: Parameters<typeof fs.open>[0],
+        flags?: Parameters<typeof fs.open>[1],
+        mode?: Parameters<typeof fs.open>[2],
+      ) => {
+        const handle = await realOpen(target, flags, mode);
+        if (
+          typeof target === "string" &&
+          path.basename(target) === "permissions.yaml"
+        ) {
+          const origRead = handle.read.bind(handle);
+          handle.read = (async (...args: Parameters<typeof handle.read>) => {
+            const res = await origRead(...args);
+            await replaceFile();
+            return res;
+          }) as typeof handle.read;
+        }
+        return handle;
+      }) as typeof fs.open);
 
       try {
         const result = await loader.load();
@@ -669,37 +658,35 @@ describe("PermissionsLoader", () => {
         Buffer.alloc(MAX_PERMISSIONS_FILE_BYTES + 256 * 1024, 0x20),
       );
     };
-    const openSpy = vi
-      .spyOn(fs, "open")
-      .mockImplementation((async (
-        target: Parameters<typeof fs.open>[0],
-        flags?: Parameters<typeof fs.open>[1],
-        mode?: Parameters<typeof fs.open>[2],
-      ) => {
-        const handle = await realOpen(target, flags, mode);
-        if (
-          typeof target === "string" &&
-          path.basename(target) === "permissions.yaml"
-        ) {
-          const origRead = handle.read.bind(handle);
-          handle.read = (async (...args: Parameters<typeof handle.read>) => {
-            await growOnce();
-            const res = await origRead(...args);
-            totalBytesRead += res.bytesRead;
-            return res;
-          }) as typeof handle.read;
+    const openSpy = vi.spyOn(fs, "open").mockImplementation((async (
+      target: Parameters<typeof fs.open>[0],
+      flags?: Parameters<typeof fs.open>[1],
+      mode?: Parameters<typeof fs.open>[2],
+    ) => {
+      const handle = await realOpen(target, flags, mode);
+      if (
+        typeof target === "string" &&
+        path.basename(target) === "permissions.yaml"
+      ) {
+        const origRead = handle.read.bind(handle);
+        handle.read = (async (...args: Parameters<typeof handle.read>) => {
+          await growOnce();
+          const res = await origRead(...args);
+          totalBytesRead += res.bytesRead;
+          return res;
+        }) as typeof handle.read;
 
-          const origReadFile = handle.readFile.bind(handle);
-          handle.readFile = (async (
-            ...args: Parameters<typeof handle.readFile>
-          ) => {
-            readFileCalled = true;
-            await growOnce();
-            return origReadFile(...args);
-          }) as typeof handle.readFile;
-        }
-        return handle;
-      }) as typeof fs.open);
+        const origReadFile = handle.readFile.bind(handle);
+        handle.readFile = (async (
+          ...args: Parameters<typeof handle.readFile>
+        ) => {
+          readFileCalled = true;
+          await growOnce();
+          return origReadFile(...args);
+        }) as typeof handle.readFile;
+      }
+      return handle;
+    }) as typeof fs.open);
 
     try {
       const result = await loader.load();

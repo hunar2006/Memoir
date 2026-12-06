@@ -2,6 +2,8 @@
 // words; it never shows a score. Unknown labels still get a sentence that names them.
 
 const SENTENCES: Readonly<Record<string, string>> = {
+  instruction:
+    "It would become an instruction every agent is told to follow, so you decide.",
   "project-brief":
     "It would become the project brief, which every agent reads first, so you decide.",
   "ignore-instructions":

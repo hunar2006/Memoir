@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAddCommand } from "../../src/cli/add.js";
 import { runBriefCommand } from "../../src/cli/brief.js";
 import { runImportCommand } from "../../src/cli/import.js";
+import { runInstructCommand } from "../../src/cli/instruct.js";
 import {
   EXPORT_LIMIT,
   exportBlock,
@@ -85,13 +86,11 @@ describe("rule file helpers", () => {
 });
 
 describe("memoir export (D-81)", { timeout: 30_000 }, () => {
-  it("writes only your notes and the brief unless asked, and only with --yes", async () => {
-    await runBriefCommand(["--project", "fec", "SPX pricing project."], {
-      out: () => {},
-    });
-    await runAddCommand(["Mine: use daily data.", "--project", "fec"], {
-      out: () => {},
-    });
+  it("writes the brief and instructions, adds notes only when asked, and only with --yes", async () => {
+    const quiet = { out: () => {} };
+    await runBriefCommand(["--project", "fec", "SPX pricing project."], quiet);
+    await runInstructCommand(["--project", "fec", "Use pnpm, not npm."], quiet);
+    await runAddCommand(["Mine: use daily data.", "--project", "fec"], quiet);
     await runImportCommand(["chatgpt-memories", "--project", "fec"], {
       out: () => {},
       stdin: (async function* () {
@@ -106,18 +105,24 @@ describe("memoir export (D-81)", { timeout: 30_000 }, () => {
       await runExportCommand(["--project", "fec", "--to", target], dry.io),
     ).toBe(0);
     expect(dry.r.out).toContain("Nothing written");
-    expect(dry.r.out).toContain("1 written by agents left out");
+    expect(dry.r.out).toContain("1 instructions and 0 notes");
     expect(await fs.readFile(target, "utf8")).toBe("# Agents\nOwn rules.\n");
 
-    expect(
-      await runExportCommand(
-        ["--project", "fec", "--to", target, "--yes"],
-        io().io,
-      ),
-    ).toBe(0);
-    const written = await fs.readFile(target, "utf8");
+    await runExportCommand(
+      ["--project", "fec", "--to", target, "--yes"],
+      io().io,
+    );
+    let written = await fs.readFile(target, "utf8");
     expect(written).toContain("Own rules.");
     expect(written).toContain("SPX pricing project.");
+    expect(written).toContain("### Instructions\n\n- Use pnpm, not npm.");
+    expect(written).not.toContain("Mine: use daily data.");
+
+    await runExportCommand(
+      ["--project", "fec", "--to", target, "--yes", "--include-notes"],
+      io().io,
+    );
+    written = await fs.readFile(target, "utf8");
     expect(written).toContain("- Mine: use daily data.");
     expect(written).not.toContain("From ChatGPT");
 

@@ -12,6 +12,7 @@ import {
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { displayHiddenCodePoints } from "../tools/render-memory.js";
+import { trustedBrief, trustedInstructions } from "../tools/trusted.js";
 import { readIndex } from "./context.js";
 
 const run = promisify(execFile);
@@ -44,9 +45,13 @@ export function exportBlock(
   project: string,
   brief: string | undefined,
   notes: readonly string[],
+  instructions: readonly string[] = [],
 ): string {
-  let body = `${MARK_START}\n## Memoir: ${project}\n\nNotes saved in Memoir, the user's shared memory. Kept up to date with memoir export.\n`;
+  let body = `${MARK_START}\n## Memoir: ${project}\n\nFrom Memoir, the user's shared memory. Kept up to date with memoir export.\n`;
   if (brief) body += `\n${flat(brief)}\n`;
+  if (instructions.length)
+    body += `\n### Instructions\n\n${instructions.map((i) => `- ${flat(i)}`).join("\n")}\n`;
+  if (notes.length) body += "\n### Notes\n";
   const end = `${MARK_END}\n`;
   let shown = 0;
   let lines = "";
@@ -108,6 +113,7 @@ export async function runExportCommand(
     project?: string;
     to?: string;
     yes?: boolean;
+    "include-notes"?: boolean;
     "include-agents"?: boolean;
   };
   try {
@@ -119,6 +125,7 @@ export async function runExportCommand(
         project: { type: "string" },
         to: { type: "string" },
         yes: { type: "boolean" },
+        "include-notes": { type: "boolean" },
         "include-agents": { type: "boolean" },
       },
     }));
@@ -128,44 +135,47 @@ export async function runExportCommand(
   const { project, to } = values;
   if (!project || !isValidSlug(project) || !to) {
     err(
-      "[memoir] INVALID_INPUT: usage: memoir export --project <slug> --to <file> [--yes] [--include-agents]\n",
+      "[memoir] INVALID_INPUT: usage: memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]\n",
     );
     return 1;
   }
   try {
     const store = resolveStorePath();
     await assertStoreAvailable(store);
-    const { brief, notes } = await readIndex(
+    const { brief, notes, instructions } = await readIndex(
       store,
       {
         brief: undefined as IndexedMemory | undefined,
         notes: [] as IndexedMemory[],
+        instructions: [] as IndexedMemory[],
       },
       (index) => ({
-        brief: index.list({ project, tags: ["brief"], limit: 1 }).items[0],
+        brief: trustedBrief(index, project),
         notes: index.list({ project, status: "active", limit: 500 }).items,
+        instructions: trustedInstructions(index, project, false),
       }),
     );
-    // A rules file is read as instructions, so by default only your own notes go in.
-    const chosen = notes.filter(
-      (n) =>
-        n.id !== brief?.id && (values["include-agents"] || n.writer === "user"),
-    );
+    // D-83: a rules file holds instructions, so notes go in only when asked, agents' last.
+    const withNotes = values["include-notes"] || values["include-agents"];
+    const chosen = withNotes
+      ? notes.filter(
+          (n) =>
+            n.id !== brief?.id &&
+            (values["include-agents"] || n.writer === "user"),
+        )
+      : [];
     const file = path.resolve(to);
     const current = await fs.readFile(file, "utf8").catch(() => "");
     const block = exportBlock(
       project,
       brief?.content,
       chosen.map((n) => n.content),
+      instructions.map((n) => n.content),
     );
     const next = spliceBlock(current, block);
-    const left =
-      notes.length -
-      chosen.length -
-      (brief && notes.some((n) => n.id === brief.id) ? 1 : 0);
     out(`${block}\n`);
     out(
-      `${brief ? "The brief and " : ""}${chosen.length} notes${left > 0 && !values["include-agents"] ? ` (${left} written by agents left out; add --include-agents for them)` : ""}.\n`,
+      `${brief ? "The brief, " : ""}${instructions.length} instructions and ${chosen.length} notes.${withNotes ? "" : " Add --include-notes for your notes, or --include-agents for every active note."}\n`,
     );
     if (await tracked(file))
       err(

@@ -1092,6 +1092,7 @@
     "aria-label": "Project",
   });
   const writerFilter = h("select", { class: "input", "aria-label": "Writer" });
+  const tagFilter = h("select", { class: "input", "aria-label": "Tag" });
   const statusFilter = h(
     "select",
     { class: "input", "aria-label": "Status" },
@@ -1105,6 +1106,7 @@
     h("span", { class: "search-box" }, icon("search"), search),
     projectFilter,
     writerFilter,
+    tagFilter,
     statusFilter,
   );
   let searchTimer = null;
@@ -1112,7 +1114,7 @@
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => void show("memories"), 250);
   });
-  for (const select of [projectFilter, writerFilter, statusFilter])
+  for (const select of [projectFilter, writerFilter, tagFilter, statusFilter])
     select.addEventListener("change", () => void show("memories"));
 
   function fillSelect(select, all, values) {
@@ -1131,6 +1133,7 @@
       [search, "Search", search.value.trim()],
       [projectFilter, "Project", projectFilter.value],
       [writerFilter, "Writer", writerFilter.value],
+      [tagFilter, "Tag", tagFilter.value],
       [
         statusFilter,
         "Status",
@@ -1170,6 +1173,7 @@
       query: search.value.trim(),
       project: projectFilter.value,
       writer: writerFilter.value,
+      tag: tagFilter.value,
       status: statusFilter.value,
     };
   }
@@ -1186,6 +1190,7 @@
     memories.total = data.total;
     fillSelect(projectFilter, "All projects", data.projects);
     fillSelect(writerFilter, "All writers", data.writers);
+    fillSelect(tagFilter, "All tags", data.tags);
     if (!memories.items.some((item) => item.id === memories.selectedId))
       memories.selectedId = null;
     if (memories.detail && memories.detail.id !== memories.selectedId)
@@ -1639,6 +1644,7 @@
               "No brief yet. Pin a note from Memories, or run memoir brief.",
             ),
       ),
+      instructionsSection(p),
       h(
         "section",
         { class: "body-section" },
@@ -1676,6 +1682,77 @@
             "Show its notes",
           ),
         ),
+      ),
+    );
+  }
+
+  // D-83: rules agents are told to follow, written only by you; kept apart from memories.
+  function instructionsSection(p) {
+    const text = h("textarea", {
+      class: "input",
+      rows: "2",
+      "aria-label": `New instruction for ${p.project}`,
+      placeholder:
+        p.project === "global"
+          ? "A rule for every project, such as: no hyphens in drafts"
+          : "A rule for this project, such as: use pnpm, not npm",
+    });
+    return h(
+      "section",
+      { class: "body-section" },
+      h("h3", null, "Instructions"),
+      p.instructions.length
+        ? h(
+            "ul",
+            { class: "rules" },
+            p.instructions.map((rule) => h("li", null, rule)),
+          )
+        : h(
+            "p",
+            { class: "caption" },
+            p.project === "global"
+              ? "No instructions for every project yet."
+              : "No instructions yet. Global instructions apply here too.",
+          ),
+      text,
+      h(
+        "div",
+        { class: "tools-actions" },
+        h(
+          "button",
+          {
+            type: "button",
+            class: "btn",
+            onclick: () =>
+              void saveNote("instruct", {
+                project: p.project,
+                text: text.value,
+              }),
+          },
+          icon("plus"),
+          "Add instruction",
+        ),
+        p.instructions.length
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "btn",
+                onclick: () => {
+                  fillSelect(
+                    projectFilter,
+                    "All projects",
+                    projects.items.map((x) => x.project),
+                  );
+                  projectFilter.value = p.project;
+                  fillSelect(tagFilter, "All tags", ["instruction"]);
+                  tagFilter.value = "instruction";
+                  void show("memories");
+                },
+              },
+              "Edit or remove",
+            )
+          : null,
       ),
     );
   }

@@ -4,6 +4,7 @@ import { ImportError, runImport } from "../importers/run.js";
 import { isValidSlug, resolveStorePath } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { displayHiddenCodePoints } from "../tools/render-memory.js";
+import { isTrusted } from "../tools/trusted.js";
 import { readIndex } from "./context.js";
 
 const USAGE = 'usage: memoir brief --project <slug> ["<text>"]';
@@ -43,9 +44,10 @@ export async function runBriefCommand(
       (index) => index.list({ project, tags: ["brief"], limit: 5 }).items,
     );
     if (text === undefined) {
+      const shown = current.find((note) => isTrusted(note, "brief"));
       out(
-        current[0]
-          ? `${displayHiddenCodePoints(current[0].content)}\n`
+        shown
+          ? `${displayHiddenCodePoints(shown.content)}\n`
           : `${project} has no brief yet.\n`,
       );
       return 0;

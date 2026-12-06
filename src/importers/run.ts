@@ -17,10 +17,7 @@ import {
 import { withWriteLock } from "../store/lock.js";
 
 export type ImporterWriter =
-  | "import-claude"
-  | "import-chatgpt"
-  | "import-repo"
-  | "user";
+  "import-claude" | "import-chatgpt" | "import-repo" | "user";
 
 /** One note to write; a plain string is a note with no tags. */
 export interface ImportItem {
@@ -65,9 +62,10 @@ type Planned =
 function plan(raw: string | ImportItem): Planned {
   const item = typeof raw === "string" ? { text: raw } : raw;
   const tags = [...(item.tags ?? [])];
-  const limit = tags.includes("brief")
-    ? MAX_BRIEF_CODE_POINTS
-    : MAX_BODY_CODE_POINTS;
+  const limit =
+    tags.includes("brief") || tags.includes("instruction")
+      ? MAX_BRIEF_CODE_POINTS
+      : MAX_BODY_CODE_POINTS;
   if (countCodePoints(item.text) > limit)
     return { tier: "refused", reason: "CONTENT_TOO_LARGE" };
   const scored = scoreMemory({
