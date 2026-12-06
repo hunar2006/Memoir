@@ -83,6 +83,37 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
     expect(log[0]).toMatchObject({ writer: "user" });
   });
 
+  it.skipIf(process.platform === "win32")(
+    "lists activity without running a program named in the store's git config",
+    async () => {
+      const marker = path.join(store, "ran");
+      const program = path.join(store, "fake-gpg.sh");
+      await fs.writeFile(program, `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, {
+        mode: 0o755,
+      });
+      const sh = (args: string[], input = "") =>
+        execFileSync("git", ["-C", store, ...args], {
+          encoding: "utf8",
+          input,
+        }).trim();
+      sh(["config", "log.showSignature", "true"]);
+      sh(["config", "gpg.program", program]);
+      const tree = sh(["mktree"]);
+      const commit = sh(
+        ["hash-object", "-t", "commit", "-w", "--stdin"],
+        `tree ${tree}\nauthor user <user@memoir> 0 +0000\ncommitter user <user@memoir> 0 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n -----END PGP SIGNATURE-----\n\nsigned\n`,
+      );
+      sh(["update-ref", "HEAD", commit]);
+
+      const log = await activity(store);
+
+      await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(log).toEqual([
+        { writer: "user", when: "1970-01-01T00:00:00+00:00", what: "signed" },
+      ]);
+    },
+  );
+
   it("refuses a secret and reports duplicates", async () => {
     await runAddCommand(["Plain fact.", "--project", "p"], { out: () => {} });
     expect(await addNote(store, git, "p", "Plain fact.")).toEqual({

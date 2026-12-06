@@ -201,7 +201,15 @@ export async function activity(store: string): Promise<ActivityRow[]> {
   try {
     const { stdout } = await run(
       "git",
-      ["-C", store, "log", "-n", "60", "--format=%an%x1f%aI%x1f%s"],
+      [
+        "-C",
+        store,
+        "log",
+        "--no-show-signature",
+        "-n",
+        "60",
+        "--format=%an%x1f%aI%x1f%s",
+      ],
       { timeout: 5000, windowsHide: true, maxBuffer: 1 << 20 },
     );
     return stdout
