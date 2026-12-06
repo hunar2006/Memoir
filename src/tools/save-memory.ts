@@ -3,7 +3,9 @@ import { GIT_FAILURE_REASONS, type GitCommitResult } from "../git/index.js";
 import type { MemoryIndex } from "../index/index.js";
 import { canReadProject, canWriteProject } from "../permissions/index.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
+import { MAX_BRIEF_CODE_POINTS } from "../importers/run.js";
 import {
+  countCodePoints,
   formatCreated,
   generateId,
   projectDir,
@@ -97,7 +99,15 @@ export async function saveMemory(
     throw new ToolError("SECRET_DETECTED", scored.secretLabels);
   const { body } = scored;
   if (body.length === 0) throw new ToolError("INVALID_INPUT");
-  const status = classifyMemory(scored, safety.cutoffs);
+  const isBrief = tags.includes("brief");
+  if (isBrief && countCodePoints(input.content) > MAX_BRIEF_CODE_POINTS)
+    throw new ToolError(
+      "CONTENT_TOO_LARGE",
+      undefined,
+      "A project brief is at most 1,500 characters.",
+    );
+  // D-76: every agent sees the brief first, so only the user can make one live.
+  const status = isBrief ? "review" : classifyMemory(scored, safety.cutoffs);
   // D-57: a duplicate hit would reveal notes to a client that cannot read the project.
   const checkDuplicates = canReadProject(permission, input.project);
   if (input.supersedes && !checkDuplicates)
@@ -185,7 +195,14 @@ export async function saveMemory(
           created: formatCreated(new Date()),
           status,
           body,
-          ...(status === "active" ? {} : { flags: [...scored.labels] }),
+          ...(status === "active"
+            ? {}
+            : {
+                flags: [
+                  ...(isBrief ? ["project-brief"] : []),
+                  ...scored.labels,
+                ],
+              }),
           ...(supersedes.length > 0 ? { supersedes } : {}),
           ...stamp,
         };

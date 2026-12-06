@@ -196,6 +196,39 @@ describe("memoir setup", () => {
     await fs.stat(path.join(home, ".agents", "skills", "memoir", "SKILL.md"));
   });
 
+  it("adds the session hook to Claude Code settings only with --hooks, keeping other hooks", async () => {
+    const claude = path.join(home, ".claude");
+    await fs.mkdir(claude, { recursive: true });
+    const settingsFile = path.join(claude, "settings.json");
+    await fs.writeFile(
+      settingsFile,
+      JSON.stringify({
+        model: "opus",
+        hooks: {
+          SessionStart: [{ hooks: [{ type: "command", command: "echo hi" }] }],
+        },
+      }),
+    );
+    expect(await run()).toBe(0);
+    expect(out).not.toContain("Session hook");
+
+    expect(await run(["--hooks"])).toBe(0);
+    expect(out).toContain(`Session hook: updated (${settingsFile})`);
+    const settings = JSON.parse(await fs.readFile(settingsFile, "utf8")) as {
+      model: string;
+      hooks: { SessionStart: { hooks: { command: string }[] }[] };
+    };
+    expect(settings.model).toBe("opus");
+    expect(settings.hooks.SessionStart).toHaveLength(2);
+    expect(settings.hooks.SessionStart[1]!.hooks[0]!.command).toBe(
+      `"${launch.command}" "${launch.args[0]}" "context" "--hook" "--home" "${store}"`,
+    );
+    await fs.stat(`${settingsFile}.memoir-backup`);
+
+    expect(await run(["--hooks"])).toBe(0);
+    expect(out).toContain("Session hook: already set");
+  });
+
   it("skips the skill with --no-skill", async () => {
     await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
     expect(await run(["--no-skill"])).toBe(0);

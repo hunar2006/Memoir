@@ -240,6 +240,17 @@ const GET_PROJECT_OUTPUT_SCHEMA = {
     writers: { type: "array", items: { type: "string" } },
     tags: { type: "array", items: { type: "string" } },
     memories: { type: "array", items: MEMORY_RECORD_OUTPUT_SCHEMA },
+    brief: {
+      type: "object" as const,
+      additionalProperties: false,
+      required: ["id", "content", "writer", "created"],
+      properties: {
+        id: { type: "string" },
+        content: { type: "string" },
+        writer: { type: "string" },
+        created: { type: "string" },
+      },
+    },
     next_cursor: { type: ["string", "null"] },
   },
 };

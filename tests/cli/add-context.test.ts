@@ -101,7 +101,7 @@ describe("memoir context", { timeout: 30_000 }, () => {
 
     const r = await context(["--project", "fec"]);
     expect(r.code).toBe(0);
-    expect(r.out.startsWith(`${MEMORY_NOTICE}\nProject fec`)).toBe(true);
+    expect(r.out.startsWith(`${MEMORY_NOTICE}\nProject fec.`)).toBe(true);
     expect(r.out).toContain(
       "- We price SPX options with a gradient boosted model. (user, ",
     );
