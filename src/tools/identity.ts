@@ -4,6 +4,7 @@ import { ToolError } from "./errors.js";
 const reservedClients = new Set([
   "import-chatgpt",
   "import-claude",
+  "import-repo",
   "external",
   "user",
 ]);

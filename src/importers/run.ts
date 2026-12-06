@@ -16,7 +16,11 @@ import {
 } from "../store/index.js";
 import { withWriteLock } from "../store/lock.js";
 
-export type ImporterWriter = "import-claude" | "import-chatgpt" | "user";
+export type ImporterWriter =
+  | "import-claude"
+  | "import-chatgpt"
+  | "import-repo"
+  | "user";
 
 /** One note to write; a plain string is a note with no tags. */
 export interface ImportItem {

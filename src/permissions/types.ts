@@ -5,6 +5,7 @@ export const MAX_PERMISSIONS_FILE_BYTES = 1024 * 1024;
 export const RESERVED_CLIENT_IDS: ReadonlySet<string> = new Set([
   "import-chatgpt",
   "import-claude",
+  "import-repo",
   "external",
   "user",
 ]);

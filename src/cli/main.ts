@@ -8,7 +8,7 @@ silenceSqliteExperimentalWarning();
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
 
-const HELP = `Usage: memoir [serve|reindex|setup|init|import|add|brief|context|link|approve|reject|delete|status|ui]
+const HELP = `Usage: memoir [serve|reindex|setup|init|import|export|add|brief|context|link|approve|reject|delete|status|ui]
 
   setup            Create the store and connect Claude, Cursor and Codex
   status           Show the store, memory counts, index and git
@@ -22,6 +22,8 @@ const HELP = `Usage: memoir [serve|reindex|setup|init|import|add|brief|context|l
   link [<name>]    Tie this folder to a project, or show which one it gets
   import claude    Import pasted Claude memory text, one memory per line
   import chatgpt-memories  Import pasted ChatGPT memory text the same way
+  import repo      Import a repo's AGENTS.md, CLAUDE.md and Cursor rules
+  export           Write a project's notes into a rules file like AGENTS.md
   reindex          Rebuild the search index from the note files
   init             Create the store without connecting any tools
   serve            Run the MCP server (your AI tools start this)
@@ -92,6 +94,9 @@ try {
   } else if (command === "context") {
     const { runContextCommand } = await import("./context.js");
     process.exitCode = await runContextCommand(args.slice(1));
+  } else if (command === "export") {
+    const { runExportCommand } = await import("./rules.js");
+    process.exitCode = await runExportCommand(args.slice(1));
   } else if (command === "brief") {
     const { runBriefCommand } = await import("./brief.js");
     process.exitCode = await runBriefCommand(args.slice(1));
