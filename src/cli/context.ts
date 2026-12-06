@@ -1,14 +1,18 @@
 import fs from "node:fs/promises";
 import { parseArgs } from "node:util";
+import { createStoreGit } from "../git/index.js";
 import {
   indexFilePath,
   openIndex,
+  rebuildIndex,
   type IndexedMemory,
   type MemoryIndex,
 } from "../index/index.js";
+import { withWriteLock } from "../store/lock.js";
 import {
   detectProject,
   isValidSlug,
+  projectsDir,
   resolveStorePath,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
@@ -24,7 +28,26 @@ const HANDOFF_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const USAGE =
   "usage: memoir context --project <slug> [--short] | memoir context --hook";
 
-/** Runs `fn` on a read only index, or returns `empty` when the store has none yet. */
+/**
+ * Opens the index read only. A missing or outdated one (an older schema after an
+ * upgrade) is rebuilt from the files first, under the write lock.
+ */
+export async function openReadableIndex(store: string): Promise<MemoryIndex> {
+  try {
+    return await openIndex(store, { mode: "readonly" });
+  } catch {
+    await withWriteLock(store, async (lock) => {
+      await lock.assertHeld();
+      await rebuildIndex(store, {
+        git: createStoreGit({ stderr: () => {} }),
+        assertWriteLock: () => lock.assertHeld(),
+      });
+    });
+    return openIndex(store, { mode: "readonly" });
+  }
+}
+
+/** Runs `fn` on a read only index, or returns `empty` when the store has no notes yet. */
 export async function readIndex<T>(
   store: string,
   empty: T,
@@ -34,8 +57,12 @@ export async function readIndex<T>(
     () => true,
     () => false,
   );
-  if (!exists) return empty;
-  const index = await openIndex(store, { mode: "readonly" });
+  const hasNotes = await fs.readdir(projectsDir(store)).then(
+    (names) => names.length > 0,
+    () => false,
+  );
+  if (!exists && !hasNotes) return empty;
+  const index = await openReadableIndex(store);
   try {
     return fn(index);
   } finally {

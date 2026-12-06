@@ -1,0 +1,94 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runAddCommand } from "../../src/cli/add.js";
+import { createStoreGit } from "../../src/git/index.js";
+import { readStoredNote } from "../../src/store/user-actions.js";
+import {
+  activity,
+  addNote,
+  editNote,
+  listProjectRows,
+  pinNote,
+  projectContextText,
+} from "../../src/ui/projects.js";
+
+let store: string;
+const git = createStoreGit();
+
+beforeEach(async () => {
+  store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-uiproj-"));
+  await fs.mkdir(path.join(store, "projects"));
+  await fs.mkdir(path.join(store, "review"));
+  execFileSync("git", ["-C", store, "init", "-q"]);
+  vi.stubEnv("MEMOIR_HOME", store);
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await fs.rm(store, { recursive: true, force: true });
+});
+
+const firstId = async (project: string) => {
+  const rows = await fs.readdir(path.join(store, "projects", project));
+  return rows.map((f) => f.replace(/\.md$/u, ""));
+};
+
+describe("UI projects (D-80)", { timeout: 60_000 }, () => {
+  it("adds, edits as a replacement, pins as brief, and lists it all", async () => {
+    expect(await addNote(store, git, "fec", "We use daily SPX data.")).toEqual({
+      outcome: "saved",
+    });
+    const [id] = await firstId("fec");
+    const note = await readStoredNote(store, id!);
+
+    await expect(
+      editNote(store, git, id!, "0".repeat(64), "stale edit"),
+    ).rejects.toThrow("changed since you opened it");
+    expect(
+      await editNote(
+        store,
+        git,
+        id!,
+        note.bodySha256,
+        "We use daily and weekly SPX data.",
+      ),
+    ).toEqual({ outcome: "saved" });
+
+    let rows = await listProjectRows(store);
+    expect(rows).toEqual([
+      expect.objectContaining({ project: "fec", active: 2, brief: null }),
+    ]);
+    let text = await projectContextText(store, "fec");
+    expect(text.full).toContain("We use daily and weekly SPX data.");
+    expect(text.full).not.toContain("- We use daily SPX data.");
+
+    const ids = await firstId("fec");
+    const edited = ids.find((x) => x !== id)!;
+    const editedNote = await readStoredNote(store, edited);
+    expect(await pinNote(store, git, edited, editedNote.bodySha256)).toEqual({
+      outcome: "saved",
+    });
+    rows = await listProjectRows(store);
+    expect(rows[0]!.brief).toBe("We use daily and weekly SPX data.");
+    text = await projectContextText(store, "fec");
+    expect(text.short.length).toBeLessThanOrEqual(1500);
+    expect(text.full).toContain("Brief (user):");
+
+    const log = await activity(store);
+    expect(log.length).toBeGreaterThanOrEqual(3);
+    expect(log[0]).toMatchObject({ writer: "user" });
+  });
+
+  it("refuses a secret and reports duplicates", async () => {
+    await runAddCommand(["Plain fact.", "--project", "p"], { out: () => {} });
+    expect(await addNote(store, git, "p", "Plain fact.")).toEqual({
+      outcome: "duplicate",
+    });
+    await expect(
+      addNote(store, git, "p", "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"),
+    ).rejects.toThrow("Not saved");
+  });
+});

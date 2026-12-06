@@ -50,6 +50,40 @@
   // Line icons from Lucide (ISC license, ui/LICENSE-lucide.txt), copied as shapes so
   // nothing loads at runtime. Drawn in currentColor; always decorative.
   const ICONS = {
+    pencil: [
+      [
+        "path",
+        {
+          d: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+        },
+      ],
+      ["path", { d: "m15 5 4 4" }],
+    ],
+    pin: [
+      ["path", { d: "M12 17v5" }],
+      [
+        "path",
+        {
+          d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+        },
+      ],
+    ],
+    copy: [
+      ["rect", { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" }],
+      [
+        "path",
+        { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" },
+      ],
+    ],
+    plus: [
+      ["path", { d: "M5 12h14" }],
+      ["path", { d: "M12 5v14" }],
+    ],
+    history: [
+      ["path", { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }],
+      ["path", { d: "M3 3v5h5" }],
+      ["path", { d: "M12 7v5l4 2" }],
+    ],
     window: [
       ["rect", { x: "2", y: "4", width: "20", height: "16", rx: "2" }],
       ["path", { d: "M14 4v4" }],
@@ -342,6 +376,18 @@
       icon("library"),
       "Memories",
     ),
+    projects: h(
+      "button",
+      { type: "button", class: "tab", onclick: () => show("projects") },
+      icon("folder"),
+      "Projects",
+    ),
+    activity: h(
+      "button",
+      { type: "button", class: "tab", onclick: () => show("activity") },
+      icon("history"),
+      "Activity",
+    ),
     tools: h(
       "button",
       { type: "button", class: "tab", onclick: () => show("tools") },
@@ -463,6 +509,8 @@
     try {
       if (name === "review") await loadReview();
       else if (name === "memories") await loadMemories(false);
+      else if (name === "projects") await loadProjects();
+      else if (name === "activity") await loadActivity();
       else await loadTools();
     } catch (error) {
       if (!closed) say(errorText(error), "error");
@@ -1028,6 +1076,7 @@
     total: 0,
     selectedId: null,
     detail: null,
+    editing: null,
   };
   const search = h("input", {
     type: "search",
@@ -1228,6 +1277,26 @@
             { class: "actions" },
             h(
               "button",
+              {
+                type: "button",
+                class: "btn",
+                onclick: () => {
+                  memories.editing = d.id;
+                  drawMemories();
+                  main.querySelector?.(".editor")?.focus?.();
+                },
+              },
+              icon("pencil"),
+              "Edit",
+            ),
+            h(
+              "button",
+              { type: "button", class: "btn", onclick: () => askPin(d) },
+              icon("pin"),
+              "Pin as brief…",
+            ),
+            h(
+              "button",
               { type: "button", class: "btn", onclick: () => askDelete(d) },
               icon("trash"),
               "Delete…",
@@ -1248,8 +1317,90 @@
             ),
           )
         : null,
-      bodyBlock(d, false),
+      memories.editing === d.id ? editorBlock(d) : bodyBlock(d, false),
     );
+  }
+
+  // D-80: an edit saves a new note by you that replaces this one; the file never changes.
+  function editorBlock(d) {
+    const text = h("textarea", {
+      class: "input editor",
+      rows: "8",
+      "aria-label": "New text",
+    });
+    text.value = d.body.map((part) => part.text).join("");
+    const cancel = () => {
+      memories.editing = null;
+      drawMemories();
+    };
+    return h(
+      "section",
+      { class: "body-section" },
+      h("h3", null, "Edit"),
+      h(
+        "p",
+        { class: "caption" },
+        "Saving keeps the old note in history and shows yours instead.",
+      ),
+      text,
+      h(
+        "div",
+        { class: "dialog-actions" },
+        h(
+          "button",
+          { type: "button", class: "btn", onclick: cancel },
+          "Cancel",
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            class: "btn primary",
+            onclick: () =>
+              void saveNote("edit", {
+                id: d.id,
+                bodySha256: d.bodySha256,
+                text: text.value,
+              }),
+          },
+          "Save",
+        ),
+      ),
+    );
+  }
+
+  function askPin(d) {
+    dialog.ask(
+      "Make this the project brief?",
+      `Every agent reads the brief of ${d.project} first. This replaces its current brief.`,
+      "Pin as brief",
+      () => saveNote("pin", { id: d.id, bodySha256: d.bodySha256 }),
+    );
+  }
+
+  const OUTCOMES = {
+    saved: "Saved.",
+    flagged: "Saved as flagged, since a safety check matched.",
+    held: "Held for review, since it looks like an attack. See Review.",
+    duplicate: "That note already exists.",
+  };
+
+  async function saveNote(kind, body) {
+    if (busy) return;
+    busy = true;
+    try {
+      const result = await call(`/api/${kind}`, body);
+      busy = false;
+      memories.editing = null;
+      memories.selectedId = null;
+      memories.detail = null;
+      await refreshOverview().catch(() => {});
+      await show(view);
+      say(OUTCOMES[result.outcome] ?? "Saved.", "done");
+    } catch (error) {
+      busy = false;
+      if (!closed) say(errorText(error), "error");
+    }
   }
 
   function drawMemories() {
@@ -1348,6 +1499,270 @@
       filters,
       activeChips(),
       body,
+    );
+  }
+
+  // ---------- Projects ----------
+
+  const projects = { items: [], selectedId: null, context: null };
+
+  async function loadProjects() {
+    const result = await call("/api/projects");
+    if (view !== "projects") return;
+    projects.items = result.items.map((p) => ({ ...p, id: p.project }));
+    if (!projects.items.some((p) => p.id === projects.selectedId))
+      projects.selectedId = projects.items[0]?.id ?? null;
+    drawProjects();
+  }
+
+  function openProject(item) {
+    projects.selectedId = item.id;
+    drawProjects();
+    focusDetail();
+  }
+
+  function projectRow(p) {
+    return [
+      h("span", { class: "row-line" }, h("bdi", null, p.project)),
+      h(
+        "span",
+        { class: "row-meta" },
+        count(p.active + p.flagged, "note", "notes"),
+        p.lastWrite ? h("span", { class: "when" }, when(p.lastWrite)) : null,
+        p.brief ? h("span", null, "Has a brief") : null,
+      ),
+    ];
+  }
+
+  async function copyContext(project, which, button) {
+    try {
+      const text = await call("/api/projects/context", { project });
+      await navigator.clipboard.writeText(text[which]);
+      say(
+        which === "short"
+          ? "Copied the short version. It fits ChatGPT's custom instructions."
+          : "Copied. Paste it into ChatGPT, claude.ai or a project's instructions.",
+        "done",
+      );
+    } catch (error) {
+      if (!closed) say(errorText(error), "error");
+    }
+    button.focus?.();
+  }
+
+  function projectDetail(p) {
+    const text = h("textarea", {
+      class: "input",
+      rows: "3",
+      "aria-label": `New note for ${p.project}`,
+      placeholder: "Something every tool should know about this project",
+    });
+    const copy = h(
+      "button",
+      {
+        type: "button",
+        class: "btn",
+        onclick: () => void copyContext(p.project, "full", copy),
+      },
+      icon("copy"),
+      "Copy context",
+    );
+    const copyShort = h(
+      "button",
+      {
+        type: "button",
+        class: "btn",
+        onclick: () => void copyContext(p.project, "short", copyShort),
+      },
+      "Copy short version",
+    );
+    return h(
+      "article",
+      { class: "detail", "aria-labelledby": "detail-title" },
+      h(
+        "header",
+        { class: "detail-head" },
+        h(
+          "div",
+          { class: "head-row" },
+          h(
+            "h2",
+            { class: "detail-title", id: "detail-title", tabindex: "-1" },
+            h("bdi", null, p.project),
+          ),
+          h("div", { class: "actions" }, copy, copyShort),
+        ),
+      ),
+      h(
+        "aside",
+        { class: "side" },
+        h(
+          "dl",
+          null,
+          h(
+            "div",
+            null,
+            h("dt", null, "Active"),
+            h("dd", null, String(p.active)),
+          ),
+          h(
+            "div",
+            null,
+            h("dt", null, "Flagged"),
+            h("dd", null, String(p.flagged)),
+          ),
+          h(
+            "div",
+            null,
+            h("dt", null, "Writers"),
+            h("dd", null, p.writers.length ? p.writers.map(who) : "None yet"),
+          ),
+          p.lastWrite
+            ? h(
+                "div",
+                null,
+                h("dt", null, "Last write"),
+                h("dd", null, when(p.lastWrite)),
+              )
+            : null,
+        ),
+      ),
+      h(
+        "section",
+        { class: "body-section" },
+        h("h3", null, "Brief"),
+        p.brief
+          ? h("pre", { class: "body" }, p.brief)
+          : h(
+              "p",
+              { class: "caption" },
+              "No brief yet. Pin a note from Memories, or run memoir brief.",
+            ),
+      ),
+      h(
+        "section",
+        { class: "body-section" },
+        h("h3", null, "Add a note"),
+        text,
+        h(
+          "div",
+          { class: "tools-actions" },
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn",
+              onclick: () =>
+                void saveNote("add", { project: p.project, text: text.value }),
+            },
+            icon("plus"),
+            "Add note",
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn",
+              onclick: () => {
+                fillSelect(
+                  projectFilter,
+                  "All projects",
+                  projects.items.map((x) => x.project),
+                );
+                projectFilter.value = p.project;
+                void show("memories");
+              },
+            },
+            "Show its notes",
+          ),
+        ),
+      ),
+    );
+  }
+
+  function drawProjects() {
+    const selected = projects.items.find((p) => p.id === projects.selectedId);
+    fill(
+      main,
+      notice,
+      h("h1", { class: "pane-title page-title" }, "Projects"),
+      projects.items.length === 0
+        ? emptyState(
+            "No projects yet",
+            "Projects appear when a tool saves its first note.",
+          )
+        : split(
+            [
+              h(
+                "p",
+                { class: "muted list-count" },
+                count(projects.items.length, "project", "projects"),
+              ),
+              list(
+                "Projects",
+                projects.items,
+                projects.selectedId,
+                projectRow,
+                openProject,
+              ),
+              keyHints([["j", "k"], "Move"]),
+            ],
+            selected ? projectDetail(selected) : emptyState("Pick a project"),
+          ),
+    );
+  }
+
+  // ---------- Activity ----------
+
+  async function loadActivity() {
+    const result = await call("/api/activity");
+    if (view !== "activity") return;
+    fill(
+      main,
+      notice,
+      h("h1", { class: "pane-title page-title" }, "Activity"),
+      h(
+        "p",
+        { class: "muted" },
+        "Every save, approval and deletion, newest first, from the store's git history.",
+      ),
+      result.items.length === 0
+        ? emptyState(
+            "No history yet",
+            "History needs git. Saves still work without it.",
+          )
+        : h(
+            "div",
+            { class: "table-wrap" },
+            h(
+              "table",
+              { class: "table" },
+              h(
+                "thead",
+                null,
+                h(
+                  "tr",
+                  null,
+                  ["Who", "When", "What"].map((label) =>
+                    h("th", { scope: "col" }, label),
+                  ),
+                ),
+              ),
+              h(
+                "tbody",
+                null,
+                result.items.map((row) =>
+                  h(
+                    "tr",
+                    null,
+                    h("th", { scope: "row" }, who(row.writer)),
+                    h("td", { class: "when" }, when(row.when)),
+                    h("td", null, h("bdi", null, row.what)),
+                  ),
+                ),
+              ),
+            ),
+          ),
     );
   }
 

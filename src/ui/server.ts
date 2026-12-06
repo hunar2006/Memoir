@@ -20,6 +20,14 @@ import {
   memoryDetail,
   toolsInfo,
 } from "./data.js";
+import {
+  activity,
+  addNote,
+  editNote,
+  listProjectRows,
+  pinNote,
+  projectContextText,
+} from "./projects.js";
 
 // UI-01b: `memoir ui` serves three static files and a small JSON API on 127.0.0.1 only.
 // Every check below has its own test in tests/ui/server.test.ts.
@@ -212,6 +220,32 @@ export async function startUiServer(
         });
       }),
     "/api/tools": () => toolsInfo(store),
+    "/api/projects": async () => ({ items: await listProjectRows(store) }),
+    "/api/projects/context": (b) =>
+      projectContextText(store, required(b, "project", isValidSlug)),
+    "/api/add": (b) =>
+      addNote(
+        store,
+        git,
+        required(b, "project", isValidSlug),
+        required(b, "text", (v) => v.length <= 8000),
+      ),
+    "/api/edit": (b) =>
+      editNote(
+        store,
+        git,
+        required(b, "id", isValidId),
+        required(b, "bodySha256", (v) => HASH.test(v)),
+        required(b, "text", (v) => v.length <= 8000),
+      ),
+    "/api/pin": (b) =>
+      pinNote(
+        store,
+        git,
+        required(b, "id", isValidId),
+        required(b, "bodySha256", (v) => HASH.test(v)),
+      ),
+    "/api/activity": async () => ({ items: await activity(store) }),
   };
 
   function send(res: http.ServerResponse, status: number, body: unknown): void {
