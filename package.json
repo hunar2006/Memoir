@@ -44,6 +44,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "vitest run",
+    "check:rules": "node scripts/check-agent-rules.mjs",
     "prepack": "pnpm build"
   },
   "devDependencies": {

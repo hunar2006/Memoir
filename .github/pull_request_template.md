@@ -18,9 +18,7 @@ Handoff: <!-- docs/handoffs/<TASK-ID>.md -->
 
 <!-- Commands that needed the owner's OK (AGENTS.md section 8) and did not run, or "none". -->
 
-## Checks
+## Reviewer judgment
 
 - [ ] `evals/` not touched
-- [ ] CI passes on `windows-latest` and `ubuntu-latest`
-- [ ] No new dependency without a decision in DECISIONS.md
-- [ ] Tool descriptions unchanged, or changed as the brief says
+- [ ] Behavior matches SPEC.md, and any dependency addition has a decision in DECISIONS.md
