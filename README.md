@@ -1,6 +1,6 @@
 # Memoir
 
-One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor and Codex read and write the same memory on your own machine. Every save is checked before it is stored, and every memory shows which tool wrote it.
+One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app read and write the same memory on your own machine. For ordinary ChatGPT and claude.ai chats, which run online, `memoir context` gives you the text to paste. Every save is checked before it is stored, and every memory shows which tool wrote it.
 
 **Status:** 0.2.0. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
 
@@ -111,7 +111,7 @@ npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memo
 memoir setup
 ```
 
-`memoir setup` creates your store (a `Memoir` folder in your home directory, or `MEMOIR_HOME`), finds Claude Desktop, Claude Code, Cursor and Codex, and adds Memoir to each one's config, backing up the old file first. Restart those tools and they share one memory. Run `memoir setup --dry-run` first to see what it would change. To update, run the same two commands again. `memoir status` shows what is in your store, and `memoir --help` lists every command.
+`memoir setup` creates your store (a `Memoir` folder in your home directory, or `MEMOIR_HOME`), finds Claude Desktop, Claude Code, Cursor and Codex (the ChatGPT desktop app shares Codex's config), and adds Memoir to each one's config, backing up the old file first. Restart those tools and they share one memory. Run `memoir setup --dry-run` first to see what it would change. To update, run the same two commands again. `memoir status` shows what is in your store, and `memoir --help` lists every command.
 
 [docs/setup](docs/setup/README.md) has the details: other tools, controlling access, uninstalling.
 

@@ -74,7 +74,8 @@ export function clientTargets(
     },
     {
       id: "codex",
-      name: "Codex",
+      // The ChatGPT desktop app shares Codex's config.toml.
+      name: "Codex (and the ChatGPT app)",
       marker: codexDir,
       configFile: path.join(codexDir, "config.toml"),
       format: "toml",
@@ -461,5 +462,9 @@ export async function runSetup(
       `\nRestart ${new Intl.ListFormat("en").format(restart)} to load Memoir.\n`,
     );
   }
+  if (found.some((t) => t.id === "codex"))
+    stdout.write(
+      "In the ChatGPT app, Memoir works in Codex threads, which run on your PC. Normal chats run online and can't reach it; use memoir context there.\n",
+    );
   return failed ? 1 : 0;
 }

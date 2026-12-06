@@ -4,7 +4,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 
 | Command | What it does |
 |---|---|
-| `memoir setup [--dry-run] [--no-skill] [--hooks]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex, adds Memoir to each one's config (backing up the old file), and installs the Memoir skill for the tools that read skills. Safe to run again. |
+| `memoir setup [--dry-run] [--no-skill] [--hooks]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex (which also covers Codex threads in the ChatGPT desktop app), adds Memoir to each one's config (backing up the old file), and installs the Memoir skill for the tools that read skills. Safe to run again. |
 | `memoir init --client <id> [--client <id> ...]` | Creates the store and a `permissions.yaml` that gives the named clients full access and denies everyone else. Never overwrites an existing permissions file. |
 | `memoir` or `memoir serve` | Runs the MCP server over stdio. Your AI tool starts this; you rarely run it yourself. Needs `MEMOIR_CLIENT`. |
 | `memoir reindex` | Rebuilds the search index from the files, checking every file again. |

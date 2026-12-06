@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unreleased)
 
+- `memoir setup` names the ChatGPT desktop app next to Codex, since the app reads Codex's config, and says Memoir works in its Codex threads but not in normal online chats.
 - Nothing waits for approval anymore. A note that looks like an attack is saved and marked flagged instead of held. Briefs and instructions an agent saves apply right away; flagged ones are marked for agents and shown with a Flagged chip in `memoir ui`. Secrets are still refused.
 - Instructions are separate from memories: rules for one project or every project, set with `memoir instruct`, the UI or an agent, that agents get in their own list. `memoir export` writes instructions to AGENTS.md by default.
 - The Memories view can filter by tag.

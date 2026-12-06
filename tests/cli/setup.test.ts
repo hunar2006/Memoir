@@ -84,7 +84,10 @@ describe("memoir setup", () => {
     );
     expect(codex).toContain("[mcp_servers.memoir]");
     expect(codex).toContain(`MEMOIR_HOME = '${store}'`);
-    expect(out).toContain("Restart Claude Desktop, Cursor, and Codex");
+    expect(out).toContain(
+      "Restart Claude Desktop, Cursor, and Codex (and the ChatGPT app)",
+    );
+    expect(out).toContain("In the ChatGPT app, Memoir works in Codex threads");
 
     expect(await run()).toBe(0);
     expect(out.match(/^(?!Skill).*already set/gmu)).toHaveLength(3);
