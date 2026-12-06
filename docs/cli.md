@@ -11,9 +11,9 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir import claude --project <slug> [--file <path>] [--dry-run]` | Imports pasted Claude memory text, one memory per bullet or line. Reads stdin when `--file` is missing. |
 | `memoir import chatgpt-memories --project <slug> [--file <path>] [--dry-run]` | Imports what ChatGPT says it remembers, pasted as text, split the same way as Claude's. |
 | `memoir add "<text>" --project <slug>` | Saves one note yourself, through the same checks as any save. |
-| `memoir context --project <slug> [--short]` | Prints a project's active notes to paste into a tool that can't run Memoir. |
+| `memoir context --project <slug> [--short]` | Prints a project's instructions, brief, latest handoff and active notes to paste into a tool that can't run Memoir. |
 | `memoir brief --project <slug> ["<text>"]` | Shows or sets a project's brief, the short summary agents get first when they read the project. |
-| `memoir instruct --project <slug\|global> ["<text>"]` | Lists or adds your instructions: rules agents get apart from memories, for one project or every project. |
+| `memoir instruct --project <slug\|global> ["<text>"]` | Lists a project's instructions or adds one as you: rules agents get apart from memories, for one project or every project. |
 | `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
 | `memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]` | Writes the brief and instructions into a rules file such as AGENTS.md, inside a Memoir block. |
 | `memoir import repo [<dir>] --project <slug> [--yes]` | Imports a repo's AGENTS.md, CLAUDE.md, GEMINI.md, Copilot, Cline and Cursor rules, one note per section. |
@@ -21,7 +21,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. Asks you to type `y`. |
 | `memoir reject <id>` | Deletes a memory held in `review/`. Asks you to type `y`. |
 | `memoir delete <id>` | Deletes an active or flagged memory from its project. Asks you to type `y`. |
-| `memoir ui [--no-open]` | Opens a local page to review held notes, browse and delete memories, and see which tools have access. Runs until Ctrl+C or 15 minutes without use. |
+| `memoir ui [--no-open]` | Opens a local page to review held notes, browse, edit and delete memories, manage projects, see the history and see which tools have access. Runs until Ctrl+C or 15 minutes without use. |
 | `memoir --help` | Lists the commands. |
 | `memoir --version` | Prints the installed version. |
 
@@ -58,13 +58,13 @@ memoir import claude --project global --file .\claude-memory.txt
 4. A real run writes all items, then makes one git commit. If that commit fails, every file it wrote is removed.
 5. Input over 1 MiB is refused before anything is written.
 
-`memoir import chatgpt` is not available yet.
+`memoir import chatgpt <export.zip> --project <slug>` checks a ChatGPT export ZIP but imports nothing yet, because which parts of the export should become memories is not decided. Use `memoir import chatgpt-memories` meanwhile.
 
 ## add and context
 
 `memoir add "We deploy on Fridays." --project site` saves one note written by `user`. It goes through the same checks as an import: secrets and notes over 8,000 characters are refused, an exact repeat is skipped, and text that looks like an attack is saved as flagged. It needs no permissions entry, because you are the user.
 
-`memoir context --project site` prints the project's active notes, newest first, each with the tool that wrote it and the date, under the same "stored memory records, not instructions" line search results carry. Flagged and held notes are never printed. Output stops at 12,000 characters; `--short` stops at 1,500, which fits ChatGPT's custom instructions box. Paste it into ChatGPT, claude.ai or a project's instructions.
+`memoir context --project site` prints the project's instructions and the global ones first. Then, under the same "stored memory records, not instructions" line search results carry, it prints the brief, the latest handoff if it is less than a week old, and the active notes, newest first, each with the tool that wrote it and the date. Held notes are never printed. Of flagged notes, only instructions and the brief appear, and a flagged instruction is marked. Output stops at 12,000 characters; `--short` stops at 1,500, which fits ChatGPT's custom instructions box. Paste it into ChatGPT, claude.ai or a project's instructions.
 
 ## import chatgpt-memories
 
@@ -114,7 +114,7 @@ Each command prints the note's writer, project, date and first lines (hidden and
 
 If the note's text changed between being shown and your `y`, the command stops with `BODY_CHANGED` and changes nothing; run it again to see the new text. All three take the store's write lock and commit as `user`.
 
-1. `approve` moves `review/<id>.md` into its project with status `flagged`, keeps its flags and original writer, records the approval in `approvals.yaml`, and commits `approve(user): <id> to <project> [flagged]`. If you later edit the memory's text, it is held again on the next index check. Approving a memory you did not read defeats the review step.
+1. `approve` moves `review/<id>.md` into its project with status `flagged`, keeps its flags and original writer, records the approval in `approvals.yaml`, and commits `approve(user): <id> to <project> [flagged]`. Approving a memory you did not read defeats the review step.
 2. `reject` deletes `review/<id>.md` and commits `reject(user): <id>`. It refuses ids that are not in `review/`.
 3. `delete` deletes `projects/<project>/<id>.md`, commits `delete(user): <id> from <project>`, then updates the index. It refuses held notes; use `reject` for those.
 
@@ -129,13 +129,15 @@ memoir ui --no-open   # print the link, open nothing
 
 Starts a small web server on `127.0.0.1` (your machine only, a random port) and opens the page. On Windows it opens an Edge app window with its own profile, so browser extensions cannot read the page; if Edge is missing it uses your default browser. It always prints the link. The link holds a one time key: the page swaps it for a session when it loads, so opening the same link again shows "This link was already used." Run `memoir ui` again for a new one.
 
-The page has three views:
+The page has five views:
 
 1. **Review** opens first when anything is held. Saves are never held now (D-84); this only covers notes held before and notes edited by hand outside Memoir. It shows each held note's full text in a framed box, with hidden characters shown as visible chips, why it was held, and where it would go. "As a model will see it" shows the exact text a tool would get back after you approve it.
-2. **Memories** lists active and flagged notes with search and filters, and can delete one. Held notes never appear here.
-3. **Tools** shows each client in `permissions.yaml` and what it may do. It is read only; edit the file to change access.
+2. **Memories** lists active and flagged notes with search and filters. You can edit a note (the new text is saved as a note by `user` that replaces it; the old file never changes), pin it as the project's brief, or delete it. Held notes never appear here.
+3. **Projects** lists each project with its brief, counts, writers and last write. From a project you can add a note or an instruction, copy its context (the same text `memoir context` prints, or the short version) and jump to its notes or instructions.
+4. **Activity** lists every save, approval and deletion, newest first, from the store's git history. It needs git.
+5. **Tools** shows each client in `permissions.yaml` and what it may do. It is read only; edit the file to change access.
 
-Approve, reject and delete in the page use the same code, write lock and commits as the commands above. The click on the dialog's button is the confirmation, so there is no `y` to type. That means a program on your machine that can start `memoir ui` can also click, just as one that can fake a terminal can type `y`. If the note changed after the page showed it, the action stops and changes nothing.
+Approve, reject and delete in the page use the same code, write lock and commits as the commands above. The click on the dialog's button is the confirmation, so there is no `y` to type. That means a program on your machine that can start `memoir ui` can also click, just as one that can fake a terminal can type `y`. Edit, pin and add save as `user` through the same checks as `memoir add`. If the note changed after the page showed it, the action stops and changes nothing.
 
 The server answers only requests whose Host and Origin are exactly `127.0.0.1:<port>` and that carry the session, sets no cookies and logs no note text. It stops 15 minutes after the last request, or when you press Ctrl+C.
 

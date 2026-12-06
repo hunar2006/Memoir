@@ -40,7 +40,7 @@ const writers = (io: Out) => ({
 const flat = (text: string) =>
   displayHiddenCodePoints(text).replace(/\s*\n\s*/gu, " ");
 
-/** The marker block: brief first, then notes, never past EXPORT_LIMIT characters. */
+/** The marker block: brief, instructions, then notes, never past EXPORT_LIMIT characters. */
 export function exportBlock(
   project: string,
   brief: string | undefined,
@@ -103,7 +103,7 @@ async function tracked(file: string): Promise<boolean> {
   );
 }
 
-/** `memoir export --project <slug> --to <file> [--yes] [--include-agents]` (D-81). */
+/** `memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]` (D-81). */
 export async function runExportCommand(
   args: readonly string[],
   io: Out = {},

@@ -83,7 +83,7 @@ export interface ProjectContext {
   readonly notes: readonly ContextNote[];
 }
 
-/** The brief, a recent handoff and the newest active notes, superseded ones left out. */
+/** Instructions, brief, recent handoff and newest active notes; superseded ones left out. */
 export function loadProjectContext(
   index: MemoryIndex,
   project: string,
@@ -141,7 +141,7 @@ export function formatContext(
         notes: context as ContextNote[],
       }
     : (context as ProjectContext);
-  // D-83: the user's instructions come first, outside the "not instructions" records.
+  // D-83: instructions come first, outside the "not instructions" records.
   let text = instructions?.length
     ? `${INSTRUCTIONS_NOTICE}\n${instructions.map((i) => instructionLine({ ...i, content: flat(i.content) })).join("\n")}\n\n`
     : "";

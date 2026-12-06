@@ -12,19 +12,19 @@ const HELP = `Usage: memoir [serve|reindex|setup|init|import|export|add|brief|in
 
   setup            Create the store and connect Claude, Cursor and Codex
   status           Show the store, memory counts, index and git
-  ui               Open the review page in your browser
+  ui               Open the Memoir page to review notes and manage projects
   approve <id>     Move a held note into the store (asks first)
   reject <id>      Delete a held note (asks first; git can restore it)
   delete <id>      Delete a memory (asks first; git can restore it)
   add "<text>"     Save a note yourself (needs --project)
   brief            Show or set a project's brief, which agents read first
-  instruct         List or add your instructions for a project, or global
-  context          Print a project's notes to paste into ChatGPT or claude.ai
+  instruct         List or add instructions for a project, or global
+  context          Print a project's context to paste into ChatGPT or claude.ai
   link [<name>]    Tie this folder to a project, or show which one it gets
   import claude    Import pasted Claude memory text, one memory per line
   import chatgpt-memories  Import pasted ChatGPT memory text the same way
   import repo      Import a repo's AGENTS.md, CLAUDE.md and Cursor rules
-  export           Write a project's notes into a rules file like AGENTS.md
+  export           Write a project's brief and instructions into a rules file
   reindex          Rebuild the search index from the note files
   init             Create the store without connecting any tools
   serve            Run the MCP server (your AI tools start this)
