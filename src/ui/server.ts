@@ -30,7 +30,7 @@ import {
   projectContextText,
 } from "./projects.js";
 
-// UI-01b: `memoir ui` serves three static files and a small JSON API on 127.0.0.1 only.
+// `memoir ui` serves three static files and a small JSON API on 127.0.0.1 only.
 // Every check below has its own test in tests/ui/server.test.ts.
 
 export const CSP =

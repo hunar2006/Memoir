@@ -20,7 +20,6 @@ import {
 } from "../store/index.js";
 import { INDEX_ERROR_CODES, IndexError } from "./errors.js";
 import { sha256Bytes, sha256Text } from "./hash.js";
-import { createApprovalChecker } from "../store/approvals.js";
 import {
   INDEX_SKIP_REASON_CODES,
   emitSkipLog,
@@ -76,7 +75,7 @@ export interface StoreScanResult {
   readonly skipped: number;
 }
 
-function getOsCode(error: unknown): string | undefined {
+export function getOsCode(error: unknown): string | undefined {
   if (
     typeof error === "object" &&
     error !== null &&
@@ -297,12 +296,13 @@ export function checkMemoryCandidate(
     return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
   }
   const computedStatus = classifyMemory(scored, safety.cutoffs);
-  // D-42: an approved body is capped at flagged instead of held again, until it changes.
-  // D-84: Memoir saves such notes as flagged; only an active note edited outside Memoir is held.
-  const approved = computedStatus === "review" && memory.status === "flagged";
+  // D-42, D-84: a note marked flagged was saved or approved through Memoir, so a review
+  // score keeps it flagged. The same body marked active was edited outside Memoir: held.
+  const keptFlagged =
+    computedStatus === "review" && memory.status === "flagged";
   if (
     memory.status === "review" ||
-    (computedStatus === "review" && !approved)
+    (computedStatus === "review" && !keptFlagged)
   ) {
     return invalidRecord({
       code: INDEX_SKIP_REASON_CODES.REVIEW_REQUIRED,
@@ -605,7 +605,6 @@ export async function scanStoreForIndex(
   assertWriteLock?: () => Promise<void>,
   gitScan?: GitScanContext,
 ): Promise<StoreScanResult> {
-  safety = { ...safety, isApproved: createApprovalChecker(storePath) };
   const recordsToUpsert: ScannedMemoryRecord[] = [];
   const keptPaths = new Set<string>();
   const seenIds = new Set<string>();

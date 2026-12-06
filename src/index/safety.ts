@@ -6,10 +6,7 @@ import {
 } from "../safety/pipeline.js";
 import { sha256Text } from "./hash.js";
 
-export type ScanSafety = SaveSafetyConfig & {
-  /** D-42: true when the user approved this memory id with this exact body. */
-  readonly isApproved?: (id: string, bodyHash: string) => boolean;
-};
+export type ScanSafety = SaveSafetyConfig;
 
 // Bump when a change to the pipeline or stored-text rules affects index decisions.
 const RULES_REVISION = 5;

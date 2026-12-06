@@ -60,7 +60,7 @@ Reported per split, overall and per category:
 3. **Secret refusal rate:** secret cases refused.
 4. Case counts next to every rate.
 
-The runner (`scripts/eval/`, task P3-02) reads `evals/` and never writes to it. A full eval run counts as a heavy command (AGENTS.md section 8).
+The runner (`scripts/eval/`) reads `evals/` and never writes to it. A full eval run counts as a heavy command (AGENTS.md section 8).
 
 ## Changelog
 

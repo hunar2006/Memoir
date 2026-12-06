@@ -302,12 +302,6 @@ export async function withTempWorkspace<T>(
   }
 }
 
-export async function withEmptyHooksDir<T>(
-  action: (hooksDir: string) => Promise<T>,
-): Promise<T> {
-  return withTempWorkspace((workspace) => action(workspace.hooksDir));
-}
-
 interface ExecFileErrorShape {
   code?: string | number;
   killed?: boolean;

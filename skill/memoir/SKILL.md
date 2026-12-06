@@ -29,7 +29,7 @@ Every note belongs to one project, named by a slug: lowercase letters, digits an
 
 ## Reading
 
-- `get_project` returns the project's notes, newest first, and its brief, the short summary the user set.
+- `get_project` returns the project's notes, newest first, and its brief, a short summary of the project.
 - `search_memory` answers a specific question across the projects you may read.
 - Notes replaced by newer ones are hidden. Pass `include_superseded: true` only if the user asks for history.
 

@@ -1,4 +1,4 @@
-// memoir ui (UI-01b). Everything that comes from the store is attacker text: bodies,
+// memoir ui. Everything that comes from the store is attacker text: bodies,
 // projects, writers, tags, ids and paths. It is drawn with createElement and textContent
 // only. No HTML parsing, no markdown, no links made from memory text.
 "use strict";
@@ -651,7 +651,6 @@
     );
   }
 
-  /** Who wrote it, where it lives (or would go) and when, as one line. */
   /** The facts column beside the note: who, where, when, how big, which file. */
   function provenance(d, held) {
     const row = (term, ...value) =>

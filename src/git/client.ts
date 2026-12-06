@@ -56,6 +56,7 @@ import {
   assertValidProject,
   assertValidSaveStatus,
   assertValidWriter,
+  extractOsCode,
   hasControlCharacters,
   inspectStoreFilePath,
   isPathInsideRoot,
@@ -475,18 +476,6 @@ function chunkPathsForCommand(
   }
 
   return chunks;
-}
-
-function extractOsCode(error: unknown): string | undefined {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof (error as { code?: unknown }).code === "string"
-  ) {
-    return (error as { code: string }).code;
-  }
-  return undefined;
 }
 
 async function pathExistsOnDisk(
@@ -2966,12 +2955,11 @@ export class StoreGit {
               }
             }
 
-            // Accepted residual window (SPEC 11.1): there is a tiny remaining window
-            // between the pre-check above and `git update-index -z --index-info`
-            // taking its own `.git/index.lock`. Under SPEC 11.1 the store is a
-            // dedicated repository serialized by Memoir's write lock, so this
-            // residual window is accepted and bounded by the post-check immediately
-            // below; all fallback adds and removals apply under that single git lock.
+            // SPEC 11.1 accepts the small window between the pre-check above and
+            // `git update-index -z --index-info` taking its own `.git/index.lock`: the
+            // store is a dedicated repo serialized by Memoir's write lock, and the
+            // post-check below bounds it. Every fallback add and removal runs under
+            // that one git lock.
             const fallbackErr = await this.applyTargetUpdatesViaIndexInfo(
               resolvedStore,
               workspace,

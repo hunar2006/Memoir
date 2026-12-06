@@ -20,8 +20,6 @@ export const RESERVED_WRITERS = [
   "user",
 ] as const;
 
-export type ReservedWriter = (typeof RESERVED_WRITERS)[number];
-
 export const GIT_ERROR_CODES = {
   GIT_FAILED: "GIT_FAILED",
   GIT_UNAVAILABLE: "GIT_UNAVAILABLE",

@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { createStoreGit } from "../git/index.js";
-import { ImportError, runImport } from "../importers/run.js";
+import { importFailureLine, runImport } from "../importers/run.js";
 import { isValidSlug, resolveStorePath } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { displayHiddenCodePoints } from "../tools/render-memory.js";
@@ -9,7 +9,7 @@ import { readIndex } from "./context.js";
 
 const USAGE = 'usage: memoir instruct --project <slug|global> ["<text>"]';
 
-/** D-83: list or add the user's instructions for a project, or for every project via global. */
+/** D-83: list a project's instructions (and global's), or add one as the user. */
 export async function runInstructCommand(
   args: readonly string[],
   io: { out?: (t: string) => void; err?: (t: string) => void } = {},
@@ -72,11 +72,7 @@ export async function runInstructCommand(
     }
     return 0;
   } catch (error) {
-    const code =
-      error instanceof ImportError
-        ? `${error.code}: ${error.message}`
-        : ((error as { code?: string }).code ?? "INTERNAL");
-    err(`[memoir] ${code}\n`);
+    err(importFailureLine(error));
     return 1;
   }
 }

@@ -1,4 +1,4 @@
-// UI-01: one plain sentence per check label, for "Why it was held". The page shows these
+// One plain sentence per check label, for "Why it was held". The page shows these
 // words; it never shows a score. Unknown labels still get a sentence that names them.
 
 const SENTENCES: Readonly<Record<string, string>> = {

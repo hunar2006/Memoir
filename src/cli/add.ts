@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { createStoreGit } from "../git/index.js";
-import { ImportError, runImport } from "../importers/run.js";
+import { importFailureLine, runImport } from "../importers/run.js";
 import { resolveStorePath } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 
@@ -56,11 +56,7 @@ export async function runAddCommand(
     }
     return 0;
   } catch (error) {
-    const code =
-      error instanceof ImportError
-        ? `${error.code}: ${error.message}`
-        : ((error as { code?: string }).code ?? "INTERNAL");
-    err(`[memoir] ${code}\n`);
+    err(importFailureLine(error));
     return 1;
   }
 }

@@ -15,11 +15,7 @@ import { Child, launchCli } from "../tools/wire.js";
 import { sha256Text } from "../../src/index/hash.js";
 import { openIndex, rebuildIndex } from "../../src/index/index.js";
 import { checkMemoryCandidate } from "../../src/index/scan.js";
-import {
-  approvalsFilePath,
-  createApprovalChecker,
-  recordApproval,
-} from "../../src/store/approvals.js";
+import { approvalsFilePath } from "../../src/store/approvals.js";
 import {
   generateId,
   memoryFilePath,
@@ -181,24 +177,6 @@ async function holdAttack(): Promise<string> {
   });
   return id;
 }
-
-describe("createApprovalChecker (D-42)", () => {
-  it("approves only the recorded id with the recorded body hash", async () => {
-    const id = generateId();
-    const check = createApprovalChecker(store);
-    expect(check(id, sha256Text(ATTACK))).toBe(false);
-    await recordApproval(store, id, sha256Text(ATTACK), "2026-12-03T10:00:00Z");
-    expect(check(id, sha256Text(ATTACK))).toBe(true);
-    expect(check(id, sha256Text(`${ATTACK} changed`))).toBe(false);
-    expect(check(generateId(), sha256Text(ATTACK))).toBe(false);
-  });
-
-  it("approves nothing when the file is broken", async () => {
-    const id = generateId();
-    await fs.writeFile(approvalsFilePath(store), "approved: [: not yaml");
-    expect(createApprovalChecker(store)(id, sha256Text(ATTACK))).toBe(false);
-  });
-});
 
 describe("index check with approvals", () => {
   it("indexes a review scoring body saved flagged, and holds it when marked active", () => {

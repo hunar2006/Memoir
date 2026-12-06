@@ -277,7 +277,7 @@ export const INTERIM_ADAPTER_LIMITATIONS: readonly string[] = [
 ];
 
 /**
- * Interim pure library adapter using P2-02 vendored detectors in SPEC 9.1 steps 3 to 5 order:
+ * Interim adapter that calls the vendored Palizade detectors in SPEC 9.1 steps 3 to 5 order:
  * 3. Convert CRLF to LF.
  * 4. Secret scan (SensitiveDataDetector, secrets enabled, no PII) on stripped and raw content, plus tags.
  *    Refusal precedes heuristic scoring (returns score: null).

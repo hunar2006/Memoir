@@ -199,7 +199,7 @@ async function walkAncestorsForGit(startDir: string): Promise<string | null> {
   }
 }
 
-/** Detect whether `storePath` lies inside an existing git working tree. */
+/** The root of the git working tree that holds `storePath`, or null. */
 export async function findGitWorkingTreeRoot(
   storePath: string,
 ): Promise<string | null> {
@@ -215,7 +215,7 @@ export async function findGitWorkingTreeRoot(
   return null;
 }
 
-/** Run `memoir init` CLI command and return process exit code (0 or 1). */
+/** `memoir init`. Returns the exit code (0 or 1). */
 export async function runInit(
   args: readonly string[],
   options?: InitOptions,

@@ -58,25 +58,6 @@ export function isValidDetectorFlag(value: string): boolean {
   return DETECTOR_FLAG_PATTERN.test(value);
 }
 
-export function assertSafeNonOptionString(
-  value: unknown,
-  message: string,
-): string {
-  if (
-    typeof value !== "string" ||
-    value.length === 0 ||
-    value.startsWith("-") ||
-    hasControlCharacters(value)
-  ) {
-    throw new GitError({
-      code: GIT_ERROR_CODES.INVALID_GIT_INPUT,
-      reason: GIT_FAILURE_REASONS.INVALID_METADATA,
-      message,
-    });
-  }
-  return value;
-}
-
 export function assertValidWriter(
   value: unknown,
   options: { readonly allowReserved?: boolean } = {},
@@ -340,7 +321,7 @@ export function resolveStoreFilePath(
   };
 }
 
-function extractOsCode(error: unknown): string | undefined {
+export function extractOsCode(error: unknown): string | undefined {
   if (
     typeof error === "object" &&
     error !== null &&

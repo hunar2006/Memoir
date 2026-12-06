@@ -111,4 +111,4 @@ Memoir acts only when you ask, for example "use Memoir and check the fec project
 
 ## Checked so far
 
-`memoir setup` and both connected tools are tested on Linux from the packed release, and CI runs every test on Windows. Config paths come from each client's docs, read 2026-12-03, and have not all been checked on a real Windows machine yet (P5-04).
+`memoir setup` and both connected tools are tested on Linux from the packed release, and CI runs every test on Windows. Config paths come from each client's docs, read 2026-12-03, and have not all been checked on a real Windows machine yet.

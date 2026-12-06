@@ -21,9 +21,9 @@ import {
 import { indexDir, indexFilePath, memoryRelativePath } from "./paths.js";
 import { buildFtsMatchExpressions } from "./query.js";
 import { resolveIndexSafety, type ScanSafety } from "./safety.js";
-import { createApprovalChecker } from "../store/approvals.js";
 import {
   checkMemoryCandidate,
+  getOsCode,
   isDirectChildInside,
   listProjectsForIndex,
   readMemoryCandidate,
@@ -116,18 +116,6 @@ export interface StartIndexResult {
   readonly index: MemoryIndex;
   readonly action: "rebuilt" | "reconciled";
   readonly stats: IndexSyncStats;
-}
-
-function getOsCode(error: unknown): string | undefined {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof (error as { code?: unknown }).code === "string"
-  ) {
-    return (error as { code: string }).code;
-  }
-  return undefined;
 }
 
 function toIndexError(
@@ -801,13 +789,7 @@ export class MemoryIndex {
   ) {
     this.storePath = storePath;
     this.db = db;
-    this.config = {
-      ...config,
-      safety: {
-        ...config.safety,
-        isApproved: createApprovalChecker(storePath),
-      },
-    };
+    this.config = config;
     this.readOnly = readOnly;
   }
 
@@ -849,7 +831,7 @@ export class MemoryIndex {
   }
 
   // ---------------------------------------------------------------------------
-  // Modifying operations (caller owns the write lock in P1-04)
+  // Modifying operations (the caller holds the write lock)
   // ---------------------------------------------------------------------------
 
   async reconcile(): Promise<IndexSyncStats> {
@@ -1232,7 +1214,7 @@ export class MemoryIndex {
       return { results: [], truncated: false };
     }
 
-    // P2-10: rank against only the projects in scope, so notes outside it
+    // Rank against only the projects in scope, so notes outside it
     // cannot shift bm25 corpus statistics and leak through result order.
     const scoped = filter.project !== null || filter.projects !== null;
     const fts = scoped ? "scoped_fts" : "memories_fts";

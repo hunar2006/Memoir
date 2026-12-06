@@ -2,7 +2,7 @@
 
 One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app read and write the same memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Status:** 0.2.0. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
+**Status:** 0.2.1. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
 
 ## What it does
 
@@ -22,7 +22,7 @@ Memoir is an [MCP](https://modelcontextprotocol.io) server that each AI tool sta
 |---|---|
 | `save_memory` | Saves a short note under a project, after the safety checks |
 | `search_memory` | Full text search over notes this tool may read |
-| `get_project` | Returns the notes in one project, newest first |
+| `get_project` | Returns a project's brief, instructions and notes, newest first |
 | `list_memories` | Lists notes with a short preview, filtered by project, tags, writer or status |
 
 Each tool is identified by a name set in its own config (`MEMOIR_CLIENT`), never by anything the AI says, so one tool cannot pretend to be another.
@@ -33,7 +33,7 @@ Results come back wrapped as stored data, with the writer and safety status on e
 
 Memoir does nothing on its own. An agent reads or writes it only when you ask, in plain words: "use Memoir, read the fec project", "check Memoir for how we deploy", "save this to Memoir". The server tells each tool exactly that when it connects (the text below), and `memoir setup` installs a Memoir skill for Claude Code, Codex and Cursor that explains how. In the Claude desktop app, add the skill folder setup prints.
 
-Memoir keeps two kinds of things apart. Memories are what happened (facts, decisions, context), saved by any tool when you ask. Instructions are rules you want agents to follow ("use pnpm", "no hyphens in drafts"), for one project or every project; only you set them, with `memoir instruct` or the UI, and agents get them in their own list.
+Memoir keeps two kinds of things apart. Memories are what happened (facts, decisions, context), saved by any tool when you ask. Instructions are rules you want agents to follow ("use pnpm", "no hyphens in drafts"), for one project or every project. You add them with `memoir instruct` or the UI, or ask an agent to save one, and agents get them in their own list.
 
 In a code repo you don't need to name the project: Memoir works it out from the folder (`memoir link <name>` picks a different name). Each project can have a brief, a short summary agents get first when they read it (`memoir brief`).
 
@@ -86,7 +86,7 @@ The main protection is structural, and it does not depend on catching attacks:
 
 On top of that, every save runs pattern checks ported from [Palizade](https://github.com/hunar2006/palizade): instruction overrides, role and chat token spoofing, exfiltration phrasing, hidden Unicode, encoded blobs, and secrets such as API keys and private keys.
 
-**What the pattern checks catch today**, at the recorded settings (flag 0.40, review 0.80; D-59, D-61). The held out set was written separately, never used for tuning, and run once (P3-03):
+**What the pattern checks catch today**, at the recorded settings (flag 0.40, review 0.80; D-59, D-61). The held out set was written separately, never used for tuning, and run once:
 
 | | Seed set (68 cases) | Held out set (223 cases) |
 |---|---|---|
@@ -121,13 +121,11 @@ memoir setup
 memoir ui
 ```
 
-Opens a page on your own machine where you can read notes held for review and approve or reject them, browse, search and delete memories, and see which tools have access. Nothing is sent anywhere; the page talks only to `127.0.0.1` and stops after 15 minutes without use. [docs/cli.md](docs/cli.md#ui) explains how it is locked down.
+Opens a page on your own machine where you can read notes held for review and approve or reject them, browse, search, edit and delete memories, manage each project's brief, notes and instructions, see the history of changes, and see which tools have access. Nothing is sent anywhere; the page talks only to `127.0.0.1` and stops after 15 minutes without use. [docs/cli.md](docs/cli.md#ui) explains how it is locked down.
 
 ## Coming next
 
-1. Projects that know themselves: a coding agent's folder picks the project, and each project gets a short brief every agent reads first.
-2. Cleaner memory: a new note can replace an old one, and agents leave handoff notes when you switch tools mid task.
-3. Importing your own ChatGPT data export (the safe ZIP reader is built; which parts become memories is still being decided). Memoir never logs into any website.
+Importing your own ChatGPT data export (the safe ZIP reader is built; which parts become memories is still being decided). Memoir never logs into any website.
 
 ## Project docs
 

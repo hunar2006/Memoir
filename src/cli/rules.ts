@@ -4,7 +4,7 @@ import path from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { createStoreGit } from "../git/index.js";
 import type { IndexedMemory } from "../index/index.js";
-import { ImportError, runImport } from "../importers/run.js";
+import { importFailureLine, runImport } from "../importers/run.js";
 import {
   isValidSlug,
   resolveStorePath,
@@ -40,7 +40,7 @@ const writers = (io: Out) => ({
 const flat = (text: string) =>
   displayHiddenCodePoints(text).replace(/\s*\n\s*/gu, " ");
 
-/** The marker block: brief first, then notes, never past EXPORT_LIMIT characters. */
+/** The marker block: brief, instructions, then notes, never past EXPORT_LIMIT characters. */
 export function exportBlock(
   project: string,
   brief: string | undefined,
@@ -103,7 +103,7 @@ async function tracked(file: string): Promise<boolean> {
   );
 }
 
-/** `memoir export --project <slug> --to <file> [--yes] [--include-agents]` (D-81). */
+/** `memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]` (D-81). */
 export async function runExportCommand(
   args: readonly string[],
   io: Out = {},
@@ -277,11 +277,7 @@ export async function runImportRepo(
     if (!yes) out("Run again with --yes to import these.\n");
     return 0;
   } catch (error) {
-    const code =
-      error instanceof ImportError
-        ? `${error.code}: ${error.message}`
-        : ((error as { code?: string }).code ?? "INTERNAL");
-    err(`[memoir] ${code}\n`);
+    err(importFailureLine(error));
     return 1;
   }
 }
