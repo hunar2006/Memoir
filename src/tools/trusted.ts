@@ -13,14 +13,18 @@ export function isUserConfirmedInstruction(note: IndexedMemory): boolean {
   );
 }
 
-/** The project's current brief: newest trusted, not superseded. */
+/**
+ * The project's current brief: the newest one the user wrote or promoted;
+ * a tool's brief only when there is none (D-85), so a tool can't push the user's aside.
+ */
 export function trustedBrief(
   index: MemoryIndex,
   project: string,
 ): IndexedMemory | undefined {
-  return index
+  const briefs = index
     .list({ project, tags: ["brief"], limit: 20 })
-    .items.find((note) => isTrusted(note));
+    .items.filter((note) => isTrusted(note));
+  return briefs.find(isUserConfirmedInstruction) ?? briefs[0];
 }
 
 /** Trusted instructions for a project, then `global`'s when `withGlobal`; newest first. */

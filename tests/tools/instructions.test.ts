@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runContextCommand } from "../../src/cli/context.js";
+import { runBriefCommand } from "../../src/cli/brief.js";
 import { runInstructCommand } from "../../src/cli/instruct.js";
 import { resolveStorePath, reviewDir } from "../../src/store/index.js";
 import { ToolContext } from "../../src/tools/context.js";
@@ -175,6 +176,20 @@ describe("instructions (D-83)", { timeout: 30_000 }, () => {
     const project = await call("get_project", { project: "fec" });
     expect(project.structuredContent.brief).toMatchObject({
       content: "Pricing project brief.",
+    });
+  });
+
+  it("a newer agent brief doesn't push the user's brief aside (D-85)", async () => {
+    await runBriefCommand(["--project", "fec", "User brief."], quiet);
+    await call("save_memory", {
+      project: "fec",
+      content: "Agent brief.",
+      tags: ["brief"],
+    });
+    const project = await call("get_project", { project: "fec" });
+    expect(project.structuredContent.brief).toMatchObject({
+      content: "User brief.",
+      writer: "user",
     });
   });
 
