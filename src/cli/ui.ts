@@ -1,10 +1,7 @@
-import fs from "node:fs/promises";
-import { createStoreGit } from "../git/index.js";
-import { indexFilePath, rebuildIndex } from "../index/index.js";
 import { resolveStorePath } from "../store/index.js";
-import { withWriteLock } from "../store/lock.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { DEFAULT_LAUNCH, openPage, type LaunchDeps } from "../ui/launch.js";
+import { openReadableIndex } from "./context.js";
 import { startUiServer } from "../ui/server.js";
 
 /** `memoir ui [--no-open]`: serves the page until Ctrl+C or 15 idle minutes. */
@@ -20,24 +17,10 @@ export async function runUi(
   }
   const store = resolveStorePath();
   await assertStoreAvailable(store);
-  // A fresh store has no index until a tool starts; build it so the page never asks for that.
-  if (
-    await fs.stat(indexFilePath(store)).then(
-      () => false,
-      () => true,
-    )
-  ) {
-    const git = createStoreGit({ stderr: (line) => err(line) });
-    await withWriteLock(store, async (lock) => {
-      await lock.assertHeld();
-      await rebuildIndex(store, {
-        git,
-        assertWriteLock: () => lock.assertHeld(),
-      });
-    }).catch(() =>
-      err("[memoir] INDEX_FAILED: the page will offer a rebuild\n"),
-    );
-  }
+  // A fresh store, or one upgraded to a new index schema, needs its index built first.
+  await openReadableIndex(store)
+    .then((index) => index.close())
+    .catch(() => err("[memoir] INDEX_FAILED: the page will offer a rebuild\n"));
   const server = await startUiServer({ store });
   out(
     `Memoir is open at ${server.url}\nThe link works once. Press Ctrl+C to stop; Memoir also stops after 15 minutes without use.\n`,

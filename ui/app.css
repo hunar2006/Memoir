@@ -881,6 +881,19 @@ input.input {
   flex: 1 1 280px;
 }
 
+textarea.input {
+  display: block;
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 12px;
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.editor {
+  font: 400 14px/1.7 var(--mono);
+}
+
 /* ---------- key hints and filter chips ---------- */
 
 .keys {
