@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-06)
 
 - On Windows, `memoir setup` adds a Memoir icon to the Start menu and desktop that opens the Memoir page with no PowerShell window.
 
