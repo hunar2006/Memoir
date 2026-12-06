@@ -47,6 +47,15 @@ export class ImportError extends Error {
   }
 }
 
+/** The line a command prints when an import fails. */
+export function importFailureLine(error: unknown): string {
+  const code =
+    error instanceof ImportError
+      ? `${error.code}: ${error.message}`
+      : ((error as { code?: string }).code ?? "INTERNAL");
+  return `[memoir] ${code}\n`;
+}
+
 type Planned =
   | { readonly tier: "refused"; readonly reason: string }
   | { readonly tier: "duplicate" }

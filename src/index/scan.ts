@@ -75,7 +75,7 @@ export interface StoreScanResult {
   readonly skipped: number;
 }
 
-function getOsCode(error: unknown): string | undefined {
+export function getOsCode(error: unknown): string | undefined {
   if (
     typeof error === "object" &&
     error !== null &&

@@ -321,7 +321,7 @@ export function resolveStoreFilePath(
   };
 }
 
-function extractOsCode(error: unknown): string | undefined {
+export function extractOsCode(error: unknown): string | undefined {
   if (
     typeof error === "object" &&
     error !== null &&

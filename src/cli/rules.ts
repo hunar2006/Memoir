@@ -4,7 +4,7 @@ import path from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { createStoreGit } from "../git/index.js";
 import type { IndexedMemory } from "../index/index.js";
-import { ImportError, runImport } from "../importers/run.js";
+import { importFailureLine, runImport } from "../importers/run.js";
 import {
   isValidSlug,
   resolveStorePath,
@@ -277,11 +277,7 @@ export async function runImportRepo(
     if (!yes) out("Run again with --yes to import these.\n");
     return 0;
   } catch (error) {
-    const code =
-      error instanceof ImportError
-        ? `${error.code}: ${error.message}`
-        : ((error as { code?: string }).code ?? "INTERNAL");
-    err(`[memoir] ${code}\n`);
+    err(importFailureLine(error));
     return 1;
   }
 }

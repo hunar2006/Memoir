@@ -5,6 +5,7 @@ import { splitClaudeMemoryText } from "../importers/claude-split.js";
 import { readZipItems } from "../importers/chatgpt.js";
 import {
   ImportError,
+  importFailureLine,
   runImport,
   type ImporterWriter,
 } from "../importers/run.js";
@@ -148,11 +149,7 @@ export async function runImportCommand(
     });
     return 0;
   } catch (error) {
-    const code =
-      error instanceof ImportError
-        ? `${error.code}: ${error.message}`
-        : ((error as { code?: string }).code ?? "INTERNAL");
-    err(`[memoir] ${code}\n`);
+    err(importFailureLine(error));
     return 1;
   }
 }
