@@ -663,8 +663,40 @@ export function parseMemory(
   if (hasFlags) {
     memory.flags = [...(parsed.flags as string[])];
   }
+  Object.assign(memory, optionalFields(parsed));
 
   return { ok: true, memory };
+}
+
+const GIT_COMMIT_PATTERN = /^[0-9a-f]{7,64}$/u;
+// Branch names: printable, no spaces or control characters, as git allows in practice.
+const GIT_BRANCH_PATTERN = /^[\x21-\x7e\u00a0-\uffff]{1,200}$/u;
+
+/** D-78, D-79: optional fields; an invalid value is dropped, never trusted. */
+function optionalFields(
+  parsed: Record<string, unknown>,
+): Pick<MemoryFile, "supersedes" | "git_branch" | "git_commit"> {
+  const out: Pick<MemoryFile, "supersedes" | "git_branch" | "git_commit"> = {};
+  const ids = parsed.supersedes;
+  if (
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.length <= 5 &&
+    ids.every((id) => validateId(id) === null) &&
+    new Set(ids).size === ids.length
+  )
+    out.supersedes = [...(ids as string[])];
+  if (
+    typeof parsed.git_branch === "string" &&
+    GIT_BRANCH_PATTERN.test(parsed.git_branch)
+  )
+    out.git_branch = parsed.git_branch;
+  if (
+    typeof parsed.git_commit === "string" &&
+    GIT_COMMIT_PATTERN.test(parsed.git_commit)
+  )
+    out.git_commit = parsed.git_commit;
+  return out;
 }
 
 function createFlowSeq(doc: Document, items: readonly string[]): YAMLSeq {
@@ -841,6 +873,11 @@ export function serializeMemory(memory: MemoryFile): string {
   if (memory.status !== "active" && memory.flags !== undefined) {
     doc.set("flags", createFlowSeq(doc, memory.flags));
   }
+  const extra = optionalFields({ ...memory });
+  if (extra.supersedes)
+    doc.set("supersedes", createFlowSeq(doc, extra.supersedes));
+  if (extra.git_branch) doc.set("git_branch", extra.git_branch);
+  if (extra.git_commit) doc.set("git_commit", extra.git_commit);
 
   const frontmatter = normalizeLineEndings(
     doc.toString({ lineWidth: 0, flowCollectionPadding: false }),

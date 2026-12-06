@@ -3571,7 +3571,10 @@ export class StoreGit {
         ? formatRejectCommitMessage(input.id)
         : formatDeleteCommitMessage({ id: input.id, project: input.project });
     const identity = formatAuthorIdentity("user", { allowReserved: true });
-    const removed = await inspectStoreFilePath(resolvedStore, input.removedPath);
+    const removed = await inspectStoreFilePath(
+      resolvedStore,
+      input.removedPath,
+    );
     if (removed.exists) {
       throw new GitError({
         code: GIT_ERROR_CODES.INVALID_GIT_INPUT,

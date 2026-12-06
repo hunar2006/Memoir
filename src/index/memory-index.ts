@@ -50,6 +50,7 @@ import {
   parseSqliteJsonStringArray,
   retrySqliteLocked,
   rowDigest,
+  SUPERSEDED_BY_EXPR,
   selectSqliteTextAsBlob,
 } from "./schema.js";
 import {
@@ -95,6 +96,8 @@ interface RawMemoryRow {
   status: unknown;
   flags: unknown;
   content: unknown;
+  extra: unknown;
+  superseded_by: unknown;
 }
 
 interface NormalizedFilter {
@@ -105,6 +108,7 @@ interface NormalizedFilter {
   readonly tags: string[] | null;
   readonly writer: string | null;
   readonly status: IndexedMemoryStatus | null;
+  readonly includeSuperseded: boolean;
 }
 
 export interface StartIndexResult {
@@ -192,6 +196,7 @@ function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
       tags: null,
       writer: null,
       status: null,
+      includeSuperseded: false,
     };
   }
   if (typeof filter !== "object" || filter === null || Array.isArray(filter)) {
@@ -256,6 +261,7 @@ function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
     tags,
     writer,
     status,
+    includeSuperseded: filter.includeSuperseded === true,
   };
 }
 
@@ -288,6 +294,9 @@ function appendFilterClauses(
     clauses.push("m.status = ?");
     params.push(filter.status);
   }
+
+  // shortcut: cursors don't bind include_superseded; mixing modes across pages can skip notes.
+  if (!filter.includeSuperseded) clauses.push(`${SUPERSEDED_BY_EXPR} IS NULL`);
 }
 
 function compareCodeUnitOrder(a: string, b: string): number {
@@ -304,6 +313,8 @@ function selectMemoryRowColumns(contentExpr: string): string {
     selectSqliteTextAsBlob("m.status", "status"),
     selectSqliteTextAsBlob("m.flags", "flags"),
     selectSqliteTextAsBlob(contentExpr, "content"),
+    selectSqliteTextAsBlob("m.extra", "extra"),
+    selectSqliteTextAsBlob(SUPERSEDED_BY_EXPR, "superseded_by"),
   ].join(",\n        ");
 }
 
@@ -313,6 +324,32 @@ function parseJsonStringArray(raw: string): string[] {
     throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
   }
   return parsed;
+}
+
+/** The D-78/D-79 fields; anything malformed is dropped (the file is the source of truth). */
+function parseExtra(
+  raw: string | null,
+): Pick<IndexedMemory, "supersedes" | "git_branch" | "git_commit"> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw ?? "{}");
+  } catch {
+    return {};
+  }
+  if (typeof parsed !== "object" || parsed === null) return {};
+  const { supersedes, git_branch, git_commit } = parsed as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...(Array.isArray(supersedes) &&
+    supersedes.length > 0 &&
+    supersedes.every((id) => typeof id === "string")
+      ? { supersedes: supersedes as string[] }
+      : {}),
+    ...(typeof git_branch === "string" ? { git_branch } : {}),
+    ...(typeof git_commit === "string" ? { git_commit } : {}),
+  };
 }
 
 function mapRawRow(row: RawMemoryRow): IndexedMemory {
@@ -336,6 +373,8 @@ function mapRawRow(row: RawMemoryRow): IndexedMemory {
   ) {
     throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
   }
+  const extra = parseExtra(decodeSqliteUtf8Blob(row.extra));
+  const supersededBy = decodeSqliteUtf8Blob(row.superseded_by);
   return {
     id,
     project,
@@ -345,6 +384,8 @@ function mapRawRow(row: RawMemoryRow): IndexedMemory {
     status,
     flags: parseJsonStringArray(flagsRaw),
     content,
+    ...extra,
+    ...(supersededBy !== null ? { superseded_by: supersededBy } : {}),
   };
 }
 
@@ -495,6 +536,7 @@ function memoryValues(record: ScannedMemoryRecord): SQLInputValue[] {
     record.mtime,
     record.hash,
     record.bodyHash,
+    record.extra,
   ];
   return [...values, rowDigest(values)];
 }
@@ -1414,6 +1456,8 @@ export class MemoryIndex {
 
         const clauses = ["m.project = ?"];
         const params: SQLInputValue[] = [options.project];
+        if (options.includeSuperseded !== true)
+          clauses.push(`${SUPERSEDED_BY_EXPR} IS NULL`);
         if (decodedCursor !== null) {
           clauses.push("(m.created < ? OR (m.created = ? AND m.id < ?))");
           params.push(
@@ -1451,6 +1495,26 @@ export class MemoryIndex {
           nextCursor,
         };
       });
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
+  /** D-78: the indexed notes among `ids` in `project`, hidden or not. */
+  findInProject(project: string, ids: readonly string[]): IndexedMemory[] {
+    const db = this.requireDb();
+    try {
+      const rows = db
+        .prepare(
+          `SELECT ${selectMemoryRowColumns("f.content")}
+           FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+           WHERE m.project = ? AND m.id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(
+          project,
+          JSON.stringify(validateStringArray(ids)),
+        ) as unknown as RawMemoryRow[];
+      return rows.map(mapRawRow);
     } catch (error) {
       throw toIndexError(error);
     }

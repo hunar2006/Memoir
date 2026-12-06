@@ -75,6 +75,10 @@ function renderMemory(record: RenderableMemory): string {
     created: record.created,
     status: record.status,
     ...(record.flags.length > 0 ? { flags: record.flags.join(",") } : {}),
+    ...(record.superseded_by ? { superseded_by: record.superseded_by } : {}),
+    ...(record.git_commit
+      ? { git_commit: record.git_commit.slice(0, 12) }
+      : {}),
   };
   const opening = Object.entries(attributes)
     .map(([name, value]) => `${name}="${escapeText(value)}"`)

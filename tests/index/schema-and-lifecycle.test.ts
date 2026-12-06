@@ -118,6 +118,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
         "mtime",
         "hash",
         "body_hash",
+        "extra",
         "row_digest",
       ]);
 
@@ -1031,7 +1032,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
       db.exec("PRAGMA busy_timeout = 5000;");
       db.exec("BEGIN IMMEDIATE");
       const res = db.prepare(
-        "INSERT INTO memories (id, project, tags, writer, created, status, flags, path, mtime, hash, body_hash, row_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO memories (id, project, tags, writer, created, status, flags, path, mtime, hash, body_hash, extra, row_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       ).run(
         "01JF8ZQ3M4N5P6R7S8T9V0W1B2",
         "alpha",
@@ -1044,6 +1045,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
         1000,
         "a".repeat(64),
         "b".repeat(64),
+        "{}",
         "c".repeat(64)
       );
       db.prepare("INSERT INTO memories_fts (rowid, content, tags) VALUES (?, ?, ?)")

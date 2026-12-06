@@ -68,12 +68,23 @@ const MEMORY_COLUMNS = [
   "mtime",
   "hash",
   "body_hash",
+  "extra",
 ] as const;
 
 export const INSERT_MEMORY = `
   INSERT INTO memories (${MEMORY_COLUMNS.join(", ")}, row_digest)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
+
+/**
+ * D-78: a note is hidden when an active note in its project lists it in `supersedes`.
+ * `m` is the outer memories alias.
+ */
+export const SUPERSEDED_BY_EXPR = `(
+  SELECT n.id FROM memories n, json_each(n.extra, '$.supersedes') j
+  WHERE n.status = 'active' AND n.project = m.project AND j.value = m.id
+  ORDER BY n.created DESC, n.id DESC LIMIT 1
+)`;
 
 export function rowDigest(values: readonly unknown[]): string {
   return sha256Text(JSON.stringify(values));
@@ -179,6 +190,7 @@ export function createSchema(
       mtime REAL NOT NULL,
       hash TEXT NOT NULL,
       body_hash TEXT NOT NULL,
+      extra TEXT NOT NULL,
       row_digest TEXT NOT NULL
     );
 
@@ -286,6 +298,7 @@ export function isDatabaseUsable(
              m.mtime AS mtime,
              ${selectSqliteTextAsBlob("m.hash", "hash")},
              ${selectSqliteTextAsBlob("m.body_hash", "body_hash")},
+             ${selectSqliteTextAsBlob("m.extra", "extra")},
              ${selectSqliteTextAsBlob("m.row_digest", "row_digest")},
              ${selectSqliteTextAsBlob("f.content", "content")},
              ${selectSqliteTextAsBlob("f.tags", "tags")}
@@ -304,6 +317,7 @@ export function isDatabaseUsable(
       const filePath = decodeSqliteUtf8Blob(row.path);
       const hash = decodeSqliteUtf8Blob(row.hash);
       const bodyHash = decodeSqliteUtf8Blob(row.body_hash);
+      const extra = decodeSqliteUtf8Blob(row.extra);
       const digest = decodeSqliteUtf8Blob(row.row_digest);
       const content = decodeSqliteUtf8Blob(row.content, { allowNul: true });
       const tags = decodeSqliteUtf8Blob(row.tags);
@@ -323,6 +337,7 @@ export function isDatabaseUsable(
         !Number.isFinite(row.mtime) ||
         hash === null ||
         bodyHash === null ||
+        extra === null ||
         digest === null ||
         content === null ||
         sha256Text(content) !== bodyHash ||
@@ -340,6 +355,7 @@ export function isDatabaseUsable(
           row.mtime,
           hash,
           bodyHash,
+          extra,
         ]) !== digest
       ) {
         return false;
