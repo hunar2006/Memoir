@@ -25,7 +25,7 @@ memoir setup
 The dry run shows what would change. Then `setup`:
 
 1. Creates the store, a `Memoir` folder in your home directory, with a `permissions.yaml` that gives every tool it found full access and denies everything else. Set `MEMOIR_HOME` first to put it elsewhere.
-2. Finds Claude Desktop, Claude Code, Cursor and Codex by their config folders.
+2. Finds Claude Desktop, Claude Code, Cursor and Codex by their config folders. The ChatGPT desktop app shares Codex's config, so its Codex threads are covered too.
 3. Adds Memoir to each one's config, keeping your other settings, and saves the previous file as `<file>.memoir-backup`.
 
 **Keep the store outside every folder an AI coding tool works in**, such as a repo you open in Claude Code, Cursor or Codex. A tool that can edit files there can bypass Memoir's checks by writing memory files directly.
@@ -39,7 +39,8 @@ Fully quit and reopen each tool `setup` listed. Each client's page says how to c
 | Claude Desktop | [claude-desktop.md](claude-desktop.md) |
 | Claude Code | [claude-code.md](claude-code.md) |
 | Cursor | [cursor.md](cursor.md) |
-| Codex | [codex.md](codex.md) |
+| Codex and the ChatGPT desktop app | [codex.md](codex.md) |
+| Anything else, or a tool that does not see Memoir | [other-apps.md](other-apps.md) |
 
 ## 5. Check it works
 
@@ -68,9 +69,9 @@ clients:
     projects: [memoir, global]
 ```
 
-## Notes held for review
+## Flagged notes
 
-A note that looks like an attack on the AI is saved to the store's `review` folder, where no tool can read it. Run `memoir ui` to read it and approve or reject it, or use `memoir approve <id>` and `memoir reject <id>` in a terminal. `memoir status` says how many are waiting. See [docs/cli.md](../cli.md).
+A note that looks like an attack on the AI is still saved, but marked flagged wherever it appears, including instructions. Nothing waits for your approval. Run `memoir ui` to see what is flagged and why. Only a note edited by hand outside Memoir that turns into a likely attack is held in the `review` folder; `memoir status` says if any are waiting. See [docs/cli.md](../cli.md).
 
 ## Importing
 
@@ -82,11 +83,11 @@ memoir import claude --file .\claude-memory.txt --project global --dry-run
 
 ## Telling your AI when to use memory
 
-Memoir's tool descriptions only say what each tool does. If you want an AI to save and search on its own, give it instructions such as [skill/memoir-instructions.md](../../skill/memoir-instructions.md), edited to your taste, in that tool's own instructions or rules file.
+Memoir acts only when you ask, for example "use Memoir and check the fec project". `memoir setup` installs a Memoir skill that explains this to Claude Code, Codex and Cursor; for the Claude desktop app, add the skill folder setup prints.
 
 ## Other ways
 
-**Another MCP tool.** Run `memoir init --client <id>` on a fresh store (or add the id to `permissions.yaml`), and copy the printed block into that tool's MCP config. Every tool must use the same `MEMOIR_HOME`.
+**Another MCP tool, or a web chat app.** See [other-apps.md](other-apps.md): adding a tool by hand, pasting your context into apps that run online, and fixes when a tool does not see Memoir.
 
 **From source.** Clone the repo, run `pnpm install --frozen-lockfile` and `pnpm build`, then use `node dist/cli/main.js setup`. The configs point at your clone, so keep it where it is.
 
