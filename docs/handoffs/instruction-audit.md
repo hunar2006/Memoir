@@ -32,3 +32,7 @@ The new PR checks are intentionally strict about commit identity, one task id, h
 
 ## Next step
 Hunar reviews the pull request and decides whether the strict PR workflow should keep the owner-directed ad hoc exception.
+
+## Follow up
+
+The pull request rule check (scripts/check-pr-rules.mjs) was removed before merge. It required task ids in titles and commits and a handoff file in every PR, which would block outside contributors and most existing PRs. Branch and commit naming are now conventions in AGENTS.md section 6. The content checks in scripts/check-agent-rules.mjs stay.

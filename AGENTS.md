@@ -45,7 +45,7 @@ Use the template in [docs/handoffs/README.md](docs/handoffs/README.md). Keep the
 
 ## 6. Branches and commits
 
-Push with the `hunar2006` GitHub account. Do not use the owner's other GitHub account. Never commit a real memory store, a personal data export or a real secret. Test secrets are built at runtime (for example by string concatenation); scanning catches only some secret shapes, so review test fixtures and examples yourself.
+Name branches `<type>/<short-slug>` (feat, fix, docs, test, chore) and write Conventional Commit messages. These are conventions, not CI checks, so outside contributors are never blocked by them. Push with the `hunar2006` GitHub account. Do not use the owner's other GitHub account. Never commit a real memory store, a personal data export or a real secret. Test secrets are built at runtime (for example by string concatenation); scanning catches only some secret shapes, so review test fixtures and examples yourself.
 
 ## 7. Windows notes
 

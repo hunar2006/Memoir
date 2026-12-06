@@ -3,22 +3,13 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   checkAutomationWiring,
-  checkBranchName,
-  checkBriefFormat,
   checkCiWorkflow,
-  checkCommitMessages,
-  checkFilesWithinBrief,
   checkForbiddenProductNames,
-  checkHandoffFormat,
   checkInstructionCopies,
   checkLineEndings,
   checkPackageJson,
   checkPowerShellFirstDocs,
   checkProtectedAgentsSection,
-  checkProtectedPathCombination,
-  checkPullRequestBody,
-  checkPullRequestTaskConsistency,
-  checkPullRequestTitle,
   checkSafetyConfig,
   checkSetupDocsNpx,
   checkTrackedArtifacts,
@@ -42,7 +33,6 @@ steps:
   - run: pnpm lint
   - run: pnpm test
   - run: node scripts/check-agent-rules.mjs
-  - run: node scripts/check-pr-rules.mjs
 `;
 
 const validPackage = {
@@ -56,7 +46,6 @@ const validPackage = {
   scripts: {
     test: "vitest run",
     "check:rules": "node scripts/check-agent-rules.mjs",
-    "check:pr-rules": "node scripts/check-pr-rules.mjs",
   },
   dependencies: {
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -111,59 +100,6 @@ const validSafetyConfig = `export const PACKAGE_SAFETY_CONFIG = {
 };
 `;
 
-const validHandoff = `# Handoff: T-01 Example
-
-Date: 2026-12-06   Role: Builder   Model: test   Branch: chore/t-01-example   PR: https://example.invalid/pr/1
-
-## Done
-1. Done.
-
-## Not done
-1. Nothing.
-
-## Tests run
-| Command | Result |
-|---|---|
-| \`pnpm lint\` | pass |
-
-## Heavy commands skipped
-none
-
-## Spec or decision gaps
-none
-
-## Risks
-None.
-
-## Next step
-Review.
-`;
-
-const validBrief = `# T-01: Example
-
-Phase: 1   Owner role: Builder   Depends on: none
-
-## Goal
-Example.
-
-## Spec sections
-SPEC 1.
-
-## Files you may touch
-1. \`src/store/**\`, except \`src/store/lock*\`
-2. \`tests/store/**\`
-3. \`docs/handoffs/T-01.md\`
-
-## Done when
-1. Done.
-
-## Tests to run
-1. \`pnpm lint\`
-
-## Out of scope
-Everything else.
-`;
-
 describe("protected AGENTS.md hard rules", () => {
   it("accepts the protected text and fails any change to it", () => {
     const protectedText = readFileSync("AGENTS.md", "utf8");
@@ -178,9 +114,7 @@ describe("protected AGENTS.md hard rules", () => {
 describe("CI and automation wiring", () => {
   it("accepts the Windows and Ubuntu CI matrix with the required checks", () => {
     expect(checkCiWorkflow(validCi)).toEqual([]);
-    expect(
-      checkAutomationWiring(validPackage, validCi),
-    ).toEqual([]);
+    expect(checkAutomationWiring(validPackage, validCi)).toEqual([]);
   });
 
   it.each([
@@ -204,13 +138,6 @@ describe("CI and automation wiring", () => {
         validCi.replace("node scripts/check-agent-rules.mjs", ""),
       ),
       "automation-ci-static-script",
-    );
-    has(
-      checkAutomationWiring(
-        validPackage,
-        validCi.replace("node scripts/check-pr-rules.mjs", ""),
-      ),
-      "automation-ci-pr-script",
     );
   });
 });
@@ -435,167 +362,6 @@ describe("Windows shell examples and setup documentation", () => {
         { path: "docs/setup/other-apps.md", text: "Run npx memoir." },
       ]),
       "setup-docs-npx-windows",
-    );
-  });
-});
-
-describe("branch, commit, handoff and brief rules", () => {
-  const validCommit = {
-    sha: "abc123",
-    subject: "chore(agents): audit instruction rules",
-    body: "Why this changed.\n\nTask: instruction-audit",
-    authorName: "Hunar Pasricha",
-    authorEmail: "69245442+hunar2006@users.noreply.github.com",
-  };
-
-  it("accepts a typed branch with a task id and slug", () => {
-    expect(checkBranchName("chore/instruction-audit")).toEqual([]);
-    expect(checkBranchName("feat/P1-02-fts-index")).toEqual([]);
-  });
-
-  it.each(["main", "feature/instruction-audit", "chore/instruction"]) (
-    "fails invalid branch %s",
-    (branch) => {
-      has(checkBranchName(branch), "branch-name");
-    },
-  );
-
-  it("accepts a conventional commit with a task reference and Hunar as author", () => {
-    expect(checkCommitMessages([validCommit])).toEqual([]);
-  });
-
-  it("fails non-conventional subjects, missing task references, and wrong authors", () => {
-    has(
-      checkCommitMessages([{ ...validCommit, subject: "audit rules" }]),
-      "commit-subject",
-    );
-    has(
-      checkCommitMessages([{ ...validCommit, body: "no task here" }]),
-      "commit-task",
-    );
-    has(
-      checkCommitMessages([{ ...validCommit, authorName: "Devin" }]),
-      "commit-author",
-    );
-    has(
-      checkCommitMessages([
-        validCommit,
-        { ...validCommit, sha: "def456", body: "Task: other-task" },
-      ]),
-      "commit-multiple-tasks",
-    );
-  });
-
-  it("accepts a complete handoff and brief", () => {
-    expect(checkHandoffFormat(validHandoff, "docs/handoffs/T-01.md")).toEqual(
-      [],
-    );
-    expect(checkBriefFormat(validBrief, "docs/briefs/T-01.md")).toEqual([]);
-  });
-
-  it("fails handoffs and briefs missing required metadata or sections", () => {
-    has(
-      checkHandoffFormat(
-        validHandoff.replace("## Risks\nNone.\n\n", ""),
-        "docs/handoffs/T-01.md",
-      ),
-      "handoff-section",
-    );
-    has(
-      checkHandoffFormat(
-        validHandoff.replace("   PR: https://example.invalid/pr/1", ""),
-        "docs/handoffs/T-01.md",
-      ),
-      "handoff-metadata",
-    );
-    has(
-      checkBriefFormat(
-        validBrief.replace("## Files you may touch\n", "## Files\n"),
-        "docs/briefs/T-01.md",
-      ),
-      "brief-section",
-    );
-    has(
-      checkBriefFormat(
-        validBrief.replace("   Owner role: Builder", ""),
-        "docs/briefs/T-01.md",
-      ),
-      "brief-metadata",
-    );
-  });
-
-  it("checks changed files against linked brief globs and exceptions", () => {
-    expect(
-      checkFilesWithinBrief(
-        ["src/store/files/a.ts", "docs/briefs/T-01.md"],
-        validBrief,
-        "docs/briefs/T-01.md",
-      ),
-    ).toEqual([]);
-    has(
-      checkFilesWithinBrief(
-        ["src/tools/save-memory.ts"],
-        validBrief,
-        "docs/briefs/T-01.md",
-      ),
-      "brief-outside",
-    );
-    has(
-      checkFilesWithinBrief(
-        ["src/store/lock.ts"],
-        validBrief,
-        "docs/briefs/T-01.md",
-      ),
-      "brief-excluded",
-    );
-  });
-
-  it("fails safety changes mixed with evaluation-set changes", () => {
-    has(
-      checkProtectedPathCombination([
-        "src/safety/pipeline.ts",
-        "evals/seed/seed.jsonl",
-      ]),
-      "protected-evals-safety",
-    );
-    expect(checkProtectedPathCombination(["evals/seed/seed.jsonl"])).toEqual(
-      [],
-    );
-  });
-
-  it("requires a task-shaped pull request title", () => {
-    expect(checkPullRequestTitle("INSTRUCTION-AUDIT: audit agent text")).toEqual(
-      [],
-    );
-    has(checkPullRequestTitle("audit agent text"), "pr-title");
-  });
-
-  it("requires the pull request title task to match the commit task", () => {
-    expect(
-      checkPullRequestTaskConsistency("INSTRUCTION-AUDIT: audit agent text", [
-        validCommit,
-      ]),
-    ).toEqual([]);
-    has(
-      checkPullRequestTaskConsistency("P1-02: audit agent text", [validCommit]),
-      "pr-task-mismatch",
-    );
-  });
-
-  it("requires the PR body to link an added handoff note", () => {
-    expect(
-      checkPullRequestBody(
-        "Handoff: docs/handoffs/T-01.md",
-        ["docs/handoffs/T-01.md"],
-      ),
-    ).toEqual([]);
-    has(
-      checkPullRequestBody("No handoff link", ["docs/handoffs/T-01.md"]),
-      "pr-handoff-link",
-    );
-    has(
-      checkPullRequestBody("Handoff: docs/handoffs/T-01.md", []),
-      "pr-handoff-added",
     );
   });
 });

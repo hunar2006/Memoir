@@ -69,36 +69,3 @@ export declare function checkPowerShellFirstDocs(
 export declare function checkSetupDocsNpx(
   files: { path: string; text: string }[],
 ): RuleViolation[];
-export declare function checkBranchName(branch: string): RuleViolation[];
-export declare function checkCommitMessages(
-  commits: CommitInfo[],
-): RuleViolation[];
-export declare function checkHandoffFormat(
-  text: string,
-  path: string,
-): RuleViolation[];
-export declare function checkBriefFormat(
-  text: string,
-  path: string,
-): RuleViolation[];
-export declare function extractAllowedPathRules(briefText: string): {
-  positives: string[];
-  negatives: string[];
-};
-export declare function checkFilesWithinBrief(
-  files: string[],
-  briefText: string,
-  briefPath: string,
-): RuleViolation[];
-export declare function checkProtectedPathCombination(
-  files: string[],
-): RuleViolation[];
-export declare function checkPullRequestTitle(title: string): RuleViolation[];
-export declare function checkPullRequestTaskConsistency(
-  title: string,
-  commits: CommitInfo[],
-): RuleViolation[];
-export declare function checkPullRequestBody(
-  body: string,
-  addedHandoffs: string[],
-): RuleViolation[];

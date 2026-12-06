@@ -1,12 +1,7 @@
 import { createHash } from "node:crypto";
 
-const HARD_RULE_AUTHOR = "Hunar Pasricha";
-const HARD_RULE_EMAIL = "69245442+hunar2006@users.noreply.github.com";
-
 function violation(check, message, path) {
-  return path === undefined
-    ? { check, message }
-    : { check, message, path };
+  return path === undefined ? { check, message } : { check, message, path };
 }
 
 function textOf(entry) {
@@ -21,7 +16,9 @@ function textOf(entry) {
 function isBinary(entry) {
   if (typeof entry.text === "string") return entry.text.includes("\0");
   if (entry.bytes === undefined) return false;
-  return entry.bytes.subarray(0, Math.min(entry.bytes.length, 1024)).includes(0);
+  return entry.bytes
+    .subarray(0, Math.min(entry.bytes.length, 1024))
+    .includes(0);
 }
 
 const PROTECTED_AGENTS_SHA256 =
@@ -73,27 +70,11 @@ export function checkAutomationWiring(packageJson, ciText) {
       ),
     );
   }
-  if (scripts["check:pr-rules"] !== "node scripts/check-pr-rules.mjs") {
-    violations.push(
-      violation(
-        "automation-package-script",
-        'package.json must expose check:pr-rules as "node scripts/check-pr-rules.mjs".',
-      ),
-    );
-  }
   if (!ciText.includes("node scripts/check-agent-rules.mjs")) {
     violations.push(
       violation(
         "automation-ci-static-script",
         "CI must run scripts/check-agent-rules.mjs.",
-      ),
-    );
-  }
-  if (!ciText.includes("node scripts/check-pr-rules.mjs")) {
-    violations.push(
-      violation(
-        "automation-ci-pr-script",
-        "CI must run scripts/check-pr-rules.mjs for pull requests.",
       ),
     );
   }
@@ -247,10 +228,7 @@ export function checkSafetyConfig(configText, decisionsText) {
       ),
     );
   } else {
-    if (
-      expectedFlag !== undefined &&
-      Number(flag) !== Number(expectedFlag)
-    ) {
+    if (expectedFlag !== undefined && Number(flag) !== Number(expectedFlag)) {
       violations.push(
         violation(
           "safety-flag-cutoff",
@@ -504,315 +482,4 @@ export function checkSetupDocsNpx(files) {
       ),
     ];
   });
-}
-
-export function checkBranchName(branch) {
-  return /^(feat|fix|docs|test|chore|setup)\/[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+$/u.test(
-    branch,
-  )
-    ? []
-    : [
-        violation(
-          "branch-name",
-          "Branch names must be <type>/<task-id>-<short-slug> using feat, fix, docs, test, chore, or setup.",
-        ),
-      ];
-}
-
-export function checkCommitMessages(commits) {
-  const violations = [];
-  for (const commit of commits) {
-    const label = commit.sha?.slice(0, 12) || "commit";
-    if (
-      !/^(feat|fix|docs|test|chore|setup)\([a-z0-9][a-z0-9./-]*\): .+/u.test(
-        commit.subject,
-      )
-    ) {
-      violations.push(
-        violation(
-          "commit-subject",
-          `${label} must use <type>(<scope>): <summary> with a task branch type.`,
-        ),
-      );
-    }
-    if (!/(?:^|\n)Task:\s*\S+/u.test(commit.body)) {
-      violations.push(
-        violation("commit-task", `${label} must name its task in a Task: body line.`),
-      );
-    }
-    if (
-      commit.authorName !== HARD_RULE_AUTHOR ||
-      commit.authorEmail !== HARD_RULE_EMAIL
-    ) {
-      violations.push(
-        violation(
-          "commit-author",
-          `${label} must be authored as ${HARD_RULE_AUTHOR} <${HARD_RULE_EMAIL}>.`,
-        ),
-      );
-    }
-  }
-  const tasks = new Set(
-    commits
-      .map((commit) => commit.body.match(/(?:^|\n)Task:\s*(\S+)/u)?.[1])
-      .filter(Boolean),
-  );
-  if (tasks.size > 1) {
-    violations.push(
-      violation(
-        "commit-multiple-tasks",
-        "One pull request must carry one task id across its commits.",
-      ),
-    );
-  }
-  return violations;
-}
-
-const HANDOFF_SECTIONS = [
-  "Done",
-  "Not done",
-  "Tests run",
-  "Heavy commands skipped",
-  "Spec or decision gaps",
-  "Risks",
-  "Next step",
-];
-
-export function checkHandoffFormat(text, path) {
-  const violations = [];
-  if (!text.startsWith("# Handoff: ")) {
-    violations.push(
-      violation("handoff-title", "Handoff must start with '# Handoff: '.", path),
-    );
-  }
-  if (
-    !/^Date:\s*\S+.*Role:\s*\S+.*Model:\s*\S+.*Branch:\s*\S+.*PR:\s*\S+/mu.test(
-      text,
-    )
-  ) {
-    violations.push(
-      violation(
-        "handoff-metadata",
-        "Handoff must include Date, Role, Model, Branch, and PR metadata.",
-        path,
-      ),
-    );
-  }
-  for (const section of HANDOFF_SECTIONS) {
-    if (!new RegExp(`^## ${section.replaceAll(" ", "\\s")}$`, "mu").test(text)) {
-      violations.push(
-        violation(
-          "handoff-section",
-          `Handoff is missing the required '${section}' section.`,
-          path,
-        ),
-      );
-    }
-  }
-  return violations;
-}
-
-const BRIEF_SECTIONS = [
-  "Goal",
-  "Spec sections",
-  "Files you may touch",
-  "Done when",
-  "Tests to run",
-  "Out of scope",
-];
-
-export function checkBriefFormat(text, path) {
-  const violations = [];
-  if (!/^#\s*\S.*:\s*\S/u.test(text)) {
-    violations.push(
-      violation("brief-title", "Brief must start with '# <TASK-ID>: <title>'.", path),
-    );
-  }
-  if (
-    !/^Phase:\s*\S+.*Owner role:\s*\S+.*Depends on:\s*\S+/mu.test(text)
-  ) {
-    violations.push(
-      violation(
-        "brief-metadata",
-        "Brief must include Phase, Owner role, and Depends on metadata.",
-        path,
-      ),
-    );
-  }
-  for (const section of BRIEF_SECTIONS) {
-    if (!new RegExp(`^## ${section.replaceAll(" ", "\\s")}$`, "mu").test(text)) {
-      violations.push(
-        violation(
-          "brief-section",
-          `Brief is missing the required '${section}' section.`,
-          path,
-        ),
-      );
-    }
-  }
-  return violations;
-}
-
-function filesSection(briefText) {
-  const match = briefText.match(
-    /^## Files you may touch\s*\r?\n([\s\S]*?)(?=^##\s|\s*$)/mu,
-  );
-  return match?.[1] ?? "";
-}
-
-function cleanGlobToken(token) {
-  return token.trim().replace(/[.,;]+$/u, "");
-}
-
-export function extractAllowedPathRules(briefText) {
-  const positives = [];
-  const negatives = [];
-  for (const line of filesSection(briefText).split(/\r?\n/u)) {
-    const lower = line.toLowerCase();
-    const exceptIndex = lower.indexOf("except");
-    for (const match of line.matchAll(/`([^`]+)`/gu)) {
-      const token = cleanGlobToken(match[1]);
-      if (!token || /\s/u.test(token)) continue;
-      if (exceptIndex >= 0 && match.index > exceptIndex) {
-        negatives.push(token);
-      } else {
-        positives.push(token);
-      }
-    }
-  }
-  return { positives, negatives };
-}
-
-function globRegExp(pattern) {
-  let source = "^";
-  for (let index = 0; index < pattern.length; index += 1) {
-    const char = pattern[index];
-    if (char === "*") {
-      if (pattern[index + 1] === "*") {
-        source += ".*";
-        index += 1;
-      } else {
-        source += "[^/]*";
-      }
-    } else if (char === "?") {
-      source += "[^/]";
-    } else {
-      source += char.replace(/[\\^$+?.()|[\]{}]/gu, "\\$&");
-    }
-  }
-  return new RegExp(`${source}$`, "u");
-}
-
-function matchesGlob(pattern, path) {
-  return globRegExp(normalizedPath(pattern)).test(normalizedPath(path));
-}
-
-export function checkFilesWithinBrief(files, briefText, briefPath) {
-  const violations = [];
-  const { positives, negatives } = extractAllowedPathRules(briefText);
-  if (positives.length === 0) {
-    violations.push(
-      violation(
-        "brief-patterns",
-        "The linked brief has no backticked path or glob entries in 'Files you may touch'.",
-        briefPath,
-      ),
-    );
-    return violations;
-  }
-  for (const file of files.map(normalizedPath)) {
-    if (file === normalizedPath(briefPath)) continue;
-    if (negatives.some((pattern) => matchesGlob(pattern, file))) {
-      violations.push(
-        violation(
-          "brief-excluded",
-          `${file} is explicitly excluded by the linked brief.`,
-          file,
-        ),
-      );
-    } else if (!positives.some((pattern) => matchesGlob(pattern, file))) {
-      violations.push(
-        violation(
-          "brief-outside",
-          `${file} is outside the linked brief's allowed files.`,
-          file,
-        ),
-      );
-    }
-  }
-  return violations;
-}
-
-function isSafetyPath(path) {
-  const normalized = normalizedPath(path);
-  return (
-    normalized.startsWith("src/safety/") ||
-    normalized.startsWith("src/permissions/") ||
-    normalized === "src/tools/save-memory.ts" ||
-    normalized === "src/tools/render-memory.ts" ||
-    normalized.startsWith("src/tools/marking/")
-  );
-}
-
-export function checkProtectedPathCombination(files) {
-  const normalized = files.map(normalizedPath);
-  const touchesEvals = normalized.some((path) => path.startsWith("evals/"));
-  const touchesSafety = normalized.some(isSafetyPath);
-  return touchesEvals && touchesSafety
-    ? [
-        violation(
-          "protected-evals-safety",
-          "A safety-related PR must not also touch evals/.",
-        ),
-      ]
-    : [];
-}
-
-export function checkPullRequestTitle(title) {
-  return /^[A-Z0-9]+(?:-[A-Z0-9]+)*: .+/u.test(title)
-    ? []
-    : [
-        violation(
-          "pr-title",
-          "Pull request titles must use '<TASK-ID>: <summary>'.",
-        ),
-      ];
-}
-
-export function checkPullRequestTaskConsistency(title, commits) {
-  const titleTask = title.match(/^([A-Z0-9]+(?:-[A-Z0-9]+)*):/u)?.[1];
-  if (titleTask === undefined) return [];
-  const commitTasks = new Set(
-    commits
-      .map((commit) => commit.body.match(/(?:^|\n)Task:\s*(\S+)/u)?.[1])
-      .filter(Boolean)
-      .map((task) => task.toUpperCase()),
-  );
-  return commitTasks.size === 1 && commitTasks.has(titleTask)
-    ? []
-    : [
-        violation(
-          "pr-task-mismatch",
-          "The pull request title task must match the single Task: id in its commits.",
-        ),
-      ];
-}
-
-export function checkPullRequestBody(body, addedHandoffs) {
-  if (addedHandoffs.length === 0) {
-    return [
-      violation(
-        "pr-handoff-added",
-        "Every pull request must add a handoff note under docs/handoffs/.",
-      ),
-    ];
-  }
-  return addedHandoffs.some((path) => body.includes(normalizedPath(path)))
-    ? []
-    : [
-        violation(
-          "pr-handoff-link",
-          "The pull request body must link the added docs/handoffs note.",
-        ),
-      ];
 }

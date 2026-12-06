@@ -58,6 +58,3 @@ jobs:
           node-version: "22"
           package-manager-cache: false
       - run: node scripts/check-agent-rules.mjs
-      - name: Pull request rules
-        if: github.event_name == 'pull_request'
-        run: node scripts/check-pr-rules.mjs

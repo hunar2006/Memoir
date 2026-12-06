@@ -45,7 +45,6 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "check:rules": "node scripts/check-agent-rules.mjs",
-    "check:pr-rules": "node scripts/check-pr-rules.mjs",
     "prepack": "pnpm build"
   },
   "devDependencies": {
