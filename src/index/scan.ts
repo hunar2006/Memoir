@@ -298,10 +298,11 @@ export function checkMemoryCandidate(
   const computedStatus = classifyMemory(scored, safety.cutoffs);
   // D-42, D-84: a note marked flagged was saved or approved through Memoir, so a review
   // score keeps it flagged. The same body marked active was edited outside Memoir: held.
-  const approved = computedStatus === "review" && memory.status === "flagged";
+  const keptFlagged =
+    computedStatus === "review" && memory.status === "flagged";
   if (
     memory.status === "review" ||
-    (computedStatus === "review" && !approved)
+    (computedStatus === "review" && !keptFlagged)
   ) {
     return invalidRecord({
       code: INDEX_SKIP_REASON_CODES.REVIEW_REQUIRED,
