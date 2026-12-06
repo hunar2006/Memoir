@@ -76,6 +76,11 @@ export const INSERT_MEMORY = `
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
+/** D-83: `m` is not tagged `instruction`. */
+export const NOT_INSTRUCTION = `NOT EXISTS (
+  SELECT 1 FROM json_each(m.tags) t WHERE t.value = 'instruction'
+)`;
+
 /**
  * D-78: a note is hidden when an active note in its project lists it in `supersedes`.
  * `m` is the outer memories alias.

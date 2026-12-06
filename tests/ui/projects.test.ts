@@ -60,6 +60,7 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
     let rows = await listProjectRows(store);
     expect(rows).toEqual([
       expect.objectContaining({ project: "fec", active: 2, brief: null }),
+      expect.objectContaining({ project: "global", active: 0 }),
     ]);
     let text = await projectContextText(store, "fec");
     expect(text.full).toContain("We use daily and weekly SPX data.");

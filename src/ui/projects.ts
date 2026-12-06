@@ -10,6 +10,7 @@ import {
 import type { StoreGit } from "../git/index.js";
 import { MAX_BRIEF_CODE_POINTS, runImport } from "../importers/run.js";
 import { countCodePoints } from "../store/index.js";
+import { trustedBrief, trustedInstructions } from "../tools/trusted.js";
 import { readStoredNote, UserActionError } from "../store/user-actions.js";
 
 const run = promisify(execFile);
@@ -24,24 +25,49 @@ export interface ProjectRow {
   readonly writers: readonly string[];
   readonly lastWrite: string | null;
   readonly brief: string | null;
+  readonly instructions: readonly string[];
 }
 
 export async function listProjectRows(store: string): Promise<ProjectRow[]> {
-  return readIndex(store, [], (index) =>
+  // `global` is always listed, so its instructions can be added before any note exists.
+  const empty = (project: string): ProjectRow => ({
+    project,
+    active: 0,
+    flagged: 0,
+    writers: [],
+    lastWrite: null,
+    brief: null,
+    instructions: [],
+  });
+  const rows = await readIndex(store, [] as ProjectRow[], (index) =>
     index.listProjects().map((project) => {
       const summary = index.getProjectSummary(project, [project]);
       const newest = index.list({ project, limit: 1 }).items[0];
-      const brief = index.list({ project, tags: ["brief"], limit: 1 }).items[0];
+      const brief = trustedBrief(index, project);
+      // Summary counts include instructions; this view counts memories only (D-83).
+      const rules = index.list({
+        project,
+        tags: ["instruction"],
+        limit: 500,
+      }).items;
+      const ruleCount = (status: string) =>
+        rules.filter((r) => r.status === status).length;
       return {
         project,
-        active: summary?.counts.active ?? 0,
-        flagged: summary?.counts.flagged ?? 0,
+        active: (summary?.counts.active ?? 0) - ruleCount("active"),
+        flagged: (summary?.counts.flagged ?? 0) - ruleCount("flagged"),
         writers: summary?.writers ?? [],
         lastWrite: newest?.created ?? null,
         brief: brief?.content ?? null,
+        instructions: trustedInstructions(index, project, false).map(
+          (note) => note.content,
+        ),
       };
     }),
   );
+  return rows.some((r) => r.project === "global")
+    ? rows
+    : [...rows, empty("global")];
 }
 
 export async function projectContextText(
@@ -83,6 +109,13 @@ async function write(
     "Not saved: it is empty, too long, or contains a secret.",
   );
 }
+
+export const addInstruction = (
+  store: string,
+  git: StoreGit,
+  project: string,
+  text: string,
+) => write(store, git, project, { text, tags: ["instruction"] });
 
 export const addNote = (
   store: string,

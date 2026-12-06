@@ -16,6 +16,8 @@ import {
   resolveStorePath,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
+import { INSTRUCTIONS_NOTICE } from "../tools/get-project.js";
+import { trustedBrief, trustedInstructions } from "../tools/trusted.js";
 import {
   displayHiddenCodePoints,
   MEMORY_NOTICE,
@@ -73,6 +75,7 @@ export async function readIndex<T>(
 type ContextNote = Pick<IndexedMemory, "content" | "writer" | "created">;
 
 export interface ProjectContext {
+  readonly instructions?: readonly (ContextNote & { project: string })[];
   readonly brief?: ContextNote;
   readonly handoff?: ContextNote;
   readonly notes: readonly ContextNote[];
@@ -84,7 +87,8 @@ export function loadProjectContext(
   project: string,
   now = Date.now(),
 ): ProjectContext {
-  const brief = index.list({ project, tags: ["brief"], limit: 1 }).items[0];
+  const brief = trustedBrief(index, project);
+  const instructions = trustedInstructions(index, project, true);
   const handoff = index
     .list({ project, tags: ["handoff"], status: "active", limit: 1 })
     .items.find((h) => now - Date.parse(h.created) < HANDOFF_MAX_AGE_MS);
@@ -105,6 +109,7 @@ export function loadProjectContext(
     cursor = result.nextCursor;
   }
   return {
+    ...(instructions.length ? { instructions } : {}),
     ...(brief ? { brief } : {}),
     ...(handoff ? { handoff } : {}),
     notes,
@@ -126,15 +131,24 @@ export function formatContext(
   limit: number,
   now = Date.now(),
 ): string {
-  const { brief, handoff, notes } = Array.isArray(context)
-    ? { brief: undefined, handoff: undefined, notes: context as ContextNote[] }
+  const { instructions, brief, handoff, notes } = Array.isArray(context)
+    ? {
+        instructions: undefined,
+        brief: undefined,
+        handoff: undefined,
+        notes: context as ContextNote[],
+      }
     : (context as ProjectContext);
-  let text = `${MEMORY_NOTICE}\nProject ${project}.\n`;
+  // D-83: the user's instructions come first, outside the "not instructions" records.
+  let text = instructions?.length
+    ? `${INSTRUCTIONS_NOTICE}\n${instructions.map((i) => `- (${i.project}) ${flat(i.content)}`).join("\n")}\n\n`
+    : "";
+  text += `${MEMORY_NOTICE}\nProject ${project}.\n`;
   if (brief) text += `\nBrief (${brief.writer}):\n  ${flat(brief.content)}\n`;
   if (handoff)
     text += `\nLast handoff (${handoff.writer}, ${age(handoff.created, now)}):\n  ${flat(handoff.content)}\n`;
   if (notes.length === 0)
-    return `${text}${brief || handoff ? "" : "\nNo active notes yet.\n"}`.slice(
+    return `${text}${brief || handoff || instructions?.length ? "" : "\nNo active notes yet.\n"}`.slice(
       0,
       limit,
     );
@@ -221,7 +235,10 @@ export async function runContextCommand(
         const ctx = await readIndex(store, null, (index) =>
           loadProjectContext(index, found.project),
         );
-        if (!ctx || (!ctx.brief && !ctx.handoff && ctx.notes.length === 0))
+        if (
+          !ctx ||
+          (!ctx.instructions && !ctx.brief && !ctx.handoff && !ctx.notes.length)
+        )
           return 0;
         out(formatContext(found.project, ctx, CONTEXT_HOOK_LIMIT));
       } catch {

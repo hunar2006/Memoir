@@ -99,15 +99,19 @@ export async function saveMemory(
     throw new ToolError("SECRET_DETECTED", scored.secretLabels);
   const { body } = scored;
   if (body.length === 0) throw new ToolError("INVALID_INPUT");
-  const isBrief = tags.includes("brief");
-  if (isBrief && countCodePoints(input.content) > MAX_BRIEF_CODE_POINTS)
+  // D-76, D-83: briefs and instructions steer every agent, so only the user makes them live.
+  const reserved = tags.includes("instruction")
+    ? "instruction"
+    : tags.includes("brief")
+      ? "project-brief"
+      : null;
+  if (reserved && countCodePoints(input.content) > MAX_BRIEF_CODE_POINTS)
     throw new ToolError(
       "CONTENT_TOO_LARGE",
       undefined,
-      "A project brief is at most 1,500 characters.",
+      `A ${reserved === "instruction" ? "instruction" : "project brief"} is at most 1,500 characters.`,
     );
-  // D-76: every agent sees the brief first, so only the user can make one live.
-  const status = isBrief ? "review" : classifyMemory(scored, safety.cutoffs);
+  const status = reserved ? "review" : classifyMemory(scored, safety.cutoffs);
   // D-57: a duplicate hit would reveal notes to a client that cannot read the project.
   const checkDuplicates = canReadProject(permission, input.project);
   if (input.supersedes && !checkDuplicates)
@@ -198,10 +202,7 @@ export async function saveMemory(
           ...(status === "active"
             ? {}
             : {
-                flags: [
-                  ...(isBrief ? ["project-brief"] : []),
-                  ...scored.labels,
-                ],
+                flags: [...(reserved ? [reserved] : []), ...scored.labels],
               }),
           ...(supersedes.length > 0 ? { supersedes } : {}),
           ...stamp,

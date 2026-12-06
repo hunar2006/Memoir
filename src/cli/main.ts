@@ -8,7 +8,7 @@ silenceSqliteExperimentalWarning();
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
 
-const HELP = `Usage: memoir [serve|reindex|setup|init|import|export|add|brief|context|link|approve|reject|delete|status|ui]
+const HELP = `Usage: memoir [serve|reindex|setup|init|import|export|add|brief|instruct|context|link|approve|reject|delete|status|ui]
 
   setup            Create the store and connect Claude, Cursor and Codex
   status           Show the store, memory counts, index and git
@@ -18,6 +18,7 @@ const HELP = `Usage: memoir [serve|reindex|setup|init|import|export|add|brief|co
   delete <id>      Delete a memory (asks first; git can restore it)
   add "<text>"     Save a note yourself (needs --project)
   brief            Show or set a project's brief, which agents read first
+  instruct         List or add your instructions for a project, or global
   context          Print a project's notes to paste into ChatGPT or claude.ai
   link [<name>]    Tie this folder to a project, or show which one it gets
   import claude    Import pasted Claude memory text, one memory per line
@@ -97,6 +98,9 @@ try {
   } else if (command === "export") {
     const { runExportCommand } = await import("./rules.js");
     process.exitCode = await runExportCommand(args.slice(1));
+  } else if (command === "instruct") {
+    const { runInstructCommand } = await import("./instruct.js");
+    process.exitCode = await runInstructCommand(args.slice(1));
   } else if (command === "brief") {
     const { runBriefCommand } = await import("./brief.js");
     process.exitCode = await runBriefCommand(args.slice(1));

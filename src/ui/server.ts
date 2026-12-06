@@ -22,6 +22,7 @@ import {
 } from "./data.js";
 import {
   activity,
+  addInstruction,
   addNote,
   editNote,
   listProjectRows,
@@ -184,6 +185,7 @@ export async function startUiServer(
         project: field(b, "project", isValidSlug),
         writer: field(b, "writer", isValidWriter),
         status: status as "active" | "flagged" | undefined,
+        tag: field(b, "tag", (v) => /^[a-z0-9][a-z0-9-]{0,31}$/u.test(v)),
         query: field(b, "query", (v) => v.length <= 500),
         cursor: field(b, "cursor", (v) => v.length <= 2000),
       });
@@ -229,6 +231,13 @@ export async function startUiServer(
         git,
         required(b, "project", isValidSlug),
         required(b, "text", (v) => v.length <= 8000),
+      ),
+    "/api/instruct": (b) =>
+      addInstruction(
+        store,
+        git,
+        required(b, "project", isValidSlug),
+        required(b, "text", (v) => v.length <= 1500),
       ),
     "/api/edit": (b) =>
       editNote(

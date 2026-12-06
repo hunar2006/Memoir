@@ -531,6 +531,10 @@ code {
   overflow-wrap: anywhere;
 }
 
+.side dd .who + .who {
+  margin-left: 16px;
+}
+
 .side .path {
   font-size: 13px;
   color: var(--muted);
@@ -888,6 +892,15 @@ textarea.input {
   padding: 8px 12px;
   resize: vertical;
   line-height: 1.6;
+}
+
+.rules {
+  margin: 0;
+  padding-left: 24px;
+}
+
+.rules li + li {
+  margin-top: 4px;
 }
 
 .editor {

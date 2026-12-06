@@ -40,7 +40,10 @@ afterEach(async () => {
   }
 }, 35_000);
 
-async function server(client = "workbench", options?: { indexSeeded?: boolean }) {
+async function server(
+  client = "workbench",
+  options?: { indexSeeded?: boolean },
+) {
   if (options?.indexSeeded) {
     await rebuildIndex(store, { logger: () => {} });
   }

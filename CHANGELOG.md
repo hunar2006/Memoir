@@ -2,6 +2,10 @@
 
 ## 0.2.0 (unreleased)
 
+- Instructions are separate from memories: rules you set with `memoir instruct` or the UI, for one project or every project, that agents get in their own list. Agents can only propose them. `memoir export` writes instructions to AGENTS.md by default.
+- The Memories view can filter by tag.
+- Fixed: a brief proposed by an agent and approved in Review was never shown.
+
 - Memoir acts only when you ask: agents read, search or save it when your request says so, never on their own at the start of a session.
 - In a code repo, agents can leave out the project: Memoir works it out from the folder. `memoir link` picks another name.
 - Each project can have a brief, a short summary agents get first (`memoir brief`, or Pin in the UI). Agents can only propose one.

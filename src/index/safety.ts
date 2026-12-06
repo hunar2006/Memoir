@@ -12,9 +12,14 @@ export type ScanSafety = SaveSafetyConfig & {
 };
 
 // Bump when a change to the pipeline or stored-text rules affects index decisions.
-const RULES_REVISION = 4;
+const RULES_REVISION = 5;
 
-const storedFlagLabels = new Set(HEURISTIC_LABELS);
+// D-76, D-83: held briefs and instructions carry their reason as a label.
+const storedFlagLabels = new Set<string>([
+  ...HEURISTIC_LABELS,
+  "project-brief",
+  "instruction",
+]);
 const forcedReviewLabels = HEURISTIC_LABELS.filter((label) =>
   forcesReview([label]),
 ).sort();

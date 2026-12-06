@@ -11,7 +11,11 @@ import {
   createGitProcessState,
   createStoreGit,
 } from "../../src/git/index.js";
-import { indexFilePath, openIndex, rebuildIndex } from "../../src/index/index.js";
+import {
+  indexFilePath,
+  openIndex,
+  rebuildIndex,
+} from "../../src/index/index.js";
 import {
   generateId,
   memoryFilePath,
@@ -374,9 +378,7 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
       },
     });
     expect(
-      await fs
-        .readdir(projectDir(store, "garden"))
-        .catch(() => [] as string[]),
+      await fs.readdir(projectDir(store, "garden")).catch(() => [] as string[]),
     ).toEqual([]);
     expect(
       stderr.mock.calls.some((call) =>
@@ -726,7 +728,10 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     // Immediately after reindex, both disk and index record writer: external.
     expect(await readMemoryFile(forgedPath)).toMatchObject({
       ok: true,
-      memory: { writer: "external", body: "Untracked file with forged writer." },
+      memory: {
+        writer: "external",
+        body: "Untracked file with forged writer.",
+      },
     });
     const reindexIndex = await openIndex(store, { mode: "readonly" });
     try {
@@ -762,8 +767,8 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     expect(logLines).toEqual([
       `external|adopt(external): ${forgedNote.id} in garden [active]`,
     ]);
-    expect(
-      logLines.some((line) => line.includes("catchup(claude-code)")),
-    ).toBe(false);
+    expect(logLines.some((line) => line.includes("catchup(claude-code)"))).toBe(
+      false,
+    );
   });
 });

@@ -33,6 +33,8 @@ Results come back wrapped as stored data, with the writer and safety status on e
 
 Memoir does nothing on its own. An agent reads or writes it only when you ask, in plain words: "use Memoir, read the fec project", "check Memoir for how we deploy", "save this to Memoir". The server tells each tool exactly that when it connects (the text below), and `memoir setup` installs a Memoir skill for Claude Code, Codex and Cursor that explains how. In the Claude desktop app, add the skill folder setup prints.
 
+Memoir keeps two kinds of things apart. Memories are what happened (facts, decisions, context), saved by any tool when you ask. Instructions are rules you want agents to follow ("use pnpm", "no hyphens in drafts"), for one project or every project; only you set them, with `memoir instruct` or the UI, and agents get them in their own list.
+
 In a code repo you don't need to name the project: Memoir works it out from the folder (`memoir link <name>` picks a different name). Each project can have a brief, a short summary agents get first when they read it (`memoir brief`).
 
 Tools that can't run Memoir, such as ChatGPT and claude.ai in a browser, still share it by copy and paste:
