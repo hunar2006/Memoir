@@ -1,0 +1,79 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { runSetup } from "../../src/cli/setup.js";
+import { runPowerShell, shortcutScript } from "../../src/cli/shortcut.js";
+
+let home: string;
+let store: string;
+const launch = { command: "C:\\node\\node.exe", args: ["C:\\o'neil\\main.js"] };
+
+beforeEach(async () => {
+  home = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-lnk-"));
+  store = path.join(home, "MemoirStore");
+  await fs.mkdir(path.join(home, ".cursor"));
+  await fs.mkdir(path.join(home, "Desktop"));
+});
+afterEach(() => fs.rm(home, { recursive: true, force: true }));
+
+const setup = (args: string[], scripts: string[]) => {
+  let out = "";
+  return runSetup(args, {
+    env: { MEMOIR_HOME: store, APPDATA: path.join(home, "AppData") },
+    homeDir: home,
+    platform: "win32",
+    launch,
+    runScript: async (s) => void scripts.push(s),
+    stdout: { write: (c: string) => (out += c) },
+    stderr: { write: () => true },
+  }).then(() => out);
+};
+
+it("setup adds a Start menu and desktop icon that opens memoir ui on the setup store", async () => {
+  const scripts: string[] = [];
+  expect(await setup(["--dry-run"], scripts)).toContain(
+    "Memoir icon: would add",
+  );
+  expect(scripts).toEqual([]);
+  expect(await setup([], scripts)).toContain("Memoir icon: added");
+  const script = scripts[0]!;
+  expect(script).toContain(
+    path.join(
+      home,
+      "AppData",
+      "Microsoft",
+      "Windows",
+      "Start Menu",
+      "Programs",
+      "Memoir.lnk",
+    ),
+  );
+  expect(script).toContain(path.join(home, "Desktop", "Memoir.lnk"));
+  expect(script).toContain(store);
+  expect(script).toContain("o''''neil"); // quoted twice: inside the command, then as the Arguments string
+  expect(script).toContain("-WindowStyle Hidden");
+});
+
+it.runIf(process.platform === "win32")(
+  "writes a real shortcut on Windows",
+  async () => {
+    const lnk = path.join(home, "Memoir.lnk");
+    await runPowerShell(shortcutScript(launch, store, [lnk]));
+    expect((await fs.stat(lnk)).size).toBeGreaterThan(0);
+    const { execFileSync } = await import("node:child_process");
+    const saved = execFileSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-Command",
+        `(New-Object -ComObject WScript.Shell).CreateShortcut('${lnk}').Arguments`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(saved).toContain(
+      "& 'C:\\node\\node.exe' 'C:\\o''neil\\main.js' 'ui'",
+    );
+  },
+  30_000,
+);

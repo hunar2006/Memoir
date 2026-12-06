@@ -27,6 +27,7 @@ The dry run shows what would change. Then `setup`:
 1. Creates the store, a `Memoir` folder in your home directory, with a `permissions.yaml` that gives every tool it found full access and denies everything else. Set `MEMOIR_HOME` first to put it elsewhere.
 2. Finds Claude Desktop, Claude Code, Cursor and Codex by their config folders. The ChatGPT desktop app shares Codex's config, so its Codex threads are covered too.
 3. Adds Memoir to each one's config, keeping your other settings, and saves the previous file as `<file>.memoir-backup`.
+4. On Windows, adds a Memoir icon to the Start menu and desktop. Click it to open Memoir's page in your browser, no PowerShell needed.
 
 **Keep the store outside every folder an AI coding tool works in**, such as a repo you open in Claude Code, Cursor or Codex. A tool that can edit files there can bypass Memoir's checks by writing memory files directly.
 
@@ -93,7 +94,7 @@ Memoir acts only when you ask, for example "use Memoir and check the fec project
 
 ## Uninstall
 
-1. Remove the `memoir` entry from each tool's config, or restore its `.memoir-backup` file.
+1. Remove the `memoir` entry from each tool's config, or restore its `.memoir-backup` file. On Windows, delete the Memoir icon from the desktop and the Start menu.
 2. `npm uninstall -g @hunar2006/memoir`
 3. Your memories stay in the store folder until you delete it.
 
