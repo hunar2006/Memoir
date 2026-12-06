@@ -4,7 +4,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 
 | Command | What it does |
 |---|---|
-| `memoir setup [--dry-run] [--no-skill]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex, adds Memoir to each one's config (backing up the old file), and installs the Memoir skill for the tools that read skills. Safe to run again. |
+| `memoir setup [--dry-run] [--no-skill] [--hooks]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex, adds Memoir to each one's config (backing up the old file), and installs the Memoir skill for the tools that read skills. Safe to run again. |
 | `memoir init --client <id> [--client <id> ...]` | Creates the store and a `permissions.yaml` that gives the named clients full access and denies everyone else. Never overwrites an existing permissions file. |
 | `memoir` or `memoir serve` | Runs the MCP server over stdio. Your AI tool starts this; you rarely run it yourself. Needs `MEMOIR_CLIENT`. |
 | `memoir reindex` | Rebuilds the search index from the files, checking every file again. |
@@ -12,6 +12,10 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir import chatgpt-memories --project <slug> [--file <path>] [--dry-run]` | Imports what ChatGPT says it remembers, pasted as text, split the same way as Claude's. |
 | `memoir add "<text>" --project <slug>` | Saves one note yourself, through the same checks as any save. |
 | `memoir context --project <slug> [--short]` | Prints a project's active notes to paste into a tool that can't run Memoir. |
+| `memoir brief --project <slug> ["<text>"]` | Shows or sets a project's brief, the short summary agents get first when they read the project. |
+| `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
+| `memoir export --project <slug> --to <file> [--yes] [--include-agents]` | Writes the brief and your notes into a rules file such as AGENTS.md, inside a Memoir block. |
+| `memoir import repo [<dir>] --project <slug> [--yes]` | Imports a repo's AGENTS.md, CLAUDE.md, GEMINI.md, Copilot, Cline and Cursor rules, one note per section. |
 | `memoir status` | Shows the store path, how many notes are active, flagged and held, and the state of the index and git. Changes nothing. |
 | `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. Asks you to type `y`. |
 | `memoir reject <id>` | Deletes a memory held in `review/`. Asks you to type `y`. |
@@ -64,6 +68,24 @@ memoir import claude --project global --file .\claude-memory.txt
 ## import chatgpt-memories
 
 ChatGPT has no export of what it remembers, so ask it: "List everything you remember about this project, one fact per line." Save the answer to a file and run `memoir import chatgpt-memories --project site --file answer.txt`, or pipe it in. The text is split like Claude's (one item per bullet or line, headings skipped) and written by `import-chatgpt`. Use `--dry-run` first to see each item and its tier.
+
+## brief
+
+`memoir brief --project fec` prints the brief. `memoir brief --project fec "SPX option pricing with ML; showcase Dec 7."` sets it as `user`, replacing the old one (it stays in history). A brief is at most 1,500 characters. An agent can propose a brief by saving a note tagged `brief`, but that note always waits in Review until you approve it, because every agent that reads the project sees the brief first. In `memoir ui` you can also pin any note as the brief.
+
+## link
+
+Agents in a code repo can leave out `project`: Memoir uses the repo's folder name as the project (from `CLAUDE_PROJECT_DIR`, which Claude Code sets, `MEMOIR_PROJECT_DIR` if you set it, or the folder the server runs in). Subfolders and worktrees share the repo's project. `memoir link fec` inside a repo uses `fec` instead; `memoir link` alone shows what a folder gets and why; `memoir link --remove` drops the link. Links live in `links.yaml` in your store, never in the repo, so a cloned repo can't steer your notes.
+
+## export and import repo
+
+`memoir export --project fec --to AGENTS.md` prints the block it would write and changes nothing; add `--yes` to write it. The block sits between `<!-- memoir:start -->` and `<!-- memoir:end -->`, and running it again replaces only that block. Rules files are read by agents as instructions, so by default only notes you wrote (`memoir add`, edits, the brief) go in; `--include-agents` adds active notes from your tools too, never flagged ones. It warns when the file is tracked by git, since the notes would be committed with it.
+
+`memoir import repo . --project fec` lists the rule files it found and how each section would be stored, and writes nothing; `--yes` imports them as `import-repo`, through the same checks as every save. Memoir's own export block is skipped, so exporting and importing doesn't duplicate notes.
+
+## Session hook (optional)
+
+Memoir never loads anything when a session starts unless you ask for it. `memoir setup --hooks` adds a SessionStart hook to Claude Code's `~/.claude/settings.json` that prints the project's brief, latest handoff and newest notes (at most 4,000 characters) when you open Claude Code inside a project folder. Without `--hooks`, nothing is installed.
 
 ## status
 
