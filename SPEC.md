@@ -113,12 +113,14 @@ Prefers pnpm over npm in every repo.
 
 Body: the memory text after hidden Unicode stripping, CRLF converted to LF. Maximum size: 8,000 characters (D-30), counted in Unicode code points on the `content` argument as received. The limit is checked in code, not in the published schema, and a larger save returns `CONTENT_TOO_LARGE`. The same limit applies to each item in the importers (the item is refused and counted) and to the section 10.1 check (an oversized external file is skipped, logged and left untouched).
 
-No update or delete in v1: the user edits or deletes files by hand. Files added or edited outside the server are checked before they are indexed (section 10.1).
+Optional fields: `supersedes` (1 to 5 ids of older notes in the same project this note replaces, D-78), and `git_branch` and `git_commit` (the project folder's git state at save time, D-79).
+
+Notes are never changed in place by the server: a newer note supersedes an older one instead (D-78). The user deletes with `memoir delete` or by hand. Files added or edited outside the server are checked before they are indexed (section 10.1).
 
 ## 5. Client identity
 
 1. Each client's MCP config launches the server with `MEMOIR_CLIENT=<client-id>` in `env`. That value is the only source of identity.
-2. Client id: `^[a-z0-9][a-z0-9-]{0,39}$`. Reserved, cannot be used as `MEMOIR_CLIENT`: `import-chatgpt`, `import-claude`, `external`, `user`.
+2. Client id: `^[a-z0-9][a-z0-9-]{0,39}$`. Reserved, cannot be used as `MEMOIR_CLIENT`: `import-chatgpt`, `import-claude`, `import-repo`, `external`, `user`.
 3. Missing or invalid `MEMOIR_CLIENT`: the server starts, and every tool call returns `CLIENT_UNIDENTIFIED` with a message naming the env var to set. This shows the fix inside the client instead of a silent crash.
 4. Tool input schemas set `additionalProperties: false`, so a `writer`, `client` or similar argument is rejected with `INVALID_INPUT`.
 5. Threat model: this stops a model (or injected text) from claiming to be another tool. It is not authentication against other local programs; any local process can launch the server with any id. Out of scope for v1.
