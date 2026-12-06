@@ -6,6 +6,7 @@ export const GIT_UNAVAILABLE_STDERR_LINE =
 export const IMPORTER_IDS = [
   "import-chatgpt",
   "import-claude",
+  "import-repo",
   "user",
 ] as const;
 
@@ -14,6 +15,7 @@ export type ImporterId = (typeof IMPORTER_IDS)[number];
 export const RESERVED_WRITERS = [
   "import-chatgpt",
   "import-claude",
+  "import-repo",
   "external",
   "user",
 ] as const;
