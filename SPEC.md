@@ -205,7 +205,7 @@ Input:
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["content", "project"],
+  "required": ["content"],
   "properties": {
     "content": { "type": "string", "minLength": 1 },
     "project": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
@@ -287,7 +287,6 @@ Input:
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["project"],
   "properties": {
     "project": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 },

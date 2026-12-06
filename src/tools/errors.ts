@@ -23,10 +23,18 @@ export class ToolError extends Error {
   readonly code: ToolErrorCode;
   readonly secretLabels?: readonly string[];
 
-  constructor(code: ToolErrorCode, secretLabels?: readonly string[]) {
-    super(failureMessage(code, secretLabels));
+  readonly detail?: string;
+
+  /** `detail` replaces the fixed message when the fix depends on the case. */
+  constructor(
+    code: ToolErrorCode,
+    secretLabels?: readonly string[],
+    detail?: string,
+  ) {
+    super(detail ?? failureMessage(code, secretLabels));
     this.code = code;
     this.secretLabels = secretLabels;
+    this.detail = detail;
   }
 }
 
@@ -39,8 +47,9 @@ function failureMessage(code: ToolErrorCode, secretLabels?: readonly string[]) {
 export function toolFailure(
   code: ToolErrorCode,
   secretLabels?: readonly string[],
+  detail?: string,
 ) {
-  const message = failureMessage(code, secretLabels);
+  const message = detail ?? failureMessage(code, secretLabels);
   if (code !== "SECRET_DETECTED") process.stderr.write(`[memoir] ${code}\n`);
   return {
     isError: true,

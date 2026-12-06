@@ -888,7 +888,7 @@ describe("Index and lock lifecycle", () => {
       launchCli(store, undefined, ["other-command"]),
     ).output();
     expect(unknown).toMatchObject({ code: 1, stdout: "" });
-    expect(unknown.stderr).toContain("Usage: memoir [serve|reindex|setup|init|import|add|context|approve|reject|delete|status|ui]");
+    expect(unknown.stderr).toContain("Usage: memoir [serve|reindex|setup|init|import|add|context|link|approve|reject|delete|status|ui]");
     const help = await new Child(
       launchCli(store, undefined, ["--help"]),
     ).output();

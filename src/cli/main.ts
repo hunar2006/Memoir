@@ -8,7 +8,7 @@ silenceSqliteExperimentalWarning();
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
 
-const HELP = `Usage: memoir [serve|reindex|setup|init|import|add|context|approve|reject|delete|status|ui]
+const HELP = `Usage: memoir [serve|reindex|setup|init|import|add|context|link|approve|reject|delete|status|ui]
 
   setup            Create the store and connect Claude, Cursor and Codex
   status           Show the store, memory counts, index and git
@@ -18,6 +18,7 @@ const HELP = `Usage: memoir [serve|reindex|setup|init|import|add|context|approve
   delete <id>      Delete a memory (asks first; git can restore it)
   add "<text>"     Save a note yourself (needs --project)
   context          Print a project's notes to paste into ChatGPT or claude.ai
+  link [<name>]    Tie this folder to a project, or show which one it gets
   import claude    Import pasted Claude memory text, one memory per line
   import chatgpt-memories  Import pasted ChatGPT memory text the same way
   reindex          Rebuild the search index from the note files
@@ -90,6 +91,9 @@ try {
   } else if (command === "context") {
     const { runContextCommand } = await import("./context.js");
     process.exitCode = await runContextCommand(args.slice(1));
+  } else if (command === "link") {
+    const { runLinkCommand } = await import("./link.js");
+    process.exitCode = await runLinkCommand(args.slice(1));
   } else if (command === "status") {
     const { runStatus } = await import("./status.js");
     process.exitCode = await runStatus(args.slice(1));
