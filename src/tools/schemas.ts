@@ -253,6 +253,8 @@ const GET_PROJECT_OUTPUT_SCHEMA = {
           writer: { type: "string" },
           created: { type: "string" },
           status: { enum: ["active", "flagged"] },
+          confirmed_by: { type: "string" },
+          confirmed_at: { type: "string" },
         },
       },
     },
