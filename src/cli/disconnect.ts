@@ -178,8 +178,18 @@ export async function runDisconnect(
         client === "claude-code"
           ? path.join(homeDir, ".claude", "settings.json")
           : path.join(homeDir, `.${client}`, "hooks.json");
-      // A missing or unreadable settings file has no Memoir hook to remove.
-      if ((await readOptional(file).catch(() => null)) === null) continue;
+      // A missing settings file has no Memoir hook to remove; an unreadable one is skipped.
+      let hookRaw: string | null;
+      try {
+        hookRaw = await readOptional(file);
+      } catch {
+        report(`Session hook (${client})`, file, {
+          outcome: "skipped",
+          detail: "could not read or write the settings",
+        });
+        continue;
+      }
+      if (hookRaw === null) continue;
       const hook = await (
         client === "claude-code"
           ? installHook(homeDir, NO_LAUNCH, storePath, dryRun, true)

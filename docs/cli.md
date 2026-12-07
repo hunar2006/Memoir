@@ -4,7 +4,8 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 
 | Command | What it does |
 |---|---|
-| `memoir setup [--dry-run] [--no-skill] [--hooks] [--no-session-start] [--scoped]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex (which also covers Codex threads in the ChatGPT desktop app), adds Memoir to each one's config (backing up the old file), and installs the Memoir skill for the tools that read skills. Safe to run again. |
+| `memoir setup [--dry-run] [--no-skill] [--hooks] [--no-session-start] [--scoped] [--verify]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex (which also covers Codex threads in the ChatGPT desktop app), adds Memoir to each one's config (backing up the old file), and installs the Memoir skill for the tools that read skills. `--verify` runs an isolated cross-tool save-and-read check. Safe to run again. |
+| `memoir disconnect [--dry-run] [--keep-skills] [--keep-hooks] [--keep-shortcuts]` | Removes Memoir's MCP entries, unmodified shipped skill files, session hooks and Windows shortcuts (creating backups first) while leaving your memory store completely untouched. |
 | `memoir init --client <id> [--client <id> ...]` | Creates the store and a `permissions.yaml` that gives the named clients full access and denies everyone else. Never overwrites an existing permissions file. |
 | `memoir` or `memoir serve` | Runs the MCP server over stdio. Your AI tool starts this; you rarely run it yourself. Needs `MEMOIR_CLIENT`. |
 | `memoir reindex` | Rebuilds the search index from the files, checking every file again. |
@@ -37,7 +38,17 @@ memoir setup
 A tool counts as installed when its config folder exists. For each one, setup adds or updates the `memoir` server entry, pointing at this install's node and `main.js` and at your store, and leaves every other setting alone. JSON configs are merged; in Codex's `config.toml` only the `[mcp_servers.memoir]` tables are replaced. The previous file is kept as `<file>.memoir-backup`. A config it cannot parse is skipped and reported, never overwritten. Before writing configs, setup prints what each connected app may read and write. For a new store the default is full access to every project, so saving works in any repo; `--scoped` instead gives new tools read and write on the current project plus read access to `global`. If the store already exists, setup does not change `permissions.yaml`; it says so and warns about any detected tool that has no entry there.
 
 
-Setup also copies the Memoir skill, which explains to an agent how to use Memoir, to `~/.claude/skills/memoir/` when it found Claude Code and to `~/.agents/skills/memoir/` when it found Codex or Cursor. A skill file you changed is never overwritten. `--no-skill` skips this. For the Claude desktop app, add the folder setup prints in its settings.
+Setup also copies the Memoir skill, which explains to an agent how to use Memoir, to `~/.claude/skills/memoir/` when it found Claude Code and to `~/.agents/skills/memoir/` when it found Codex or Cursor. A skill file you changed is never overwritten. `--no-skill` skips this. For the Claude desktop app, add the folder setup prints in its settings. Passing `--verify` runs an isolated temp-store roundtrip (saving as one tool and searching as another) to confirm end-to-end tool sharing without touching your real store.
+
+## disconnect
+
+```powershell
+memoir disconnect --dry-run   # preview what would be removed
+memoir disconnect
+```
+
+Cleanly removes Memoir from your installed AI tools while keeping your memory notes untouched. It strips only `mcpServers.memoir` from JSON configs and Memoir's tables/inline entry from Codex `config.toml` (writing `<file>.memoir-backup` first), skips unparseable configs, removes skill files only when byte-identical to Memoir's shipped copy, removes Memoir's session hooks, and deletes Memoir's Windows shortcuts unless `--keep-skills`, `--keep-hooks`, or `--keep-shortcuts` is passed.
+
 ## init
 
 ```powershell

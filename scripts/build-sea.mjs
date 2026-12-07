@@ -109,10 +109,10 @@ await esbuild.build({
   logLevel: "warning",
 });
 
-// 2. Assets: the bundle, package.json, the skill, and every file under ui/.
+// 2. Assets: the bundle, package.json (at root so ../../package.json and ESM "type":"module" resolve), the skill, and every file under ui/.
 const assets = {
   "dist/cli/main.js": bundle,
-  "dist/package.json": path.join(root, "package.json"),
+  "package.json": path.join(root, "package.json"),
   "skill/memoir/SKILL.md": path.join(root, "skill", "memoir", "SKILL.md"),
 };
 for (const file of fs.readdirSync(path.join(root, "ui"), { recursive: true })) {

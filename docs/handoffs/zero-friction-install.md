@@ -40,4 +40,4 @@ Full suite (including `tests/compat/`, so the `setup --dry-run` and `--help` gol
 4. The SEA launcher's asset extraction and `isSea()` launch path have no automated test, because no SEA binary can be built here.
 
 ## Next step
-Neon wires `disconnect` into `main.ts` and `--help` (and updates the golden). Then Hunar decides on esbuild and postject so `node scripts/build-sea.mjs` can be run once on Windows.
+Integrated by Neon on `feat/zero-friction-install-pr`: wired `disconnect` into `src/cli/main.ts`, fixed `scripts/build-sea.mjs` to place `package.json` at the extracted root (not `dist/package.json`), reported non-`ENOENT` hook read failures as `skipped` in `src/cli/disconnect.ts`, tidied template newlines in `src/cli/setup.ts`, recorded `D-98` in `DECISIONS.md`, updated `docs/cli.md`, `CHANGELOG.md`, `tests/compat/golden/cli.golden.json`, and `tests/tools/server.test.ts`. Ready for full suite verification and PR merge. Then Hunar decides on esbuild and postject so `node scripts/build-sea.mjs` can be run once on Windows.

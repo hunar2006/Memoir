@@ -866,12 +866,10 @@ export async function runSetup(
     const check = await verifyCrossToolRoundtrip(clientA, clientB);
     if (check.ok) {
       stdout.write(
-        `Verification: passed (saved as ${clientA}, read as ${clientB} in an isolated check; your store was not modified).
-`,
+        `Verification: passed (saved as ${clientA}, read as ${clientB} in an isolated check; your store was not modified).\n`,
       );
     } else {
-      stderr.write(`[memoir] Verification failed: ${check.detail}
-`);
+      stderr.write(`[memoir] Verification failed: ${check.detail}\n`);
       failed = true;
     }
   }
