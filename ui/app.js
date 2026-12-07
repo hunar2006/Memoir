@@ -806,17 +806,66 @@
 
   // ---------- Review ----------
 
-  const review = { items: [], left: [], selectedId: null, detail: null };
+  // `left` stays null until the user asks for the scan: it reads every note in the store.
+  const review = {
+    items: [],
+    total: 0,
+    next: null,
+    left: null,
+    selectedId: null,
+    detail: null,
+  };
 
-  async function loadReview() {
-    const data = await call("/api/held");
-    review.items = data.items;
-    review.left = data.leftInPlace;
+  /** A "Load more" button; errors land in the notice. */
+  function moreButton(load) {
+    return h(
+      "button",
+      {
+        type: "button",
+        class: "btn more",
+        onclick: () => void load().catch((e) => say(errorText(e), "error")),
+      },
+      "Load more",
+    );
+  }
+
+  async function loadReview(more) {
+    const data = await call("/api/held", {
+      limit: 50,
+      offset: more && review.next !== null ? review.next : 0,
+    });
+    review.items = more ? [...review.items, ...data.items] : data.items;
+    review.total = data.total;
+    review.next = data.nextOffset;
     if (!review.items.some((item) => item.id === review.selectedId))
       review.selectedId = review.items[0]?.id ?? null;
     review.detail = review.selectedId
       ? await call("/api/held/get", { id: review.selectedId }).catch(() => null)
       : null;
+    if (view === "review") drawReview();
+  }
+
+  function scanButton() {
+    const button = h(
+      "button",
+      {
+        type: "button",
+        class: "btn",
+        onclick: () => void scanLeftInPlace(button),
+      },
+      "Scan for skipped files",
+    );
+    return button;
+  }
+
+  async function scanLeftInPlace(button) {
+    button.disabled = true;
+    button.textContent = "Scanning…";
+    try {
+      review.left = (await call("/api/left-in-place")).items;
+    } catch (error) {
+      if (!closed) say(errorText(error), "error");
+    }
     if (view === "review") drawReview();
   }
 
@@ -1010,11 +1059,11 @@
         "h1",
         { class: "pane-title" },
         "Review",
-        review.items.length > 0
+        review.total > 0
           ? h(
               "span",
               { class: "pane-count" },
-              count(review.items.length, "held", "held"),
+              count(review.total, "held", "held"),
             )
           : null,
       ),
@@ -1032,6 +1081,7 @@
             (item) => showInPane(review, item, "/api/held/get", heldDetailView),
           )
         : null,
+      review.next !== null ? moreButton(() => loadReview(true)) : null,
       review.items.length > 0
         ? keyHints(
             [["j", "k"], "Move"],
@@ -1039,19 +1089,25 @@
             [["r"], "Reject…"],
           )
         : null,
-      review.left.length > 0
-        ? h(
-            "section",
-            { class: "left", "aria-labelledby": "left-title" },
-            h("h2", { id: "left-title" }, "Left in place"),
-            h(
+      review.left === null
+        ? scanButton()
+        : review.left.length === 0
+          ? h(
               "p",
               { class: "muted" },
-              "Files in your projects that Memoir did not load. No tool can recall them until you fix them.",
+              "No skipped files: Memoir loaded every file in your projects.",
+            )
+          : h(
+              "section",
+              { class: "left", "aria-labelledby": "left-title" },
+              h("h2", { id: "left-title" }, "Left in place"),
+              h(
+                "p",
+                { class: "muted" },
+                "Files in your projects that Memoir did not load. No tool can recall them until you fix them.",
+              ),
+              h("ul", { class: "left-list" }, review.left.map(leftItem)),
             ),
-            h("ul", { class: "left-list" }, review.left.map(leftItem)),
-          )
-        : null,
       storeSummary(),
     ];
     const detailPane =
@@ -1508,12 +1564,24 @@
 
   // ---------- Projects ----------
 
-  const projects = { items: [], selectedId: null, context: null };
+  const projects = {
+    items: [],
+    total: 0,
+    next: null,
+    selectedId: null,
+    context: null,
+  };
 
-  async function loadProjects() {
-    const result = await call("/api/projects");
+  async function loadProjects(more) {
+    const result = await call("/api/projects", {
+      limit: 50,
+      offset: more && projects.next !== null ? projects.next : 0,
+    });
     if (view !== "projects") return;
-    projects.items = result.items.map((p) => ({ ...p, id: p.project }));
+    const page = result.items.map((p) => ({ ...p, id: p.project }));
+    projects.items = more ? [...projects.items, ...page] : page;
+    projects.total = result.total;
+    projects.next = result.nextOffset;
     if (!projects.items.some((p) => p.id === projects.selectedId))
       projects.selectedId = projects.items[0]?.id ?? null;
     drawProjects();
@@ -1829,7 +1897,7 @@
               h(
                 "p",
                 { class: "muted list-count" },
-                count(projects.items.length, "project", "projects"),
+                count(projects.total, "project", "projects"),
               ),
               list(
                 "Projects",
@@ -1838,6 +1906,9 @@
                 projectRow,
                 openProject,
               ),
+              projects.next !== null
+                ? moreButton(() => loadProjects(true))
+                : null,
               keyHints([["j", "k"], "Move"]),
             ],
             selected ? projectDetail(selected) : emptyState("Pick a project"),
@@ -1847,9 +1918,18 @@
 
   // ---------- Activity ----------
 
-  async function loadActivity() {
-    const result = await call("/api/activity");
+  const activityLog = { items: [], next: null };
+
+  async function loadActivity(more) {
+    const result = await call("/api/activity", {
+      limit: 60,
+      offset: more && activityLog.next !== null ? activityLog.next : 0,
+    });
     if (view !== "activity") return;
+    activityLog.items = more
+      ? [...activityLog.items, ...result.items]
+      : result.items;
+    activityLog.next = result.nextOffset;
     fill(
       main,
       notice,
@@ -1859,7 +1939,7 @@
         { class: "muted" },
         "Every save, approval and deletion, newest first, from the store's git history.",
       ),
-      result.items.length === 0
+      activityLog.items.length === 0
         ? emptyState(
             "No history yet",
             "History needs git. Saves still work without it.",
@@ -1884,7 +1964,7 @@
               h(
                 "tbody",
                 null,
-                result.items.map((row) =>
+                activityLog.items.map((row) =>
                   h(
                     "tr",
                     null,
@@ -1896,6 +1976,7 @@
               ),
             ),
           ),
+      activityLog.next !== null ? moreButton(() => loadActivity(true)) : null,
     );
   }
 
