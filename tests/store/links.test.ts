@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -42,7 +43,7 @@ describe("project detection (D-74)", () => {
     expect(found).toMatchObject({ ok: true, project: "my-repo", folder: repo });
   });
 
-  it("prefers a link, and refuses an auto slug another folder is linked to", async () => {
+  it("prefers a link, and gives another folder with the same name its own slug", async () => {
     await writeLink(store, repo, "memoir");
     expect(await fromFolder(path.join(repo, "src"))).toMatchObject({
       ok: true,
@@ -53,12 +54,105 @@ describe("project detection (D-74)", () => {
     const other = path.join(root, "elsewhere", "memoir");
     await fs.mkdir(path.join(other, ".git"), { recursive: true });
     const clash = await fromFolder(other);
-    expect(clash.ok).toBe(false);
-    if (!clash.ok) expect(clash.reason).toContain("memoir link");
+    expect(clash).toMatchObject({ ok: true, project: "memoir-2" });
 
     await writeLink(store, repo, null);
     expect((await readLinks(store)).size).toBe(0);
   });
+
+
+
+  it("keeps same-named unrelated repos apart by remote identity", async () => {
+    const make = async (folder: string, remote: string) => {
+      await fs.mkdir(folder, { recursive: true });
+      execFileSync("git", ["init", "-q", "-b", "main", folder]);
+      execFileSync("git", ["-C", folder, "remote", "add", "origin", remote]);
+    };
+    const one = path.join(root, "one", "api");
+    const two = path.join(root, "two", "api");
+    await make(one, "https://example.test/one/api.git");
+    await make(two, "https://example.test/two/api.git");
+
+    expect(await fromFolder(one)).toMatchObject({ ok: true, project: "api" });
+    expect(await fromFolder(two)).toMatchObject({ ok: true, project: "api-2" });
+    expect(await fromFolder(one)).toMatchObject({ ok: true, project: "api" });
+  });
+
+  it("gives clones with the same first remote the same project", async () => {
+    const make = async (folder: string) => {
+      await fs.mkdir(folder, { recursive: true });
+      execFileSync("git", ["init", "-q", "-b", "main", folder]);
+      execFileSync("git", [
+        "-C",
+        folder,
+        "remote",
+        "add",
+        "origin",
+        "https://example.test/shared/api.git",
+      ]);
+    };
+    const one = path.join(root, "clone-one", "api");
+    const two = path.join(root, "clone-two", "api");
+    await make(one);
+    await make(two);
+
+    const first = await fromFolder(one);
+    expect(first.ok).toBe(true);
+    expect(await fromFolder(two)).toMatchObject({
+      ok: true,
+      project: first.ok ? first.project : "",
+    });
+  });
+
+  it("uses the root path when there is no remote, so a moved folder is distinct", async () => {
+    const original = path.join(root, "plain-one", "api");
+    const renamed = path.join(root, "plain-two", "api");
+    for (const folder of [original, renamed]) {
+      await fs.mkdir(folder, { recursive: true });
+      execFileSync("git", ["init", "-q", "-b", "main", folder]);
+    }
+    const first = await fromFolder(original);
+    expect(first).toMatchObject({ ok: true, project: "api" });
+    expect(await fromFolder(renamed)).toMatchObject({
+      ok: true,
+      project: "api-2",
+    });
+  });
+
+  it("shares a project with a real linked worktree but not with submodule or crafted .git files", async () => {
+    const mainRepo = path.join(root, "worktree-main");
+    const worktree = path.join(root, "worktree-copy");
+    await fs.mkdir(mainRepo, { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", mainRepo, ...args], { encoding: "utf8" });
+    execFileSync("git", ["init", "-q", "-b", "main", mainRepo]);
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-q", "-m", "x");
+    git("worktree", "add", "-q", "-b", "feature", worktree);
+
+    const foundMain = await fromFolder(mainRepo);
+    expect(foundMain.ok).toBe(true);
+    expect(await fromFolder(path.join(worktree))).toMatchObject({
+      ok: true,
+      project: foundMain.ok ? foundMain.project : "",
+      folder: mainRepo,
+    });
+
+    const submodule = path.join(root, "submodule");
+    await fs.mkdir(submodule, { recursive: true });
+    await fs.writeFile(
+      path.join(submodule, ".git"),
+      `gitdir: ${path.join(root, "mainRepo", ".git", "modules", "submodule")}\n`,
+    );
+    expect(await fromFolder(submodule)).toMatchObject({ folder: submodule });
+
+    const crafted = path.join(root, "crafted");
+    await fs.mkdir(crafted, { recursive: true });
+    await fs.writeFile(
+      path.join(crafted, ".git"),
+      `gitdir: ${path.join(mainRepo, ".git", "worktrees", "crafted")}\n`,
+    );
+    expect(await fromFolder(crafted)).toMatchObject({ folder: crafted });
+  }, 30_000);
 
   it("uses the server's working folder only inside git", async () => {
     const plain = path.join(root, "plain");
