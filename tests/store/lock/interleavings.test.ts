@@ -160,7 +160,7 @@ describe("write lock interleavings", () => {
     const callback = vi.fn();
     const waiter = withWriteLock(store, callback, {
       ...options,
-      waitTimeoutMs: 150,
+      waitTimeoutMs: 1_000,
     });
     const rejected = expect(waiter).rejects.toMatchObject({
       code: "LOCK_TIMEOUT",

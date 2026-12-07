@@ -1,8 +1,16 @@
 # Changelog`r`n`r`n## Unreleased`r`n`r`n- Agent-written instructions are now shown as suggestions, not rules. The user can promote one in `memoir ui`; only user-written or promoted instructions export as rules. Agents cannot write global instructions or replace user-owned instructions and briefs.
 
-## 0.2.1 (2026-12-06)
+## 0.2.2 (2026-12-06)
+
+0.2.1 was never published; its change is included here.
 
 - On Windows, `memoir setup` adds a Memoir icon to the Start menu and desktop that opens the Memoir page with no PowerShell window.
+- `memoir init` and `memoir setup` refuse a store folder that is already a code repository, so Memoir never commits into your project's history. Point `MEMOIR_HOME` at an empty folder instead.
+- The Activity view no longer runs a program set in the store's git config.
+- A flagged brief is marked flagged in `memoir context`, the session hook, Copy context and `get_project`.
+- Setup no longer fails on an empty JSON config, and keeps exactly one `memoir` entry in a Codex config that had an inline or quoted one.
+- Cleanup: dead code removed, help, docs and skill text brought up to date. The skill again explains how to set a project brief.
+- Contributor rules that code can check now run in CI (`pnpm check:rules`).
 
 ## 0.2.0 (2026-12-06)
 
