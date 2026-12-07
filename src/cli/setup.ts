@@ -376,7 +376,7 @@ function clientAccessText(permission: ClientPermission): string {
 
 function templateAccessText(access: PermissionsTemplateAccess): string {
   if (access.fullAccess !== false) return "read all projects; write all projects";
-  if (access.project === undefined) return "read no projects; write nothing";
+  if (access.project === undefined) return "read global; write nothing";
   return `read ${access.project}, global; write ${access.project}`;
 }
 
@@ -497,7 +497,7 @@ export async function runSetup(
     stdout.write(`Current project for this setup: ${detected.project}\n`);
   if (permText === null && !detected.ok && !fullAccess)
     stdout.write(
-      "Current project: none detected, so new tools get no project write access; edit permissions.yaml or run memoir link and setup again.\n",
+      "Current project: none detected, so new tools can read global but get no project write access; edit permissions.yaml to grant one.\n",
     );
 
   let failed = false;
