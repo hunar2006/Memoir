@@ -16,13 +16,13 @@ const launch = {
   args: ["/opt/memoir/dist/cli/main.js"],
 };
 
-const run = (args: string[] = []) => {
+const run = (args: string[] = [], cwd = current) => {
   out = "";
   err = "";
   return runSetup(args, {
     env: { MEMOIR_HOME: store, APPDATA: path.join(home, "AppData") },
     homeDir: home,
-    cwd: current,
+    cwd,
     platform: "linux",
     launch,
     stdout: { write: (c: string) => (out += c) },
@@ -285,6 +285,24 @@ describe("memoir setup", () => {
     expect(out.indexOf("Access each connected app")).toBeLessThan(
       out.indexOf("Cursor: added"),
     );
+  });
+
+  it("keeps global read access when no current project is detected", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+    const odd = path.join(root, "!!!");
+    await fs.mkdir(odd, { recursive: true });
+
+    expect(await run([], odd)).toBe(0);
+
+    const perms = await fs.readFile(
+      path.join(store, "permissions.yaml"),
+      "utf8",
+    );
+    expect(perms).toContain("projects: [global]");
+    expect(perms).not.toContain("write_projects");
+    expect(out).toContain("Cursor (cursor): read global; write nothing");
+    expect(out).toContain("new tools can read global but get no project write access");
+    expect(out).not.toContain("run memoir link and setup again");
   });
 
   it("keeps full access with --full-access", async () => {

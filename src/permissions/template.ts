@@ -130,7 +130,7 @@ export function serializePermissionsTemplate(
         ),
       );
     } else {
-      clientsMap.set(clientId, createPermissionEntryNode(true, false, false));
+      clientsMap.set(clientId, createPermissionEntryNode(true, false, false, ["global"]));
     }
   }
   doc.set("clients", clientsMap);
