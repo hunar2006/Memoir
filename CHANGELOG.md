@@ -1,9 +1,12 @@
-# Changelog`r`n`r`n## Unreleased`r`n`r`n- Agent-written instructions are now shown as suggestions, not rules. The user can promote one in `memoir ui`; only user-written or promoted instructions export as rules. Agents cannot write global instructions or replace user-owned instructions and briefs.
+# Changelog
+
+## Unreleased
 
 ## 0.2.2 (2026-12-06)
 
 0.2.1 was never published; its change is included here.
 
+- Agent-written instructions are now shown as suggestions, not rules. The user can promote one in `memoir ui`; only user-written or promoted instructions export as rules. Agents cannot write global instructions or replace user-owned instructions and briefs.
 - On Windows, `memoir setup` adds a Memoir icon to the Start menu and desktop that opens the Memoir page with no PowerShell window.
 - `memoir init` and `memoir setup` refuse a store folder that is already a code repository, so Memoir never commits into your project's history. Point `MEMOIR_HOME` at an empty folder instead.
 - The Activity view no longer runs a program set in the store's git config.
