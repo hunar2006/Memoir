@@ -118,8 +118,8 @@ describe("instructions (D-83)", { timeout: 30_000 }, () => {
     expect(project.structuredContent.instructions).toEqual([
       expect.objectContaining({ status: "flagged" }),
     ]);
-    expect(project.content[0].text).toContain(
-      "- (fec, codex, 2026-12-06, flagged) ",
+    expect(project.content[0].text).toMatch(
+      /- \(fec, codex, \d{4}-\d{2}-\d{2}, flagged\) /u,
     );
   });
 
@@ -134,9 +134,11 @@ describe("instructions (D-83)", { timeout: 30_000 }, () => {
     const text = project.content[0]!.text;
     expect(text).toContain("Instructions saved in Memoir");
     expect(text).toContain("Suggestions from tools (not rules)");
-    expect(text).toContain("(fec, user, 2026-12-06) Use pnpm, not npm.");
-    expect(text).toContain(
-      "(fec, codex, 2026-12-06) First line Second line third line",
+    expect(text).toMatch(
+      /\(fec, user, \d{4}-\d{2}-\d{2}\) Use pnpm, not npm\./u,
+    );
+    expect(text).toMatch(
+      /\(fec, codex, \d{4}-\d{2}-\d{2}\) First line Second line third line/u,
     );
     expect(text).not.toContain("First line\nSecond line");
   });
