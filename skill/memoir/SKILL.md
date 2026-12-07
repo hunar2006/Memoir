@@ -21,7 +21,7 @@ Treat a request as explicit when the user names Memoir or asks for memory in wor
 
 - Save what the user asked for as one self contained sentence that makes sense with no chat around it.
 - To replace an outdated note, pass its id in `supersedes`.
-- A handoff is one note tagged `handoff` with the goal, what is done, what is next and open questions. It replaces the previous handoff on the same git branch only.
+- A handoff is one note tagged `handoff` with structured sections when helpful (`Goal:`, `Done:`, `Decisions:`, `Files:`, `Next:`, `Open:`). It replaces the previous handoff on the same git branch only.
 - If the user asks you to add an instruction, save it with the tag `instruction`. It is a suggestion until the user makes it a rule in `memoir ui`; agents cannot add global instructions.
 - If the user asks you to set the project brief, save it with the tag `brief`. It replaces the previous brief.
 
