@@ -126,7 +126,7 @@ Notes are never changed in place by the server: a newer note supersedes an older
 5. Threat model: this stops a model (or injected text) from claiming to be another tool. It is not authentication against other local programs; any local process can launch the server with any id. Out of scope for v1.
 6. Env vars carry the product prefix (`MEMOIR_CLIENT`, `MEMOIR_HOME`) so they don't clash with other tools (D-20).
 
-Example configs. `memoir setup` writes these into each detected client, and `memoir init` prints them (D-67). The command is the absolute path of the node that runs Memoir and the first argument is the installed `dist/cli/main.js`, so no client depends on PATH or npx. Config file locations are in [docs/setup](docs/setup/README.md).
+Example configs. `memoir setup` writes these into each detected client and prints the access each will get before writing configs, and `memoir init` prints them (D-67). The command is the absolute path of the node that runs Memoir and the first argument is the installed `dist/cli/main.js`, so no client depends on PATH or npx. Config file locations are in [docs/setup](docs/setup/README.md).
 
 ```json
 {
@@ -169,6 +169,7 @@ clients:
     read: true
     write: true
     projects: [palizade, memoir, global]
+    write_projects: [memoir]
   cursor:
     read: true
     write: false     # read only
@@ -176,13 +177,13 @@ clients:
 ```
 
 1. `read` allows `search_memory`, `get_project`, `list_memories` over the listed projects. `write` allows `save_memory` into the listed projects.
-2. `projects` is a list of slugs, or `["*"]` for all.
+2. `projects` is a list of slugs, or `["*"]` for all. It is the read list and, when `write_projects` is absent, also the write list. Optional `write_projects` narrows writes independently (D-88).
 3. Unknown client: `defaults`. Shipped defaults deny everything.
 4. Missing, unreadable or invalid file: deny all, log the parse error to stderr, return `PERMISSION_DENIED` with a message pointing at the file. Fail closed.
 5. Write without permission: `PERMISSION_DENIED`. Read of a project the client cannot read returns `NOT_FOUND`, identical to a project that does not exist, so access does not leak which projects exist.
 6. Searches and listings silently cover only readable projects.
 7. First run (D-31): the user runs `memoir init --client <id>`, a CLI command and never a tool. It creates the store and a `permissions.yaml` whose `defaults` deny everything, plus one entry per `--client <id>` flag with read and write on `["*"]`; narrower access is a hand edit. It refuses to overwrite an existing permissions file. The server never creates the store or the permissions file, so until `init` runs everything is denied. Built in phase 2.
-8. One `projects` list per client in v1 (D-32). The file carries `version: 1`, so separate read and write lists can arrive later as version 2.
+8. D-32 kept one `projects` list in v1; D-88 adds optional `write_projects` without a version bump because existing version 1 files parse unchanged. `read_projects` does not exist.
 
 ## 7. Tools
 
