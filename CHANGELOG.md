@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added `memoir disconnect` (removes Memoir's MCP config entries, unmodified skills, session hooks, and Windows shortcuts with backups while leaving the memory store untouched), `memoir setup --verify` (isolated cross-tool save-and-search self-test), `scripts/build-sea.mjs` (Node SEA single-executable build script with `--check`, no downloads), and the Tauri 2 + WebView2 tray app design in `docs/design-tray-app.md` (D-98).
 - `memoir ui` Review no longer scans every note in the store on load (`/api/left-in-place` now runs on demand from a "Scan for skipped files" button); `/api/held`, `/api/projects`, and `/api/activity` support `limit`/`offset` pagination with Load more buttons, and `/api/memories/get` uses O(1) `MemoryIndex.getById` instead of scanning project pages.
 - Added `memoir continue` and `memoir handoff` with a structured handoff format (`Goal`, `Done`, `Decisions`, `Files`, `Next`, `Open`) that stays backward-compatible with free-text handoffs, detects branch mismatches and commit/file drift, and runs in ~95 ms p50 / ~140 ms p95 on a 1,001-note store (`scripts/bench-continuity.mjs`, 10/10 scenarios pass; D-97).
 - Fixed `get_project` failing with `INTERNAL` on projects that contain a user-promoted agent instruction (`confirmed_by` and `confirmed_at` are now allowed in `GET_PROJECT_OUTPUT_SCHEMA`, D-96).

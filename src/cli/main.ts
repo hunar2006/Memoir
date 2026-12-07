@@ -13,9 +13,10 @@ silenceSqliteExperimentalWarning();
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
 
-const HELP = `Usage: memoir [serve|reindex|setup|init|import|export|add|brief|instruct|context|continue|handoff|link|approve|reject|delete|status|ui]
+const HELP = `Usage: memoir [serve|reindex|setup|disconnect|init|import|export|add|brief|instruct|context|continue|handoff|link|approve|reject|delete|status|ui]
 
   setup            Create the store and connect Claude, Cursor and Codex
+  disconnect       Remove Memoir from your tools (keeps your notes)
   status           Show the store, memory counts, index and git
   ui               Open the Memoir page to review notes and manage projects
   approve <id>     Move a held note into the store (asks first)
@@ -85,6 +86,9 @@ try {
   } else if (command === "setup") {
     const { runSetup } = await import("./setup.js");
     process.exitCode = await runSetup(args.slice(1));
+  } else if (command === "disconnect") {
+    const { runDisconnect } = await import("./disconnect.js");
+    process.exitCode = await runDisconnect(args.slice(1));
   } else if (command === "import") {
     const { runImportCommand } = await import("./import.js");
     process.exitCode = await runImportCommand(args.slice(1));

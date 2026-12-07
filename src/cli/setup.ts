@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -109,7 +110,7 @@ async function exists(target: string): Promise<boolean> {
   );
 }
 
-async function readOptional(file: string): Promise<string | null> {
+export async function readOptional(file: string): Promise<string | null> {
   try {
     return await fs.readFile(file, "utf8");
   } catch (error) {
@@ -176,16 +177,12 @@ const MEMOIR_INLINE_RE = new RegExp(`^\\s*${MEMOIR_KEY}\\s*=`, "u");
 const SERVERS_TABLE_RE = /^\s*\[\s*mcp_servers\s*\]\s*(?:#.*)?$/u;
 const ANY_TABLE_RE = /^\s*\[/u;
 
-/** Replaces Memoir's tables in a Codex config and keeps every other line. */
-function mergeToml(
-  current: string | null,
-  launch: LaunchCommand,
-  storePath: string,
-): string {
+/** A Codex config's lines without Memoir's tables or inline entry. */
+export function stripMemoirToml(current: string): string[] {
   const kept: string[] = [];
   let inMemoir = false;
   let inServers = false;
-  for (const line of (current ?? "").split(/\r?\n/u)) {
+  for (const line of current.split(/\r?\n/u)) {
     if (ANY_TABLE_RE.test(line)) {
       inMemoir = MEMOIR_TABLE_RE.test(line);
       inServers = SERVERS_TABLE_RE.test(line);
@@ -193,7 +190,18 @@ function mergeToml(
     if (inMemoir || (inServers && MEMOIR_INLINE_RE.test(line))) continue;
     kept.push(line);
   }
-  const body = kept.join("\n").trimEnd();
+  return kept;
+}
+
+/** Replaces Memoir's tables in a Codex config and keeps every other line. */
+function mergeToml(
+  current: string | null,
+  launch: LaunchCommand,
+  storePath: string,
+): string {
+  const body = stripMemoirToml(current ?? "")
+    .join("\n")
+    .trimEnd();
   const block = [
     "[mcp_servers.memoir]",
     `command = ${tomlString(launch.command)}`,
@@ -242,7 +250,10 @@ async function configure(
 }
 
 // Same relative path from src/cli and dist/cli; the skill folder ships in the package.
-const SKILL_SOURCE = new URL("../../skill/memoir/SKILL.md", import.meta.url);
+export const SKILL_SOURCE = new URL(
+  "../../skill/memoir/SKILL.md",
+  import.meta.url,
+);
 
 /** D-70: copy the Memoir skill where skill reading tools look; never overwrite a different file. */
 async function installSkill(
@@ -317,7 +328,7 @@ function isMemoirHookEntry(value: unknown): boolean {
   return JSON.stringify(value).includes('context\\" \\"--hook');
 }
 
-async function installNativeHook(
+export async function installNativeHook(
   file: string,
   client: "cursor" | "codex",
   launch: LaunchCommand,
@@ -386,7 +397,7 @@ async function installNativeHook(
   return { outcome: current === null ? "added" : "updated", file };
 }
 
-async function installHook(
+export async function installHook(
   homeDir: string,
   launch: LaunchCommand,
   storePath: string,
@@ -446,6 +457,100 @@ async function installHook(
   return { outcome: current === null ? "added" : "updated", file };
 }
 
+export type VerifyResult =
+  { readonly ok: true } | { readonly ok: false; readonly detail: string };
+
+/**
+ * Save a note as `clientA` and find it as `clientB` through the real tool path,
+ * in a throwaway store under os.tmpdir(). The user's store is never opened.
+ */
+export async function verifyCrossToolRoundtrip(
+  clientA: string,
+  clientB: string,
+): Promise<VerifyResult> {
+  // Loaded here so plain `memoir setup` does not pay for the index and safety code.
+  const [{ ToolContext }, { dispatchToolCall }, { MEMORY_NOTICE }, git] =
+    await Promise.all([
+      import("../tools/context.js"),
+      import("../tools/dispatch.js"),
+      import("../tools/render-memory.js"),
+      import("../git/index.js"),
+    ]);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-verify-"));
+  const previous = process.env.MEMOIR_CLIENT;
+  const project = "memoir-verify";
+  const marker = `check${randomBytes(6).toString("hex")}`;
+  const rule = '    read: true\n    write: true\n    projects: ["*"]\n';
+  const contexts: InstanceType<typeof ToolContext>[] = [];
+  const open = (client: string) => {
+    // ponytail: process-wide env swap; the tool layer reads MEMOIR_CLIENT from process.env.
+    process.env.MEMOIR_CLIENT = client;
+    const context = new ToolContext(
+      root,
+      undefined,
+      git.createStoreGit({ stderr: () => {} }),
+    );
+    contexts.push(context);
+    return context;
+  };
+  try {
+    await fs.writeFile(
+      path.join(root, "permissions.yaml"),
+      `version: 1\ndefaults:\n  read: false\n  write: false\n  projects: []\nclients:\n  ${clientA}:\n${rule}  ${clientB}:\n${rule}`,
+    );
+    const saved = await dispatchToolCall(open(clientA), "save_memory", {
+      project,
+      content: `Memoir setup check ${marker}, saved by ${clientA}.`,
+    });
+    if ("isError" in saved && saved.isError)
+      return {
+        ok: false,
+        detail: `save as ${clientA}: ${saved.content[0]?.text}`,
+      };
+    const id = (saved.structuredContent as { id?: unknown }).id;
+    const found = await dispatchToolCall(open(clientB), "search_memory", {
+      query: marker,
+      project,
+    });
+    if ("isError" in found && found.isError)
+      return {
+        ok: false,
+        detail: `search as ${clientB}: ${found.content[0]?.text}`,
+      };
+    const result = found.structuredContent as {
+      notice?: unknown;
+      results?: { id?: unknown; writer?: unknown }[];
+    };
+    const hit = result.results?.find((r) => r.id === id);
+    if (hit === undefined)
+      return {
+        ok: false,
+        detail: `${clientB} could not find the note ${clientA} saved`,
+      };
+    if (hit.writer !== clientA)
+      return {
+        ok: false,
+        detail: `writer was ${String(hit.writer)}, expected ${clientA}`,
+      };
+    if (result.notice !== MEMORY_NOTICE)
+      return {
+        ok: false,
+        detail: "search results were not marked as stored data",
+      };
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    if (previous === undefined) delete process.env.MEMOIR_CLIENT;
+    else process.env.MEMOIR_CLIENT = previous;
+    await Promise.all(contexts.map((c) => c.close().catch(() => {})));
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 function scopeText(
   enabled: boolean,
   wildcard: boolean,
@@ -486,6 +591,7 @@ export async function runSetup(
   let skill: boolean;
   let hooks: boolean;
   let scoped: boolean;
+  let verify: boolean;
   try {
     const { values } = parseArgs({
       args: [...args],
@@ -495,11 +601,13 @@ export async function runSetup(
         "no-session-start": { type: "boolean" },
         scoped: { type: "boolean" },
         hooks: { type: "boolean" },
+        verify: { type: "boolean" },
       },
       strict: true,
       allowPositionals: false,
     });
     dryRun = values["dry-run"] ?? false;
+    verify = (values.verify ?? false) && !dryRun;
     skill = !(values["no-skill"] ?? false);
     hooks = !(values["no-session-start"] ?? false);
     if (
@@ -752,5 +860,18 @@ export async function runSetup(
     "Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider." +
       String.fromCharCode(10),
   );
+  if (verify) {
+    const clientA = found[0].id;
+    const clientB = found[1]?.id ?? "verify-reader";
+    const check = await verifyCrossToolRoundtrip(clientA, clientB);
+    if (check.ok) {
+      stdout.write(
+        `Verification: passed (saved as ${clientA}, read as ${clientB} in an isolated check; your store was not modified).\n`,
+      );
+    } else {
+      stderr.write(`[memoir] Verification failed: ${check.detail}\n`);
+      failed = true;
+    }
+  }
   return failed ? 1 : 0;
 }
