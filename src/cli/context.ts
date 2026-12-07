@@ -305,7 +305,19 @@ export async function hookCommitsBehind(
   try {
     const { stdout } = await run(
       "git",
-      ["-C", folder, "rev-list", "--count", `${commit}..HEAD`],
+      [
+        "-C",
+        folder,
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=",
+        "-c",
+        "protocol.allow=never",
+        "rev-list",
+        "--count",
+        `${commit}..HEAD`,
+      ],
       {
         timeout: HOOK_GIT_TIMEOUT_MS,
         windowsHide: true,

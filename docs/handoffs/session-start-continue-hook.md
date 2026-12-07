@@ -38,7 +38,7 @@ Full test suite and evals (not requested). `pnpm` installed packages from the lo
 
 ## Risks
 - Adds one `git` child process to session start, but only when the handoff commit differs from HEAD. It is bounded at 1.5 s, so worst-case hook latency goes up by that much.
-- Repo-local git config still applies to `rev-list` (the hermetic env removes system and global config only). `rev-list --count` runs no hooks and doesn't read the worktree.
+- Neon review hardening applied: `hookCommitsBehind` passes `-c core.fsmonitor=false -c core.hooksPath= -c protocol.allow=never` in addition to `buildHermeticGitEnv()` so repo-local `.git/config` cannot invoke `fsmonitor` or hooks during session start.
 
 ## Next step
-Neon: line-by-line safety review of `src/cli/context.ts`, then open the draft PR with the `needs safety review` label.
+Opened as a **draft PR** labeled `needs safety review` (not merged). Awaiting D-51 safety review before merge.
