@@ -15,6 +15,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir context --project <slug> [--short]` | Prints a project's instructions, brief, current-branch handoff and active notes to paste into a tool that can't run Memoir. |
 | `memoir continue [--project <slug>] [--branch <name>] [--short] [--json]` | Prints a ready-to-continue briefing for the current project and branch: brief, confirmed rules, current-branch handoff (with staleness and file/commit drift checks), and recent decisions. |
 | `memoir handoff "<goal>" [--project <slug>] [--done "..."] [--decision "..."] [--file "<path>"] [--next "..."] [--open "..."] [--from-git]` | Saves a structured handoff as `user` for the current branch, replacing only the previous handoff on that branch. |
+| `memoir doctor [--project <slug> \| --all] [--repo <dir>] [--json]` | Read-only quality check: suggests cleanup for near-duplicates, contradictions, notes citing missing repo files, stale handoffs, and outdated briefs. Never changes files or takes a write lock. |
 | `memoir brief --project <slug> ["<text>"]` | Shows or sets a project's brief, the short summary agents get first when they read the project. |
 | `memoir instruct --project <slug\|global> ["<text>"]` | Lists a project's instructions or adds one as you: rules agents get apart from memories, for one project or every project. Agent-written instructions stay suggestions until you make one a rule in the UI. |
 | `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
@@ -91,6 +92,16 @@ memoir handoff "Finish checkout validation" --done "Added schema checks" --next 
 `memoir continue` auto-detects the current project and git branch (or uses `--project` and `--branch`) and prints a single ready-to-continue briefing: project brief, confirmed rules, agent suggestions (clearly marked as suggestions, never rules), the current branch's handoff (or an explicit warning when only another branch has one), staleness and git commit/file drift checks, and recent decisions under the stored-data notice. Output is capped at 6,000 characters (`--short` caps at 1,500).
 
 `memoir handoff` writes a structured handoff (`Goal:`, `Done:`, `Decisions:`, `Files:`, `Next:`, `Open:`) as `user` through the same safety checks as `memoir add`, superseding only the previous active handoff on the same branch. `--from-git` adds up to 15 changed files from `git status` and the latest commit. Free-text handoffs saved earlier remain fully supported.
+
+## doctor
+
+```powershell
+memoir doctor
+memoir doctor --project site --repo .
+memoir doctor --all --json
+```
+
+Inspects your indexed memories read-only (taking no write lock and modifying zero store or repository files) and reports actionable suggestions: near-duplicate clusters, likely contradictions (opposite directives or conflicting settings/tools), notes citing files that no longer exist inside the repo, stale handoffs older than 7 days, and fresh brief drafts when a project has outgrown its current brief. Every finding is a suggestion only; you decide whether to edit, replace, or delete any note.
 
 ## import chatgpt-memories
 
