@@ -43,4 +43,4 @@ Full test suite (`pnpm test`), not run per the brief.
 2. `detectProject` can record a new project identity in the store on first run in a repo. That matches the existing `context` hook behavior.
 
 ## Next step
-Integrate: add the two dispatch lines and help text in `src/cli/main.ts`, update the `--help` golden, then run the full suite with Hunar's OK.
+Integrated by Neon on `feat/continue-and-handoffs`: wired `continue` and `handoff` into `src/cli/main.ts`, recorded `D-97` in `DECISIONS.md`, updated `tests/compat/golden/cli.golden.json`, `docs/cli.md`, `CHANGELOG.md`, and `skill/memoir/SKILL.md` (opening paragraph unchanged). Ready for full suite verification and PR merge.

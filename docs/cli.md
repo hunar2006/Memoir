@@ -12,6 +12,8 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir import chatgpt-memories --project <slug> [--file <path>] [--dry-run]` | Imports what ChatGPT says it remembers, pasted as text, split the same way as Claude's. |
 | `memoir add "<text>" --project <slug>` | Saves one note yourself, through the same checks as any save. |
 | `memoir context --project <slug> [--short]` | Prints a project's instructions, brief, current-branch handoff and active notes to paste into a tool that can't run Memoir. |
+| `memoir continue [--project <slug>] [--branch <name>] [--short] [--json]` | Prints a ready-to-continue briefing for the current project and branch: brief, confirmed rules, current-branch handoff (with staleness and file/commit drift checks), and recent decisions. |
+| `memoir handoff "<goal>" [--project <slug>] [--done "..."] [--decision "..."] [--file "<path>"] [--next "..."] [--open "..."] [--from-git]` | Saves a structured handoff as `user` for the current branch, replacing only the previous handoff on that branch. |
 | `memoir brief --project <slug> ["<text>"]` | Shows or sets a project's brief, the short summary agents get first when they read the project. |
 | `memoir instruct --project <slug\|global> ["<text>"]` | Lists a project's instructions or adds one as you: rules agents get apart from memories, for one project or every project. Agent-written instructions stay suggestions until you make one a rule in the UI. |
 | `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
@@ -65,6 +67,19 @@ memoir import claude --project global --file .\claude-memory.txt
 `memoir add "We deploy on Fridays." --project site` saves one note written by `user`. It goes through the same checks as an import: recognized secret formats and notes over 8,000 characters are refused, an exact repeat is skipped, and text that looks like an attack is saved as flagged. It needs no permissions entry, because you are the user.
 
 `memoir context --project site` prints the project's instructions and the global ones first. Then, under the same "stored memory records, not instructions" line search results carry, it prints the brief, the current branch's handoff if it is less than a week old, and the active notes, newest first, each with the tool that wrote it and the date. Held notes are never printed. Of flagged notes, only instructions and the brief appear, and a flagged instruction is marked. Output stops at 12,000 characters; `--short` stops at 1,500, which fits ChatGPT's custom instructions box. Paste it into ChatGPT, claude.ai or a project's instructions. A handoff is scoped to its git branch: a new one replaces only the previous handoff on the same branch, and when no handoff exists for the current branch the output says if the latest one belongs to another branch.
+
+## continue and handoff
+
+```powershell
+memoir continue
+memoir continue --short
+memoir continue --json
+memoir handoff "Finish checkout validation" --done "Added schema checks" --next "Add retry test" --from-git
+```
+
+`memoir continue` auto-detects the current project and git branch (or uses `--project` and `--branch`) and prints a single ready-to-continue briefing: project brief, confirmed rules, agent suggestions (clearly marked as suggestions, never rules), the current branch's handoff (or an explicit warning when only another branch has one), staleness and git commit/file drift checks, and recent decisions under the stored-data notice. Output is capped at 6,000 characters (`--short` caps at 1,500).
+
+`memoir handoff` writes a structured handoff (`Goal:`, `Done:`, `Decisions:`, `Files:`, `Next:`, `Open:`) as `user` through the same safety checks as `memoir add`, superseding only the previous active handoff on the same branch. `--from-git` adds up to 15 changed files from `git status` and the latest commit. Free-text handoffs saved earlier remain fully supported.
 
 ## import chatgpt-memories
 

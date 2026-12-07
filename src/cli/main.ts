@@ -13,7 +13,7 @@ silenceSqliteExperimentalWarning();
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
 
-const HELP = `Usage: memoir [serve|reindex|setup|init|import|export|add|brief|instruct|context|link|approve|reject|delete|status|ui]
+const HELP = `Usage: memoir [serve|reindex|setup|init|import|export|add|brief|instruct|context|continue|handoff|link|approve|reject|delete|status|ui]
 
   setup            Create the store and connect Claude, Cursor and Codex
   status           Show the store, memory counts, index and git
@@ -25,6 +25,8 @@ const HELP = `Usage: memoir [serve|reindex|setup|init|import|export|add|brief|in
   brief            Show or set a project's brief, which agents read first
   instruct         List or add instructions for a project, or global
   context          Print a project's context to paste into ChatGPT or claude.ai
+  continue         Print a ready-to-continue briefing for the current project and branch
+  handoff "<goal>" Save a structured handoff for the current branch
   link [<name>]    Tie this folder to a project, or show which one it gets
   import claude    Import pasted Claude memory text, one memory per line
   import chatgpt-memories  Import pasted ChatGPT memory text the same way
@@ -101,6 +103,12 @@ try {
   } else if (command === "context") {
     const { runContextCommand } = await import("./context.js");
     process.exitCode = await runContextCommand(args.slice(1));
+  } else if (command === "continue") {
+    const { runContinueCommand } = await import("./continue.js");
+    process.exitCode = await runContinueCommand(args.slice(1));
+  } else if (command === "handoff") {
+    const { runHandoffCommand } = await import("./handoff.js");
+    process.exitCode = await runHandoffCommand(args.slice(1));
   } else if (command === "export") {
     const { runExportCommand } = await import("./rules.js");
     process.exitCode = await runExportCommand(args.slice(1));

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added `memoir continue` and `memoir handoff` with a structured handoff format (`Goal`, `Done`, `Decisions`, `Files`, `Next`, `Open`) that stays backward-compatible with free-text handoffs, detects branch mismatches and commit/file drift, and runs in ~95 ms p50 / ~140 ms p95 on a 1,001-note store (`scripts/bench-continuity.mjs`, 10/10 scenarios pass; D-97).
 - Fixed `get_project` failing with `INTERNAL` on projects that contain a user-promoted agent instruction (`confirmed_by` and `confirmed_at` are now allowed in `GET_PROJECT_OUTPUT_SCHEMA`, D-96).
 - Index schema v4 adds a normalized `memory_supersedes` edge table, a generated `is_instruction` column, SQL-aggregated project summaries, O(1) `getById`, and cached prepared statements. On a 1,000-note Windows store, `getProject` dropped from 32.7 ms to ~1 ms and `list` from 39.2 ms to ~0.5 ms.
 - CLI startup now loads `init` lazily and enables Node's compile cache when available, cutting `memoir --version` startup time from ~247 ms to ~51–75 ms on Windows.
