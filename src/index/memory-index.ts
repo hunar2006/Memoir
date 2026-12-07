@@ -1,5 +1,9 @@
 import fs from "node:fs/promises";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import {
+  DatabaseSync,
+  type SQLInputValue,
+  type StatementSync,
+} from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { GIT_FAILURE_REASONS, type StoreGit } from "../git/index.js";
@@ -37,6 +41,7 @@ import {
 } from "./scan.js";
 import {
   INSERT_MEMORY,
+  INSERT_SUPERSEDES_EDGES,
   META_KEY_SAFETY_RULES_VERSION,
   META_KEY_SCHEMA_VERSION,
   applyConnectionPragmas,
@@ -51,6 +56,7 @@ import {
   retrySqliteLocked,
   rowDigest,
   NOT_INSTRUCTION,
+  NOT_SUPERSEDED,
   SUPERSEDED_BY_EXPR,
   selectSqliteTextAsBlob,
 } from "./schema.js";
@@ -285,7 +291,7 @@ function appendFilterClauses(
   }
 
   // shortcut: cursors don't bind include_superseded; mixing modes across pages can skip notes.
-  if (!filter.includeSuperseded) clauses.push(`${SUPERSEDED_BY_EXPR} IS NULL`);
+  if (!filter.includeSuperseded) clauses.push(NOT_SUPERSEDED);
   // D-83: instructions are kept apart from memories unless asked for by tag.
   if (!filter.tags?.includes("instruction")) clauses.push(NOT_INSTRUCTION);
 }
@@ -383,10 +389,28 @@ function mapRawRow(row: RawMemoryRow): IndexedMemory {
   };
 }
 
+// Prepared statements per connection. A replaced or closed connection drops its entry.
+const statementCache = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
+
+function prepareCached(db: DatabaseSync, sql: string): StatementSync {
+  let cache = statementCache.get(db);
+  if (cache === undefined) {
+    cache = new Map();
+    statementCache.set(db, cache);
+  }
+  let statement = cache.get(sql);
+  if (statement === undefined) {
+    statement = db.prepare(sql);
+    cache.set(sql, statement);
+  }
+  return statement;
+}
+
 function closeDbQuietly(db: DatabaseSync | null | undefined): void {
   if (!db) {
     return;
   }
+  statementCache.delete(db);
   try {
     db.close();
   } catch {
@@ -535,6 +559,29 @@ function memoryValues(record: ScannedMemoryRecord): SQLInputValue[] {
   return [...values, rowDigest(values)];
 }
 
+const DELETE_EDGES_FROM = `DELETE FROM memory_supersedes
+  WHERE superseder_id = (SELECT id FROM memories WHERE rowid = ?)`;
+
+/** Removes one memories row with its FTS row and the edges it creates. */
+function deleteMemoryRow(db: DatabaseSync, rowid: number | bigint): void {
+  prepareCached(db, DELETE_EDGES_FROM).run(rowid);
+  prepareCached(db, "DELETE FROM memories_fts WHERE rowid = ?").run(rowid);
+  prepareCached(db, "DELETE FROM memories WHERE rowid = ?").run(rowid);
+}
+
+function insertMemoryRow(db: DatabaseSync, record: ScannedMemoryRecord): void {
+  const inserted = prepareCached(db, INSERT_MEMORY).run(
+    ...memoryValues(record),
+  );
+  prepareCached(
+    db,
+    "INSERT INTO memories_fts (rowid, content, tags) VALUES (?, ?, ?)",
+  ).run(inserted.lastInsertRowid, record.content, record.tags.join(" "));
+  prepareCached(db, `${INSERT_SUPERSEDES_EDGES} AND n.rowid = ?`).run(
+    inserted.lastInsertRowid,
+  );
+}
+
 function insertRecordsIntoFreshTables(
   db: DatabaseSync,
   records: readonly ScannedMemoryRecord[],
@@ -552,20 +599,18 @@ function insertRecordsIntoFreshTables(
       record.tags.join(" "),
     );
   }
+  db.exec(INSERT_SUPERSEDES_EDGES);
 }
 
 function upsertSingleRecordInTransaction(
   db: DatabaseSync,
   record: ScannedMemoryRecord,
 ): void {
-  const findById = db.prepare("SELECT rowid FROM memories WHERE id = ?");
-  const findByPath = db.prepare("SELECT rowid FROM memories WHERE path = ?");
-  const deleteFts = db.prepare("DELETE FROM memories_fts WHERE rowid = ?");
-  const deleteMemory = db.prepare("DELETE FROM memories WHERE rowid = ?");
-  const insertMemory = db.prepare(INSERT_MEMORY);
-  const insertFts = db.prepare(`
-    INSERT INTO memories_fts (rowid, content, tags) VALUES (?, ?, ?)
-  `);
+  const findById = prepareCached(db, "SELECT rowid FROM memories WHERE id = ?");
+  const findByPath = prepareCached(
+    db,
+    "SELECT rowid FROM memories WHERE path = ?",
+  );
 
   const existingById = findById.all(record.id) as { rowid: number | bigint }[];
 
@@ -581,16 +626,10 @@ function upsertSingleRecordInTransaction(
   }
 
   for (const rowid of rowidsToDelete) {
-    deleteFts.run(rowid);
-    deleteMemory.run(rowid);
+    deleteMemoryRow(db, rowid);
   }
 
-  const inserted = insertMemory.run(...memoryValues(record));
-  insertFts.run(
-    inserted.lastInsertRowid,
-    record.content,
-    record.tags.join(" "),
-  );
+  insertMemoryRow(db, record);
 }
 
 function runWriteTransaction<T>(db: DatabaseSync, fn: () => T): T {
@@ -651,6 +690,7 @@ function rebuildInPlace(
 ): IndexSyncStats {
   retrySqliteLocked(config.busyTimeoutMs, () =>
     runWriteTransaction(db, () => {
+      statementCache.delete(db);
       dropSchema(db);
       createSchema(db, INDEX_SCHEMA_VERSION, config.safetyRulesVersion);
       insertRecordsIntoFreshTables(db, scan.recordsToUpsert);
@@ -964,14 +1004,9 @@ export class MemoryIndex {
       if (pathsToRemove.length || scan.recordsToUpsert.length)
         retrySqliteLocked(this.config.busyTimeoutMs, () =>
           runWriteTransaction(activeDb, () => {
-            const findByPath = activeDb.prepare(
+            const findByPath = prepareCached(
+              activeDb,
               "SELECT rowid FROM memories WHERE path = ?",
-            );
-            const deleteFts = activeDb.prepare(
-              "DELETE FROM memories_fts WHERE rowid = ?",
-            );
-            const deleteMem = activeDb.prepare(
-              "DELETE FROM memories WHERE rowid = ?",
             );
 
             for (const relPath of pathsToRemove) {
@@ -979,8 +1014,7 @@ export class MemoryIndex {
                 rowid: number | bigint;
               }[];
               for (const row of found) {
-                deleteFts.run(row.rowid);
-                deleteMem.run(row.rowid);
+                deleteMemoryRow(activeDb, row.rowid);
               }
             }
 
@@ -1038,6 +1072,7 @@ export class MemoryIndex {
 
       const { targetPath } = await resolveIndexTarget(this.storePath, false);
       this.requireWritableDb();
+      statementCache.delete(db);
       db.close();
       this.db = null;
       const replacement = await recreateIndexFile(
@@ -1100,11 +1135,10 @@ export class MemoryIndex {
       const record = result.record;
       const displaced = retrySqliteLocked(this.config.busyTimeoutMs, () =>
         runWriteTransaction(db, () => {
-          const previous = db
-            .prepare(
-              `SELECT ${selectSqliteTextAsBlob("project", "project")} FROM memories WHERE id = ?`,
-            )
-            .get(id);
+          const previous = prepareCached(
+            db,
+            `SELECT ${selectSqliteTextAsBlob("project", "project")} FROM memories WHERE id = ?`,
+          ).get(id);
           let previousProject: string | undefined;
           if (previous !== undefined) {
             const decoded = decodeSqliteUtf8Blob(previous.project);
@@ -1154,10 +1188,11 @@ export class MemoryIndex {
     emitSkipLog(this.config.logger, relativePath, skip);
     retrySqliteLocked(this.config.busyTimeoutMs, () =>
       runWriteTransaction(db, () => {
-        db.prepare(
-          "DELETE FROM memories_fts WHERE rowid = (SELECT rowid FROM memories WHERE path = ?)",
-        ).run(relativePath);
-        db.prepare("DELETE FROM memories WHERE path = ?").run(relativePath);
+        const found = prepareCached(
+          db,
+          "SELECT rowid FROM memories WHERE path = ?",
+        ).all(relativePath) as { rowid: number | bigint }[];
+        for (const row of found) deleteMemoryRow(db, row.rowid);
       }),
     );
   }
@@ -1236,7 +1271,7 @@ export class MemoryIndex {
         ORDER BY bm25(${fts}) ASC, m.created DESC, m.id DESC
         LIMIT ?
       `;
-      return db.prepare(sql).all(...params) as unknown as RawMemoryRow[];
+      return prepareCached(db, sql).all(...params) as unknown as RawMemoryRow[];
     };
 
     try {
@@ -1325,7 +1360,9 @@ export class MemoryIndex {
     `;
 
     try {
-      const rows = db.prepare(sql).all(...params) as unknown as RawMemoryRow[];
+      const rows = prepareCached(db, sql).all(
+        ...params,
+      ) as unknown as RawMemoryRow[];
       const hasMore = rows.length > limit;
       const pageRows = hasMore ? rows.slice(0, limit) : rows;
       const items = pageRows.map(mapRawRow);
@@ -1355,16 +1392,14 @@ export class MemoryIndex {
       const projectColumn = selectSqliteTextAsBlob("project", "project");
       const rows =
         allowed !== null
-          ? (db
-              .prepare(
-                `SELECT DISTINCT ${projectColumn} FROM memories WHERE project IN (SELECT value FROM json_each(?)) ORDER BY project ASC`,
-              )
-              .all(JSON.stringify(allowed)) as { project: unknown }[])
-          : (db
-              .prepare(
-                `SELECT DISTINCT ${projectColumn} FROM memories ORDER BY project ASC`,
-              )
-              .all() as { project: unknown }[]);
+          ? (prepareCached(
+              db,
+              `SELECT DISTINCT ${projectColumn} FROM memories WHERE project IN (SELECT value FROM json_each(?)) ORDER BY project ASC`,
+            ).all(JSON.stringify(allowed)) as { project: unknown }[])
+          : (prepareCached(
+              db,
+              `SELECT DISTINCT ${projectColumn} FROM memories ORDER BY project ASC`,
+            ).all() as { project: unknown }[]);
 
       return rows.map((row) => {
         const project = decodeSqliteUtf8Blob(row.project);
@@ -1444,8 +1479,7 @@ export class MemoryIndex {
 
         const clauses = ["m.project = ?"];
         const params: SQLInputValue[] = [options.project];
-        if (options.includeSuperseded !== true)
-          clauses.push(`${SUPERSEDED_BY_EXPR} IS NULL`);
+        if (options.includeSuperseded !== true) clauses.push(NOT_SUPERSEDED);
         clauses.push(NOT_INSTRUCTION);
         if (decodedCursor !== null) {
           clauses.push("(m.created < ? OR (m.created = ? AND m.id < ?))");
@@ -1466,9 +1500,9 @@ export class MemoryIndex {
           ORDER BY m.created DESC, m.id DESC
           LIMIT ?
         `;
-        const rows = db
-          .prepare(sql)
-          .all(...params) as unknown as RawMemoryRow[];
+        const rows = prepareCached(db, sql).all(
+          ...params,
+        ) as unknown as RawMemoryRow[];
         const hasMore = rows.length > limit;
         const pageRows = hasMore ? rows.slice(0, limit) : rows;
         const memories = pageRows.map(mapRawRow);
@@ -1509,6 +1543,25 @@ export class MemoryIndex {
     }
   }
 
+  /** The indexed note with this id, hidden or not, or null. */
+  getById(id: string): IndexedMemory | null {
+    const db = this.requireDb();
+    if (typeof id !== "string") {
+      throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
+    }
+    try {
+      const row = prepareCached(
+        db,
+        `SELECT ${selectMemoryRowColumns("f.content")}
+         FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+         WHERE m.id = ?`,
+      ).get(id) as RawMemoryRow | undefined;
+      return row === undefined ? null : mapRawRow(row);
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
   findDuplicate(
     project: string,
     body: string,
@@ -1522,9 +1575,9 @@ export class MemoryIndex {
     const bodyHash = sha256Text(body);
 
     try {
-      const rows = db
-        .prepare(
-          `
+      const rows = prepareCached(
+        db,
+        `
           SELECT
             ${selectMemoryRowColumns("f.content")}
           FROM memories m
@@ -1532,8 +1585,7 @@ export class MemoryIndex {
           WHERE m.project = ? AND m.body_hash = ?
           ORDER BY m.created ASC, m.id ASC
           `,
-        )
-        .all(project, bodyHash) as unknown as RawMemoryRow[];
+      ).all(project, bodyHash) as unknown as RawMemoryRow[];
 
       for (const row of rows) {
         const parsed = mapRawRow(row);
@@ -1551,53 +1603,52 @@ export class MemoryIndex {
   }
 }
 
+const PROJECT_COUNTS_SQL = `
+  SELECT COUNT(*) AS total,
+         COALESCE(SUM(status = 'active'), 0) AS active,
+         COALESCE(SUM(status = 'flagged'), 0) AS flagged
+  FROM memories WHERE project = ?`;
+const PROJECT_WRITERS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("writer", "writer")} FROM memories WHERE project = ?`;
+// Distinct tag sets, not rows: each set is still parsed and validated in JS.
+const PROJECT_TAG_SETS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("tags", "tags")} FROM memories WHERE project = ?`;
+
 function readProjectSummary(
   db: DatabaseSync,
   project: string,
 ): ProjectSummary | null {
-  const rows = db
-    .prepare(
-      `
-      SELECT
-        ${selectSqliteTextAsBlob("status", "status")},
-        ${selectSqliteTextAsBlob("writer", "writer")},
-        ${selectSqliteTextAsBlob("tags", "tags")}
-      FROM memories
-      WHERE project = ?
-      `,
-    )
-    .all(project) as { status: unknown; writer: unknown; tags: unknown }[];
-
-  if (rows.length === 0) {
+  const totals = prepareCached(db, PROJECT_COUNTS_SQL).get(project) as {
+    total: number;
+    active: number;
+    flagged: number;
+  };
+  if (totals.total === 0) {
     return null;
   }
+  // A status outside the two values (the CHECK can be bypassed) fails like before.
+  if (totals.active + totals.flagged !== totals.total) {
+    throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+  }
 
-  const counts: ProjectCounts = { active: 0, flagged: 0 };
   const writers = new Set<string>();
-  const tags = new Set<string>();
-
-  for (const row of rows) {
-    const status = decodeSqliteUtf8Blob(row.status);
+  for (const row of prepareCached(db, PROJECT_WRITERS_SQL).all(project)) {
     const writer = decodeSqliteUtf8Blob(row.writer);
-    const tagsRaw = decodeSqliteUtf8Blob(row.tags);
-    if (
-      (status !== "active" && status !== "flagged") ||
-      writer === null ||
-      tagsRaw === null
-    ) {
-      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    }
-    if (status === "active") {
-      counts.active += 1;
-    } else {
-      counts.flagged += 1;
-    }
+    if (writer === null) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
     writers.add(writer);
+  }
+
+  const tags = new Set<string>();
+  for (const row of prepareCached(db, PROJECT_TAG_SETS_SQL).all(project)) {
+    const tagsRaw = decodeSqliteUtf8Blob(row.tags);
+    if (tagsRaw === null) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
     for (const tag of parseJsonStringArray(tagsRaw)) {
       tags.add(tag);
     }
   }
 
+  const counts: ProjectCounts = {
+    active: totals.active,
+    flagged: totals.flagged,
+  };
   return {
     project,
     counts,

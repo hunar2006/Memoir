@@ -1,8 +1,13 @@
 #!/usr/bin/env node
-import { runInit } from "./init.js";
+import module from "node:module";
 import { silenceSqliteExperimentalWarning } from "./warnings.js";
 import { packageVersion } from "../version.js";
 
+try {
+  module.enableCompileCache?.();
+} catch {
+  // The compile cache only speeds up later starts.
+}
 silenceSqliteExperimentalWarning();
 
 const args = process.argv.slice(2);
@@ -73,6 +78,7 @@ try {
       `Indexed ${stats.indexed} memories. Skipped ${stats.skipped}.\n`,
     );
   } else if (command === "init") {
+    const { runInit } = await import("./init.js");
     process.exitCode = await runInit(args.slice(1));
   } else if (command === "setup") {
     const { runSetup } = await import("./setup.js");

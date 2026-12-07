@@ -1,7 +1,7 @@
 import type { StoreGit } from "../git/index.js";
 import type { SaveSafetyConfig } from "../safety/config.js";
 
-export const INDEX_SCHEMA_VERSION = 3;
+export const INDEX_SCHEMA_VERSION = 4;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 export const DEFAULT_SEARCH_LIMIT = 10;
 export const DEFAULT_LIST_LIMIT = 50;
