@@ -71,24 +71,50 @@ const MEMORY_COLUMNS = [
   "extra",
 ] as const;
 
+const SUPERSEDES_COLUMNS = [
+  "project",
+  "superseded_id",
+  "superseder_id",
+  "superseder_created",
+] as const;
+
 export const INSERT_MEMORY = `
   INSERT INTO memories (${MEMORY_COLUMNS.join(", ")}, row_digest)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 /** D-83: `m` is not tagged `instruction`. */
-export const NOT_INSTRUCTION = `NOT EXISTS (
-  SELECT 1 FROM json_each(m.tags) t WHERE t.value = 'instruction'
-)`;
+export const NOT_INSTRUCTION = "m.is_instruction = 0";
+
+/**
+ * D-78: an active note's `supersedes` entries as edge rows. Callers add a WHERE
+ * filter on `n`. Every edge table write and the open-time check use this one query.
+ */
+export const DERIVED_SUPERSEDES_EDGES = `
+  SELECT n.project, CAST(j.value AS TEXT), n.id, n.created
+  FROM memories n, json_each(n.extra, '$.supersedes') j
+  WHERE n.status = 'active' AND j.atom IS NOT NULL
+`;
+
+export const INSERT_SUPERSEDES_EDGES = `
+  INSERT OR IGNORE INTO memory_supersedes (${SUPERSEDES_COLUMNS.join(", ")})
+  ${DERIVED_SUPERSEDES_EDGES}
+`;
 
 /**
  * D-78: a note is hidden when an active note in its project lists it in `supersedes`.
- * `m` is the outer memories alias.
+ * `m` is the outer memories alias. memory_supersedes holds only active superseders.
  */
 export const SUPERSEDED_BY_EXPR = `(
-  SELECT n.id FROM memories n, json_each(n.extra, '$.supersedes') j
-  WHERE n.status = 'active' AND n.project = m.project AND j.value = m.id
-  ORDER BY n.created DESC, n.id DESC LIMIT 1
+  SELECT s.superseder_id FROM memory_supersedes s
+  WHERE s.project = m.project AND s.superseded_id = m.id
+  ORDER BY s.superseder_created DESC, s.superseder_id DESC LIMIT 1
+)`;
+
+/** D-78: `m` is not hidden by any active note. */
+export const NOT_SUPERSEDED = `NOT EXISTS (
+  SELECT 1 FROM memory_supersedes s
+  WHERE s.project = m.project AND s.superseded_id = m.id
 )`;
 
 export function rowDigest(values: readonly unknown[]): string {
@@ -164,7 +190,12 @@ export function dropSchema(db: DatabaseSync): void {
   const lookup = db.prepare(
     "SELECT type FROM sqlite_schema WHERE name = ? COLLATE NOCASE",
   );
-  for (const name of ["memories_fts", "memories", "meta"]) {
+  for (const name of [
+    "memory_supersedes",
+    "memories_fts",
+    "memories",
+    "meta",
+  ]) {
     const type = lookup.get(name)?.type;
     if (type === "view") db.exec(`DROP VIEW ${name}`);
     if (type === "table") db.exec(`DROP TABLE ${name}`);
@@ -196,7 +227,21 @@ export function createSchema(
       hash TEXT NOT NULL,
       body_hash TEXT NOT NULL,
       extra TEXT NOT NULL,
-      row_digest TEXT NOT NULL
+      row_digest TEXT NOT NULL,
+      -- D-83: 1 when the tags array holds "instruction". tags is compact
+      -- JSON.stringify output, where ,"x", can only be a whole element.
+      -- isDatabaseUsable checks it against a real JSON parse of tags.
+      is_instruction INTEGER NOT NULL GENERATED ALWAYS AS (
+        instr(',' || substr(tags, 2, length(tags) - 2) || ',', ',"instruction",') > 0
+      ) VIRTUAL
+    );
+
+    CREATE TABLE memory_supersedes (
+      project TEXT NOT NULL,
+      superseded_id TEXT NOT NULL,
+      superseder_id TEXT NOT NULL,
+      superseder_created TEXT NOT NULL,
+      PRIMARY KEY (project, superseded_id, superseder_id)
     );
 
     CREATE VIRTUAL TABLE memories_fts USING fts5(
@@ -217,6 +262,14 @@ export function createSchema(
       ON memories (status);
     CREATE INDEX idx_memories_writer
       ON memories (writer);
+    CREATE INDEX idx_memories_project_instr_created
+      ON memories (project, is_instruction, created DESC, id DESC);
+    CREATE INDEX idx_memories_instr_created
+      ON memories (is_instruction, created DESC, id DESC);
+    CREATE INDEX idx_memory_supersedes_lookup
+      ON memory_supersedes (project, superseded_id, superseder_created DESC, superseder_id DESC);
+    CREATE INDEX idx_memory_supersedes_superseder
+      ON memory_supersedes (superseder_id);
   `);
 
   const insertMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
@@ -235,7 +288,7 @@ function parseMetaVersion(value: unknown): number | null {
 
 function hasExactColumns(
   db: DatabaseSync,
-  table: "meta" | "memories" | "memories_fts",
+  table: "meta" | "memories" | "memories_fts" | "memory_supersedes",
   expected: readonly string[],
 ): boolean {
   const rows = db.prepare(`PRAGMA table_xinfo(${table})`).all();
@@ -265,8 +318,14 @@ export function isDatabaseUsable(
     tables.get("meta") !== "table" ||
     tables.get("memories") !== "table" ||
     tables.get("memories_fts") !== "virtual" ||
-    !hasExactColumns(db, "memories", [...MEMORY_COLUMNS, "row_digest"]) ||
-    !hasExactColumns(db, "meta", ["key", "value"])
+    tables.get("memory_supersedes") !== "table" ||
+    !hasExactColumns(db, "memories", [
+      ...MEMORY_COLUMNS,
+      "row_digest",
+      "is_instruction",
+    ]) ||
+    !hasExactColumns(db, "meta", ["key", "value"]) ||
+    !hasExactColumns(db, "memory_supersedes", SUPERSEDES_COLUMNS)
   ) {
     return false;
   }
@@ -305,6 +364,7 @@ export function isDatabaseUsable(
              ${selectSqliteTextAsBlob("m.body_hash", "body_hash")},
              ${selectSqliteTextAsBlob("m.extra", "extra")},
              ${selectSqliteTextAsBlob("m.row_digest", "row_digest")},
+             m.is_instruction AS is_instruction,
              ${selectSqliteTextAsBlob("f.content", "content")},
              ${selectSqliteTextAsBlob("f.tags", "tags")}
       FROM memories m FULL OUTER JOIN memories_fts f ON f.rowid = m.rowid
@@ -348,6 +408,10 @@ export function isDatabaseUsable(
         sha256Text(content) !== bodyHash ||
         tags === null ||
         !ftsTagsMatch(expectedTags, tags) ||
+        row.is_instruction !==
+          (parseSqliteJsonStringArray(expectedTags)?.includes("instruction")
+            ? 1
+            : 0) ||
         rowDigest([
           id,
           project,
@@ -365,6 +429,18 @@ export function isDatabaseUsable(
       ) {
         return false;
       }
+    }
+
+    // The edge table must equal what the memories rows imply, in both directions.
+    const stored = `SELECT ${SUPERSEDES_COLUMNS.join(", ")} FROM memory_supersedes`;
+    const edgeMismatch = db
+      .prepare(
+        `SELECT EXISTS (${DERIVED_SUPERSEDES_EDGES} EXCEPT ${stored})
+             OR EXISTS (${stored} EXCEPT ${DERIVED_SUPERSEDES_EDGES}) AS bad`,
+      )
+      .get()?.bad;
+    if (edgeMismatch !== 0) {
+      return false;
     }
 
     if (!readOnly) {
