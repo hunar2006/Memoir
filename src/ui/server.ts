@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import { readStoreStatus } from "../cli/status.js";
+import { resolveTimeArg } from "../cli/timeline.js";
 import { createStoreGit, type StoreGit } from "../git/index.js";
 import { rebuildIndex } from "../index/index.js";
 import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
@@ -19,6 +20,8 @@ import {
   listLeftInPlace,
   listMemories,
   memoryDetail,
+  qualityView,
+  timelineView,
   toolsInfo,
 } from "./data.js";
 import {
@@ -269,6 +272,33 @@ export async function startUiServer(
         });
       }),
     "/api/tools": () => toolsInfo(store),
+    // Quality and Timeline only read the index; neither takes the write lock.
+    "/api/quality": (b) => qualityView(store, field(b, "project", isValidSlug)),
+    "/api/timeline": async (b) => {
+      const since = field(b, "since", (v) => {
+        if (v.length > 64) return false;
+        const iso = resolveTimeArg(v, Date.now());
+        return (
+          /^\d{4}-\d{2}-\d{2}/u.test(iso) && !Number.isNaN(Date.parse(iso))
+        );
+      });
+      const project = field(b, "project", isValidSlug);
+      const branch = field(b, "branch", (v) => v.length <= 200);
+      const writer = field(b, "writer", isValidWriter);
+      const cursor = field(b, "cursor", (v) => v.length <= 2000);
+      const result = await timelineView(store, {
+        ...(project !== undefined ? { project } : {}),
+        ...(branch !== undefined ? { branch } : {}),
+        ...(writer !== undefined ? { writer } : {}),
+        ...(since !== undefined
+          ? { since: resolveTimeArg(since, Date.now()) }
+          : {}),
+        ...(cursor !== undefined ? { cursor } : {}),
+        limit: integer(b, "limit", 1, 200) ?? 30,
+      });
+      if (result === null) throw new HttpError(400, "INVALID_INPUT");
+      return result;
+    },
     "/api/projects": async (b) => {
       const p = page(b, 50);
       if (p === null) return { items: (await listProjectPage(store)).items };

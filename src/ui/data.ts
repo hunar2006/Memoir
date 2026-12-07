@@ -3,6 +3,7 @@ import os from "node:os";
 import { clientTargets } from "../cli/setup.js";
 import {
   indexFilePath,
+  isIndexError,
   openIndex,
   type IndexedMemory,
   type MemoryIndex,
@@ -26,6 +27,12 @@ import {
   renderMemoryRecords,
   splitHiddenCodePoints,
 } from "../tools/render-memory.js";
+import { analyzeIndexedProject, type QualityReport } from "../quality/index.js";
+import {
+  readTimeline,
+  type TimelineOptions,
+  type TimelineResult,
+} from "../timeline/index.js";
 import { REVIEW_FIX, secretFix, whyHeld } from "./labels.js";
 
 // Read side of `memoir ui`. Everything returned here is attacker text except Memoir's own
@@ -209,7 +216,7 @@ export type IndexState = "ready" | "missing" | "needs rebuild";
 
 async function withIndex<T>(
   store: string,
-  use: (index: MemoryIndex) => T,
+  use: (index: MemoryIndex) => T | Promise<T>,
 ): Promise<{ state: IndexState; value: T | null }> {
   let index: MemoryIndex;
   try {
@@ -222,7 +229,7 @@ async function withIndex<T>(
     return { state: missing ? "missing" : "needs rebuild", value: null };
   }
   try {
-    return { state: "ready", value: use(index) };
+    return { state: "ready", value: await use(index) };
   } finally {
     index.close();
   }
@@ -331,6 +338,62 @@ export async function memoryDetail(
     value?.flags ?? note.memory.flags ?? [],
     value ? modelView(value) : null,
   );
+}
+
+export interface QualityView {
+  readonly index: IndexState;
+  readonly projects: string[];
+  readonly reports: QualityReport[];
+}
+
+/** Quality suggestions for one project or every project. Read only; changes nothing. */
+export async function qualityView(
+  store: string,
+  project?: string,
+): Promise<QualityView> {
+  const { state, value } = await withIndex(store, async (index) => {
+    const projects = index.listProjects();
+    const reports: QualityReport[] = [];
+    for (const p of project === undefined ? projects : [project])
+      reports.push(await analyzeIndexedProject(index, { project: p }));
+    return { projects, reports };
+  });
+  return value === null
+    ? { index: state, projects: [], reports: [] }
+    : { index: state, ...value };
+}
+
+export type TimelineView = { readonly index: IndexState } & (
+  | TimelineResult
+  | { entries: []; nextCursor: null; projects: []; filters: object }
+);
+
+/** One keyset page of the timeline, or null when the index refuses the filter or cursor. */
+export async function timelineView(
+  store: string,
+  options: TimelineOptions,
+): Promise<TimelineView | null> {
+  try {
+    const { state, value } = await withIndex(store, (index) =>
+      readTimeline(index, options),
+    );
+    return value === null
+      ? {
+          index: state,
+          entries: [],
+          nextCursor: null,
+          projects: [],
+          filters: {},
+        }
+      : { index: state, ...value };
+  } catch (error) {
+    if (
+      isIndexError(error) &&
+      (error.code === "INVALID_FILTER" || error.code === "INVALID_CURSOR")
+    )
+      return null;
+    throw error;
+  }
 }
 
 export interface ToolRow {

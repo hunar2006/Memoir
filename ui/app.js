@@ -382,6 +382,18 @@
       icon("folder"),
       "Projects",
     ),
+    timeline: h(
+      "button",
+      { type: "button", class: "tab", onclick: () => show("timeline") },
+      icon("git"),
+      "Timeline",
+    ),
+    quality: h(
+      "button",
+      { type: "button", class: "tab", onclick: () => show("quality") },
+      icon("eye"),
+      "Quality",
+    ),
     activity: h(
       "button",
       { type: "button", class: "tab", onclick: () => show("activity") },
@@ -510,6 +522,8 @@
       if (name === "review") await loadReview();
       else if (name === "memories") await loadMemories(false);
       else if (name === "projects") await loadProjects();
+      else if (name === "timeline") await loadTimeline(false);
+      else if (name === "quality") await loadQuality();
       else if (name === "activity") await loadActivity();
       else await loadTools();
     } catch (error) {
@@ -1977,6 +1991,300 @@
             ),
           ),
       activityLog.next !== null ? moreButton(() => loadActivity(true)) : null,
+    );
+  }
+
+  // ---------- Timeline ----------
+
+  const timeline = { entries: [], next: null, index: "ready" };
+  const tlProject = h("select", { class: "input", "aria-label": "Project" });
+  const tlBranch = h("input", {
+    class: "input",
+    type: "text",
+    placeholder: "Branch",
+    "aria-label": "Branch",
+    autocomplete: "off",
+    spellcheck: "false",
+    maxlength: "200",
+  });
+  const tlWriter = h("input", {
+    class: "input",
+    type: "text",
+    placeholder: "Writer",
+    "aria-label": "Writer",
+    autocomplete: "off",
+    spellcheck: "false",
+    maxlength: "64",
+  });
+  const tlSince = h(
+    "select",
+    { class: "input", "aria-label": "Time range" },
+    h("option", { value: "" }, "All time"),
+    h("option", { value: "24h" }, "Last 24h"),
+    h("option", { value: "7d" }, "Last 7 days"),
+    h("option", { value: "30d" }, "Last 30 days"),
+  );
+  const tlFilters = h(
+    "div",
+    { class: "filters", role: "search" },
+    tlProject,
+    tlBranch,
+    tlWriter,
+    tlSince,
+  );
+  let tlTimer = null;
+  for (const input of [tlBranch, tlWriter])
+    input.addEventListener("input", () => {
+      clearTimeout(tlTimer);
+      tlTimer = setTimeout(() => void show("timeline"), 300);
+    });
+  for (const select of [tlProject, tlSince])
+    select.addEventListener("change", () => void show("timeline"));
+
+  function timelineEntry(e) {
+    const body = h("pre", { class: "tl-body", hidden: true }, e.content);
+    const toggle = h(
+      "button",
+      {
+        type: "button",
+        class: "btn small tl-toggle",
+        "aria-expanded": "false",
+        onclick: () => {
+          body.hidden = !body.hidden;
+          toggle.setAttribute("aria-expanded", String(!body.hidden));
+          toggle.textContent = body.hidden ? "Show note" : "Hide note";
+        },
+      },
+      "Show note",
+    );
+    return h(
+      "li",
+      { class: "tl-entry" },
+      h(
+        "div",
+        { class: "row-meta" },
+        h("span", { class: "when" }, e.created.slice(11, 16)),
+        h("bdi", { class: "proj" }, `[${e.project}]`),
+        e.git_branch
+          ? h("bdi", { class: "chip tl-branch" }, `(${e.git_branch})`)
+          : null,
+        who(e.writer),
+        h("span", { class: `kind kind-${e.kind}` }, e.kind),
+        e.status === "flagged" ? status("flag", "Flagged") : null,
+      ),
+      h("bdi", { class: "row-line" }, e.summary),
+      toggle,
+      body,
+    );
+  }
+
+  function timelineDays(entries) {
+    const days = [];
+    for (const e of entries) {
+      const day = e.created.slice(0, 10);
+      if (days.at(-1)?.day !== day) days.push({ day, entries: [] });
+      days.at(-1).entries.push(e);
+    }
+    return days.map((d) =>
+      h(
+        "section",
+        { class: "tl-day", "aria-label": d.day },
+        h("h2", { class: "tl-date" }, d.day),
+        h("ul", { class: "tl-list" }, d.entries.map(timelineEntry)),
+      ),
+    );
+  }
+
+  async function loadTimeline(more) {
+    const writer = tlWriter.value.trim();
+    const branch = tlBranch.value.trim();
+    const data = await call("/api/timeline", {
+      limit: 30,
+      ...(tlProject.value ? { project: tlProject.value } : {}),
+      ...(branch ? { branch } : {}),
+      ...(writer ? { writer } : {}),
+      ...(tlSince.value ? { since: tlSince.value } : {}),
+      ...(more && timeline.next ? { cursor: timeline.next } : {}),
+    });
+    if (view !== "timeline") return;
+    timeline.entries = more
+      ? [...timeline.entries, ...data.entries]
+      : data.entries;
+    timeline.next = data.nextCursor;
+    timeline.index = data.index;
+    fillSelect(tlProject, "All projects", data.projects);
+    fill(
+      main,
+      notice,
+      h("h1", { class: "pane-title page-title" }, "Timeline"),
+      h(
+        "p",
+        { class: "muted" },
+        "What each tool recorded and decided, newest first.",
+      ),
+      tlFilters,
+      timeline.index !== "ready"
+        ? emptyState(
+            "The index is not ready",
+            "Rebuild the index from Memories to see the timeline.",
+          )
+        : timeline.entries.length === 0
+          ? emptyState("No notes match this timeline")
+          : timelineDays(timeline.entries),
+      timeline.next !== null ? moreButton(() => loadTimeline(true)) : null,
+    );
+  }
+
+  // ---------- Quality ----------
+
+  const qProject = h("select", { class: "input", "aria-label": "Project" });
+  qProject.addEventListener("change", () => void show("quality"));
+
+  function qualityNote(report, id, text) {
+    const meta = report.notes[id];
+    return h(
+      "li",
+      { class: "q-note" },
+      h(
+        "span",
+        { class: "row-meta" },
+        h("span", { class: "id" }, id),
+        meta ? who(meta.writer) : null,
+        meta ? h("span", { class: "when" }, when(meta.created)) : null,
+      ),
+      h("bdi", { class: "row-line" }, text),
+    );
+  }
+
+  function qualitySection(title, items) {
+    return items.length === 0
+      ? null
+      : h(
+          "section",
+          { class: "q-section" },
+          h("h3", null, title),
+          h("ul", { class: "q-list" }, items),
+        );
+  }
+
+  function qualityReport(r) {
+    const dupes = r.duplicates.map((d) =>
+      h(
+        "li",
+        { class: "q-item" },
+        h(
+          "p",
+          { class: "muted small" },
+          `${Math.round(d.similarity * 100)}% similar. Suggested keep: ${d.suggestedKeepId}`,
+        ),
+        h(
+          "ul",
+          null,
+          d.ids.map((id) => qualityNote(r, id, d.previews[id] ?? "")),
+        ),
+      ),
+    );
+    const contradictions = r.contradictions.map((c) =>
+      h(
+        "li",
+        { class: "q-item" },
+        h(
+          "p",
+          { class: "muted small" },
+          `${c.reason}: `,
+          h("bdi", null, c.subject),
+        ),
+        h(
+          "ul",
+          null,
+          qualityNote(r, c.idA, c.previewA),
+          qualityNote(r, c.idB, c.previewB),
+        ),
+      ),
+    );
+    const stale = r.stale.map((s) =>
+      h(
+        "li",
+        { class: "q-item" },
+        h(
+          "p",
+          { class: "muted small" },
+          s.reason === "stale_handoff"
+            ? `Handoff is ${s.ageDays ?? "?"} days old`
+            : `Names missing files: ${(s.missingFiles ?? []).join(", ")}`,
+        ),
+        h("ul", null, qualityNote(r, s.id, s.preview)),
+      ),
+    );
+    const b = r.briefSuggestion;
+    const brief = b
+      ? [
+          h(
+            "li",
+            { class: "q-item" },
+            h(
+              "p",
+              { class: "muted small" },
+              b.reason === "no_brief"
+                ? "This project has no brief yet."
+                : `${count(b.notesSinceBrief, "note", "notes")} since the current brief.`,
+            ),
+            h("pre", { class: "tl-body" }, b.suggestedDraft),
+          ),
+        ]
+      : [];
+    return h(
+      "article",
+      { class: "q-report" },
+      h(
+        "h2",
+        { class: "tl-date" },
+        h("bdi", null, r.project),
+        h(
+          "span",
+          { class: "muted small" },
+          ` ${count(r.scanned, "note", "notes")} scanned${r.truncated ? " (newest only)" : ""}`,
+        ),
+      ),
+      qualitySection("Near-duplicates", dupes),
+      qualitySection("Contradictions", contradictions),
+      qualitySection("Stale handoffs", stale),
+      qualitySection("Brief freshness", brief),
+    );
+  }
+
+  const hasFindings = (r) =>
+    r.duplicates.length > 0 ||
+    r.contradictions.length > 0 ||
+    r.stale.length > 0 ||
+    r.briefSuggestion !== null;
+
+  async function loadQuality() {
+    const data = await call(
+      "/api/quality",
+      qProject.value ? { project: qProject.value } : {},
+    );
+    if (view !== "quality") return;
+    fillSelect(qProject, "All projects", data.projects);
+    const found = data.reports.filter(hasFindings);
+    fill(
+      main,
+      notice,
+      h("h1", { class: "pane-title page-title" }, "Quality"),
+      h(
+        "p",
+        { class: "notice notice-info" },
+        "Suggestions only — Memoir never deletes or rewrites notes automatically.",
+      ),
+      h("div", { class: "filters" }, qProject),
+      data.index !== "ready"
+        ? emptyState(
+            "The index is not ready",
+            "Rebuild the index from Memories to check quality.",
+          )
+        : found.length === 0
+          ? emptyState("No quality issues found")
+          : found.map(qualityReport),
     );
   }
 
