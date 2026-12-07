@@ -77,14 +77,24 @@ it("reads and rebuilds a v0.2.3 store without mutating a single byte", async () 
     flagged: 1,
   });
   readonly.close();
-  // beta has no instructions, so schema validation passes there. alpha's
-  // promoted instruction trips the known GET_PROJECT output-schema gap.
   const project = await call("get_project", { project: "beta" });
   expect(project.counts).toEqual({ active: 1, flagged: 0 });
-  const alphaProject = await dispatchToolCall(context, "get_project" as never, {
-    project: "alpha",
-  });
-  expect("isError" in alphaProject && alphaProject.isError).toBe(true);
+  // D-96: alpha's promoted instruction now passes GET_PROJECT output schema validation.
+  const alphaProject = await call("get_project", { project: "alpha" });
+  expect(alphaProject.counts).toEqual({ active: 9, flagged: 1 });
+  expect((alphaProject.brief as { id: string } | undefined)?.id).toBe(
+    FIXTURE_IDS.alphaBrief,
+  );
+  const alphaInstructions = alphaProject.instructions as {
+    id: string;
+    confirmed_by?: string;
+    confirmed_at?: string;
+  }[];
+  const promotedInstruction = alphaInstructions.find(
+    (entry) => entry.id === FIXTURE_IDS.alphaPromotedInstruction,
+  );
+  expect(promotedInstruction?.confirmed_by).toBe("user");
+  expect(promotedInstruction?.confirmed_at).toBe("2026-12-06T12:00:00Z");
   const search = await call("search_memory", { query: "walrus" });
   expect((search.results as { id: string }[]).map((r) => r.id)).toEqual([
     FIXTURE_IDS.alphaActive,

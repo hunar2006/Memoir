@@ -87,11 +87,9 @@ it("matches the v0.2.3 golden snapshots", async () => {
   });
 
   // --- get_project ---
-  // NOTE: alpha has a user-promoted agent instruction. get_project emits
-  // confirmed_by/confirmed_at on instruction entries, which the
-  // GET_PROJECT output schema forbids, so output validation fails and the
-  // tool answers INTERNAL. Captured as-is: this is the honest current
-  // behavior on a v0.2.3 store. beta (no instructions) shows the healthy shape.
+  // D-96: alpha has a user-promoted agent instruction with confirmed_by/confirmed_at,
+  // which GET_PROJECT_OUTPUT_SCHEMA now allows so get_project succeeds with brief,
+  // instructions (confirmed + suggestion) and handoff intact.
   golden.capture(
     "get-project.claude-code-alpha",
     await call("claude-code", "get_project", { project: "alpha" }),
