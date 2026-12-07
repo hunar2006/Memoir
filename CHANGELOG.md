@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Index schema v4 adds a normalized `memory_supersedes` edge table, a generated `is_instruction` column, SQL-aggregated project summaries, O(1) `getById`, and cached prepared statements. On a 1,000-note Windows store, `getProject` dropped from 32.7 ms to ~1 ms and `list` from 39.2 ms to ~0.5 ms.
+- CLI startup now loads `init` lazily and enables Node's compile cache when available, cutting `memoir --version` startup time from ~247 ms to ~51–75 ms on Windows.
+
 ## 0.2.3 (2026-12-07)
 
 - README, setup output and docs now state plainly where notes live, what connected apps may do with them, the measured secret-detection miss rate, git's optional role, and how deleted notes remain in history.
