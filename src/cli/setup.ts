@@ -375,7 +375,8 @@ function clientAccessText(permission: ClientPermission): string {
 }
 
 function templateAccessText(access: PermissionsTemplateAccess): string {
-  if (access.fullAccess !== false) return "read all projects; write all projects";
+  if (access.fullAccess !== false)
+    return "read all projects; write all projects";
   if (access.project === undefined) return "read global; write nothing";
   return `read ${access.project}, global; write ${access.project}`;
 }
@@ -395,14 +396,14 @@ export async function runSetup(
   let dryRun: boolean;
   let skill: boolean;
   let hooks: boolean;
-  let fullAccess: boolean;
+  let scoped: boolean;
   try {
     const { values } = parseArgs({
       args: [...args],
       options: {
         "dry-run": { type: "boolean" },
         "no-skill": { type: "boolean" },
-        "full-access": { type: "boolean" },
+        scoped: { type: "boolean" },
         hooks: { type: "boolean" },
       },
       strict: true,
@@ -411,7 +412,7 @@ export async function runSetup(
     dryRun = values["dry-run"] ?? false;
     skill = !(values["no-skill"] ?? false);
     hooks = values.hooks ?? false;
-    fullAccess = values["full-access"] ?? false;
+    scoped = values.scoped ?? false;
   } catch (error) {
     const first =
       error instanceof Error ? error.message.split(/\r?\n/u, 1)[0] : "";
@@ -432,22 +433,27 @@ export async function runSetup(
   }
 
   const storePath = resolveStorePath(env, homeDir);
-  const detected = await detectProject(storePath, [
-    {
-      folder: options?.cwd ?? process.cwd(),
-      explicit: true,
-      source: "setup folder",
-    },
-  ]);
-  const access: PermissionsTemplateAccess = fullAccess
-    ? { fullAccess: true }
-    : {
-        fullAccess: false,
-        ...(detected.ok ? { project: detected.project } : {}),
-      };
+  // D-88: full access by default, so saving works in every repo; --scoped narrows a new store.
+  const detected = scoped
+    ? await detectProject(storePath, [
+        {
+          folder: options?.cwd ?? process.cwd(),
+          explicit: true,
+          source: "setup folder",
+        },
+      ])
+    : null;
+  const access: PermissionsTemplateAccess =
+    !scoped || detected === null
+      ? { fullAccess: true }
+      : {
+          fullAccess: false,
+          ...(detected.ok ? { project: detected.project } : {}),
+        };
   const permPath = permissionsFilePath(storePath);
   const permText = await readOptional(permPath).catch(() => null);
-  let existingPolicy: import("../permissions/index.js").PermissionsPolicy | null = null;
+  let existingPolicy:
+    import("../permissions/index.js").PermissionsPolicy | null = null;
   if (permText === null) {
     if (dryRun) {
       stdout.write(`Would create the store at ${storePath}
@@ -493,9 +499,13 @@ export async function runSetup(
           : "unknown, because permissions.yaml is invalid";
     stdout.write(`  ${target.name} (${target.id}): ${text}\n`);
   }
-  if (permText === null && detected.ok && !fullAccess)
+  if (permText === null && !scoped)
+    stdout.write(
+      "To limit what an app can reach, edit permissions.yaml in the store (see docs/setup), or start a new store with memoir setup --scoped.\n",
+    );
+  if (permText === null && detected?.ok)
     stdout.write(`Current project for this setup: ${detected.project}\n`);
-  if (permText === null && !detected.ok && !fullAccess)
+  if (permText === null && detected && !detected.ok)
     stdout.write(
       "Current project: none detected, so new tools can read global but get no project write access; edit permissions.yaml to grant one.\n",
     );
@@ -574,6 +584,9 @@ export async function runSetup(
     stdout.write(
       "In the ChatGPT app, Memoir works in Codex threads, which run on your PC. Normal chats run online and can't reach it; use memoir context there.\n",
     );
-  stdout.write("Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider." + String.fromCharCode(10));
+  stdout.write(
+    "Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider." +
+      String.fromCharCode(10),
+  );
   return failed ? 1 : 0;
 }

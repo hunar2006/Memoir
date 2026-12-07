@@ -4,7 +4,7 @@
 
 - README, setup output and docs now state plainly where notes live, what connected apps may do with them, the measured secret-detection miss rate, git's optional role, and how deleted notes remain in history.
 - Handoffs are scoped by git branch: a new handoff replaces only the previous one on the same branch, and readers say when the latest handoff belongs to another branch.
-- `memoir setup` shows each connected app's read and write access before writing configs. New stores default to the current project for writing plus `global` for reading; `--full-access` keeps the old behavior.
+- `memoir setup` shows each connected app's read and write access before writing configs. New stores still get full access by default; `memoir setup --scoped` limits new tools to the current project plus reading `global`, and a client entry can narrow writes with `write_projects`.
 ## 0.2.2 (2026-12-06)
 
 0.2.1 was never published; its change is included here.
