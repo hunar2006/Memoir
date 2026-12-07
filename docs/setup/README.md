@@ -24,9 +24,9 @@ memoir setup --dry-run
 memoir setup
 ```
 
-The dry run shows what would change. Then `setup`:
+The dry run shows what would change, including what each connected app may read and write. Then `setup`:
 
-1. Creates the store, a `Memoir` folder in your home directory, with a `permissions.yaml` that gives every tool it found full access and denies everything else. Set `MEMOIR_HOME` first to put it elsewhere.
+1. Creates the store, a `Memoir` folder in your home directory, with a `permissions.yaml` that lets every tool it found read and write every project, and prints that access first. Use `memoir setup --scoped` to limit new tools to the current project plus reading `global`, or edit `permissions.yaml` later. Set `MEMOIR_HOME` first to put it elsewhere.
 2. Finds Claude Desktop, Claude Code, Cursor and Codex by their config folders. The ChatGPT desktop app shares Codex's config, so its Codex threads are covered too.
 3. Adds Memoir to each one's config, keeping your other settings, and saves the previous file as `<file>.memoir-backup`.
 4. On Windows, adds a Memoir icon to the Start menu and desktop. Click it to open Memoir's page in your browser, no PowerShell needed.
@@ -57,7 +57,7 @@ To see what each save did, look in the store: notes are files under `projects\<p
 
 ## Controlling access
 
-Edit `permissions.yaml` in the store to narrow what each tool can do. Changes apply on the next tool call, no restart needed.
+Edit `permissions.yaml` in the store to narrow what each tool can do. `projects` controls reading; add `write_projects` when writing should be narrower. Setup never changes an existing permissions file. Changes apply on the next tool call, no restart needed.
 
 ```yaml
 version: 1

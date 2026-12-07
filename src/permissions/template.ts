@@ -22,22 +22,40 @@ function createFlowSeq(items: readonly Scalar[]): YAMLSeq {
   return seq;
 }
 
+function projectScalar(value: string): Scalar {
+  const scalar = new Scalar(value);
+  if (value === "*") scalar.type = Scalar.QUOTE_DOUBLE;
+  return scalar;
+}
+
 function createPermissionEntryNode(
   read: boolean,
   write: boolean,
   wildcard: boolean,
+  projects: readonly string[] = [],
+  writeProjects?: readonly string[],
 ): YAMLMap {
   const entry = new YAMLMap();
   entry.set("read", read);
   entry.set("write", write);
-  if (wildcard) {
-    const star = new Scalar("*");
-    star.type = Scalar.QUOTE_DOUBLE;
-    entry.set("projects", createFlowSeq([star]));
-  } else {
-    entry.set("projects", createFlowSeq([]));
+  entry.set(
+    "projects",
+    createFlowSeq(
+      wildcard ? [projectScalar("*")] : projects.map(projectScalar),
+    ),
+  );
+  if (writeProjects !== undefined) {
+    entry.set(
+      "write_projects",
+      createFlowSeq(writeProjects.map(projectScalar)),
+    );
   }
   return entry;
+}
+
+export interface PermissionsTemplateAccess {
+  readonly fullAccess?: boolean;
+  readonly project?: string;
 }
 
 /** Validate one `--client` id against SPEC 5 item 2 and reserved ids. */
@@ -81,9 +99,10 @@ export function validateAndDeduplicateClientIds(
   return { ok: true, clientIds: unique };
 }
 
-/** Serialize a version 1 `permissions.yaml` with deny-all defaults and full-access clients. */
+/** Serialize a version 1 `permissions.yaml` with deny-all defaults and the requested client access. */
 export function serializePermissionsTemplate(
   clientIds: readonly string[],
+  access: PermissionsTemplateAccess = { fullAccess: true },
 ): string {
   const validated = validateAndDeduplicateClientIds(clientIds);
   if (!validated.ok) {
@@ -97,7 +116,22 @@ export function serializePermissionsTemplate(
 
   const clientsMap = new YAMLMap();
   for (const clientId of validated.clientIds) {
-    clientsMap.set(clientId, createPermissionEntryNode(true, true, true));
+    if (access.fullAccess !== false) {
+      clientsMap.set(clientId, createPermissionEntryNode(true, true, true));
+    } else if (access.project !== undefined) {
+      clientsMap.set(
+        clientId,
+        createPermissionEntryNode(
+          true,
+          true,
+          false,
+          [access.project, "global"],
+          [access.project],
+        ),
+      );
+    } else {
+      clientsMap.set(clientId, createPermissionEntryNode(true, false, false, ["global"]));
+    }
   }
   doc.set("clients", clientsMap);
 

@@ -7,7 +7,7 @@
 - Session-start hooks can load a bounded project-rules block where supported. Setup enables it by default, `--no-session-start` turns it off, and `memoir status` shows whether it is on.
 - Handoffs are scoped by git branch: a new handoff replaces only the previous one on the same branch, and readers say when the latest handoff belongs to another branch.
 - Automatic project detection now uses a stable git remote or path identity, so unrelated same-named repos no longer share a project; valid linked worktrees still share their main repo's project.
-
+- `memoir setup` shows each connected app's read and write access before writing configs. New stores still get full access by default; `memoir setup --scoped` limits new tools to the current project plus reading `global`, and a client entry can narrow writes with `write_projects`.
 ## 0.2.2 (2026-12-06)
 
 0.2.1 was never published; its change is included here.

@@ -9,6 +9,7 @@ export {
   serializePermissionsTemplate,
   validateAndDeduplicateClientIds,
   validateClientId,
+  type PermissionsTemplateAccess,
   type ClientIdListValidationResult,
   type ClientIdValidationResult,
 } from "./template.js";
