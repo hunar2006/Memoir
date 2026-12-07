@@ -17,13 +17,17 @@ function option(name, fallback) {
 
 const noteCount = Number(option("--notes", "10000"));
 const savesPerProcess = Number(option("--saves", "20"));
+const searchNotes = Number(option("--search-notes", "0"));
 const outFile = option("--out", null);
 const keep = process.argv.includes("--keep");
+const longWords = process.argv.includes("--long-words");
 
 if (!Number.isInteger(noteCount) || noteCount < 1)
   throw new Error("--notes must be a positive integer");
 if (!Number.isInteger(savesPerProcess) || savesPerProcess < 1)
   throw new Error("--saves must be a positive integer");
+if (!Number.isInteger(searchNotes) || searchNotes < 0)
+  throw new Error("--search-notes must be a non-negative integer");
 
 const cli = path.resolve("dist/cli/main.js");
 try {
@@ -206,6 +210,135 @@ const store = path.join(root, "store");
 const home = path.join(root, "home");
 const projectDir = path.join(store, "projects", "bench");
 const runId = Date.now().toString(36);
+
+async function seedNotes(targetProjectDir, count) {
+  const createdBase = Date.parse("2026-12-01T00:00:00.000Z");
+  for (let start = 0; start < count; start += 200) {
+    await Promise.all(
+      Array.from({ length: Math.min(200, count - start) }, (_, offset) => {
+        const n = start + offset;
+        const id = generateId(createdBase + n);
+        const created = new Date(createdBase + n).toISOString().replace(/\.\d{3}Z$/, "Z");
+        const body = `Seed benchmark note ${n} seedtoken${n}.`;
+        return fs.writeFile(
+          path.join(targetProjectDir, `${id}.md`),
+          `---\nid: ${id}\nproject: bench\ntags: []\nwriter: bench-seed\ncreated: ${created}\nstatus: active\n---\n${body}\n`,
+        );
+      }),
+    );
+  }
+}
+
+function benchEnv(targetStore, targetHome) {
+  return {
+    ...process.env,
+    MEMOIR_HOME: targetStore,
+    HOME: targetHome,
+    USERPROFILE: targetHome,
+  };
+}
+
+function reindexStore(targetStore, targetHome) {
+  run(process.execPath, [cli, "reindex"], {
+    env: benchEnv(targetStore, targetHome),
+  });
+}
+
+/**
+ * p95 latency for scoped searches over a seeded store: rare tokens match one
+ * note, the common word "benchmark" matches every note. Returns per-type p95.
+ */
+async function measureScopedSearchP95(server, count, queries = 30) {
+  const rareTimes = [];
+  const commonTimes = [];
+  const rareTokens = Math.min(10, count);
+  for (let i = 0; i < queries; i += 1) {
+    const rare = i % 2 === 0;
+    const query = rare
+      ? `seedtoken${count - 1 - ((i >> 1) % rareTokens)}`
+      : "benchmark";
+    const started = performance.now();
+    const answer = await server.call(
+      "search_memory",
+      { query, project: "bench" },
+      120_000,
+    );
+    if (answer.isError)
+      throw new Error(`scoped search failed: ${JSON.stringify(answer)}`);
+    (rare ? rareTimes : commonTimes).push(ms(started));
+  }
+  return {
+    rareP95: percentile(rareTimes, 95),
+    commonP95: percentile(commonTimes, 95),
+    queries,
+  };
+}
+
+/** --search-notes <N>: a dedicated store measured once and always removed. */
+async function runDedicatedSearchBench(count) {
+  const searchRoot = await fs.mkdtemp(
+    path.join(os.tmpdir(), "memoir-bench-search-"),
+  );
+  try {
+    const searchStore = path.join(searchRoot, "store");
+    const searchHome = path.join(searchRoot, "home");
+    const searchProjectDir = path.join(searchStore, "projects", "bench");
+    await fs.mkdir(searchProjectDir, { recursive: true });
+    await fs.mkdir(searchHome, { recursive: true });
+    await fs.writeFile(
+      path.join(searchStore, "permissions.yaml"),
+      [
+        "version: 1",
+        "defaults:",
+        "  read: false",
+        "  write: false",
+        "  projects: []",
+        "clients:",
+        "  bench-1:",
+        "    read: true",
+        "    write: true",
+        '    projects: ["*"]',
+        "",
+      ].join("\n"),
+    );
+    const seedStart = performance.now();
+    await seedNotes(searchProjectDir, count);
+    const seedMs = ms(seedStart);
+    // Commit the seed before reindexing, exactly like the main bench does.
+    // Otherwise reindex adopts every untracked note with an individual git
+    // commit, which costs far more than the indexing being measured.
+    run("git", ["init", "-q", "-b", "main"], { cwd: searchStore });
+    run("git", ["config", "user.name", "Memoir Bench"], { cwd: searchStore });
+    run("git", ["config", "user.email", "bench@example.invalid"], {
+      cwd: searchStore,
+    });
+    run("git", ["config", "core.autocrlf", "false"], { cwd: searchStore });
+    run("git", ["add", "--", "projects"], { cwd: searchStore });
+    run("git", ["commit", "-q", "-m", "seed benchmark notes"], {
+      cwd: searchStore,
+    });
+    const indexStart = performance.now();
+    reindexStore(searchStore, searchHome);
+    const indexMs = ms(indexStart);
+    const server = new BenchServer(searchStore, searchHome, "bench-1");
+    try {
+      await server.initialize();
+      const { rareP95, commonP95, queries } = await measureScopedSearchP95(
+        server,
+        count,
+      );
+      return { seedMs, indexMs, rareP95, commonP95, queries };
+    } finally {
+      await server.close();
+    }
+  } finally {
+    await fs.rm(searchRoot, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+    });
+  }
+}
 const results = {
   date: new Date().toISOString(),
   node: process.version,
@@ -238,21 +371,7 @@ try {
   );
 
   const seedStart = performance.now();
-  const createdBase = Date.parse("2026-12-01T00:00:00.000Z");
-  for (let start = 0; start < noteCount; start += 200) {
-    await Promise.all(
-      Array.from({ length: Math.min(200, noteCount - start) }, (_, offset) => {
-        const n = start + offset;
-        const id = generateId(createdBase + n);
-        const created = new Date(createdBase + n).toISOString().replace(/\.\d{3}Z$/, "Z");
-        const body = `Seed benchmark note ${n} seedtoken${n}.`;
-        return fs.writeFile(
-          path.join(projectDir, `${id}.md`),
-          `---\nid: ${id}\nproject: bench\ntags: []\nwriter: bench-seed\ncreated: ${created}\nstatus: active\n---\n${body}\n`,
-        );
-      }),
-    );
-  }
+  await seedNotes(projectDir, noteCount);
   results.seedWriteMs = ms(seedStart);
 
   const gitStart = performance.now();
@@ -304,7 +423,10 @@ try {
           try {
             const result = await server.call("save_memory", {
               project: "bench",
-              content: `Concurrent benchmark save ${token}.`,
+              content: longWords
+                ? // 12 distinct words so findSimilar has real work to do.
+                  `Concurrent benchmark save ${token} alpha bravo charlie delta echo foxtrot golf hotel india juliet.`
+                : `Concurrent benchmark save ${token}.`,
               tags: ["bench-save"],
             });
             saveTimes.push(ms(started));
@@ -358,6 +480,33 @@ try {
       missingExamples: missingCrossProcess.slice(0, 5),
     };
 
+    // Search latency on the seeded store: rare token and the common word
+    // "benchmark" (present in every seeded note), 20 queries mixed.
+    {
+      const rareTimes = [];
+      const commonTimes = [];
+      const rareTokens = Math.min(10, noteCount);
+      for (let i = 0; i < 20; i += 1) {
+        const rare = i % 2 === 0;
+        const query = rare
+          ? `seedtoken${noteCount - 1 - ((i >> 1) % rareTokens)}`
+          : "benchmark";
+        const started = performance.now();
+        const answer = await servers[1].call("search_memory", {
+          query,
+          project: "bench",
+        });
+        if (answer.isError)
+          throw new Error(`seeded search failed: ${JSON.stringify(answer)}`);
+        (rare ? rareTimes : commonTimes).push(ms(started));
+      }
+      results.searchP95Ms = {
+        rare: percentile(rareTimes, 95),
+        common: percentile(commonTimes, 95),
+        queries: 20,
+      };
+    }
+
     const victim = servers[0];
     const victimToken = `killtoken${runId}`;
     const victimSave = victim.call("save_memory", {
@@ -381,15 +530,39 @@ try {
     await victimSave;
     results.killTest = { killedWhileLockHeld: killObservedInLock };
 
-    // A killed writer cannot refresh its lease. The lock becomes stale after
-    // the store’s normal 30-second threshold, so recovery honestly waits for it.
-    const recoveryWaitStart = performance.now();
-    await sleep(31_000);
-    results.recoveryWaitMs = ms(recoveryWaitStart);
-
+    // Honest recovery measurement: start the replacement server right away and
+    // poll a real save every 50 ms until the write actually succeeds (max
+    // 35 s). A killed writer cannot refresh its lease, so on v0.2.3 this waits
+    // out the store's 30-second stale-lock threshold; once OS-backed locking
+    // lands, the first probe succeeds in well under a second.
+    const killedAt = performance.now();
     const replacement = new BenchServer(store, home, victim.client);
     servers[0] = replacement;
     await replacement.initialize();
+    const recoveryToken = `recoverytoken${runId}`;
+    let recovered = false;
+    for (;;) {
+      const probe = await replacement
+        .call(
+          "save_memory",
+          {
+            project: "bench",
+            content: `Recovery probe save ${recoveryToken}.`,
+            tags: ["bench-save"],
+          },
+          45_000,
+        )
+        .catch(() => ({ isError: true }));
+      if (!probe.isError) {
+        recovered = true;
+        break;
+      }
+      if (performance.now() - killedAt >= 35_000) break;
+      await sleep(50);
+    }
+    results.recoveryWaitMs = recovered ? ms(killedAt) : null;
+    results.recoveryProbeSucceeded = recovered;
+
     const rebuildStart = performance.now();
     run(process.execPath, [cli, "reindex"], {
       env: {
@@ -424,13 +597,20 @@ try {
     await Promise.allSettled(servers.map((server) => server.close()));
   }
 
+  if (searchNotes > 0) {
+    results.searchBench = {
+      notes: searchNotes,
+      ...(await runDedicatedSearchBench(searchNotes)),
+    };
+  }
+
   const lines = [
     "# Performance benchmark",
     "",
     `Date: ${results.date}`,
     `Machine: ${results.platform}, ${results.node}`,
     "",
-    `Method: seeded ${noteCount.toLocaleString("en-US")} active notes directly as files, committed that seed, rebuilt the index, started three MCP server processes at the same time, then saved concurrently (${savesPerProcess} saves per process). Cold start is spawn to the first successful search answer, including MCP initialization. After the concurrent run, one writer was killed while it held the write lock, the store was reindexed, and every acknowledged save id was checked in the rebuilt index.`,
+    `Method: seeded ${noteCount.toLocaleString("en-US")} active notes directly as files, committed that seed, rebuilt the index, started three MCP server processes at the same time, then saved concurrently (${savesPerProcess} saves per process${longWords ? ", 12-word bodies to exercise findSimilar" : ""}). Cold start is spawn to the first successful search answer, including MCP initialization. After the concurrent run, one writer was killed while it held the write lock; a replacement server then polled a real save every 50 ms until the write succeeded (35 s cap), which is the measured stale-lock recovery wait. Finally the store was reindexed, and every acknowledged save id was checked in the rebuilt index.`,
     "",
     "| Measurement | Result |",
     "|---|---:|",
@@ -442,17 +622,30 @@ try {
     `| Cold start, bench-3 | ${results.coldStartToFirstAnswerMs["bench-3"]} ms |`,
     `| Save p50 | ${results.saveMs.p50} ms (${results.saveMs.count} attempted) |`,
     `| Save p95 | ${results.saveMs.p95} ms |`,
+    `| Search p95, rare token (seeded store) | ${results.searchP95Ms.rare} ms |`,
+    `| Search p95, common word "benchmark" (seeded store) | ${results.searchP95Ms.common} ms |`,
     `| Lock timeouts | ${results.lockTimeouts} |`,
     `| Acknowledged saves | ${results.acknowledgedSaves} |`,
     `| Cross-process findability | ${results.crossProcess.checkedPairs - results.crossProcess.missing}/${results.crossProcess.checkedPairs} reader pairs |`,
     `| Writer killed while lock held | ${results.killTest.killedWhileLockHeld ? "yes" : "no"} |`,
-    `| Stale-lock recovery wait | ${results.recoveryWaitMs} ms |`,
+    `| Stale-lock recovery wait | ${results.recoveryWaitMs === null ? "no write within 35 s" : `${results.recoveryWaitMs} ms`} |`,
     `| Rebuild after kill | ${results.rebuildAfterKillMs} ms |`,
     `| Acknowledged ids present after rebuild | ${results.acknowledgedAfterRebuild.checked - results.acknowledgedAfterRebuild.missing}/${results.acknowledgedAfterRebuild.checked} |`,
+  ];
+  if (results.searchBench) {
+    lines.push(
+      `| Search bench notes (--search-notes) | ${results.searchBench.notes.toLocaleString("en-US")} |`,
+      `| Search bench seed write time | ${results.searchBench.seedMs} ms |`,
+      `| Search bench index build | ${results.searchBench.indexMs} ms |`,
+      `| Search bench p95, rare token | ${results.searchBench.rareP95} ms |`,
+      `| Search bench p95, common word "benchmark" | ${results.searchBench.commonP95} ms |`,
+    );
+  }
+  lines.push(
     "",
     `Save errors: ${Object.keys(results.saveErrors).length === 0 ? "none" : JSON.stringify(results.saveErrors)}.`,
     "",
-  ];
+  );
   if (results.crossProcess.missing > 0)
     lines.push(`Missing cross-process examples: ${JSON.stringify(results.crossProcess.missingExamples)}`, "");
   if (results.acknowledgedAfterRebuild.missing > 0)
