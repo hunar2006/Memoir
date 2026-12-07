@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Handoffs are scoped by git branch: a new handoff replaces only the previous one on the same branch, and readers say when the latest handoff belongs to another branch.
 ## 0.2.2 (2026-12-06)
 
 0.2.1 was never published; its change is included here.

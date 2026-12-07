@@ -101,6 +101,44 @@ describe("supersede (D-78)", () => {
     expect(ids(project.structuredContent.memories)).toContain(good.id);
   }, 30_000);
 
+
+  it("scopes replacement and display of handoffs by git branch", async () => {
+    const repo = path.join(root, "fec");
+    await fs.mkdir(repo);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-q", "-m", "x");
+    vi.stubEnv("CLAUDE_PROJECT_DIR", repo);
+
+    const mainFirst = await save({
+      content: "Main handoff one.",
+      tags: ["handoff"],
+    });
+    git("switch", "-q", "-c", "feature");
+    const feature = await save({
+      content: "Feature handoff.",
+      tags: ["handoff"],
+    });
+    expect((await note("fec", feature.id)).supersedes).toBeUndefined();
+
+    git("switch", "-q", "main");
+    const mainSecond = await save({
+      content: "Main handoff two.",
+      tags: ["handoff"],
+    });
+    expect((await note("fec", mainSecond.id)).supersedes).toEqual([mainFirst.id]);
+
+    git("switch", "-q", "-c", "review-branch");
+    const project = await call("get_project", { project: "fec" });
+    expect(project.structuredContent.handoff).toMatchObject({
+      id: mainSecond.id,
+      git_branch: "main",
+      other_branch: true,
+    });
+    expect(JSON.stringify(project)).toContain("No handoff for the current branch");
+  }, 30_000);
+
   it("a new handoff replaces the previous one", async () => {
     const first = await save({
       content: "Goal: ship. Done: tests. Next: docs.",

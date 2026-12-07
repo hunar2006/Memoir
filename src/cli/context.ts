@@ -17,6 +17,8 @@ import {
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { renderInstructionBlocks } from "../tools/get-project.js";
+import { gitStamp, gitStateForFolder } from "../tools/git-stamp.js";
+import { selectHandoff } from "../tools/handoffs.js";
 import { trustedBrief, trustedInstructions } from "../tools/trusted.js";
 import {
   flattenDisplayLine,
@@ -74,7 +76,7 @@ export async function readIndex<T>(
 
 type ContextNote = Pick<
   IndexedMemory,
-  "content" | "writer" | "created" | "confirmed_by" | "confirmed_at"
+  "content" | "writer" | "created" | "confirmed_by" | "confirmed_at" | "git_branch"
 > & {
   readonly status?: IndexedMemory["status"];
 };
@@ -83,6 +85,7 @@ export interface ProjectContext {
   readonly instructions?: readonly (ContextNote & { project: string })[];
   readonly brief?: ContextNote;
   readonly handoff?: ContextNote;
+  readonly handoffOtherBranch?: boolean;
   readonly notes: readonly ContextNote[];
 }
 
@@ -91,12 +94,15 @@ export function loadProjectContext(
   index: MemoryIndex,
   project: string,
   now = Date.now(),
+  branch?: string,
 ): ProjectContext {
   const brief = trustedBrief(index, project);
   const instructions = trustedInstructions(index, project, true);
-  const handoff = index
-    .list({ project, tags: ["handoff"], status: "active", limit: 1 })
-    .items.find((h) => now - Date.parse(h.created) < HANDOFF_MAX_AGE_MS);
+  const selected = selectHandoff(index, project, branch);
+  const handoff =
+    selected.handoff && now - Date.parse(selected.handoff.created) < HANDOFF_MAX_AGE_MS
+      ? selected.handoff
+      : undefined;
   const notes: IndexedMemory[] = [];
   let cursor: string | undefined;
   // shortcut: reads at most 1,000 notes, plenty for 12,000 characters.
@@ -117,6 +123,7 @@ export function loadProjectContext(
     ...(instructions.length ? { instructions } : {}),
     ...(brief ? { brief } : {}),
     ...(handoff ? { handoff } : {}),
+    ...(handoff && selected.otherBranch ? { handoffOtherBranch: true } : {}),
     notes,
   };
 }
@@ -135,11 +142,12 @@ export function formatContext(
   limit: number,
   now = Date.now(),
 ): string {
-  const { instructions, brief, handoff, notes } = Array.isArray(context)
+  const { instructions, brief, handoff, handoffOtherBranch, notes } = Array.isArray(context)
     ? {
         instructions: undefined,
         brief: undefined,
         handoff: undefined,
+        handoffOtherBranch: undefined,
         notes: context as ContextNote[],
       }
     : (context as ProjectContext);
@@ -151,7 +159,15 @@ export function formatContext(
   if (brief)
     text += `\nBrief (${brief.writer}${brief.status === "flagged" ? ", flagged" : ""}):\n  ${flat(brief.content)}\n`;
   if (handoff)
-    text += `\nLast handoff (${handoff.writer}, ${age(handoff.created, now)}):\n  ${flat(handoff.content)}\n`;
+    text += handoffOtherBranch
+      ? `
+No handoff for the current branch; the latest handoff is from branch ${handoff.git_branch ?? "unknown"} (${handoff.writer}, ${age(handoff.created, now)}):
+  ${flat(handoff.content)}
+`
+      : `
+Last handoff (${handoff.writer}, ${age(handoff.created, now)}):
+  ${flat(handoff.content)}
+`;
   if (notes.length === 0)
     return `${text}${brief || handoff || instructions?.length ? "" : "\nNo active notes yet.\n"}`.slice(
       0,
@@ -237,8 +253,9 @@ export async function runContextCommand(
           { folder: input.cwd, explicit: false, source: "session folder" },
         ]);
         if (!found.ok) return 0;
+        const stamp = await gitStateForFolder(found.folder);
         const ctx = await readIndex(store, null, (index) =>
-          loadProjectContext(index, found.project),
+          loadProjectContext(index, found.project, Date.now(), stamp.git_branch),
         );
         if (
           !ctx ||
@@ -256,8 +273,9 @@ export async function runContextCommand(
       return 1;
     }
     await assertStoreAvailable(store);
+    const stamp = await gitStamp(store, project);
     const ctx = await readIndex(store, { notes: [] }, (index) =>
-      loadProjectContext(index, project),
+      loadProjectContext(index, project, Date.now(), stamp.git_branch),
     );
     out(
       formatContext(

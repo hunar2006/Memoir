@@ -192,14 +192,16 @@ export async function saveMemory(
               "Agents may not replace a user-written or user-promoted instruction or brief.",
             );
         }
-        // D-79: a new handoff replaces the project's previous one.
+        // D-87: a new handoff replaces the previous one on the same branch only.
         if (index && tags.includes("handoff") && checkDuplicates) {
-          const previous = index.list({
-            project: input.project,
-            tags: ["handoff"],
-            status: "active",
-            limit: 1,
-          }).items[0];
+          const previous = index
+            .list({
+              project: input.project,
+              tags: ["handoff"],
+              status: "active",
+              limit: 20,
+            })
+            .items.find((note) => note.git_branch === stamp.git_branch);
           if (
             previous &&
             !supersedes.includes(previous.id) &&
