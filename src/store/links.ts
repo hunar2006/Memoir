@@ -111,7 +111,8 @@ export async function projectIdentity(root: string): Promise<Identity> {
   const remote = await firstRemoteUrl(root);
   if (remote !== null)
     return { key: `remote:${remote}`, how: "git remote identity" };
-  return { key: `path:${key(root)}`, how: "folder path identity" };
+  const canonical = await fs.realpath(root).catch(() => root);
+  return { key: `path:${key(canonical)}`, how: "folder path identity" };
 }
 
 async function writeProjectIdentities(
@@ -182,7 +183,12 @@ async function worktreeMainCheckout(
     if (!stat?.isDirectory()) return null;
     const commonText = await fs.readFile(path.join(gitdir, "commondir"), "utf8");
     const common = path.resolve(gitdir, commonText.trim());
-    return samePath(common, repoGit) ? repo : null;
+    const [commonReal, repoGitReal] = await Promise.all([
+      fs.realpath(common).catch(() => common),
+      fs.realpath(repoGit).catch(() => repoGit),
+    ]);
+    if (!samePath(commonReal, repoGitReal)) return null;
+    return fs.realpath(repo).catch(() => repo);
   } catch {
     return null;
   }

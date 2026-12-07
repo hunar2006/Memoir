@@ -26,6 +26,7 @@ none
 D-86 added.
 
 ## Risks
+Windows short (8.3) paths are canonicalized with realpath before comparing worktree metadata and path identities.
 The first remote is whatever `git remote` prints first; different spellings of one remote are different identities.
 
 ## Next step
