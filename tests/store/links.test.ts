@@ -134,7 +134,7 @@ describe("project detection (D-74)", () => {
     expect(await fromFolder(path.join(worktree))).toMatchObject({
       ok: true,
       project: foundMain.ok ? foundMain.project : "",
-      folder: mainRepo,
+      folder: await fs.realpath(mainRepo),
     });
 
     const submodule = path.join(root, "submodule");

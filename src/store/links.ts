@@ -188,7 +188,7 @@ async function worktreeMainCheckout(
       fs.realpath(repoGit).catch(() => repoGit),
     ]);
     if (!samePath(commonReal, repoGitReal)) return null;
-    return repo;
+    return fs.realpath(repo).catch(() => repo);
   } catch {
     return null;
   }
