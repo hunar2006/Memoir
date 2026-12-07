@@ -209,7 +209,7 @@ describe("memory_supersedes edges, getById and project summary", () => {
     track(started.index);
     expect(started.action).toBe("rebuilt");
     expect(started.index.getMeta().schemaVersion).toBe(INDEX_SCHEMA_VERSION);
-    expect(INDEX_SCHEMA_VERSION).toBe(5);
+    expect(INDEX_SCHEMA_VERSION).toBe(6);
     expect(edges(store)).toEqual([
       { project: "alpha", superseded_id: old.id, superseder_id: newer.id },
     ]);

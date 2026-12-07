@@ -146,10 +146,19 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
       const metaRows = db
         .prepare("SELECT key, value FROM meta ORDER BY key ASC")
         .all() as { key: string; value: string }[];
-      expect(metaRows).toEqual([
-        { key: "safety_rules_version", value: safetyRulesVersion },
-        { key: "schema_version", value: String(INDEX_SCHEMA_VERSION) },
+      const metaMap = new Map(metaRows.map((row) => [row.key, row.value]));
+      expect([...metaMap.keys()]).toEqual([
+        "edge_count",
+        "safety_rules_version",
+        "schema_ddl_hash",
+        "schema_version",
+        "write_generation",
       ]);
+      expect(metaMap.get("edge_count")).toBe("0");
+      expect(metaMap.get("safety_rules_version")).toBe(safetyRulesVersion);
+      expect(metaMap.get("schema_ddl_hash")).toMatch(/^[a-f0-9]{64}$/);
+      expect(metaMap.get("schema_version")).toBe(String(INDEX_SCHEMA_VERSION));
+      expect(metaMap.get("write_generation")).toBe("0");
     } finally {
       db.close();
     }

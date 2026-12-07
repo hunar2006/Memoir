@@ -1,7 +1,7 @@
 import type { StoreGit } from "../git/index.js";
 import type { SaveSafetyConfig } from "../safety/config.js";
 
-export const INDEX_SCHEMA_VERSION = 5;
+export const INDEX_SCHEMA_VERSION = 6;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 export const DEFAULT_SEARCH_LIMIT = 10;
 export const DEFAULT_LIST_LIMIT = 50;
@@ -48,6 +48,12 @@ export interface OpenIndexOptions extends IndexOptions {
    * "readonly" opens an existing valid WAL index without modifying it.
    */
   mode?: "start" | "readonly";
+  /**
+   * "full" (default) scans every row at open time.
+   * "deferred" checks schema/DDL/edge metadata in O(1) at open time and
+   * verifies every returned row's body_hash and row_digest on read.
+   */
+  verify?: "full" | "deferred";
 }
 
 export interface IndexSyncStats {

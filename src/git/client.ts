@@ -3691,37 +3691,64 @@ export class StoreGit {
         const modifiedSinceCommit: string[] = [];
         const deletedSinceCommit: string[] = [];
 
+        const trackedToCheck: {
+          readonly repoRel: string;
+          readonly headEntry: TreeOrIndexEntry;
+        }[] = [];
         for (const repoRel of liveFiles) {
           const headEntry = headBlobs.get(repoRel);
           if (headEntry === undefined) {
             untracked.push(repoRel);
-            continue;
+          } else {
+            trackedToCheck.push({ repoRel, headEntry });
           }
+        }
 
-          const absPath = path.resolve(resolvedStore, ...repoRel.split("/"));
-          try {
-            const rawBytes = await fs.readFile(absPath);
-            const liveOid = computeGitBlobOid(rawBytes, objectFormat);
-            if (
-              headEntry.mode !== REGULAR_FILE_MODE ||
-              liveOid !== headEntry.oid
-            ) {
-              modifiedSinceCommit.push(repoRel);
+        const READ_CONCURRENCY = 32;
+        let nextCheckIndex = 0;
+        let readFailed = false;
+        const workerCount = Math.min(READ_CONCURRENCY, trackedToCheck.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            for (;;) {
+              if (readFailed) return;
+              const idx = nextCheckIndex;
+              nextCheckIndex += 1;
+              if (idx >= trackedToCheck.length) return;
+              const { repoRel, headEntry } = trackedToCheck[idx]!;
+              const absPath = path.resolve(
+                resolvedStore,
+                ...repoRel.split("/"),
+              );
+              try {
+                const rawBytes = await fs.readFile(absPath);
+                const liveOid = computeGitBlobOid(rawBytes, objectFormat);
+                if (
+                  headEntry.mode !== REGULAR_FILE_MODE ||
+                  liveOid !== headEntry.oid
+                ) {
+                  modifiedSinceCommit.push(repoRel);
+                }
+              } catch (error) {
+                if (extractOsCode(error) === "ENOENT") {
+                  deletedSinceCommit.push(repoRel);
+                } else {
+                  readFailed = true;
+                  return;
+                }
+              }
             }
-          } catch (error) {
-            if (extractOsCode(error) === "ENOENT") {
-              deletedSinceCommit.push(repoRel);
-            } else {
-              return {
-                status: "failed",
-                error: new GitError({
-                  code: GIT_ERROR_CODES.GIT_FAILED,
-                  reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-                  message: "Failed to read store file during reconciliation",
-                }),
-              };
-            }
-          }
+          }),
+        );
+        if (readFailed) {
+          return {
+            status: "failed",
+            error: new GitError({
+              code: GIT_ERROR_CODES.GIT_FAILED,
+              reason: GIT_FAILURE_REASONS.STATUS_FAILED,
+              message: "Failed to read store file during reconciliation",
+            }),
+          };
         }
 
         for (const headRel of headBlobs.keys()) {

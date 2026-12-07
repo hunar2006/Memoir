@@ -51,20 +51,27 @@ import {
   INSERT_SUPERSEDES_EDGES,
   META_KEY_SAFETY_RULES_VERSION,
   META_KEY_SCHEMA_VERSION,
+  NOT_INSTRUCTION,
+  NOT_SUPERSEDED,
+  SUPERSEDED_BY_EXPR,
   applyConnectionPragmas,
-  createSchema,
+  canonicalScopeKey,
+  createCoreTables,
+  createSecondaryIndexes,
   decodeSqliteUtf8Blob,
   dropSchema,
+  finalizeSchemaMeta,
+  isDatabaseFastUsable,
   isDatabaseUsable,
   isSqliteBusyOrLockedError,
   isSqliteNotDatabaseError,
   isSqlitePhysicalCorruptionError,
+  parseScopeProjects,
   parseSqliteJsonStringArray,
+  refreshMetaStats,
   retrySqliteLocked,
   rowDigest,
-  NOT_INSTRUCTION,
-  NOT_SUPERSEDED,
-  SUPERSEDED_BY_EXPR,
+  scopeTableName,
   selectSqliteTextAsBlob,
 } from "./schema.js";
 import {
@@ -112,6 +119,29 @@ interface RawMemoryRow {
   content: unknown;
   extra: unknown;
   superseded_by: unknown;
+  path?: unknown;
+  mtime?: unknown;
+  hash?: unknown;
+  body_hash?: unknown;
+  row_digest?: unknown;
+  is_instruction?: unknown;
+  git_branch_type?: unknown;
+  git_branch?: unknown;
+  fts_rowid?: unknown;
+}
+
+const PERSISTENT_SCOPE_MIN_ROWS = 256;
+const PERSISTENT_SCOPE_DROP_ROWS = 128;
+const MAX_PERSISTENT_SCOPES = 16;
+const MAX_LATE_MAT_K = 4096;
+
+interface ScopeEntry {
+  readonly scopeKey: string;
+  readonly tableId: number;
+  readonly tableName: string;
+  readonly projects: ReadonlySet<string>;
+  readonly projectsList: readonly string[];
+  readonly rowCount: number;
 }
 
 interface NormalizedFilter {
@@ -383,8 +413,11 @@ function compareCodeUnitOrder(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function selectMemoryRowColumns(contentExpr: string): string {
-  return [
+function selectMemoryRowColumns(
+  contentExpr: string,
+  verifyOnRead: boolean,
+): string {
+  const columns = [
     selectSqliteTextAsBlob("m.id", "id"),
     selectSqliteTextAsBlob("m.project", "project"),
     selectSqliteTextAsBlob("m.tags", "tags"),
@@ -395,7 +428,21 @@ function selectMemoryRowColumns(contentExpr: string): string {
     selectSqliteTextAsBlob(contentExpr, "content"),
     selectSqliteTextAsBlob("m.extra", "extra"),
     selectSqliteTextAsBlob(SUPERSEDED_BY_EXPR, "superseded_by"),
-  ].join(",\n        ");
+  ];
+  if (verifyOnRead) {
+    columns.push(
+      selectSqliteTextAsBlob("m.path", "path"),
+      "m.mtime AS mtime",
+      selectSqliteTextAsBlob("m.hash", "hash"),
+      selectSqliteTextAsBlob("m.body_hash", "body_hash"),
+      selectSqliteTextAsBlob("m.row_digest", "row_digest"),
+      "m.is_instruction AS is_instruction",
+      "typeof(m.git_branch) AS git_branch_type",
+      selectSqliteTextAsBlob("m.git_branch", "git_branch"),
+      "f.rowid AS fts_rowid",
+    );
+  }
+  return columns.join(",\n        ");
 }
 
 function parseJsonStringArray(raw: string): string[] {
@@ -435,7 +482,7 @@ function parseExtra(
   };
 }
 
-function mapRawRow(row: RawMemoryRow): IndexedMemory {
+function mapRawRow(row: RawMemoryRow, verifyOnRead = false): IndexedMemory {
   const id = decodeSqliteUtf8Blob(row.id);
   const project = decodeSqliteUtf8Blob(row.project);
   const tagsRaw = decodeSqliteUtf8Blob(row.tags);
@@ -456,16 +503,62 @@ function mapRawRow(row: RawMemoryRow): IndexedMemory {
   ) {
     throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
   }
-  const extra = parseExtra(decodeSqliteUtf8Blob(row.extra));
+  const tags = parseJsonStringArray(tagsRaw);
+  const flags = parseJsonStringArray(flagsRaw);
+  const extraRaw = decodeSqliteUtf8Blob(row.extra);
+  const extra = parseExtra(extraRaw);
+
+  if (verifyOnRead) {
+    const filePath = decodeSqliteUtf8Blob(row.path);
+    const hash = decodeSqliteUtf8Blob(row.hash);
+    const bodyHash = decodeSqliteUtf8Blob(row.body_hash);
+    const digest = decodeSqliteUtf8Blob(row.row_digest);
+    const gitBranch =
+      row.git_branch_type === "null"
+        ? null
+        : decodeSqliteUtf8Blob(row.git_branch, { allowNul: true });
+    if (
+      row.fts_rowid === null ||
+      row.fts_rowid === undefined ||
+      extraRaw === null ||
+      filePath === null ||
+      typeof row.mtime !== "number" ||
+      !Number.isFinite(row.mtime) ||
+      hash === null ||
+      bodyHash === null ||
+      digest === null ||
+      sha256Text(content) !== bodyHash ||
+      (row.git_branch_type !== "null" && gitBranch === null) ||
+      gitBranch !== (extra.git_branch ?? null) ||
+      row.is_instruction !== (tags.includes("instruction") ? 1 : 0) ||
+      rowDigest([
+        id,
+        project,
+        tagsRaw,
+        writer,
+        created,
+        status,
+        flagsRaw,
+        filePath,
+        row.mtime,
+        hash,
+        bodyHash,
+        extraRaw,
+      ]) !== digest
+    ) {
+      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    }
+  }
+
   const supersededBy = decodeSqliteUtf8Blob(row.superseded_by);
   return {
     id,
     project,
-    tags: parseJsonStringArray(tagsRaw),
+    tags,
     writer,
     created,
     status,
-    flags: parseJsonStringArray(flagsRaw),
+    flags,
     content,
     ...extra,
     ...(supersededBy !== null ? { superseded_by: supersededBy } : {}),
@@ -625,21 +718,24 @@ function connectIndex(
 }
 
 function memoryValues(record: ScannedMemoryRecord): SQLInputValue[] {
-  const values = [
+  const tagsJson = JSON.stringify(record.tags);
+  const flagsJson = JSON.stringify(record.flags);
+  const values: SQLInputValue[] = [
     record.id,
     record.project,
-    JSON.stringify(record.tags),
+    tagsJson,
     record.writer,
     record.created,
     record.status,
-    JSON.stringify(record.flags),
+    flagsJson,
     record.path,
     record.mtime,
     record.hash,
     record.bodyHash,
     record.extra,
   ];
-  return [...values, rowDigest(values)];
+  const digest = record.rowDigest ?? rowDigest(values);
+  return [...values, digest];
 }
 
 const INSERT_FTS =
@@ -649,31 +745,268 @@ function ftsValues(record: ScannedMemoryRecord): SQLInputValue[] {
   return [
     record.content,
     record.tags.join(" "),
-    extractCodeTokens(record.content),
+    record.codeTokens ?? extractCodeTokens(record.content),
   ];
+}
+
+const LIST_ALL_PROJECTS_SKIP_SCAN_SQL = `
+  WITH RECURSIVE p(project) AS (
+    SELECT MIN(project) FROM memories
+    UNION ALL
+    SELECT (SELECT MIN(project) FROM memories WHERE project > p.project)
+    FROM p WHERE p.project IS NOT NULL
+  )
+  SELECT ${selectSqliteTextAsBlob("project", "project")}
+  FROM p
+  WHERE project IS NOT NULL
+  ORDER BY project ASC
+`;
+
+function listAllProjectsFast(db: DatabaseSync): string[] {
+  const rows = prepareCached(db, LIST_ALL_PROJECTS_SKIP_SCAN_SQL).all() as {
+    project: unknown;
+  }[];
+  return rows.map((row) => {
+    const project = decodeSqliteUtf8Blob(row.project);
+    if (project === null) {
+      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    }
+    return project;
+  });
+}
+
+function listScopeEntries(db: DatabaseSync): ScopeEntry[] {
+  const rows = prepareCached(
+    db,
+    `SELECT ${selectSqliteTextAsBlob("scope_key", "scope_key")},
+            table_id,
+            ${selectSqliteTextAsBlob("projects_json", "projects_json")},
+            ${selectSqliteTextAsBlob("state", "state")},
+            row_count
+     FROM fts_scopes`,
+  ).all() as {
+    scope_key: unknown;
+    table_id: unknown;
+    projects_json: unknown;
+    state: unknown;
+    row_count: unknown;
+  }[];
+  const entries: ScopeEntry[] = [];
+  for (const row of rows) {
+    const scopeKey = decodeSqliteUtf8Blob(row.scope_key);
+    const projectsJson = decodeSqliteUtf8Blob(row.projects_json);
+    const state = decodeSqliteUtf8Blob(row.state);
+    if (
+      scopeKey === null ||
+      projectsJson === null ||
+      state !== "ready" ||
+      typeof row.table_id !== "number" ||
+      !Number.isSafeInteger(row.table_id) ||
+      row.table_id < 1 ||
+      typeof row.row_count !== "number" ||
+      !Number.isSafeInteger(row.row_count) ||
+      row.row_count < 0
+    ) {
+      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    }
+    const projectsList = parseScopeProjects(projectsJson);
+    if (projectsList === null) {
+      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    }
+    entries.push({
+      scopeKey,
+      tableId: row.table_id,
+      tableName: scopeTableName(row.table_id),
+      projects: new Set(projectsList),
+      projectsList,
+      rowCount: row.row_count,
+    });
+  }
+  return entries;
+}
+
+function createPersistentScopeTable(
+  db: DatabaseSync,
+  projects: readonly string[],
+): ScopeEntry | null {
+  const sorted = [...new Set(projects)].sort(compareCodeUnitOrder);
+  if (sorted.length === 0) return null;
+  const scopeKey = canonicalScopeKey(sorted);
+  const existing = listScopeEntries(db);
+  const found = existing.find((s) => s.scopeKey === scopeKey);
+  if (found !== undefined) return found;
+  if (existing.length >= MAX_PERSISTENT_SCOPES) return null;
+
+  const maxRow = db
+    .prepare("SELECT COALESCE(MAX(table_id), 0) AS max_id FROM fts_scopes")
+    .get() as { max_id?: unknown } | undefined;
+  const tableId =
+    (typeof maxRow?.max_id === "number" && Number.isSafeInteger(maxRow.max_id)
+      ? maxRow.max_id
+      : 0) + 1;
+  const tableName = scopeTableName(tableId);
+  const projectsJson = JSON.stringify(sorted);
+
+  db.prepare(
+    "INSERT INTO fts_scopes (scope_key, table_id, projects_json, state, row_count) VALUES (?, ?, ?, 'building', 0)",
+  ).run(scopeKey, tableId, projectsJson);
+
+  db.exec(
+    `CREATE VIRTUAL TABLE ${tableName} USING fts5(content, tags, code, content='', tokenize='unicode61')`,
+  );
+
+  let rowCount = 0;
+  if (sorted.length === 1) {
+    const project = sorted[0]!;
+    db.prepare(
+      `INSERT INTO ${tableName} (rowid, content, tags, code)
+       SELECT f.rowid, f.content, f.tags, f.code
+       FROM memories m
+       JOIN memories_fts f ON f.rowid = m.rowid
+       WHERE m.project = ?`,
+    ).run(project);
+    const countRow = db
+      .prepare("SELECT COUNT(*) AS c FROM memories WHERE project = ?")
+      .get(project) as { c: number };
+    rowCount = countRow.c;
+  } else {
+    db.prepare(
+      `INSERT INTO ${tableName} (rowid, content, tags, code)
+       SELECT f.rowid, f.content, f.tags, f.code
+       FROM memories m
+       JOIN memories_fts f ON f.rowid = m.rowid
+       WHERE m.project IN (SELECT value FROM json_each(?))`,
+    ).run(projectsJson);
+    const countRow = db
+      .prepare(
+        "SELECT COUNT(*) AS c FROM memories WHERE project IN (SELECT value FROM json_each(?))",
+      )
+      .get(projectsJson) as { c: number };
+    rowCount = countRow.c;
+  }
+
+  db.prepare(
+    "UPDATE fts_scopes SET state = 'ready', row_count = ? WHERE scope_key = ?",
+  ).run(rowCount, scopeKey);
+
+  return {
+    scopeKey,
+    tableId,
+    tableName,
+    projects: new Set(sorted),
+    projectsList: sorted,
+    rowCount,
+  };
+}
+
+function dropPersistentScopeTable(db: DatabaseSync, tableId: number): void {
+  const tableName = scopeTableName(tableId);
+  statementCache.delete(db);
+  db.exec(`DROP TABLE IF EXISTS ${tableName}`);
+  db.prepare("DELETE FROM fts_scopes WHERE table_id = ?").run(tableId);
+}
+
+function syncPersistentScopesAfterWrite(
+  db: DatabaseSync,
+): void {
+  const scopes = listScopeEntries(db);
+  for (const scope of scopes) {
+    if (scope.rowCount < PERSISTENT_SCOPE_DROP_ROWS) {
+      dropPersistentScopeTable(db, scope.tableId);
+    }
+  }
 }
 
 const DELETE_EDGES_FROM = `DELETE FROM memory_supersedes
   WHERE superseder_id = (SELECT id FROM memories WHERE rowid = ?)`;
 
-/** Removes one memories row with its FTS row and the edges it creates. */
-function deleteMemoryRow(db: DatabaseSync, rowid: number | bigint): void {
+/** Removes one memories row with its FTS rows (main + scoped) and edges. */
+function deleteMemoryRow(
+  db: DatabaseSync,
+  rowid: number | bigint,
+  scopes?: readonly ScopeEntry[],
+): void {
+  const activeScopes = scopes ?? listScopeEntries(db);
+  if (activeScopes.length > 0) {
+    const projectRow = prepareCached(
+      db,
+      `SELECT ${selectSqliteTextAsBlob("project", "project")} FROM memories WHERE rowid = ?`,
+    ).get(rowid) as { project?: unknown } | undefined;
+    const project =
+      projectRow !== undefined
+        ? decodeSqliteUtf8Blob(projectRow.project)
+        : null;
+    if (project !== null) {
+      const matching = activeScopes.filter((s) => s.projects.has(project));
+      if (matching.length > 0) {
+        const oldFts = prepareCached(
+          db,
+          `SELECT ${selectSqliteTextAsBlob("content", "content")},
+                  ${selectSqliteTextAsBlob("tags", "tags")},
+                  ${selectSqliteTextAsBlob("code", "code")}
+           FROM memories_fts WHERE rowid = ?`,
+        ).get(rowid) as
+          | { content?: unknown; tags?: unknown; code?: unknown }
+          | undefined;
+        const content =
+          oldFts !== undefined
+            ? decodeSqliteUtf8Blob(oldFts.content, { allowNul: true })
+            : null;
+        const tags =
+          oldFts !== undefined ? decodeSqliteUtf8Blob(oldFts.tags) : null;
+        const code =
+          oldFts !== undefined ? decodeSqliteUtf8Blob(oldFts.code) : null;
+        if (content === null || tags === null || code === null) {
+          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+        }
+        const decCount = prepareCached(
+          db,
+          "UPDATE fts_scopes SET row_count = row_count - 1 WHERE table_id = ?",
+        );
+        for (const scope of matching) {
+          prepareCached(
+            db,
+            `INSERT INTO ${scope.tableName}(${scope.tableName}, rowid, content, tags, code) VALUES ('delete', ?, ?, ?, ?)`,
+          ).run(rowid, content, tags, code);
+          decCount.run(scope.tableId);
+        }
+      }
+    }
+  }
   prepareCached(db, DELETE_EDGES_FROM).run(rowid);
   prepareCached(db, "DELETE FROM memories_fts WHERE rowid = ?").run(rowid);
   prepareCached(db, "DELETE FROM memories WHERE rowid = ?").run(rowid);
 }
 
-function insertMemoryRow(db: DatabaseSync, record: ScannedMemoryRecord): void {
+function insertMemoryRow(
+  db: DatabaseSync,
+  record: ScannedMemoryRecord,
+  scopes?: readonly ScopeEntry[],
+): void {
   const inserted = prepareCached(db, INSERT_MEMORY).run(
     ...memoryValues(record),
   );
-  prepareCached(db, INSERT_FTS).run(
-    inserted.lastInsertRowid,
-    ...ftsValues(record),
-  );
+  const fts = ftsValues(record);
+  prepareCached(db, INSERT_FTS).run(inserted.lastInsertRowid, ...fts);
   prepareCached(db, `${INSERT_SUPERSEDES_EDGES} AND n.rowid = ?`).run(
     inserted.lastInsertRowid,
   );
+
+  const activeScopes = scopes ?? listScopeEntries(db);
+  if (activeScopes.length > 0) {
+    const incCount = prepareCached(
+      db,
+      "UPDATE fts_scopes SET row_count = row_count + 1 WHERE table_id = ?",
+    );
+    for (const scope of activeScopes) {
+      if (!scope.projects.has(record.project)) continue;
+      prepareCached(
+        db,
+        `INSERT INTO ${scope.tableName} (rowid, content, tags, code) VALUES (?, ?, ?, ?)`,
+      ).run(inserted.lastInsertRowid, ...fts);
+      incCount.run(scope.tableId);
+    }
+  }
 }
 
 function insertRecordsIntoFreshTables(
@@ -693,6 +1026,7 @@ function insertRecordsIntoFreshTables(
 function upsertSingleRecordInTransaction(
   db: DatabaseSync,
   record: ScannedMemoryRecord,
+  scopes?: readonly ScopeEntry[],
 ): void {
   const findById = prepareCached(db, "SELECT rowid FROM memories WHERE id = ?");
   const findByPath = prepareCached(
@@ -713,11 +1047,12 @@ function upsertSingleRecordInTransaction(
     rowidsToDelete.add(row.rowid);
   }
 
+  const activeScopes = scopes ?? listScopeEntries(db);
   for (const rowid of rowidsToDelete) {
-    deleteMemoryRow(db, rowid);
+    deleteMemoryRow(db, rowid, activeScopes);
   }
 
-  insertMemoryRow(db, record);
+  insertMemoryRow(db, record, activeScopes);
 }
 
 function runWriteTransaction<T>(db: DatabaseSync, fn: () => T): T {
@@ -776,14 +1111,18 @@ function rebuildInPlace(
   scan: StoreScanResult,
   config: ResolvedIndexConfig,
 ): IndexSyncStats {
-  retrySqliteLocked(config.busyTimeoutMs, () =>
+  retrySqliteLocked(config.busyTimeoutMs, () => {
+    db.exec("PRAGMA temp_store = MEMORY;");
+    db.exec("PRAGMA cache_size = -64000;");
     runWriteTransaction(db, () => {
       statementCache.delete(db);
       dropSchema(db);
-      createSchema(db, INDEX_SCHEMA_VERSION, config.safetyRulesVersion);
+      createCoreTables(db, INDEX_SCHEMA_VERSION, config.safetyRulesVersion);
       insertRecordsIntoFreshTables(db, scan.recordsToUpsert);
-    }),
-  );
+      createSecondaryIndexes(db);
+      finalizeSchemaMeta(db);
+    });
+  });
   return {
     indexed: scan.recordsToUpsert.length,
     added: scan.recordsToUpsert.length,
@@ -908,6 +1247,7 @@ export class MemoryIndex {
   private readonly storePath: string;
   private readonly config: ResolvedIndexConfig;
   private readonly readOnly: boolean;
+  private readonly verifyOnRead: boolean;
   private db: DatabaseSync | null;
   private closed = false;
 
@@ -917,11 +1257,13 @@ export class MemoryIndex {
     db: DatabaseSync,
     config: ResolvedIndexConfig,
     readOnly = false,
+    verifyOnRead = false,
   ) {
     this.storePath = storePath;
     this.db = db;
     this.config = config;
     this.readOnly = readOnly;
+    this.verifyOnRead = verifyOnRead;
   }
 
   get isClosed(): boolean {
@@ -1092,6 +1434,7 @@ export class MemoryIndex {
       if (pathsToRemove.length || scan.recordsToUpsert.length)
         retrySqliteLocked(this.config.busyTimeoutMs, () =>
           runWriteTransaction(activeDb, () => {
+            const scopes = listScopeEntries(activeDb);
             const findByPath = prepareCached(
               activeDb,
               "SELECT rowid FROM memories WHERE path = ?",
@@ -1102,13 +1445,16 @@ export class MemoryIndex {
                 rowid: number | bigint;
               }[];
               for (const row of found) {
-                deleteMemoryRow(activeDb, row.rowid);
+                deleteMemoryRow(activeDb, row.rowid, scopes);
               }
             }
 
             for (const record of scan.recordsToUpsert) {
-              upsertSingleRecordInTransaction(activeDb, record);
+              upsertSingleRecordInTransaction(activeDb, record, scopes);
             }
+
+            syncPersistentScopesAfterWrite(activeDb);
+            refreshMetaStats(activeDb, { bumpGeneration: true });
           }),
         );
 
@@ -1236,6 +1582,8 @@ export class MemoryIndex {
             previousProject = decoded;
           }
           upsertSingleRecordInTransaction(db, record);
+          syncPersistentScopesAfterWrite(db);
+          refreshMetaStats(db, { bumpGeneration: true });
           return previousProject !== undefined &&
             previousProject > project &&
             validateSlug(previousProject) === null
@@ -1266,6 +1614,48 @@ export class MemoryIndex {
     }
   }
 
+  /**
+   * Lazily builds a persistent contentless FTS5 table for a multi-project
+   * scope when it has at least 256 notes and is a strict subset of the store.
+   */
+  ensureScopeFts(projects: readonly string[]): boolean {
+    const db = this.requireWritableDb();
+    const requested = validateStringArray(projects).sort(compareCodeUnitOrder);
+    if (requested.length === 0) return false;
+    try {
+      return retrySqliteLocked(this.config.busyTimeoutMs, () =>
+        runWriteTransaction(db, () => {
+          const allProjects = listAllProjectsFast(db);
+          if (allProjects.length < 2) return false;
+          const requestedSet = new Set(requested);
+          if (allProjects.every((p) => requestedSet.has(p))) return false;
+
+          const scopeKey = canonicalScopeKey(requested);
+          const scopes = listScopeEntries(db);
+          if (
+            scopes.some((s) => s.scopeKey === scopeKey) ||
+            scopes.length >= MAX_PERSISTENT_SCOPES
+          ) {
+            return false;
+          }
+          const countRow = db
+            .prepare(
+              "SELECT COUNT(*) AS c FROM memories WHERE project IN (SELECT value FROM json_each(?))",
+            )
+            .get(JSON.stringify(requested)) as { c: number };
+          if (countRow.c < PERSISTENT_SCOPE_MIN_ROWS) return false;
+
+          createPersistentScopeTable(db, requested);
+          refreshMetaStats(db, { bumpGeneration: true });
+          return true;
+        }),
+      );
+    } catch (error) {
+      if (this.closed) throw new IndexError(INDEX_ERROR_CODES.INDEX_CLOSED);
+      throw toIndexError(error);
+    }
+  }
+
   private excludeRecord(
     project: string,
     id: string,
@@ -1276,11 +1666,15 @@ export class MemoryIndex {
     emitSkipLog(this.config.logger, relativePath, skip);
     retrySqliteLocked(this.config.busyTimeoutMs, () =>
       runWriteTransaction(db, () => {
+        const scopes = listScopeEntries(db);
         const found = prepareCached(
           db,
           "SELECT rowid FROM memories WHERE path = ?",
         ).all(relativePath) as { rowid: number | bigint }[];
-        for (const row of found) deleteMemoryRow(db, row.rowid);
+        if (found.length === 0) return;
+        for (const row of found) deleteMemoryRow(db, row.rowid, scopes);
+        syncPersistentScopesAfterWrite(db);
+        refreshMetaStats(db, { bumpGeneration: true });
       }),
     );
   }
@@ -1288,6 +1682,28 @@ export class MemoryIndex {
   // ---------------------------------------------------------------------------
   // Read operations (lock-free under WAL mode)
   // ---------------------------------------------------------------------------
+
+  /** Runs full schema, row_digest, edge, and FTS integrity verification. */
+  verifyFull(): boolean {
+    const db = this.requireDb();
+    try {
+      return retrySqliteLocked(this.config.busyTimeoutMs, () =>
+        runReadSnapshot(db, () =>
+          isDatabaseUsable(
+            db,
+            INDEX_SCHEMA_VERSION,
+            this.config.safetyRulesVersion,
+            this.readOnly,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (isSqlitePhysicalCorruptionError(error)) {
+        return false;
+      }
+      throw toIndexError(error);
+    }
+  }
 
   getMeta(): IndexMeta {
     const db = this.requireDb();
@@ -1395,58 +1811,246 @@ export class MemoryIndex {
         const params: SQLInputValue[] = [];
         appendClauses(clauses, params);
         params.push(limit + 1);
+        const whereClause =
+          clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
         const rows = prepareCached(
           db,
-          `SELECT ${selectMemoryRowColumns("f.content")}
-           FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
-           WHERE ${clauses.join(" AND ")}
+          `SELECT ${selectMemoryRowColumns("f.content", this.verifyOnRead)}
+           FROM memories m LEFT JOIN memories_fts f ON f.rowid = m.rowid
+           ${whereClause}
            ORDER BY m.created DESC, m.id DESC
            LIMIT ?`,
         ).all(...params) as unknown as RawMemoryRow[];
         return {
-          results: rows.slice(0, limit).map(mapRawRow),
+          results: rows
+            .slice(0, limit)
+            .map((row) => mapRawRow(row, this.verifyOnRead)),
           truncated: rows.length > limit,
         };
       }
 
       // Rank against only the projects in scope, so notes outside it
-      // cannot shift bm25 corpus statistics and leak through result order.
+      // cannot shift bm25 corpus statistics and leak through result order (D-58).
       const scoped = filter.project !== null || filter.projects !== null;
-      const fts = scoped ? "scoped_fts" : "memories_fts";
+      const requestedProjects = scoped
+        ? filter.project !== null
+          ? [filter.project]
+          : [...(filter.projects ?? [])]
+        : null;
+
+      // D-95: lazily materialize a persistent contentless FTS5 table for large
+      // strict-subset scopes on writable handles so rebuild stays fast and
+      // subsequent scoped queries (including read-only handles) run in O(hits).
+      if (requestedProjects !== null && !this.readOnly) {
+        const allProjects = listAllProjectsFast(db);
+        const requestedSet = new Set(requestedProjects);
+        const isStrictSubset =
+          allProjects.length >= 2 &&
+          !allProjects.every((p) => requestedSet.has(p));
+        if (isStrictSubset) {
+          const scopeKey = canonicalScopeKey(requestedProjects);
+          const scopes = listScopeEntries(db);
+          if (
+            scopes.length < MAX_PERSISTENT_SCOPES &&
+            !scopes.some((s) => s.scopeKey === scopeKey)
+          ) {
+            const countRow = prepareCached(
+              db,
+              "SELECT COUNT(*) AS c FROM memories WHERE project IN (SELECT value FROM json_each(?))",
+            ).get(JSON.stringify(requestedProjects)) as { c: number };
+            if (countRow.c >= PERSISTENT_SCOPE_MIN_ROWS) {
+              try {
+                this.ensureScopeFts(requestedProjects);
+              } catch (err) {
+                // Lazy scope materialization is an optimization; never fail a
+                // read because another process holds a transient SQLite write lock.
+                if (
+                  !(
+                    err instanceof IndexError &&
+                    err.message === "Memory index is busy or locked"
+                  )
+                ) {
+                  throw err;
+                }
+              }
+            }
+          }
+        }
+      }
+
       const cap =
         rank === "text"
           ? limit + 1
           : Math.max(SMART_RANK_CANDIDATES, limit + 1);
-      const runTier = (matchExpr: string, take: number): RankedRow[] => {
-        const clauses = [`${fts} MATCH ?`];
-        const params: SQLInputValue[] = [matchExpr];
-        appendClauses(clauses, params);
-        params.push(take);
-        const sql = `
-          SELECT
-            ${selectMemoryRowColumns(`${fts}.content`)},
-            bm25(${fts}) AS bm25
-          FROM ${fts}
-          JOIN memories m ON m.rowid = ${fts}.rowid
-          WHERE ${clauses.join(" AND ")}
-          ORDER BY bm25(${fts}) ASC, m.created DESC, m.id DESC
-          LIMIT ?
-        `;
-        return (
-          prepareCached(db, sql).all(...params) as unknown as (RawMemoryRow & {
-            bm25: number;
-          })[]
-        ).map((row) => ({ memory: mapRawRow(row), bm25: row.bm25 }));
-      };
 
-      // Keep every tier inside one read snapshot so a concurrent WAL
-      // commit cannot make them disagree.
+      // Keep scope resolution and every tier inside one read snapshot so a
+      // concurrent WAL commit cannot make them disagree.
       const tiered = runReadSnapshot(db, () => {
-        if (scoped) fillScopedFts(db, filter);
+        let fts = "memories_fts";
+        let usesTempScopedFts = false;
+
+        if (requestedProjects !== null) {
+          const requestedSet = new Set(requestedProjects);
+          const allProjects = listAllProjectsFast(db);
+          const coversAllProjects =
+            allProjects.length === 0 ||
+            allProjects.every((p) => requestedSet.has(p));
+
+          if (!coversAllProjects) {
+            const scopeKey = canonicalScopeKey(requestedProjects);
+            const persistent = prepareCached(
+              db,
+              `SELECT table_id, ${selectSqliteTextAsBlob("state", "state")}
+               FROM fts_scopes WHERE scope_key = ?`,
+            ).get(scopeKey) as
+              | { table_id?: unknown; state?: unknown }
+              | undefined;
+            if (
+              persistent !== undefined &&
+              typeof persistent.table_id === "number" &&
+              Number.isSafeInteger(persistent.table_id) &&
+              persistent.table_id >= 1 &&
+              decodeSqliteUtf8Blob(persistent.state) === "ready"
+            ) {
+              fts = scopeTableName(persistent.table_id);
+            } else {
+              fillScopedFts(db, filter);
+              fts = "scoped_fts";
+              usesTempScopedFts = true;
+            }
+          }
+        }
+
+        const filterClauses: string[] = [];
+        const filterParams: SQLInputValue[] = [];
+        appendClauses(filterClauses, filterParams);
+        const whereClause =
+          filterClauses.length > 0
+            ? `WHERE ${filterClauses.join(" AND ")}`
+            : "";
+        const rowSelect = selectMemoryRowColumns(
+          "f.content",
+          this.verifyOnRead,
+        );
+
+        const boundedSql = `
+          WITH hits AS MATERIALIZED (
+            SELECT rowid, rank AS bm25
+            FROM ${fts}
+            WHERE ${fts} MATCH ?
+            ORDER BY rank
+            LIMIT ?
+          ),
+          meta_hits AS (
+            SELECT COUNT(*) AS raw_count, MAX(bm25) AS cutoff_bm25 FROM hits
+          ),
+          top AS MATERIALIZED (
+            SELECT m.rowid AS rowid, hits.bm25 AS bm25,
+                   meta_hits.raw_count AS raw_count,
+                   meta_hits.cutoff_bm25 AS cutoff_bm25
+            FROM hits
+            CROSS JOIN meta_hits
+            CROSS JOIN memories m ON m.rowid = hits.rowid
+            ${whereClause}
+            ORDER BY hits.bm25 ASC, m.created DESC, m.id DESC
+            LIMIT ?
+          )
+          SELECT
+            ${rowSelect},
+            top.bm25 AS bm25,
+            top.raw_count AS raw_count,
+            top.cutoff_bm25 AS cutoff_bm25
+          FROM top
+          CROSS JOIN memories m ON m.rowid = top.rowid
+          LEFT JOIN memories_fts f ON f.rowid = m.rowid
+          ORDER BY top.bm25 ASC, m.created DESC, m.id DESC
+        `;
+
+        const unboundedSql = `
+          WITH hits AS MATERIALIZED (
+            SELECT rowid, rank AS bm25
+            FROM ${fts}
+            WHERE ${fts} MATCH ?
+          ),
+          top AS MATERIALIZED (
+            SELECT m.rowid AS rowid, hits.bm25 AS bm25
+            FROM hits
+            CROSS JOIN memories m ON m.rowid = hits.rowid
+            ${whereClause}
+            ORDER BY hits.bm25 ASC, m.created DESC, m.id DESC
+            LIMIT ?
+          )
+          SELECT
+            ${rowSelect},
+            top.bm25 AS bm25
+          FROM top
+          CROSS JOIN memories m ON m.rowid = top.rowid
+          LEFT JOIN memories_fts f ON f.rowid = m.rowid
+          ORDER BY top.bm25 ASC, m.created DESC, m.id DESC
+        `;
+
+        const hasMoreRawSql = `SELECT EXISTS (SELECT 1 FROM ${fts} WHERE ${fts} MATCH ? LIMIT 1 OFFSET ?) AS more`;
+
+        const runTier = (matchExpr: string, take: number): RankedRow[] => {
+          const boundedStmt = prepareCached(db, boundedSql);
+          for (
+            let k = Math.max(take * 2, 64);
+            k <= MAX_LATE_MAT_K;
+            k *= 2
+          ) {
+            const rows = boundedStmt.all(
+              matchExpr,
+              k + 1,
+              ...filterParams,
+              take,
+            ) as unknown as (RawMemoryRow & {
+              bm25: number;
+              raw_count: number;
+              cutoff_bm25: number;
+            })[];
+            if (rows.length === 0) {
+              const probe = prepareCached(db, hasMoreRawSql).get(
+                matchExpr,
+                k,
+              ) as { more?: unknown } | undefined;
+              if (probe?.more === 0) return [];
+              continue;
+            }
+            const first = rows[0]!;
+            const exhausted = first.raw_count <= k;
+            const strictTop =
+              rows.length >= take && rows[take - 1]!.bm25 < first.cutoff_bm25;
+            if (exhausted || strictTop) {
+              return rows.map((row) => ({
+                memory: mapRawRow(row, this.verifyOnRead),
+                bm25: row.bm25,
+              }));
+            }
+            if (rows.length >= take && first.bm25 === first.cutoff_bm25) {
+              // All top k+1 matches share an identical rank plateau; jump directly
+              // to the single-pass unbounded query instead of re-scanning at larger k.
+              break;
+            }
+          }
+
+          const rows = prepareCached(db, unboundedSql).all(
+            matchExpr,
+            ...filterParams,
+            take,
+          ) as unknown as (RawMemoryRow & { bm25: number })[];
+          return rows.map((row) => ({
+            memory: mapRawRow(row, this.verifyOnRead),
+            bm25: row.bm25,
+          }));
+        };
+
         try {
           const tier1 = runTier(tiers.tier1!, cap);
           let tier2: RankedRow[] = [];
-          if (tiers.tier2 !== null && tier1.length < cap) {
+          // Tiers are ranked independently and concatenated, so once tier 1
+          // already fills `limit + 1` rows, tier 2 can affect neither results
+          // nor `truncated`.
+          if (tiers.tier2 !== null && tier1.length <= limit) {
             // Tier 2 matches everything tier 1 did; keep only new rows.
             const seen = new Set(tier1.map((r) => r.memory.id));
             tier2 = runTier(tiers.tier2, cap + tier1.length)
@@ -1458,7 +2062,7 @@ export class MemoryIndex {
           }
           return [runTier(tiers.tier3, cap)];
         } finally {
-          if (scoped) db.exec("DELETE FROM temp.scoped_fts");
+          if (usesTempScopedFts) db.exec("DELETE FROM temp.scoped_fts");
         }
       });
 
@@ -1532,9 +2136,9 @@ export class MemoryIndex {
 
     const sql = `
       SELECT
-        ${selectMemoryRowColumns("f.content")}
+        ${selectMemoryRowColumns("f.content", this.verifyOnRead)}
       FROM memories m
-      JOIN memories_fts f ON f.rowid = m.rowid
+      LEFT JOIN memories_fts f ON f.rowid = m.rowid
       ${whereClause}
       ORDER BY m.created DESC, m.id DESC
       LIMIT ?
@@ -1546,7 +2150,7 @@ export class MemoryIndex {
       ) as unknown as RawMemoryRow[];
       const hasMore = rows.length > limit;
       const pageRows = hasMore ? rows.slice(0, limit) : rows;
-      const items = pageRows.map(mapRawRow);
+      const items = pageRows.map((row) => mapRawRow(row, this.verifyOnRead));
       const lastItem = items[items.length - 1];
       const nextCursor =
         hasMore && lastItem !== undefined
@@ -1570,25 +2174,10 @@ export class MemoryIndex {
     }
 
     try {
-      const projectColumn = selectSqliteTextAsBlob("project", "project");
-      const rows =
-        allowed !== null
-          ? (prepareCached(
-              db,
-              `SELECT DISTINCT ${projectColumn} FROM memories WHERE project IN (SELECT value FROM json_each(?)) ORDER BY project ASC`,
-            ).all(JSON.stringify(allowed)) as { project: unknown }[])
-          : (prepareCached(
-              db,
-              `SELECT DISTINCT ${projectColumn} FROM memories ORDER BY project ASC`,
-            ).all() as { project: unknown }[]);
-
-      return rows.map((row) => {
-        const project = decodeSqliteUtf8Blob(row.project);
-        if (project === null) {
-          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-        }
-        return project;
-      });
+      const all = listAllProjectsFast(db);
+      if (allowed === null) return all;
+      const allowedSet = new Set(allowed);
+      return all.filter((project) => allowedSet.has(project));
     } catch (error) {
       throw toIndexError(error);
     }
@@ -1674,9 +2263,9 @@ export class MemoryIndex {
 
         const sql = `
           SELECT
-            ${selectMemoryRowColumns("f.content")}
+            ${selectMemoryRowColumns("f.content", this.verifyOnRead)}
           FROM memories m
-          JOIN memories_fts f ON f.rowid = m.rowid
+          LEFT JOIN memories_fts f ON f.rowid = m.rowid
           WHERE ${clauses.join(" AND ")}
           ORDER BY m.created DESC, m.id DESC
           LIMIT ?
@@ -1686,7 +2275,9 @@ export class MemoryIndex {
         ) as unknown as RawMemoryRow[];
         const hasMore = rows.length > limit;
         const pageRows = hasMore ? rows.slice(0, limit) : rows;
-        const memories = pageRows.map(mapRawRow);
+        const memories = pageRows.map((row) =>
+          mapRawRow(row, this.verifyOnRead),
+        );
         const lastItem = memories[memories.length - 1];
         const nextCursor =
           hasMore && lastItem !== undefined
@@ -1710,15 +2301,15 @@ export class MemoryIndex {
     try {
       const rows = db
         .prepare(
-          `SELECT ${selectMemoryRowColumns("f.content")}
-           FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+          `SELECT ${selectMemoryRowColumns("f.content", this.verifyOnRead)}
+           FROM memories m LEFT JOIN memories_fts f ON f.rowid = m.rowid
            WHERE m.project = ? AND m.id IN (SELECT value FROM json_each(?))`,
         )
         .all(
           project,
           JSON.stringify(validateStringArray(ids)),
         ) as unknown as RawMemoryRow[];
-      return rows.map(mapRawRow);
+      return rows.map((row) => mapRawRow(row, this.verifyOnRead));
     } catch (error) {
       throw toIndexError(error);
     }
@@ -1733,11 +2324,11 @@ export class MemoryIndex {
     try {
       const row = prepareCached(
         db,
-        `SELECT ${selectMemoryRowColumns("f.content")}
-         FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+        `SELECT ${selectMemoryRowColumns("f.content", this.verifyOnRead)}
+         FROM memories m LEFT JOIN memories_fts f ON f.rowid = m.rowid
          WHERE m.id = ?`,
       ).get(id) as RawMemoryRow | undefined;
-      return row === undefined ? null : mapRawRow(row);
+      return row === undefined ? null : mapRawRow(row, this.verifyOnRead);
     } catch (error) {
       throw toIndexError(error);
     }
@@ -1760,16 +2351,16 @@ export class MemoryIndex {
         db,
         `
           SELECT
-            ${selectMemoryRowColumns("f.content")}
+            ${selectMemoryRowColumns("f.content", this.verifyOnRead)}
           FROM memories m
-          JOIN memories_fts f ON f.rowid = m.rowid
+          LEFT JOIN memories_fts f ON f.rowid = m.rowid
           WHERE m.project = ? AND m.body_hash = ?
           ORDER BY m.created ASC, m.id ASC
           `,
       ).all(project, bodyHash) as unknown as RawMemoryRow[];
 
       for (const row of rows) {
-        const parsed = mapRawRow(row);
+        const parsed = mapRawRow(row, this.verifyOnRead);
         if (parsed.content !== body) {
           continue;
         }
@@ -1919,6 +2510,10 @@ export async function openIndex(
   let db: DatabaseSync | undefined;
   try {
     const mode = options?.mode ?? "start";
+    const verify = options?.verify ?? "full";
+    if (verify !== "full" && verify !== "deferred") {
+      throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
+    }
     if (mode === "start") return (await startIndex(storePath, options)).index;
     if (mode !== "readonly")
       throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
@@ -1929,16 +2524,28 @@ export async function openIndex(
     db = connection;
     const usable = retrySqliteLocked(config.busyTimeoutMs, () =>
       runReadSnapshot(connection, () =>
-        isDatabaseUsable(
-          connection,
-          INDEX_SCHEMA_VERSION,
-          config.safetyRulesVersion,
-          true,
-        ),
+        verify === "deferred"
+          ? isDatabaseFastUsable(
+              connection,
+              INDEX_SCHEMA_VERSION,
+              config.safetyRulesVersion,
+            )
+          : isDatabaseUsable(
+              connection,
+              INDEX_SCHEMA_VERSION,
+              config.safetyRulesVersion,
+              true,
+            ),
       ),
     );
     if (!usable) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    return new MemoryIndex(storePath, connection, config, true);
+    return new MemoryIndex(
+      storePath,
+      connection,
+      config,
+      true,
+      verify === "deferred",
+    );
   } catch (error) {
     closeDbQuietly(db);
     throw toIndexError(error);

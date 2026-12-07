@@ -289,6 +289,7 @@ export class ToolContext {
       if (before === null) throw new ToolError("INDEX_FAILED");
       const index = await openIndex(this.storePath, {
         mode: "readonly",
+        verify: process.env.MEMOIR_VERIFY_FULL === "1" ? "full" : "deferred",
         safety: this.safety,
       });
       this.index = index;

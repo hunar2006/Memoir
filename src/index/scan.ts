@@ -1,50 +1,54 @@
-import { constants as fsConstants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import {
   GIT_FAILURE_REASONS,
   type CatchupEntry,
   type StoreGit,
 } from "../git/index.js";
-import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import { adoptMemoryFrontmatter } from "../store/format.js";
 import {
-  MAX_BODY_CODE_POINTS,
-  MEMORY_REJECTION_CODES,
-  countCodePoints,
-  parseMemory,
   projectsDir,
   validateId,
   validateSlug,
   writeFileAtomic,
 } from "../store/index.js";
 import { INDEX_ERROR_CODES, IndexError } from "./errors.js";
-import { sha256Bytes, sha256Text } from "./hash.js";
+import { sha256Bytes } from "./hash.js";
 import {
   INDEX_SKIP_REASON_CODES,
   emitSkipLog,
   type SkipLogDetails,
 } from "./log.js";
 import { memoryRelativePath } from "./paths.js";
-import { areKnownFlags, type ScanSafety } from "./safety.js";
-import type { IndexLogger, IndexedMemoryStatus } from "./types.js";
+import type { ScanSafety } from "./safety.js";
+import {
+  bigIntStatMtimeMs,
+  checkMemoryCandidate,
+  getOsCode,
+  invalidRecord,
+  processCompactWorkItemsAsync,
+  readVerifiedFileInProject,
+  sameFileIdentity,
+  sameFileVersion,
+  type CompactProjectRef,
+  type CompactScanItem,
+  type ExistingRowMeta,
+  type MemoryCandidate,
+  type MemorySkip,
+  type ScanWorkOutcome,
+  type ScannedMemoryRecord,
+} from "./scan-core.js";
+import type { IndexLogger } from "./types.js";
 
-const UTF8_STRICT_DECODER = new TextDecoder("utf-8", {
-  fatal: true,
-  ignoreBOM: true,
-});
-const OPEN_READ_FLAGS =
-  fsConstants.O_RDONLY |
-  (fsConstants.O_NOFOLLOW ?? 0) |
-  (fsConstants.O_NONBLOCK ?? 0);
-
-export interface ExistingRowMeta {
-  readonly id: string;
-  readonly path: string;
-  readonly writer: string;
-  readonly mtime: number;
-  readonly hash: string;
-}
+export {
+  checkMemoryCandidate,
+  getOsCode,
+  sameFileIdentity,
+  type ExistingRowMeta,
+  type ScannedMemoryRecord,
+} from "./scan-core.js";
 
 export interface GitScanContext {
   readonly storePath: string;
@@ -52,39 +56,10 @@ export interface GitScanContext {
   readonly externalPaths: ReadonlySet<string>;
 }
 
-export interface ScannedMemoryRecord {
-  readonly id: string;
-  readonly project: string;
-  readonly tags: string[];
-  readonly writer: string;
-  readonly created: string;
-  readonly status: IndexedMemoryStatus;
-  readonly flags: string[];
-  readonly content: string;
-  readonly path: string;
-  readonly mtime: number;
-  readonly hash: string;
-  readonly bodyHash: string;
-  /** JSON of the optional D-78/D-79 fields, `{}` when none. */
-  readonly extra: string;
-}
-
 export interface StoreScanResult {
   readonly recordsToUpsert: ScannedMemoryRecord[];
   readonly keptPaths: Set<string>;
   readonly skipped: number;
-}
-
-export function getOsCode(error: unknown): string | undefined {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof (error as { code?: unknown }).code === "string"
-  ) {
-    return (error as { code: string }).code;
-  }
-  return undefined;
 }
 
 export function isPathStrictlyInside(
@@ -105,24 +80,15 @@ export function isDirectChildInside(
   );
 }
 
-export function sameFileIdentity(
-  left: BigIntStats,
-  right: BigIntStats,
-): boolean {
-  // Matching zero values mean the filesystem cannot supply that identifier.
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-function bigIntStatMtimeMs(stat: BigIntStats): number {
-  return Number(stat.mtimeMs) + Number(stat.mtimeNs % 1_000_000n) / 1_000_000;
-}
-
 type VerifiedDirResult =
   | { readonly ok: true; readonly realPath: string }
   | {
       readonly ok: false;
       readonly reason:
-        "missing" | "symlink" | "not_a_directory" | "read_failed";
+        | "missing"
+        | "symlink"
+        | "not_a_directory"
+        | "read_failed";
     };
 
 async function verifyDirectChildDirectory(
@@ -151,198 +117,6 @@ async function verifyDirectChildDirectory(
       reason: getOsCode(error) === "ENOENT" ? "missing" : "read_failed",
     };
   }
-}
-
-type VerifiedFileReadResult =
-  | { readonly ok: true; readonly rawBytes: Buffer; readonly stat: BigIntStats }
-  | {
-      readonly ok: false;
-      readonly reason:
-        "missing" | "symlink" | "not_a_file" | "read_failed" | "changed";
-    };
-
-function sameFileVersion(left: BigIntStats, right: BigIntStats): boolean {
-  return (
-    sameFileIdentity(left, right) &&
-    left.size === right.size &&
-    left.mtimeNs === right.mtimeNs &&
-    left.ctimeNs === right.ctimeNs
-  );
-}
-
-async function readVerifiedFileInProject(
-  fullFilePath: string,
-  realProjectPath: string,
-): Promise<VerifiedFileReadResult> {
-  let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
-  try {
-    const before = await fs.lstat(fullFilePath, { bigint: true });
-    if (before.isSymbolicLink()) return { ok: false, reason: "symlink" };
-    if (!before.isFile()) return { ok: false, reason: "not_a_file" };
-
-    handle = await fs.open(fullFilePath, OPEN_READ_FLAGS);
-    const opened = await handle.stat({ bigint: true });
-    if (!opened.isFile()) return { ok: false, reason: "not_a_file" };
-    if (!sameFileIdentity(before, opened))
-      return { ok: false, reason: "read_failed" };
-
-    const realFilePath = await fs.realpath(fullFilePath);
-    const after = await fs.lstat(realFilePath, { bigint: true });
-    if (
-      !isDirectChildInside(realFilePath, realProjectPath) ||
-      path.basename(realFilePath) !== path.basename(fullFilePath) ||
-      !after.isFile() ||
-      !sameFileIdentity(opened, after)
-    ) {
-      return { ok: false, reason: "symlink" };
-    }
-
-    const rawBytes = await handle.readFile();
-    const stat = await fs.lstat(fullFilePath, { bigint: true });
-    if (!stat.isFile() || !sameFileVersion(opened, stat))
-      return { ok: false, reason: "changed" };
-    return { ok: true, rawBytes, stat };
-  } catch (error) {
-    const code = getOsCode(error);
-    if (code === "ENOENT") return { ok: false, reason: "missing" };
-    if (code === "ELOOP") return { ok: false, reason: "symlink" };
-    if (code === "EISDIR") return { ok: false, reason: "not_a_file" };
-    return { ok: false, reason: "read_failed" };
-  } finally {
-    await handle?.close().catch(() => {});
-  }
-}
-
-type MemorySkip = {
-  readonly ok: false;
-  readonly skip: SkipLogDetails;
-  readonly errorCode: "INVALID_RECORD" | "INDEX_FAILED";
-};
-type MemoryCandidate = Extract<VerifiedFileReadResult, { ok: true }> & {
-  readonly filename: string;
-  readonly realProjectPath: string;
-  readonly projectsPath: string;
-  readonly relativePath: string;
-  readonly id: string;
-  readonly project: string;
-  readonly hash: string;
-  readonly mtime: number;
-};
-
-function invalidRecord(skip: SkipLogDetails): MemorySkip {
-  return { ok: false, errorCode: INDEX_ERROR_CODES.INVALID_RECORD, skip };
-}
-
-export function checkMemoryCandidate(
-  candidate: MemoryCandidate,
-  safety: ScanSafety,
-):
-  | {
-      readonly ok: true;
-      readonly record: ScannedMemoryRecord;
-      readonly text: string;
-    }
-  | MemorySkip {
-  let text: string;
-  try {
-    text = UTF8_STRICT_DECODER.decode(candidate.rawBytes);
-  } catch {
-    return invalidRecord({ code: INDEX_SKIP_REASON_CODES.INVALID_UTF8 });
-  }
-
-  const parsed = parseMemory(text, { preserveBodyLineEndings: true });
-  if (!parsed.ok) {
-    if (
-      parsed.error.code === MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED ||
-      parsed.error.code === MEMORY_REJECTION_CODES.INVALID_FLAGS
-    ) {
-      return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
-    }
-    return invalidRecord(parsed.error);
-  }
-
-  const memory = parsed.memory;
-  if (!areKnownFlags(memory.flags ?? [])) {
-    return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
-  }
-  if (memory.id !== candidate.id) {
-    return invalidRecord({
-      code: INDEX_SKIP_REASON_CODES.ID_PATH_MISMATCH,
-      field: "id",
-    });
-  }
-  if (memory.project !== candidate.project) {
-    return invalidRecord({
-      code: INDEX_SKIP_REASON_CODES.PROJECT_PATH_MISMATCH,
-      field: "project",
-    });
-  }
-  if (countCodePoints(memory.body) > MAX_BODY_CODE_POINTS) {
-    return invalidRecord({ code: INDEX_SKIP_REASON_CODES.CONTENT_TOO_LARGE });
-  }
-
-  const scored = scoreMemory({
-    content: memory.body,
-    tags: memory.tags,
-    profile: safety.profile,
-  });
-  if (scored.score === null) {
-    return invalidRecord({
-      code: INDEX_SKIP_REASON_CODES.SECRET_DETECTED,
-      labels: scored.secretLabels,
-    });
-  }
-  if (!areKnownFlags(scored.labels)) {
-    return invalidRecord({ code: MEMORY_REJECTION_CODES.INVALID_FLAGS });
-  }
-  const computedStatus = classifyMemory(scored, safety.cutoffs);
-  // D-42, D-84: a note marked flagged was saved or approved through Memoir, so a review
-  // score keeps it flagged. The same body marked active was edited outside Memoir: held.
-  const keptFlagged =
-    computedStatus === "review" && memory.status === "flagged";
-  if (
-    memory.status === "review" ||
-    (computedStatus === "review" && !keptFlagged)
-  ) {
-    return invalidRecord({
-      code: INDEX_SKIP_REASON_CODES.REVIEW_REQUIRED,
-      labels: scored.labels,
-    });
-  }
-
-  // Stored metadata preserves evidence stripped by the save pipeline.
-  const status =
-    memory.status === "flagged" || computedStatus !== "active"
-      ? "flagged"
-      : "active";
-  return {
-    ok: true,
-    text,
-    record: {
-      id: memory.id,
-      project: memory.project,
-      tags: memory.tags,
-      writer: memory.writer,
-      created: memory.created,
-      status,
-      flags:
-        status === "flagged"
-          ? [...new Set([...(memory.flags ?? []), ...scored.labels])]
-          : [],
-      content: memory.body,
-      path: candidate.relativePath,
-      mtime: candidate.mtime,
-      hash: candidate.hash,
-      bodyHash: sha256Text(memory.body),
-      extra: JSON.stringify({
-        ...(memory.supersedes ? { supersedes: memory.supersedes } : {}),
-        ...(memory.git_branch ? { git_branch: memory.git_branch } : {}),
-        ...(memory.git_commit ? { git_commit: memory.git_commit } : {}),
-        ...(memory.confirmed_by ? { confirmed_by: memory.confirmed_by } : {}),
-        ...(memory.confirmed_at ? { confirmed_at: memory.confirmed_at } : {}),
-      }),
-    },
-  };
 }
 
 type DirectoryListing =
@@ -599,6 +373,106 @@ export async function selectCatchupEntries(
   return entries;
 }
 
+const WORKER_SCAN_THRESHOLD = 200;
+const IN_PROCESS_SCAN_CONCURRENCY = 24;
+const WORKER_PAYLOAD_DECODER = new TextDecoder("utf-8");
+
+async function resolveCompiledWorkerUrl(): Promise<URL | null> {
+  if (!import.meta.url.endsWith(".js")) return null;
+  const url = new URL("./scan-worker.js", import.meta.url);
+  try {
+    await fs.access(url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+async function runWorkerPoolScan(
+  workerUrl: URL,
+  projectsPath: string,
+  projectRefs: readonly CompactProjectRef[],
+  items: readonly CompactScanItem[],
+  safety: ScanSafety,
+  hasExistingByPath: boolean,
+  hasGitScan: boolean,
+  hasAssertWriteLock: boolean,
+): Promise<ScanWorkOutcome[]> {
+  const parallelism =
+    typeof os.availableParallelism === "function"
+      ? os.availableParallelism()
+      : os.cpus().length;
+  const workerCount = Math.min(
+    12,
+    Math.max(2, Math.floor(parallelism / 2)),
+    Math.ceil(items.length / 200),
+  );
+  const chunkSize = Math.ceil(items.length / workerCount);
+  const chunks: CompactScanItem[][] = [];
+  for (let start = 0; start < items.length; start += chunkSize) {
+    chunks.push(items.slice(start, start + chunkSize));
+  }
+
+  const workerExecArgv = process.execArgv.filter(
+    (arg, idx, arr) =>
+      !arg.startsWith("--input-type") && arr[idx - 1] !== "--input-type",
+  );
+  const workers: Worker[] = [];
+  try {
+    const chunkResults = await Promise.all(
+      chunks.map(
+        (chunk) =>
+          new Promise<ScanWorkOutcome[]>((resolve, reject) => {
+            const worker = new Worker(workerUrl, {
+              execArgv: workerExecArgv,
+              workerData: {
+                projectsPath,
+                projectRefs,
+                items: chunk,
+                safety,
+                hasExistingByPath,
+                hasGitScan,
+                hasAssertWriteLock,
+              },
+            });
+            workers.push(worker);
+            let settled = false;
+            worker.once("message", (msg: unknown) => {
+              if (settled) return;
+              settled = true;
+              if (msg instanceof Uint8Array) {
+                try {
+                  resolve(
+                    JSON.parse(
+                      WORKER_PAYLOAD_DECODER.decode(msg),
+                    ) as ScanWorkOutcome[],
+                  );
+                } catch {
+                  reject(new IndexError(INDEX_ERROR_CODES.INDEX_FAILED));
+                }
+                return;
+              }
+              reject(new IndexError(INDEX_ERROR_CODES.INDEX_FAILED));
+            });
+            worker.once("error", () => {
+              if (settled) return;
+              settled = true;
+              reject(new IndexError(INDEX_ERROR_CODES.INDEX_FAILED));
+            });
+            worker.once("exit", () => {
+              if (settled) return;
+              settled = true;
+              reject(new IndexError(INDEX_ERROR_CODES.INDEX_FAILED));
+            });
+          }),
+      ),
+    );
+    return chunkResults.flat();
+  } finally {
+    await Promise.all(workers.map((w) => w.terminate().catch(() => {})));
+  }
+}
+
 export async function scanStoreForIndex(
   storePath: string,
   existingByPath: ReadonlyMap<string, ExistingRowMeta> | null,
@@ -631,84 +505,164 @@ export async function scanStoreForIndex(
     return { recordsToUpsert, keptPaths, skipped };
   }
 
+  type ProjectFilesEntry = {
+    readonly project: string;
+    readonly files: Extract<DirectoryListing, { ok: true }>;
+    readonly startIndex: number;
+    readonly count: number;
+  };
+  type DirEvent =
+    | {
+        readonly kind: "dir_skip";
+        readonly relPath: string;
+        readonly skip: SkipLogDetails;
+      }
+    | { readonly kind: "project"; readonly entry: ProjectFilesEntry };
+
+  const dirEvents: DirEvent[] = [];
+  const projectRefs: CompactProjectRef[] = [];
+  const workItems: CompactScanItem[] = [];
+
   for (const project of projects.names) {
     if (validateSlug(project) !== null) continue;
     const files = await listProjectFiles(projects, project);
     if (!files.ok) {
       if (files.reason === "symlink" || files.reason === "read_failed") {
-        skip(path.posix.join("projects", project), {
-          code:
-            files.reason === "symlink"
-              ? INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED
-              : INDEX_SKIP_REASON_CODES.FILE_READ_FAILED,
+        dirEvents.push({
+          kind: "dir_skip",
+          relPath: path.posix.join("projects", project),
+          skip: {
+            code:
+              files.reason === "symlink"
+                ? INDEX_SKIP_REASON_CODES.SYMLINK_SKIPPED
+                : INDEX_SKIP_REASON_CODES.FILE_READ_FAILED,
+          },
         });
       }
       continue;
     }
 
+    const projectIndex = projectRefs.length;
+    projectRefs.push({ project, realProjectPath: files.realPath });
+    const startIndex = workItems.length;
     for (const filename of files.names) {
       if (!filename.endsWith(".md")) continue;
-      const id = filename.slice(0, -3);
-      const candidate = await readMemoryCandidate(projects, project, id, files);
-      if (!candidate.ok) {
-        skip(path.posix.join("projects", project, filename), candidate.skip);
-        continue;
-      }
+      const relativePath = `projects/${project}/${filename}`;
+      workItems.push({
+        projectIndex,
+        filename,
+        existing: existingByPath?.get(relativePath) ?? null,
+        gitExternal: gitScan ? gitScan.externalPaths.has(relativePath) : false,
+      });
+    }
+    dirEvents.push({
+      kind: "project",
+      entry: {
+        project,
+        files,
+        startIndex,
+        count: workItems.length - startIndex,
+      },
+    });
+  }
 
-      const existing = existingByPath?.get(candidate.relativePath);
-      const gitExternal = gitScan
-        ? gitScan.externalPaths.has(candidate.relativePath)
-        : false;
-      const unchanged =
-        !gitExternal &&
-        existing?.id === id &&
-        existing.mtime === candidate.mtime &&
-        existing.hash === candidate.hash;
-      const checked = unchanged
-        ? null
-        : checkMemoryCandidate(candidate, safety);
-      if (checked && !checked.ok) {
-        skip(candidate.relativePath, checked.skip);
+  const hasExistingByPath = existingByPath !== null;
+  const hasGitScan = gitScan !== undefined;
+  const hasAssertWriteLock = assertWriteLock !== undefined;
+
+  let outcomes: ScanWorkOutcome[];
+  const workerUrl =
+    workItems.length >= WORKER_SCAN_THRESHOLD &&
+    process.env.MEMOIR_SCAN_WORKERS !== "0"
+      ? await resolveCompiledWorkerUrl()
+      : null;
+
+  if (workerUrl !== null) {
+    outcomes = await runWorkerPoolScan(
+      workerUrl,
+      projects.realPath,
+      projectRefs,
+      workItems,
+      safety,
+      hasExistingByPath,
+      hasGitScan,
+      hasAssertWriteLock,
+    );
+  } else {
+    outcomes = await processCompactWorkItemsAsync(
+      projects.realPath,
+      projectRefs,
+      workItems,
+      safety,
+      hasExistingByPath,
+      hasGitScan,
+      hasAssertWriteLock,
+      IN_PROCESS_SCAN_CONCURRENCY,
+    );
+  }
+
+  // Fold outcomes in exact sorted (project, filename) order for deterministic
+  // duplicate detection, skip logs, and adoption commits.
+  for (const event of dirEvents) {
+    if (event.kind === "dir_skip") {
+      skip(event.relPath, event.skip);
+      continue;
+    }
+    const { startIndex, count, files } = event.entry;
+    for (let offset = 0; offset < count; offset += 1) {
+      const outcome = outcomes[startIndex + offset]!;
+      if (outcome.kind === "skip") {
+        skip(outcome.relativePath, outcome.skip);
         continue;
       }
-      if (seenIds.has(id)) {
-        skip(candidate.relativePath, {
-          code: INDEX_SKIP_REASON_CODES.DUPLICATE_ID,
-          field: "id",
-        });
-        continue;
-      }
-      if (!checked) {
-        keptPaths.add(candidate.relativePath);
-      } else {
-        const external = gitScan
-          ? gitExternal
-          : Boolean(existingByPath && existing?.hash !== candidate.hash);
-        let record: ScannedMemoryRecord | MemorySkip = checked.record;
-        if (external) {
-          record = { ...record, writer: "external" };
-          if (assertWriteLock) {
-            const adopted = await adoptCandidate(
-              candidate,
-              checked.text,
-              record,
-              assertWriteLock,
-            );
-            if (adopted) {
-              record = adopted;
-              if (gitScan && !("skip" in record)) {
-                await commitAdoptedMemory(
-                  gitScan,
-                  record,
-                  candidate.relativePath,
-                  assertWriteLock,
-                );
-              }
-            } else {
-              emitSkipLog(logger, candidate.relativePath, {
-                code: INDEX_SKIP_REASON_CODES.ADOPTION_UNSUPPORTED,
-              });
+      if (outcome.kind === "needs_adopt") {
+        const candidate = await readMemoryCandidate(
+          projects,
+          outcome.project,
+          outcome.id,
+          files,
+        );
+        if (!candidate.ok) {
+          skip(outcome.relativePath, candidate.skip);
+          continue;
+        }
+        const checked = checkMemoryCandidate(candidate, safety);
+        if (!checked.ok) {
+          skip(candidate.relativePath, checked.skip);
+          continue;
+        }
+        if (seenIds.has(outcome.id)) {
+          skip(outcome.relativePath, {
+            code: INDEX_SKIP_REASON_CODES.DUPLICATE_ID,
+            field: "id",
+          });
+          continue;
+        }
+        let record: ScannedMemoryRecord | MemorySkip = {
+          ...checked.record,
+          writer: "external",
+        };
+        if (assertWriteLock) {
+          const adopted = await adoptCandidate(
+            candidate,
+            checked.text,
+            record,
+            assertWriteLock,
+          );
+          if (adopted) {
+            record = adopted;
+            if (gitScan && !("skip" in record)) {
+              await commitAdoptedMemory(
+                gitScan,
+                record,
+                candidate.relativePath,
+                assertWriteLock,
+              );
             }
+          } else {
+            emitSkipLog(logger, candidate.relativePath, {
+              code: INDEX_SKIP_REASON_CODES.ADOPTION_UNSUPPORTED,
+            });
           }
         }
         if ("skip" in record) {
@@ -716,9 +670,25 @@ export async function scanStoreForIndex(
           continue;
         }
         recordsToUpsert.push(record);
+        seenIds.add(outcome.id);
+        continue;
       }
-      seenIds.add(id);
+      if (seenIds.has(outcome.id)) {
+        skip(outcome.relativePath, {
+          code: INDEX_SKIP_REASON_CODES.DUPLICATE_ID,
+          field: "id",
+        });
+        continue;
+      }
+      if (outcome.kind === "unchanged") {
+        keptPaths.add(outcome.relativePath);
+        seenIds.add(outcome.id);
+        continue;
+      }
+      recordsToUpsert.push(outcome.record);
+      seenIds.add(outcome.id);
     }
   }
+
   return { recordsToUpsert, keptPaths, skipped };
 }

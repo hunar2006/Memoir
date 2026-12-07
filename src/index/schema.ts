@@ -4,6 +4,65 @@ import { extractCodeTokens } from "./query.js";
 
 export const META_KEY_SCHEMA_VERSION = "schema_version";
 export const META_KEY_SAFETY_RULES_VERSION = "safety_rules_version";
+export const META_KEY_SCHEMA_DDL_HASH = "schema_ddl_hash";
+export const META_KEY_EDGE_COUNT = "edge_count";
+export const META_KEY_WRITE_GENERATION = "write_generation";
+
+export const FTS_SCOPE_TABLE_PREFIX = "fts_s_";
+const FTS_SCOPE_TABLE_PATTERN = /^fts_s_([1-9]\d*)$/;
+
+export const FTS_SCOPES_COLUMNS = [
+  "scope_key",
+  "table_id",
+  "projects_json",
+  "state",
+  "row_count",
+] as const;
+
+const CORE_SCHEMA_TABLE_NAMES = [
+  "fts_scopes",
+  "memories",
+  "memories_fts",
+  "memory_supersedes",
+  "meta",
+] as const;
+
+const CORE_SCHEMA_INDEX_NAMES = [
+  "idx_memories_created_id",
+  "idx_memories_instr_created",
+  "idx_memories_path",
+  "idx_memories_project_branch",
+  "idx_memories_project_body_hash",
+  "idx_memories_project_created_id",
+  "idx_memories_project_instr_created",
+  "idx_memories_status",
+  "idx_memories_writer",
+  "idx_memory_supersedes_lookup",
+  "idx_memory_supersedes_superseder",
+] as const;
+
+export function scopeTableName(tableId: number): string {
+  if (!Number.isSafeInteger(tableId) || tableId < 1) {
+    throw new RangeError("Invalid FTS scope table id");
+  }
+  return `${FTS_SCOPE_TABLE_PREFIX}${tableId}`;
+}
+
+export function canonicalScopeKey(projects: readonly string[]): string {
+  const unique = [...new Set(projects)].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  return JSON.stringify(unique);
+}
+
+export function parseScopeProjects(raw: string): string[] | null {
+  const parsed = parseSqliteJsonStringArray(raw);
+  if (parsed === null || parsed.length === 0) return null;
+  for (let i = 1; i < parsed.length; i += 1) {
+    if (parsed[i - 1]! >= parsed[i]!) return null;
+  }
+  return parsed;
+}
 
 const SQLITE_ERROR = 1;
 const SQLITE_BUSY = 5;
@@ -104,18 +163,38 @@ export const INSERT_SUPERSEDES_EDGES = `
 
 /**
  * D-78: a note is hidden when an active note in its project lists it in `supersedes`.
- * `m` is the outer memories alias. memory_supersedes holds only active superseders.
+ * `m` is the outer memories alias. Joins the superseder row in `memories` so a
+ * forged edge cannot hide a note even under deferred verification.
  */
 export const SUPERSEDED_BY_EXPR = `(
-  SELECT s.superseder_id FROM memory_supersedes s
-  WHERE s.project = m.project AND s.superseded_id = m.id
-  ORDER BY s.superseder_created DESC, s.superseder_id DESC LIMIT 1
+  SELECT s.superseder_id
+  FROM memory_supersedes s
+  JOIN memories sup ON sup.id = s.superseder_id
+  WHERE s.project = m.project
+    AND s.superseded_id = m.id
+    AND sup.project = m.project
+    AND sup.status = 'active'
+    AND EXISTS (
+      SELECT 1 FROM json_each(sup.extra, '$.supersedes') j
+      WHERE CAST(j.value AS TEXT) = m.id
+    )
+  ORDER BY s.superseder_created DESC, s.superseder_id DESC
+  LIMIT 1
 )`;
 
-/** D-78: `m` is not hidden by any active note. */
+/** D-78: `m` is not hidden by any verified active note in its project. */
 export const NOT_SUPERSEDED = `NOT EXISTS (
-  SELECT 1 FROM memory_supersedes s
-  WHERE s.project = m.project AND s.superseded_id = m.id
+  SELECT 1
+  FROM memory_supersedes s
+  JOIN memories sup ON sup.id = s.superseder_id
+  WHERE s.project = m.project
+    AND s.superseded_id = m.id
+    AND sup.project = m.project
+    AND sup.status = 'active'
+    AND EXISTS (
+      SELECT 1 FROM json_each(sup.extra, '$.supersedes') j
+      WHERE CAST(j.value AS TEXT) = m.id
+    )
 )`;
 
 export function rowDigest(values: readonly unknown[]): string {
@@ -194,10 +273,22 @@ export function applyConnectionPragmas(
 }
 
 export function dropSchema(db: DatabaseSync): void {
+  const scopeTables = db
+    .prepare(
+      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name GLOB 'fts_s_[0-9]*'",
+    )
+    .all() as { name?: unknown }[];
+  for (const row of scopeTables) {
+    if (typeof row.name === "string" && FTS_SCOPE_TABLE_PATTERN.test(row.name)) {
+      db.exec(`DROP TABLE ${row.name}`);
+    }
+  }
+
   const lookup = db.prepare(
     "SELECT type FROM sqlite_schema WHERE name = ? COLLATE NOCASE",
   );
   for (const name of [
+    "fts_scopes",
     "memory_supersedes",
     "memories_fts",
     "memories",
@@ -210,7 +301,7 @@ export function dropSchema(db: DatabaseSync): void {
   }
 }
 
-export function createSchema(
+export function createCoreTables(
   db: DatabaseSync,
   schemaVersion: number,
   safetyRulesVersion: string,
@@ -258,6 +349,14 @@ export function createSchema(
       PRIMARY KEY (project, superseded_id, superseder_id)
     );
 
+    CREATE TABLE fts_scopes (
+      scope_key TEXT PRIMARY KEY,
+      table_id INTEGER NOT NULL UNIQUE,
+      projects_json TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('ready', 'building')),
+      row_count INTEGER NOT NULL
+    );
+
     -- code holds extractCodeTokens(content): camelCase and letter/digit splits.
     CREATE VIRTUAL TABLE memories_fts USING fts5(
       content,
@@ -265,7 +364,15 @@ export function createSchema(
       code,
       tokenize='unicode61'
     );
+  `);
 
+  const insertMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
+  insertMeta.run(META_KEY_SCHEMA_VERSION, String(schemaVersion));
+  insertMeta.run(META_KEY_SAFETY_RULES_VERSION, safetyRulesVersion);
+}
+
+export function createSecondaryIndexes(db: DatabaseSync): void {
+  db.exec(`
     CREATE INDEX idx_memories_created_id
       ON memories (created DESC, id DESC);
     CREATE INDEX idx_memories_project_created_id
@@ -289,10 +396,100 @@ export function createSchema(
     CREATE INDEX idx_memory_supersedes_superseder
       ON memory_supersedes (superseder_id);
   `);
+}
 
-  const insertMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
-  insertMeta.run(META_KEY_SCHEMA_VERSION, String(schemaVersion));
-  insertMeta.run(META_KEY_SAFETY_RULES_VERSION, safetyRulesVersion);
+/**
+ * SHA-256 of the canonical DDL of the core schema tables and secondary indexes.
+ * Protects generated VIRTUAL columns, CHECK constraints, FTS5 tokenizer, and
+ * index definitions during O(1) deferred open.
+ */
+export function computeCoreDdlHash(db: DatabaseSync): string | null {
+  const tableSet = new Set<string>(CORE_SCHEMA_TABLE_NAMES);
+  const indexSet = new Set<string>(CORE_SCHEMA_INDEX_NAMES);
+  const rows = db
+    .prepare(
+      `SELECT type, name, tbl_name, sql
+       FROM main.sqlite_schema
+       WHERE type IN ('table', 'index') AND sql IS NOT NULL
+       ORDER BY type ASC, name ASC`,
+    )
+    .all() as {
+    type?: unknown;
+    name?: unknown;
+    tbl_name?: unknown;
+    sql?: unknown;
+  }[];
+  const entries: [string, string, string, string][] = [];
+  for (const row of rows) {
+    if (
+      typeof row.type !== "string" ||
+      typeof row.name !== "string" ||
+      typeof row.tbl_name !== "string" ||
+      typeof row.sql !== "string"
+    ) {
+      continue;
+    }
+    if (
+      (row.type === "table" && tableSet.has(row.name)) ||
+      (row.type === "index" && indexSet.has(row.name))
+    ) {
+      entries.push([row.type, row.name, row.tbl_name, row.sql]);
+    }
+  }
+  if (entries.length !== tableSet.size + indexSet.size) {
+    return null;
+  }
+  return sha256Text(JSON.stringify(entries));
+}
+
+export function refreshMetaStats(
+  db: DatabaseSync,
+  options?: { bumpGeneration?: boolean; resetGeneration?: boolean },
+): void {
+  const edgeRow = db
+    .prepare("SELECT COUNT(*) AS c FROM memory_supersedes")
+    .get() as { c?: unknown } | undefined;
+  const edgeCount =
+    typeof edgeRow?.c === "number" && Number.isSafeInteger(edgeRow.c)
+      ? edgeRow.c
+      : 0;
+  const upsert = db.prepare(
+    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  );
+  upsert.run(META_KEY_EDGE_COUNT, String(edgeCount));
+
+  if (options?.resetGeneration) {
+    upsert.run(META_KEY_WRITE_GENERATION, "0");
+  } else if (options?.bumpGeneration) {
+    const existing = db
+      .prepare(
+        `SELECT ${selectSqliteTextAsBlob("value", "value")} FROM meta WHERE key = ?`,
+      )
+      .get(META_KEY_WRITE_GENERATION) as { value?: unknown } | undefined;
+    const current = parseMetaVersion(existing?.value) ?? 0;
+    upsert.run(META_KEY_WRITE_GENERATION, String(current + 1));
+  }
+}
+
+export function finalizeSchemaMeta(db: DatabaseSync): void {
+  const ddlHash = computeCoreDdlHash(db);
+  if (ddlHash === null) {
+    throw new Error("Incomplete index schema");
+  }
+  db.prepare(
+    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).run(META_KEY_SCHEMA_DDL_HASH, ddlHash);
+  refreshMetaStats(db, { resetGeneration: true });
+}
+
+export function createSchema(
+  db: DatabaseSync,
+  schemaVersion: number,
+  safetyRulesVersion: string,
+): void {
+  createCoreTables(db, schemaVersion, safetyRulesVersion);
+  createSecondaryIndexes(db);
+  finalizeSchemaMeta(db);
 }
 
 function parseMetaVersion(value: unknown): number | null {
@@ -306,7 +503,7 @@ function parseMetaVersion(value: unknown): number | null {
 
 function hasExactColumns(
   db: DatabaseSync,
-  table: "meta" | "memories" | "memories_fts" | "memory_supersedes",
+  table: string,
   expected: readonly string[],
 ): boolean {
   const rows = db.prepare(`PRAGMA table_xinfo(${table})`).all();
@@ -314,6 +511,191 @@ function hasExactColumns(
     rows.length === expected.length &&
     expected.every((name, index) => rows[index]?.name === name)
   );
+}
+
+interface VerifiedScopeTable {
+  readonly scopeKey: string;
+  readonly tableId: number;
+  readonly tableName: string;
+  readonly projectsJson: string;
+  readonly rowCount: number;
+}
+
+function checkCoreStructureAndMeta(
+  db: DatabaseSync,
+  expectedSchemaVersion: number,
+  expectedSafetyRulesVersion: string,
+): { ok: true; scopes: VerifiedScopeTable[] } | { ok: false } {
+  const tables = new Map(
+    db
+      .prepare("PRAGMA main.table_list")
+      .all()
+      .map((row) => [row.name, row.type]),
+  );
+  if (
+    tables.get("meta") !== "table" ||
+    tables.get("memories") !== "table" ||
+    tables.get("memories_fts") !== "virtual" ||
+    tables.get("memory_supersedes") !== "table" ||
+    tables.get("fts_scopes") !== "table" ||
+    !hasExactColumns(db, "memories", [
+      ...MEMORY_COLUMNS,
+      "row_digest",
+      "is_instruction",
+      "git_branch",
+    ]) ||
+    !hasExactColumns(db, "meta", ["key", "value"]) ||
+    !hasExactColumns(db, "memory_supersedes", SUPERSEDES_COLUMNS) ||
+    !hasExactColumns(db, "fts_scopes", FTS_SCOPES_COLUMNS)
+  ) {
+    return { ok: false };
+  }
+
+  const versions = db.prepare(
+    `SELECT ${selectSqliteTextAsBlob("value", "value")} FROM meta WHERE key = ?`,
+  );
+  const ddlHash = computeCoreDdlHash(db);
+  const edgeMeta = parseMetaVersion(versions.get(META_KEY_EDGE_COUNT)?.value);
+  const writeGen = parseMetaVersion(
+    versions.get(META_KEY_WRITE_GENERATION)?.value,
+  );
+  if (
+    parseMetaVersion(versions.get(META_KEY_SCHEMA_VERSION)?.value) !==
+      expectedSchemaVersion ||
+    decodeSqliteUtf8Blob(versions.get(META_KEY_SAFETY_RULES_VERSION)?.value) !==
+      expectedSafetyRulesVersion ||
+    ddlHash === null ||
+    decodeSqliteUtf8Blob(versions.get(META_KEY_SCHEMA_DDL_HASH)?.value) !==
+      ddlHash ||
+    edgeMeta === null ||
+    writeGen === null
+  ) {
+    return { ok: false };
+  }
+
+  const actualEdgeRow = db
+    .prepare("SELECT COUNT(*) AS c FROM memory_supersedes")
+    .get() as { c?: unknown } | undefined;
+  if (actualEdgeRow?.c !== edgeMeta) {
+    return { ok: false };
+  }
+
+  if (!hasExactColumns(db, "memories_fts", EXPECTED_FTS_COLUMNS)) {
+    return { ok: false };
+  }
+
+  // Verify 1-to-1 bijection between registered fts_scopes rows and fts_s_* virtual tables.
+  const scopeRows = db
+    .prepare(
+      `SELECT ${selectSqliteTextAsBlob("scope_key", "scope_key")},
+              table_id,
+              ${selectSqliteTextAsBlob("projects_json", "projects_json")},
+              ${selectSqliteTextAsBlob("state", "state")},
+              row_count
+       FROM fts_scopes`,
+    )
+    .all() as {
+    scope_key: unknown;
+    table_id: unknown;
+    projects_json: unknown;
+    state: unknown;
+    row_count: unknown;
+  }[];
+
+  const expectedScopeTables = new Set<string>();
+  const scopes: VerifiedScopeTable[] = [];
+  for (const row of scopeRows) {
+    const scopeKey = decodeSqliteUtf8Blob(row.scope_key);
+    const projectsJson = decodeSqliteUtf8Blob(row.projects_json);
+    const state = decodeSqliteUtf8Blob(row.state);
+    if (
+      scopeKey === null ||
+      projectsJson === null ||
+      state !== "ready" ||
+      typeof row.table_id !== "number" ||
+      !Number.isSafeInteger(row.table_id) ||
+      row.table_id < 1 ||
+      typeof row.row_count !== "number" ||
+      !Number.isSafeInteger(row.row_count) ||
+      row.row_count < 0
+    ) {
+      return { ok: false };
+    }
+    const projects = parseScopeProjects(projectsJson);
+    if (projects === null || canonicalScopeKey(projects) !== scopeKey) {
+      return { ok: false };
+    }
+    const tableName = scopeTableName(row.table_id);
+    if (tables.get(tableName) !== "virtual") {
+      return { ok: false };
+    }
+    if (
+      !hasExactColumns(db, tableName, [
+        "content",
+        "tags",
+        "code",
+        tableName,
+        "rank",
+      ])
+    ) {
+      return { ok: false };
+    }
+    const ddlRow = db
+      .prepare("SELECT sql FROM main.sqlite_schema WHERE type = 'table' AND name = ?")
+      .get(tableName) as { sql?: unknown } | undefined;
+    if (
+      typeof ddlRow?.sql !== "string" ||
+      !ddlRow.sql.includes("content=''") ||
+      !ddlRow.sql.includes("tokenize='unicode61'")
+    ) {
+      return { ok: false };
+    }
+    expectedScopeTables.add(tableName);
+    scopes.push({
+      scopeKey,
+      tableId: row.table_id,
+      tableName,
+      projectsJson,
+      rowCount: row.row_count,
+    });
+  }
+
+  for (const [name, type] of tables) {
+    if (
+      typeof name === "string" &&
+      FTS_SCOPE_TABLE_PATTERN.test(name) &&
+      (type !== "virtual" || !expectedScopeTables.has(name))
+    ) {
+      return { ok: false };
+    }
+  }
+
+  return { ok: true, scopes };
+}
+
+/**
+ * O(1) open check for `verify: "deferred"`: validates schema tables, columns,
+ * versions, canonical core DDL hash, edge count, and scope registry without
+ * scanning every memory row. Returned rows are verified individually on read.
+ */
+export function isDatabaseFastUsable(
+  db: DatabaseSync,
+  expectedSchemaVersion: number,
+  expectedSafetyRulesVersion: string,
+): boolean {
+  try {
+    return checkCoreStructureAndMeta(
+      db,
+      expectedSchemaVersion,
+      expectedSafetyRulesVersion,
+    ).ok;
+  } catch (error) {
+    const code = getSqlitePrimaryErrcode(error);
+    if (code === SQLITE_CORRUPT || code === SQLITE_ERROR) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 export function isDatabaseUsable(
@@ -326,43 +708,13 @@ export function isDatabaseUsable(
     return false;
   }
 
-  const tables = new Map(
-    db
-      .prepare("PRAGMA main.table_list")
-      .all()
-      .map((row) => [row.name, row.type]),
-  );
-  if (
-    tables.get("meta") !== "table" ||
-    tables.get("memories") !== "table" ||
-    tables.get("memories_fts") !== "virtual" ||
-    tables.get("memory_supersedes") !== "table" ||
-    !hasExactColumns(db, "memories", [
-      ...MEMORY_COLUMNS,
-      "row_digest",
-      "is_instruction",
-      "git_branch",
-    ]) ||
-    !hasExactColumns(db, "meta", ["key", "value"]) ||
-    !hasExactColumns(db, "memory_supersedes", SUPERSEDES_COLUMNS)
-  ) {
-    return false;
-  }
-
-  const versions = db.prepare(
-    `SELECT ${selectSqliteTextAsBlob("value", "value")} FROM meta WHERE key = ?`,
-  );
-  if (
-    parseMetaVersion(versions.get(META_KEY_SCHEMA_VERSION)?.value) !==
-      expectedSchemaVersion ||
-    decodeSqliteUtf8Blob(versions.get(META_KEY_SAFETY_RULES_VERSION)?.value) !==
-      expectedSafetyRulesVersion
-  ) {
-    return false;
-  }
-
   try {
-    if (!hasExactColumns(db, "memories_fts", EXPECTED_FTS_COLUMNS)) {
+    const core = checkCoreStructureAndMeta(
+      db,
+      expectedSchemaVersion,
+      expectedSafetyRulesVersion,
+    );
+    if (!core.ok) {
       return false;
     }
 
@@ -474,10 +826,28 @@ export function isDatabaseUsable(
       return false;
     }
 
+    // Every persistent scoped FTS table must match its project subset count.
+    const scopeCountStmt = db.prepare(
+      "SELECT COUNT(*) AS c FROM memories WHERE project IN (SELECT value FROM json_each(?))",
+    );
+    for (const scope of core.scopes) {
+      const actual = scopeCountStmt.get(scope.projectsJson) as
+        | { c?: unknown }
+        | undefined;
+      if (actual?.c !== scope.rowCount) {
+        return false;
+      }
+    }
+
     if (!readOnly) {
       db.exec(
         "INSERT INTO memories_fts(memories_fts) VALUES('integrity-check')",
       );
+      for (const scope of core.scopes) {
+        db.exec(
+          `INSERT INTO ${scope.tableName}(${scope.tableName}) VALUES('integrity-check')`,
+        );
+      }
     }
     return true;
   } catch (error) {
