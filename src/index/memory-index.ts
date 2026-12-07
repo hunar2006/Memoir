@@ -116,6 +116,10 @@ interface NormalizedFilter {
   readonly writer: string | null;
   readonly status: IndexedMemoryStatus | null;
   readonly includeSuperseded: boolean;
+  readonly includeInstructions: boolean;
+  readonly branch: string | null;
+  readonly since: string | null;
+  readonly until: string | null;
 }
 
 export interface StartIndexResult {
@@ -181,6 +185,19 @@ function validateStringArray(value: unknown): string[] {
   return [...new Set(value)];
 }
 
+const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}(?:$|T)/;
+
+/** An ISO-8601 timestamp in the stored `created` form (UTC, whole seconds). */
+function normalizeTimestamp(value: unknown): string | null {
+  if (value === undefined) return null;
+  if (typeof value !== "string" || !ISO_DATE_PREFIX.test(value)) {
+    throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
+  }
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
   if (filter === undefined) {
     return {
@@ -192,6 +209,10 @@ function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
       writer: null,
       status: null,
       includeSuperseded: false,
+      includeInstructions: false,
+      branch: null,
+      since: null,
+      until: null,
     };
   }
   if (typeof filter !== "object" || filter === null || Array.isArray(filter)) {
@@ -235,6 +256,16 @@ function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
     status = filter.status;
   }
 
+  let branch: string | null = null;
+  if (filter.branch !== undefined) {
+    if (typeof filter.branch !== "string") {
+      throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
+    }
+    branch = filter.branch;
+  }
+  const since = normalizeTimestamp(filter.since);
+  const until = normalizeTimestamp(filter.until);
+
   let emptyResult = false;
   if (projects !== null) {
     if (projects.length === 0) {
@@ -257,6 +288,10 @@ function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
     writer,
     status,
     includeSuperseded: filter.includeSuperseded === true,
+    includeInstructions: filter.includeInstructions === true,
+    branch,
+    since,
+    until,
   };
 }
 
@@ -290,10 +325,24 @@ function appendFilterClauses(
     params.push(filter.status);
   }
 
+  if (filter.branch !== null) {
+    clauses.push("json_extract(m.extra, '$.git_branch') = ?");
+    params.push(filter.branch);
+  }
+  if (filter.since !== null) {
+    clauses.push("m.created >= ?");
+    params.push(filter.since);
+  }
+  if (filter.until !== null) {
+    clauses.push("m.created <= ?");
+    params.push(filter.until);
+  }
+
   // shortcut: cursors don't bind include_superseded; mixing modes across pages can skip notes.
   if (!filter.includeSuperseded) clauses.push(NOT_SUPERSEDED);
   // D-83: instructions are kept apart from memories unless asked for by tag.
-  if (!filter.tags?.includes("instruction")) clauses.push(NOT_INSTRUCTION);
+  if (!filter.includeInstructions && !filter.tags?.includes("instruction"))
+    clauses.push(NOT_INSTRUCTION);
 }
 
 function compareCodeUnitOrder(a: string, b: string): number {
@@ -1321,6 +1370,10 @@ export class MemoryIndex {
       tags: filter.tags,
       writer: filter.writer,
       status: filter.status,
+      branch: filter.branch,
+      since: filter.since,
+      until: filter.until,
+      includeInstructions: filter.includeInstructions,
     });
 
     const decodedCursor =

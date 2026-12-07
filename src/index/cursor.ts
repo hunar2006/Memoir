@@ -16,6 +16,11 @@ export interface NormalizedCursorScope {
   readonly tags: readonly string[] | null;
   readonly writer: string | null;
   readonly status: IndexedMemoryStatus | null;
+  /** Timeline filters: bound only when set, so older scope keys stay identical. */
+  readonly branch?: string | null;
+  readonly since?: string | null;
+  readonly until?: string | null;
+  readonly includeInstructions?: boolean;
 }
 
 export interface DecodedCursor {
@@ -31,6 +36,10 @@ function computeScopeKey(scope: NormalizedCursorScope): string {
     tags: scope.tags ? [...scope.tags].sort() : null,
     writer: scope.writer,
     status: scope.status,
+    ...(scope.branch != null ? { branch: scope.branch } : {}),
+    ...(scope.since != null ? { since: scope.since } : {}),
+    ...(scope.until != null ? { until: scope.until } : {}),
+    ...(scope.includeInstructions ? { includeInstructions: true } : {}),
   });
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
