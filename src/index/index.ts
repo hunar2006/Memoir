@@ -29,9 +29,21 @@ export {
 } from "./paths.js";
 export {
   buildFtsMatchExpressions,
+  buildTieredMatchExpressions,
+  extractCodeTokens,
+  INLINE_OPERATOR_KEYS,
+  MAX_INLINE_OPERATORS,
+  MAX_INLINE_OPERATOR_VALUE_LENGTH,
+  parseSearchQuery,
   quoteFtsTerm,
+  smartRankScore,
   splitQueryTerms,
   type FtsMatchExpressions,
+  type InlineOperator,
+  type InlineOperatorKey,
+  type ParsedSearchQuery,
+  type SmartRankContext,
+  type TieredMatchExpressions,
 } from "./query.js";
 export {
   DEFAULT_BUSY_TIMEOUT_MS,

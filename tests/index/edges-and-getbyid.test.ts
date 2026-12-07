@@ -166,7 +166,7 @@ describe("memory_supersedes edges, getById and project summary", () => {
     expect(index.getProjectSummary("missing")).toBeNull();
   });
 
-  it("rejects a tampered edge table and rebuilds a v3 index as v4", async () => {
+  it("rejects a tampered edge table and rebuilds a v3 index as the current version", async () => {
     const store = await createTempStore();
     const old = note();
     const newer = note({ supersedes: [old.id] });
@@ -209,7 +209,7 @@ describe("memory_supersedes edges, getById and project summary", () => {
     track(started.index);
     expect(started.action).toBe("rebuilt");
     expect(started.index.getMeta().schemaVersion).toBe(INDEX_SCHEMA_VERSION);
-    expect(INDEX_SCHEMA_VERSION).toBe(4);
+    expect(INDEX_SCHEMA_VERSION).toBe(5);
     expect(edges(store)).toEqual([
       { project: "alpha", superseded_id: old.id, superseder_id: newer.id },
     ]);
