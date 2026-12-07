@@ -26,7 +26,7 @@ import {
   addInstruction,
   addNote,
   editNote,
-  listProjectRows,
+  listProjectPage,
   pinNote,
   projectContextText,
 } from "./projects.js";
@@ -153,6 +153,35 @@ function required(
   return value;
 }
 
+function integer(
+  body: Record<string, unknown>,
+  name: string,
+  min: number,
+  max: number,
+): number | undefined {
+  const value = body[name];
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < min ||
+    value > max
+  )
+    throw new HttpError(400, "INVALID_INPUT");
+  return value;
+}
+
+/** Optional `limit` (1..200) and `offset` (0..100000); null when neither is given. */
+function page(
+  body: Record<string, unknown>,
+  defaultLimit: number,
+): { limit: number; offset: number } | null {
+  const limit = integer(body, "limit", 1, 200);
+  const offset = integer(body, "offset", 0, 100_000);
+  if (limit === undefined && offset === undefined) return null;
+  return { limit: limit ?? defaultLimit, offset: offset ?? 0 };
+}
+
 export async function startUiServer(
   options: UiServerOptions,
 ): Promise<UiServer> {
@@ -171,10 +200,27 @@ export async function startUiServer(
   type Body = Record<string, unknown>;
   const routes: Readonly<Record<string, (body: Body) => Promise<unknown>>> = {
     "/api/overview": async () => readStoreStatus(store, git),
-    "/api/held": async () => ({
-      items: await listHeld(store),
-      leftInPlace: await listLeftInPlace(store),
-    }),
+    // Left in place scans every note, so Review asks for it only on request.
+    "/api/held": async (b) => {
+      const p = page(b, 50);
+      if (
+        b.includeLeftInPlace !== undefined &&
+        typeof b.includeLeftInPlace !== "boolean"
+      )
+        throw new HttpError(400, "INVALID_INPUT");
+      const items = await listHeld(store);
+      const leftInPlace =
+        b.includeLeftInPlace === true ? await listLeftInPlace(store) : [];
+      if (p === null) return { items, leftInPlace };
+      const end = p.offset + p.limit;
+      return {
+        items: items.slice(p.offset, end),
+        leftInPlace,
+        total: items.length,
+        nextOffset: end < items.length ? end : null,
+      };
+    },
+    "/api/left-in-place": async () => ({ items: await listLeftInPlace(store) }),
     "/api/held/get": (b) => heldDetail(store, required(b, "id", isValidId)),
     "/api/memories": (b) => {
       const status = field(
@@ -223,7 +269,13 @@ export async function startUiServer(
         });
       }),
     "/api/tools": () => toolsInfo(store),
-    "/api/projects": async () => ({ items: await listProjectRows(store) }),
+    "/api/projects": async (b) => {
+      const p = page(b, 50);
+      if (p === null) return { items: (await listProjectPage(store)).items };
+      const { items, total } = await listProjectPage(store, p);
+      const end = p.offset + items.length;
+      return { items, total, nextOffset: end < total ? end : null };
+    },
     "/api/projects/context": (b) =>
       projectContextText(store, required(b, "project", isValidSlug)),
     "/api/add": (b) =>
@@ -262,7 +314,16 @@ export async function startUiServer(
         required(b, "id", isValidId),
         required(b, "bodySha256", (v) => HASH.test(v)),
       ),
-    "/api/activity": async () => ({ items: await activity(store) }),
+    "/api/activity": async (b) => {
+      const p = page(b, 60);
+      if (p === null) return { items: await activity(store) };
+      const rows = await activity(store, { ...p, limit: p.limit + 1 });
+      const items = rows.slice(0, p.limit);
+      return {
+        items,
+        nextOffset: rows.length > p.limit ? p.offset + items.length : null,
+      };
+    },
   };
 
   function send(res: http.ServerResponse, status: number, body: unknown): void {

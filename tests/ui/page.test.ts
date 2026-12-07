@@ -362,6 +362,8 @@ describe("memoir ui page: decisions", () => {
     all(page)
       .find((e) => e.tagName === "BUTTON" && hasClass(e, "tab"))!
       .click();
+    // Review no longer scans every note on open; the user asks for the scan.
+    (await until(() => button(page, "Scan for skipped files"))).click();
     await until(() => pageText(page).includes("Left in place"));
     expect(pageText(page)).toContain(`${id}.md`);
     expect(pageText(page)).toContain("Secret found");

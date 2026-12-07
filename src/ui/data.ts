@@ -303,23 +303,19 @@ export async function listMemories(
     : { index: state, ...value };
 }
 
+/** The note as `index.list({ project })` would show it: same project, not hidden, not an instruction. */
 function findIndexed(
   index: MemoryIndex,
   project: string,
   id: string,
 ): IndexedMemory | null {
-  let cursor: string | undefined;
-  do {
-    const page = index.list({
-      project,
-      limit: PAGE,
-      ...(cursor ? { cursor } : {}),
-    });
-    const hit = page.items.find((item) => item.id === id);
-    if (hit) return hit;
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor !== undefined);
-  return null;
+  const row = index.getById(id);
+  return row !== null &&
+    row.project === project &&
+    row.superseded_by === undefined &&
+    !row.tags.includes("instruction")
+    ? row
+    : null;
 }
 
 export async function memoryDetail(

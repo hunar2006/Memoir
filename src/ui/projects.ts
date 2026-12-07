@@ -12,9 +12,9 @@ import { MAX_BRIEF_CODE_POINTS, runImport } from "../importers/run.js";
 import { countCodePoints } from "../store/index.js";
 import { sha256Text } from "../index/hash.js";
 import {
+  isTrusted,
   isUserConfirmedInstruction,
   trustedBrief,
-  trustedInstructions,
 } from "../tools/trusted.js";
 import { readStoredNote, UserActionError } from "../store/user-actions.js";
 
@@ -41,9 +41,13 @@ export interface ProjectRow {
   }[];
 }
 
-export async function listProjectRows(store: string): Promise<ProjectRow[]> {
-  // `global` is always listed, so its instructions can be added before any note exists.
-  const empty = (project: string): ProjectRow => ({
+export interface Page {
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+function emptyRow(project: string): ProjectRow {
+  return {
     project,
     active: 0,
     flagged: 0,
@@ -52,45 +56,74 @@ export async function listProjectRows(store: string): Promise<ProjectRow[]> {
     brief: null,
     briefFlagged: false,
     instructions: [],
-  });
-  const rows = await readIndex(store, [] as ProjectRow[], (index) =>
-    index.listProjects().map((project) => {
-      const summary = index.getProjectSummary(project, [project]);
-      const newest = index.list({ project, limit: 1 }).items[0];
-      const brief = trustedBrief(index, project);
-      // Summary counts include instructions; this view counts memories only (D-83).
-      const rules = index.list({
-        project,
-        tags: ["instruction"],
-        limit: 500,
-      }).items;
-      const ruleCount = (status: string) =>
-        rules.filter((r) => r.status === status).length;
-      return {
-        project,
-        active: (summary?.counts.active ?? 0) - ruleCount("active"),
-        flagged: (summary?.counts.flagged ?? 0) - ruleCount("flagged"),
-        writers: summary?.writers ?? [],
-        lastWrite: newest?.created ?? null,
-        brief: brief?.content ?? null,
-        briefFlagged: brief?.status === "flagged",
-        // D-84: flagged instructions still apply; the UI marks them for the user to check.
-        instructions: trustedInstructions(index, project, false).map(
-          (note) => ({
-            id: note.id,
-            text: note.content,
-            writer: note.writer,
-            flagged: note.status === "flagged",
-            confirmed: isUserConfirmedInstruction(note),
-            bodySha256: sha256Text(note.content),
-          }),
-        ),
-      };
-    }),
+  };
+}
+
+/** One page of project rows plus the project count. Only the page's projects are queried. */
+export async function listProjectPage(
+  store: string,
+  page: Page = {},
+): Promise<{ items: ProjectRow[]; total: number }> {
+  const offset = page.offset ?? 0;
+  const end = page.limit === undefined ? undefined : offset + page.limit;
+  // `global` is always listed, so its instructions can be added before any note exists.
+  const withGlobal = (projects: string[]) =>
+    projects.includes("global") ? projects : [...projects, "global"];
+  return readIndex(
+    store,
+    {
+      items: withGlobal([]).slice(offset, end).map(emptyRow),
+      total: 1,
+    },
+    (index) => {
+      const listed = index.listProjects();
+      const all = withGlobal(listed);
+      const items = all.slice(offset, end).map((project): ProjectRow => {
+        if (!listed.includes(project)) return emptyRow(project);
+        const summary = index.getProjectSummary(project, [project]);
+        const newest = index.list({ project, limit: 1 }).items[0];
+        const brief = trustedBrief(index, project);
+        // Summary counts include instructions; this view counts memories only (D-83).
+        const rules = index.list({
+          project,
+          tags: ["instruction"],
+          limit: 500,
+        }).items;
+        const ruleCount = (status: string) =>
+          rules.filter((r) => r.status === status).length;
+        return {
+          project,
+          active: (summary?.counts.active ?? 0) - ruleCount("active"),
+          flagged: (summary?.counts.flagged ?? 0) - ruleCount("flagged"),
+          writers: summary?.writers ?? [],
+          lastWrite: newest?.created ?? null,
+          brief: brief?.content ?? null,
+          briefFlagged: brief?.status === "flagged",
+          // D-84: flagged instructions still apply; the UI marks them for the user to check.
+          // Same rows as trustedInstructions(index, project, false): its newest 50, trusted only.
+          instructions: rules
+            .slice(0, 50)
+            .filter(isTrusted)
+            .map((note) => ({
+              id: note.id,
+              text: note.content,
+              writer: note.writer,
+              flagged: note.status === "flagged",
+              confirmed: isUserConfirmedInstruction(note),
+              bodySha256: sha256Text(note.content),
+            })),
+        };
+      });
+      return { items, total: all.length };
+    },
   );
-  return rows.some((r) => r.project === "global")
-    ? rows
-    : [...rows, empty("global")];
+}
+
+export async function listProjectRows(
+  store: string,
+  page: Page = {},
+): Promise<ProjectRow[]> {
+  return (await listProjectPage(store, page)).items;
 }
 
 export async function projectContextText(
@@ -206,7 +239,12 @@ export interface ActivityRow {
 }
 
 /** Writes only, from the store's git log; reads are not logged (D-68). */
-export async function activity(store: string): Promise<ActivityRow[]> {
+export async function activity(
+  store: string,
+  page: Page = {},
+): Promise<ActivityRow[]> {
+  // Paged callers pass limit + 1 to learn whether another page exists.
+  const count = page.limit ?? 60;
   try {
     const { stdout } = await run(
       "git",
@@ -215,8 +253,9 @@ export async function activity(store: string): Promise<ActivityRow[]> {
         store,
         "log",
         "--no-show-signature",
+        ...(page.offset ? [`--skip=${page.offset}`] : []),
         "-n",
-        "60",
+        String(count),
         "--format=%an%x1f%aI%x1f%s",
       ],
       { timeout: 5000, windowsHide: true, maxBuffer: 1 << 20 },
