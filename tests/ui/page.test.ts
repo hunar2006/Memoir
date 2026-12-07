@@ -12,6 +12,7 @@ import {
   reviewFilePath,
   writeMemoryFile,
 } from "../../src/store/index.js";
+import { rebuildIndex } from "../../src/index/index.js";
 import { displayHiddenCodePoints } from "../../src/tools/render-memory.js";
 import { heldDetail } from "../../src/ui/data.js";
 import { startUiServer, type UiServer } from "../../src/ui/server.js";
@@ -401,6 +402,32 @@ describe("memoir ui page: Memories and Tools", () => {
       .find((e) => hasClass(e, "tab") && e.textContent === "Tools")!
       .click();
     await until(() => pageText(page).includes("Open permissions.yaml"));
+    expect(pageText(page)).not.toMatch(/null|undefined/u);
+  });
+
+  it("draws Timeline and Quality as text, with the suggestions-only banner", async () => {
+    const hostile = '<img src=x onerror="alert(1)"> Decision: vents open at 24';
+    await writeMemoryFile(store, {
+      id: generateId(),
+      project: "garden",
+      tags: [],
+      writer: "cursor",
+      created: "2026-12-03T10:00:00Z",
+      status: "active",
+      body: hostile,
+      git_branch: "feat/vents",
+    });
+    await rebuildIndex(store, { logger: () => {} });
+    const page = openPage();
+    await until(() => byClass(page, "facts")?.textContent);
+    button(page, "Timeline")!.click();
+    await until(() => pageText(page).includes("2026-12-03"));
+    expect(pageText(page)).toContain(hostile);
+    expect(pageText(page)).toContain("(feat/vents)");
+    expect(all(page).some((e) => e.tagName === "IMG")).toBe(false);
+    button(page, "Quality")!.click();
+    await until(() => pageText(page).includes("Suggestions only"));
+    expect(pageText(page)).toContain("No quality issues found");
     expect(pageText(page)).not.toMatch(/null|undefined/u);
   });
 

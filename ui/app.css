@@ -1172,3 +1172,57 @@ kbd {
     animation: none;
   }
 }
+
+/* ---------- timeline and quality ---------- */
+
+.tl-day,
+.q-report {
+  margin-bottom: 24px;
+}
+
+.tl-date {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 16px 0 8px;
+}
+
+.tl-list,
+.q-list,
+.q-item ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tl-entry,
+.q-item {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.tl-entry .row-line,
+.q-note .row-line {
+  display: block;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.tl-body {
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 8px 0 0;
+}
+
+.kind {
+  font-size: 12px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+
+.q-section h3 {
+  font-size: 13px;
+  margin: 12px 0 4px;
+}
