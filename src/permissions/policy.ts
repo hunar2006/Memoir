@@ -15,10 +15,9 @@ export function canWriteProject(
   permission: ClientPermission,
   project: string,
 ): boolean {
-  return (
-    permission.write &&
-    (permission.wildcard || permission.projects.has(project))
-  );
+  const wildcard = permission.writeWildcard ?? permission.wildcard;
+  const projects = permission.writeProjects ?? permission.projects;
+  return permission.write && (wildcard || projects.has(project));
 }
 
 export function canReadProject(

@@ -12,6 +12,7 @@ import {
   permissionsFilePath,
   serializePermissionsTemplate,
   validateAndDeduplicateClientIds,
+  type PermissionsTemplateAccess,
 } from "../permissions/index.js";
 import { projectsDir, resolveStorePath, reviewDir } from "../store/index.js";
 
@@ -35,6 +36,7 @@ export interface OutputStream {
 }
 
 export interface InitOptions {
+  readonly access?: PermissionsTemplateAccess;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
   readonly stdout?: OutputStream;
@@ -298,7 +300,7 @@ export async function runInit(
     return 1;
   }
 
-  const permissionsContent = serializePermissionsTemplate(clientIds);
+  const permissionsContent = serializePermissionsTemplate(clientIds, options?.access);
   try {
     const result = await writeExclusiveFile(permPath, permissionsContent);
     if (result === "exists") {

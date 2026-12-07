@@ -34,7 +34,12 @@ const TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   "clients",
 ]);
 
-const ENTRY_KEYS: ReadonlySet<string> = new Set(["read", "write", "projects"]);
+const ENTRY_KEYS: ReadonlySet<string> = new Set([
+  "read",
+  "write",
+  "projects",
+  "write_projects",
+]);
 
 function withPosition(
   error: PermissionsErrorInfo,
@@ -280,6 +285,8 @@ function validateProjectsField(
   pairs: ReadonlyMap<string, Pair>,
   mapOffset: number | undefined,
   lineCounter: LineCounter,
+  field: "projects" | "write_projects" = "projects",
+  required = true,
 ):
   | {
       readonly ok: true;
@@ -287,12 +294,15 @@ function validateProjectsField(
       readonly projects: ReadonlySet<string>;
     }
   | { readonly ok: false; readonly error: PermissionsErrorInfo } {
-  const pair = pairs.get("projects");
+  const pair = pairs.get(field);
   if (!pair) {
+    if (!required) {
+      return { ok: true, wildcard: false, projects: new Set<string>() };
+    }
     return {
       ok: false,
       error: withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.MISSING_FIELD, field: "projects" },
+        { code: PERMISSIONS_FAILURE_CODES.MISSING_FIELD, field },
         mapOffset,
         lineCounter,
       ),
@@ -302,7 +312,7 @@ function validateProjectsField(
     return {
       ok: false,
       error: withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.INVALID_PROJECTS, field: "projects" },
+        { code: PERMISSIONS_FAILURE_CODES.INVALID_PROJECTS, field },
         pairOffset(pair),
         lineCounter,
       ),
@@ -320,7 +330,7 @@ function validateProjectsField(
         error: withPosition(
           {
             code: PERMISSIONS_FAILURE_CODES.INVALID_PROJECT_SLUG,
-            field: "projects",
+            field,
           },
           getNodeOffset(item) ?? pairOffset(pair),
           lineCounter,
@@ -340,7 +350,7 @@ function validateProjectsField(
         error: withPosition(
           {
             code: PERMISSIONS_FAILURE_CODES.INVALID_PROJECT_SLUG,
-            field: "projects",
+            field,
           },
           getNodeOffset(item) ?? pairOffset(pair),
           lineCounter,
@@ -357,7 +367,7 @@ function validateProjectsField(
         error: withPosition(
           {
             code: PERMISSIONS_FAILURE_CODES.INVALID_WILDCARD,
-            field: "projects",
+            field,
           },
           wildcardOffset,
           lineCounter,
@@ -416,6 +426,16 @@ function validatePermissionEntry(
 
   const projects = validateProjectsField(pairs, mapOffset, lineCounter);
   if (!projects.ok) return projects;
+  const writeProjects = pairs.has("write_projects")
+    ? validateProjectsField(
+        pairs,
+        mapOffset,
+        lineCounter,
+        "write_projects",
+        false,
+      )
+    : null;
+  if (writeProjects !== null && !writeProjects.ok) return writeProjects;
 
   return {
     ok: true,
@@ -424,6 +444,12 @@ function validatePermissionEntry(
       write: write.value,
       wildcard: projects.wildcard,
       projects: projects.projects,
+      ...(writeProjects
+        ? {
+            writeWildcard: writeProjects.wildcard,
+            writeProjects: writeProjects.projects,
+          }
+        : {}),
     }),
   };
 }

@@ -8,6 +8,7 @@ import { SERVER_INSTRUCTIONS } from "../../src/server/instructions.js";
 let root: string;
 let home: string;
 let store: string;
+let current: string;
 let out: string;
 let err: string;
 const launch = {
@@ -21,6 +22,7 @@ const run = (args: string[] = []) => {
   return runSetup(args, {
     env: { MEMOIR_HOME: store, APPDATA: path.join(home, "AppData") },
     homeDir: home,
+    cwd: current,
     platform: "linux",
     launch,
     stdout: { write: (c: string) => (out += c) },
@@ -40,7 +42,9 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-setup-"));
   home = path.join(root, "home");
   store = path.join(root, "store");
+  current = path.join(root, "current");
   await fs.mkdir(home, { recursive: true });
+  await fs.mkdir(current, { recursive: true });
 });
 afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
@@ -261,6 +265,67 @@ describe("memoir setup", () => {
 
     expect(await run(["--hooks"])).toBe(0);
     expect(out).toContain("Session hook (claude-code): already set");
+  });
+
+  it("defaults new apps to the current project plus global read access", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+
+    expect(await run()).toBe(0);
+
+    const perms = await fs.readFile(
+      path.join(store, "permissions.yaml"),
+      "utf8",
+    );
+    expect(perms).toContain("projects: [current, global]");
+    expect(perms).toContain("write_projects: [current]");
+    expect(out).toContain("Access each connected app will get:");
+    expect(out).toContain(
+      "Cursor (cursor): read current, global; write current",
+    );
+    expect(out.indexOf("Access each connected app")).toBeLessThan(
+      out.indexOf("Cursor: added"),
+    );
+  });
+
+  it("keeps full access with --full-access", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+
+    expect(await run(["--full-access"])).toBe(0);
+
+    const perms = await fs.readFile(
+      path.join(store, "permissions.yaml"),
+      "utf8",
+    );
+    expect(perms).toContain('projects: ["*"]');
+    expect(perms).not.toContain("write_projects");
+    expect(out).toContain("Cursor (cursor): read all projects; write all projects");
+  });
+
+  it("shows existing access without changing permissions.yaml", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+    await fs.mkdir(store, { recursive: true });
+    const original = [
+      "version: 1",
+      "defaults:",
+      "  read: false",
+      "  write: false",
+      "  projects: []",
+      "clients:",
+      "  cursor:",
+      "    read: true",
+      "    write: true",
+      "    projects: [alpha, global]",
+      "    write_projects: [alpha]",
+    ].join(String.fromCharCode(10)) + String.fromCharCode(10);
+    await fs.writeFile(path.join(store, "permissions.yaml"), original);
+
+    expect(await run()).toBe(0);
+
+    expect(out).toContain("Permissions: existing permissions.yaml left unchanged");
+    expect(out).toContain("Cursor (cursor): read alpha, global; write alpha");
+    expect(await fs.readFile(path.join(store, "permissions.yaml"), "utf8")).toBe(
+      original,
+    );
   });
 
   it("skips the skill with --no-skill", async () => {

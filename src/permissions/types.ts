@@ -44,7 +44,7 @@ export type PermissionsFailureCode =
   (typeof PERMISSIONS_FAILURE_CODES)[keyof typeof PERMISSIONS_FAILURE_CODES];
 
 export type PermissionsField =
-  "version" | "defaults" | "clients" | "read" | "write" | "projects";
+  "version" | "defaults" | "clients" | "read" | "write" | "projects" | "write_projects";
 
 export interface PermissionsErrorInfo {
   readonly code: PermissionsFailureCode;
@@ -56,8 +56,12 @@ export interface PermissionsErrorInfo {
 export interface ClientPermission {
   readonly read: boolean;
   readonly write: boolean;
+  /** Read access wildcard, and the write wildcard when no write override is present. */
   readonly wildcard: boolean;
+  /** Read access projects, and the write projects when no write override is present. */
   readonly projects: ReadonlySet<string>;
+  readonly writeWildcard?: boolean;
+  readonly writeProjects?: ReadonlySet<string>;
 }
 
 export interface PermissionsPolicy {

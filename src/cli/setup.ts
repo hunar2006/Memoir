@@ -4,8 +4,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import readline from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { parsePermissions, permissionsFilePath } from "../permissions/index.js";
-import { resolveStorePath, writeFileAtomic } from "../store/index.js";
+import {
+  parsePermissions,
+  permissionsFilePath,
+  resolveClientPermission,
+  type ClientPermission,
+  type PermissionsTemplateAccess,
+} from "../permissions/index.js";
+import {
+  detectProject,
+  resolveStorePath,
+  writeFileAtomic,
+} from "../store/index.js";
 import {
   runPowerShell,
   shortcutPaths,
@@ -21,6 +31,7 @@ import {
 } from "./init.js";
 
 export interface SetupOptions extends InitOptions {
+  readonly cwd?: string;
   readonly platform?: NodeJS.Platform;
   readonly launch?: LaunchCommand;
   readonly runScript?: ScriptRunner;
@@ -415,6 +426,29 @@ async function installHook(
   return { outcome: current === null ? "added" : "updated", file };
 }
 
+function scopeText(
+  enabled: boolean,
+  wildcard: boolean,
+  projects: ReadonlySet<string>,
+): string {
+  if (!enabled) return "nothing";
+  if (wildcard) return "all projects";
+  if (projects.size === 0) return "no projects";
+  return [...projects].sort().join(", ");
+}
+
+function clientAccessText(permission: ClientPermission): string {
+  const writeWildcard = permission.writeWildcard ?? permission.wildcard;
+  const writeProjects = permission.writeProjects ?? permission.projects;
+  return `read ${scopeText(permission.read, permission.wildcard, permission.projects)}; write ${scopeText(permission.write, writeWildcard, writeProjects)}`;
+}
+
+function templateAccessText(access: PermissionsTemplateAccess): string {
+  if (access.fullAccess !== false) return "read all projects; write all projects";
+  if (access.project === undefined) return "read no projects; write nothing";
+  return `read ${access.project}, global; write ${access.project}`;
+}
+
 /** Run `memoir setup`: create the store if needed and connect every detected tool (D-67). */
 export async function runSetup(
   args: readonly string[],
@@ -430,6 +464,7 @@ export async function runSetup(
   let dryRun: boolean;
   let skill: boolean;
   let hooks: boolean;
+  let fullAccess: boolean;
   try {
     const { values } = parseArgs({
       args: [...args],
@@ -437,6 +472,7 @@ export async function runSetup(
         "dry-run": { type: "boolean" },
         "no-skill": { type: "boolean" },
         "no-session-start": { type: "boolean" },
+        "full-access": { type: "boolean" },
         hooks: { type: "boolean" },
       },
       strict: true,
@@ -464,6 +500,7 @@ export async function runSetup(
         prompt.close();
       }
     }
+    fullAccess = values["full-access"] ?? false;
   } catch (error) {
     const first =
       error instanceof Error ? error.message.split(/\r?\n/u, 1)[0] : "";
@@ -484,16 +521,32 @@ export async function runSetup(
   }
 
   const storePath = resolveStorePath(env, homeDir);
+  const detected = await detectProject(storePath, [
+    {
+      folder: options?.cwd ?? process.cwd(),
+      explicit: true,
+      source: "setup folder",
+    },
+  ]);
+  const access: PermissionsTemplateAccess = fullAccess
+    ? { fullAccess: true }
+    : {
+        fullAccess: false,
+        ...(detected.ok ? { project: detected.project } : {}),
+      };
   const permPath = permissionsFilePath(storePath);
   const permText = await readOptional(permPath).catch(() => null);
+  let existingPolicy: import("../permissions/index.js").PermissionsPolicy | null = null;
   if (permText === null) {
     if (dryRun) {
-      stdout.write(`Would create the store at ${storePath}\n`);
+      stdout.write(`Would create the store at ${storePath}
+`);
     } else {
       const code = await runInit(
         found.flatMap((t) => ["--client", t.id]),
         {
           ...options,
+          access,
           env: { ...env, MEMOIR_HOME: storePath },
           homeDir,
           stdout: NOWHERE,
@@ -501,20 +554,40 @@ export async function runSetup(
         },
       );
       if (code !== 0) return code;
-      stdout.write(`Created the store at ${storePath}\n`);
+      stdout.write(`Created the store at ${storePath}
+`);
     }
   } else {
-    const parsed = parsePermissions(permText);
-    const missing = parsed.ok
-      ? found.filter((t) => !parsed.policy.clients.has(t.id))
+    const parsedPermissions = parsePermissions(permText);
+    if (parsedPermissions.ok) existingPolicy = parsedPermissions.policy;
+    const missing = parsedPermissions.ok
+      ? found.filter((t) => !parsedPermissions.policy.clients.has(t.id))
       : found;
     stdout.write(`Using the store at ${storePath}\n`);
+    stdout.write("Permissions: existing permissions.yaml left unchanged\n");
     if (missing.length > 0) {
       stderr.write(
         `[memoir] Not in permissions.yaml, so denied until you add them: ${missing.map((t) => t.id).join(", ")}\n`,
       );
     }
   }
+
+  stdout.write("Access each connected app will get:\n");
+  for (const target of found) {
+    const text =
+      permText === null
+        ? templateAccessText(access)
+        : existingPolicy !== null
+          ? clientAccessText(resolveClientPermission(existingPolicy, target.id))
+          : "unknown, because permissions.yaml is invalid";
+    stdout.write(`  ${target.name} (${target.id}): ${text}\n`);
+  }
+  if (permText === null && detected.ok && !fullAccess)
+    stdout.write(`Current project for this setup: ${detected.project}\n`);
+  if (permText === null && !detected.ok && !fullAccess)
+    stdout.write(
+      "Current project: none detected, so new tools get no project write access; edit permissions.yaml or run memoir link and setup again.\n",
+    );
 
   let failed = false;
   const restart: string[] = [];
