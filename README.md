@@ -133,7 +133,7 @@ Importing your own ChatGPT data export (the safe ZIP reader is built; which part
 
 ## Project docs
 
-[docs/cli.md](docs/cli.md) (commands), [SPEC.md](SPEC.md) (how it works), [DECISIONS.md](DECISIONS.md) (why), [TASKS.md](TASKS.md) (build plan), [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) (how it is built).
+[docs/cli.md](docs/cli.md) (commands), [docs/performance.md](docs/performance.md) (benchmark), [SPEC.md](SPEC.md) (how it works), [DECISIONS.md](DECISIONS.md) (why), [TASKS.md](TASKS.md) (build plan), [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) (how it is built).
 
 ## License
 
