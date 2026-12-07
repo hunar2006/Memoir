@@ -91,7 +91,7 @@ describe("memoir setup", () => {
     expect(out).toContain("Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider.");
 
     expect(await run()).toBe(0);
-    expect(out.match(/^(?!Skill).*already set/gmu)).toHaveLength(3);
+    expect(out.match(/^(?!Skill).*already set/gmu)).toHaveLength(5);
     expect(out).not.toContain("Restart");
   });
 
@@ -243,11 +243,11 @@ describe("memoir setup", () => {
         },
       }),
     );
-    expect(await run()).toBe(0);
-    expect(out).not.toContain("Session hook");
+    expect(await run(["--no-session-start"])).toBe(0);
+    expect(out).toContain("Session hook: off");
 
     expect(await run(["--hooks"])).toBe(0);
-    expect(out).toContain(`Session hook: updated (${settingsFile})`);
+    expect(out).toContain(`Session hook (claude-code): updated (${settingsFile})`);
     const settings = JSON.parse(await fs.readFile(settingsFile, "utf8")) as {
       model: string;
       hooks: { SessionStart: { hooks: { command: string }[] }[] };
@@ -255,12 +255,12 @@ describe("memoir setup", () => {
     expect(settings.model).toBe("opus");
     expect(settings.hooks.SessionStart).toHaveLength(2);
     expect(settings.hooks.SessionStart[1]!.hooks[0]!.command).toBe(
-      `"${launch.command}" "${launch.args[0]}" "context" "--hook" "--home" "${store}"`,
+      `"${launch.command}" "${launch.args[0]}" "context" "--hook" "--home" "${store}" "--client" "claude-code"`,
     );
     await fs.stat(`${settingsFile}.memoir-backup`);
 
     expect(await run(["--hooks"])).toBe(0);
-    expect(out).toContain("Session hook: already set");
+    expect(out).toContain("Session hook (claude-code): already set");
   });
 
   it("skips the skill with --no-skill", async () => {

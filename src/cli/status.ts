@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { createStoreGit, type StoreGit } from "../git/index.js";
 import { indexFilePath, openIndex } from "../index/index.js";
@@ -113,6 +114,20 @@ export function formatStoreStatus(status: StoreStatus): string {
   return `${lines.join("\n")}\n`;
 }
 
+async function sessionStartHookState(homeDir = os.homedir()): Promise<string[]> {
+  const files: [string, string][] = [
+    ["claude-code", path.join(homeDir, ".claude", "settings.json")],
+    ["cursor", path.join(homeDir, ".cursor", "hooks.json")],
+    ["codex", path.join(homeDir, ".codex", "hooks.json")],
+  ];
+  const enabled: string[] = [];
+  for (const [id, file] of files) {
+    const text = await fs.readFile(file, "utf8").catch(() => "");
+    if (text.includes("context") && text.includes("--hook")) enabled.push(id);
+  }
+  return enabled;
+}
+
 /** `memoir status`: plain text, read only. Returns the exit code. */
 export async function runStatus(
   args: readonly string[],
@@ -125,6 +140,10 @@ export async function runStatus(
   }
   const store = resolveStorePath();
   await assertStoreAvailable(store);
-  out(formatStoreStatus(await readStoreStatus(store)));
+  const hooks = await sessionStartHookState();
+  out(
+    `${formatStoreStatus(await readStoreStatus(store))}Session start rules: ${hooks.length ? `on (${hooks.join(", ")})` : "off"}
+`,
+  );
   return 0;
 }

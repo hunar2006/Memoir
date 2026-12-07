@@ -184,6 +184,10 @@ clients:
 7. First run (D-31): the user runs `memoir init --client <id>`, a CLI command and never a tool. It creates the store and a `permissions.yaml` whose `defaults` deny everything, plus one entry per `--client <id>` flag with read and write on `["*"]`; narrower access is a hand edit. It refuses to overwrite an existing permissions file. The server never creates the store or the permissions file, so until `init` runs everything is denied. Built in phase 2.
 8. One `projects` list per client in v1 (D-32). The file carries `version: 1`, so separate read and write lists can arrive later as version 2.
 
+## 6.1 Session-start auto-read
+
+When the user leaves session-start loading on in `memoir setup` (the default), supported client hooks run `memoir context --hook --client <id>`. The command reads only through that client's permissions and prints nothing unless the session folder resolves to one unambiguous project. The block is capped at about 4,000 characters, keeps whole flattened entries, and contains only the project name, git branch, active user-written or user-promoted rules (project then readable global), the active brief and the latest active handoff for the current branch. It never includes ordinary notes, unconfirmed suggestions, flagged content or global personal notes. Claude Code, Cursor and Codex hooks are installed; Claude Desktop has no equivalent. Saving remains explicit (D-89).
+
 ## 7. Tools
 
 Common rules:
