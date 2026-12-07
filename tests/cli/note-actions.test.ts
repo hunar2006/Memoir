@@ -588,7 +588,7 @@ describe("memoir status", () => {
       });
       const text = formatStoreStatus(status);
       expect(text.trimEnd().split("\n").at(-1)).toBe(
-        "1 held note is waiting for review. Run memoir ui to review it.",
+        "1 held note is outside projects. Run memoir ui to inspect it.",
       );
     },
   );

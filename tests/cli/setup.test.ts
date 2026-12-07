@@ -88,6 +88,7 @@ describe("memoir setup", () => {
       "Restart Claude Desktop, Cursor, and Codex (and the ChatGPT app)",
     );
     expect(out).toContain("In the ChatGPT app, Memoir works in Codex threads");
+    expect(out).toContain("Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider.");
 
     expect(await run()).toBe(0);
     expect(out.match(/^(?!Skill).*already set/gmu)).toHaveLength(3);

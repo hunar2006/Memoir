@@ -501,5 +501,6 @@ export async function runSetup(
     stdout.write(
       "In the ChatGPT app, Memoir works in Codex threads, which run on your PC. Normal chats run online and can't reach it; use memoir context there.\n",
     );
+  stdout.write("Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider." + String.fromCharCode(10));
   return failed ? 1 : 0;
 }

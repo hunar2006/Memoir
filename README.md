@@ -1,18 +1,18 @@
 # Memoir
 
-One local memory for all your AI tools. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app read and write the same memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
+Stop in one AI tool and keep going in another. Ask Claude Code to save a handoff, then tell Cursor to continue: Memoir gives Cursor the handoff for the same git branch, plus the project rules and brief it may read. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app share one memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Status:** 0.2.1. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
+**Status:** 0.2.2. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
 
 ## What it does
 
-1. **Shared memory.** Save a decision in Claude Code, find it later in Cursor. All connected tools use one store.
+1. **Cross-tool handoff.** Save a decision or handoff in Claude Code, find it later in Cursor, and continue on the same branch. All connected tools use one store.
 2. **Plain files you own.** Each memory is a markdown file with a small header, in a folder on your machine. Read it, edit it, back it up, delete it.
 3. **You decide who sees what.** A permissions file says, per tool, whether it can read, write, and which projects.
-4. **Every save is checked.** Secrets are refused. Text that looks like an attack on the AI is saved but marked flagged, so you can check it in `memoir ui`.
-5. **History.** Each save is a git commit authored by the tool that made it, so any change can be seen and undone.
+4. **Every save is checked.** Recognized secret formats are refused. Text that looks like an attack on the AI is saved but marked flagged, so you can check it in `memoir ui`.
+5. **History when git is available.** Each save is a git commit authored by the tool that made it, so any change can be seen and undone. Git is optional: saving works without it, but then there is no history.
 
-Nothing leaves your machine. There is no account, no server and no cloud copy.
+Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider. There is no Memoir account, server or cloud copy.
 
 ## How it works
 
@@ -100,7 +100,11 @@ Known limits:
 
 1. Reworded or paraphrased attacks, lookalike characters, attacks split across lines, and most languages other than English are not detected.
 2. Any program running as you can write files into the store or start Memoir with any tool name. **Keep the store outside every folder a coding agent works in.**
-3. Secret detection covers common key formats; custom, split or obfuscated secrets can slip through.
+3. Secret detection covers recognized key formats; custom, split or obfuscated secrets can slip through. In the held out measurement above, 1 of 28 secret cases was missed (a 3.6% miss rate).
+
+## Deleting notes and git history
+
+Deleting a note removes it from the current project, but when git history is on the note still exists in earlier commits. `git -C <store> log --diff-filter=D` finds deleted files. To remove one for good you must rewrite the store's history (for example with `git filter-repo --path <note-path> --invert-paths`), expire reflogs and run garbage collection, or start a fresh store with the notes you want to keep. Rewriting history is destructive; make a backup first. Git itself is optional: saving works without it, but deleted notes then only exist in backups or copies you made yourself.
 
 ## Setup
 
@@ -121,7 +125,7 @@ memoir setup
 memoir ui
 ```
 
-Opens a page on your own machine where you can read notes held for review and approve or reject them, browse, search, edit and delete memories, manage each project's brief, notes and instructions, see the history of changes, and see which tools have access. Nothing is sent anywhere; the page talks only to `127.0.0.1` and stops after 15 minutes without use. [docs/cli.md](docs/cli.md#ui) explains how it is locked down.
+Opens a page on your own machine where you can browse, search, edit and delete memories, manage each project's brief, notes and instructions, inspect the rare notes held from before D-84 or edited outside Memoir, see the history of changes, and see which tools have access. Nothing is sent anywhere; the page talks only to `127.0.0.1` and stops after 15 minutes without use. [docs/cli.md](docs/cli.md#ui) explains how it is locked down.
 
 ## Coming next
 
