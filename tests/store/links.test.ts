@@ -60,8 +60,6 @@ describe("project detection (D-74)", () => {
     expect((await readLinks(store)).size).toBe(0);
   });
 
-
-
   it("keeps same-named unrelated repos apart by remote identity", async () => {
     const make = async (folder: string, remote: string) => {
       await fs.mkdir(folder, { recursive: true });
@@ -76,6 +74,40 @@ describe("project detection (D-74)", () => {
     expect(await fromFolder(one)).toMatchObject({ ok: true, project: "api" });
     expect(await fromFolder(two)).toMatchObject({ ok: true, project: "api-2" });
     expect(await fromFolder(one)).toMatchObject({ ok: true, project: "api" });
+  });
+
+  it("keeps a repo's project when git can't answer, and when its remote changes", async () => {
+    const api = path.join(root, "one", "api");
+    await fs.mkdir(api, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main", api]);
+    execFileSync("git", [
+      "-C",
+      api,
+      "remote",
+      "add",
+      "origin",
+      "https://example.test/api.git",
+    ]);
+    const other = path.join(root, "two", "api");
+    await fs.mkdir(other, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main", other]);
+    expect(await fromFolder(other)).toMatchObject({ project: "api" });
+
+    // First seen while git can't run: path identity only.
+    vi.stubEnv("PATH", "");
+    expect(await fromFolder(api)).toMatchObject({ ok: true, project: "api-2" });
+    vi.unstubAllEnvs();
+    // Git works again: the remote joins the same project instead of making api-3.
+    expect(await fromFolder(api)).toMatchObject({ ok: true, project: "api-2" });
+    execFileSync("git", [
+      "-C",
+      api,
+      "remote",
+      "set-url",
+      "origin",
+      "https://example.test/moved.git",
+    ]);
+    expect(await fromFolder(api)).toMatchObject({ ok: true, project: "api-2" });
   });
 
   it("gives clones with the same first remote the same project", async () => {
@@ -126,7 +158,17 @@ describe("project detection (D-74)", () => {
     const git = (...args: string[]) =>
       execFileSync("git", ["-C", mainRepo, ...args], { encoding: "utf8" });
     execFileSync("git", ["init", "-q", "-b", "main", mainRepo]);
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-q", "-m", "x");
+    git(
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "--allow-empty",
+      "-q",
+      "-m",
+      "x",
+    );
     git("worktree", "add", "-q", "-b", "feature", worktree);
 
     const foundMain = await fromFolder(mainRepo);

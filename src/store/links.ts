@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { parse, stringify } from "yaml";
 import { writeFileAtomic } from "./files.js";
+import { withWriteLock } from "./lock.js";
 import { isValidSlug } from "./validate.js";
 
 export const LINKS_FILE_NAME = "links.yaml";
@@ -82,38 +83,53 @@ export async function writeLink(
   );
 }
 
-type Identity = { readonly key: string; readonly how: string };
+/** D-86: the keys a repo is known by: its first remote (when git answers) and its root path. */
+type Identity = {
+  readonly keys: readonly string[];
+  readonly how: string;
+};
 
-async function firstRemoteUrl(root: string): Promise<string | null> {
+type RemoteLookup =
+  { readonly ok: true; readonly url: string | null } | { readonly ok: false };
+
+async function firstRemoteUrl(root: string): Promise<RemoteLookup> {
+  const opts = { timeout: 5_000, windowsHide: true };
   try {
-    const remotes = await runGit("git", ["-C", root, "remote"], {
-      timeout: 1_000,
-      windowsHide: true,
-    });
+    const remotes = await runGit("git", ["-C", root, "remote"], opts);
     const first = remotes.stdout
       .split(/\r?\n/u)
       .map((line) => line.trim())
       .find(Boolean);
-    if (!first) return null;
-    const url = await runGit("git", ["-C", root, "remote", "get-url", first], {
-      timeout: 1_000,
-      windowsHide: true,
-    });
+    if (!first) return { ok: true, url: null };
+    const url = await runGit(
+      "git",
+      ["-C", root, "remote", "get-url", first],
+      opts,
+    );
     const value = url.stdout.trim();
-    return value === "" ? null : value;
+    return { ok: true, url: value === "" ? null : value };
   } catch {
-    return null;
+    // Slow, missing or refusing git: unknown, not "no remote".
+    return { ok: false };
   }
 }
 
-/** D-86: a git remote identity when the repo has one, otherwise its root path. */
+/** D-86: a git remote identity when the repo has one, plus its root path. */
 export async function projectIdentity(root: string): Promise<Identity> {
-  const remote = await firstRemoteUrl(root);
-  if (remote !== null)
-    return { key: `remote:${remote}`, how: "git remote identity" };
   const canonical = await fs.realpath(root).catch(() => root);
-  return { key: `path:${key(canonical)}`, how: "folder path identity" };
+  const pathKey = `path:${key(canonical)}`;
+  const remote = await firstRemoteUrl(root);
+  if (remote.ok && remote.url !== null)
+    return {
+      keys: [`remote:${remote.url}`, pathKey],
+      how: "git remote identity",
+    };
+  return { keys: [pathKey], how: "folder path identity" };
 }
+
+/** The slug any of the identity's keys already maps to. */
+const lookup = (map: ReadonlyMap<string, string>, identity: Identity) =>
+  identity.keys.map((k) => map.get(k)).find((slug) => slug !== undefined);
 
 async function writeProjectIdentities(
   store: string,
@@ -136,21 +152,29 @@ function unusedSlug(base: string, used: ReadonlySet<string>): string {
   }
 }
 
-/** Returns the identity's project, creating its stored mapping on first use. */
+/**
+ * Returns the identity's project and records every key for it, so a repo keeps its
+ * project when git is slow (path key) or the folder moves (remote key).
+ * Under the write lock, so two tools starting at once can't claim one slug twice.
+ */
 async function projectForIdentity(
   store: string,
   identity: Identity,
   base: string,
   links: ReadonlyMap<string, string>,
 ): Promise<string> {
-  const existing = await readProjectIdentities(store);
-  const mapped = existing.get(identity.key);
-  if (mapped) return mapped;
-  const used = new Set([...links.values(), ...existing.values()]);
-  const slug = unusedSlug(base, used);
-  existing.set(identity.key, slug);
-  await writeProjectIdentities(store, existing);
-  return slug;
+  return withWriteLock(store, async () => {
+    const existing = await readProjectIdentities(store);
+    const slug =
+      lookup(existing, identity) ??
+      unusedSlug(base, new Set([...links.values(), ...existing.values()]));
+    if (identity.keys.some((k) => existing.get(k) !== slug)) {
+      for (const k of identity.keys)
+        if (!existing.has(k)) existing.set(k, slug);
+      await writeProjectIdentities(store, existing);
+    }
+    return slug;
+  });
 }
 
 const samePath = (a: string, b: string) =>
@@ -181,7 +205,10 @@ async function worktreeMainCheckout(
     const repo = path.dirname(repoGit);
     const stat = await fs.stat(repoGit).catch(() => null);
     if (!stat?.isDirectory()) return null;
-    const commonText = await fs.readFile(path.join(gitdir, "commondir"), "utf8");
+    const commonText = await fs.readFile(
+      path.join(gitdir, "commondir"),
+      "utf8",
+    );
     const common = path.resolve(gitdir, commonText.trim());
     const [commonReal, repoGitReal] = await Promise.all([
       fs.realpath(common).catch(() => common),
@@ -253,7 +280,8 @@ export async function detectProject(
     const linked = links.get(key(root));
     if (!linked && !top && !explicit) continue;
     const identity = await projectIdentity(root);
-    const mapped = (await readProjectIdentities(store)).get(identity.key);
+    const known = await readProjectIdentities(store);
+    const mapped = lookup(known, identity);
     if (linked && mapped && linked !== mapped) {
       return {
         ok: false,
@@ -267,13 +295,21 @@ export async function detectProject(
         folder: root,
         how: `linked in ${LINKS_FILE_NAME} (${source})`,
       };
-    if (mapped)
+    if (mapped) {
+      // A key this repo is newly known by (a remote added later, a moved folder) is
+      // recorded; the lock is only taken then, not on every call.
+      const project = identity.keys.every((k) => known.has(k))
+        ? mapped
+        : await projectForIdentity(store, identity, mapped, links).catch(
+            () => mapped,
+          );
       return {
         ok: true,
-        project: mapped,
+        project,
         folder: root,
         how: `${identity.how} (${source})`,
       };
+    }
     const slug = folderSlug(root);
     if (!slug)
       return {
