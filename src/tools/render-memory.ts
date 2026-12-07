@@ -40,6 +40,14 @@ export function displayHiddenCodePoints(text: string): string {
   return output;
 }
 
+/** Render one logical entry as one line: every Unicode line break becomes a space. */
+export function flattenDisplayLine(text: string): string {
+  return displayHiddenCodePoints(text)
+    .replace(/[\n\r\u000b\u000c\u0085\u2028\u2029]+/gu, " ")
+    .replace(/[ \t]+/gu, " ")
+    .trim();
+}
+
 /** The same split as displayHiddenCodePoints, kept apart so a page can draw hidden characters as chips. */
 export function splitHiddenCodePoints(
   text: string,

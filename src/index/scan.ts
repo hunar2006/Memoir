@@ -338,6 +338,8 @@ export function checkMemoryCandidate(
         ...(memory.supersedes ? { supersedes: memory.supersedes } : {}),
         ...(memory.git_branch ? { git_branch: memory.git_branch } : {}),
         ...(memory.git_commit ? { git_commit: memory.git_commit } : {}),
+        ...(memory.confirmed_by ? { confirmed_by: memory.confirmed_by } : {}),
+        ...(memory.confirmed_at ? { confirmed_at: memory.confirmed_at } : {}),
       }),
     },
   };

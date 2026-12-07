@@ -115,7 +115,7 @@ describe("memoir export (D-81)", { timeout: 30_000 }, () => {
     let written = await fs.readFile(target, "utf8");
     expect(written).toContain("Own rules.");
     expect(written).toContain("SPX pricing project.");
-    expect(written).toContain("### Instructions\n\n- Use pnpm, not npm.");
+    expect(written).toContain("### Instructions\n\n- [user, 2026-12-06] Use pnpm, not npm.");
     expect(written).not.toContain("Mine: use daily data.");
 
     await runExportCommand(

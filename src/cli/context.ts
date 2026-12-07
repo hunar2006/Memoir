@@ -16,10 +16,10 @@ import {
   resolveStorePath,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
-import { INSTRUCTIONS_NOTICE, instructionLine } from "../tools/get-project.js";
+import { renderInstructionBlocks } from "../tools/get-project.js";
 import { trustedBrief, trustedInstructions } from "../tools/trusted.js";
 import {
-  displayHiddenCodePoints,
+  flattenDisplayLine,
   MEMORY_NOTICE,
 } from "../tools/render-memory.js";
 
@@ -72,7 +72,10 @@ export async function readIndex<T>(
   }
 }
 
-type ContextNote = Pick<IndexedMemory, "content" | "writer" | "created"> & {
+type ContextNote = Pick<
+  IndexedMemory,
+  "content" | "writer" | "created" | "confirmed_by" | "confirmed_at"
+> & {
   readonly status?: IndexedMemory["status"];
 };
 
@@ -118,8 +121,7 @@ export function loadProjectContext(
   };
 }
 
-const flat = (text: string) =>
-  displayHiddenCodePoints(text).replace(/\n/gu, "\n  ");
+const flat = (text: string) => flattenDisplayLine(text);
 
 function age(created: string, now: number): string {
   const days = Math.floor((now - Date.parse(created)) / 86_400_000);
@@ -143,7 +145,7 @@ export function formatContext(
     : (context as ProjectContext);
   // D-83: instructions come first, outside the "not instructions" records.
   let text = instructions?.length
-    ? `${INSTRUCTIONS_NOTICE}\n${instructions.map((i) => instructionLine({ ...i, content: flat(i.content) })).join("\n")}\n\n`
+    ? `${renderInstructionBlocks(instructions as readonly IndexedMemory[])}\n\n`
     : "";
   text += `${MEMORY_NOTICE}\nProject ${project}.\n`;
   if (brief)

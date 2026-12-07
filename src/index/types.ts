@@ -21,6 +21,8 @@ export interface IndexedMemory {
   superseded_by?: string;
   git_branch?: string;
   git_commit?: string;
+  confirmed_by?: string;
+  confirmed_at?: string;
 }
 
 export interface IndexMeta {

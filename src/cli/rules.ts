@@ -12,7 +12,11 @@ import {
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { displayHiddenCodePoints } from "../tools/render-memory.js";
-import { trustedBrief, trustedInstructions } from "../tools/trusted.js";
+import {
+  isUserConfirmedInstruction,
+  trustedBrief,
+  trustedInstructions,
+} from "../tools/trusted.js";
 import { readIndex } from "./context.js";
 
 const run = promisify(execFile);
@@ -166,11 +170,21 @@ export async function runExportCommand(
       : [];
     const file = path.resolve(to);
     const current = await fs.readFile(file, "utf8").catch(() => "");
+    const markedBrief = brief
+      ? `[${brief.writer}${brief.status === "flagged" ? ", flagged" : ""}] ${brief.content}`
+      : undefined;
+    const markedInstructions = instructions
+      .filter(isUserConfirmedInstruction)
+      .map((n) => {
+        const marks = [n.writer, n.created.slice(0, 10)];
+        if (n.status === "flagged") marks.push("flagged");
+        return `[${marks.join(", ")}] ${n.content}`;
+      });
     const block = exportBlock(
       project,
-      brief?.content,
+      markedBrief,
       chosen.map((n) => n.content),
-      instructions.map((n) => n.content),
+      markedInstructions,
     );
     const next = spliceBlock(current, block);
     out(`${block}\n`);

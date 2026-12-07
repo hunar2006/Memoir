@@ -1,4 +1,4 @@
-# Changelog
+# Changelog`r`n`r`n## Unreleased`r`n`r`n- Agent-written instructions are now shown as suggestions, not rules. The user can promote one in `memoir ui`; only user-written or promoted instructions export as rules. Agents cannot write global instructions or replace user-owned instructions and briefs.
 
 ## 0.2.1 (2026-12-06)
 
