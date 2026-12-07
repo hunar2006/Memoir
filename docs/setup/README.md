@@ -2,10 +2,12 @@
 
 Memoir runs on your machine. Each AI tool starts it as an MCP server and they all share one store, a folder of markdown files.
 
+Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider.
+
 ## 1. Requirements
 
 1. Node 22.13 or newer: `node --version`
-2. Git. Memoir works without it, but then saves have no history.
+2. Git is optional. Memoir saves without it, but then saves have no history.
 
 ## 2. Install
 

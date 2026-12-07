@@ -108,7 +108,7 @@ export function formatStoreStatus(status: StoreStatus): string {
   ];
   if (status.held > 0)
     lines.push(
-      `${status.held} held ${status.held === 1 ? "note is" : "notes are"} waiting for review. Run memoir ui to review ${status.held === 1 ? "it" : "them"}.`,
+      `${status.held} held ${status.held === 1 ? "note is" : "notes are"} outside projects. Run memoir ui to inspect ${status.held === 1 ? "it" : "them"}.`,
     );
   return `${lines.join("\n")}\n`;
 }

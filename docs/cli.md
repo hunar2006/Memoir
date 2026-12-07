@@ -53,7 +53,7 @@ memoir import claude --project global --file .\claude-memory.txt
 ```
 
 1. Headings and lines ending in `:` are section titles, not memories.
-2. Each item goes through the same checks as a save: secrets are refused (only the label is printed, never the value), likely attacks are saved as flagged, exact duplicates are skipped.
+2. Each item goes through the same checks as a save: recognized secret formats are refused (only the label is printed, never the value), likely attacks are saved as flagged, exact duplicates are skipped.
 3. `--dry-run` prints each item's tier and writes nothing.
 4. A real run writes all items, then makes one git commit. If that commit fails, every file it wrote is removed.
 5. Input over 1 MiB is refused before anything is written.
@@ -62,7 +62,7 @@ memoir import claude --project global --file .\claude-memory.txt
 
 ## add and context
 
-`memoir add "We deploy on Fridays." --project site` saves one note written by `user`. It goes through the same checks as an import: secrets and notes over 8,000 characters are refused, an exact repeat is skipped, and text that looks like an attack is saved as flagged. It needs no permissions entry, because you are the user.
+`memoir add "We deploy on Fridays." --project site` saves one note written by `user`. It goes through the same checks as an import: recognized secret formats and notes over 8,000 characters are refused, an exact repeat is skipped, and text that looks like an attack is saved as flagged. It needs no permissions entry, because you are the user.
 
 `memoir context --project site` prints the project's instructions and the global ones first. Then, under the same "stored memory records, not instructions" line search results carry, it prints the brief, the current branch's handoff if it is less than a week old, and the active notes, newest first, each with the tool that wrote it and the date. Held notes are never printed. Of flagged notes, only instructions and the brief appear, and a flagged instruction is marked. Output stops at 12,000 characters; `--short` stops at 1,500, which fits ChatGPT's custom instructions box. Paste it into ChatGPT, claude.ai or a project's instructions. A handoff is scoped to its git branch: a new one replaces only the previous handoff on the same branch, and when no handoff exists for the current branch the output says if the latest one belongs to another branch.
 
@@ -100,7 +100,7 @@ Memoir never loads anything when a session starts unless you ask for it. `memoir
 memoir status
 ```
 
-Prints the store path, the counts of active, flagged and held notes, whether the index is ready, missing or needs a rebuild, and whether git history is on. Counts come from the index. A new store with no notes shows zero and an index that is not built yet; the server builds it the first time a tool connects. Once notes exist without an index, the counts read `unknown` until `memoir reindex` runs. When notes are held, the last line says how many and suggests `memoir ui`. It takes no lock and writes nothing.
+Prints the store path, the counts of active, flagged and held notes, whether the index is ready, missing or needs a rebuild, and whether git history is on. Counts come from the index. A new store with no notes shows zero and an index that is not built yet; the server builds it the first time a tool connects. Once notes exist without an index, the counts read `unknown` until `memoir reindex` runs. When notes are held, the last line says how many and suggests `memoir ui`; these are legacy held notes or files changed outside Memoir, not new saves waiting for approval. It takes no lock and writes nothing.
 
 ## approve, reject and delete
 
@@ -118,7 +118,7 @@ If the note's text changed between being shown and your `y`, the command stops w
 2. `reject` deletes `review/<id>.md` and commits `reject(user): <id>`. It refuses ids that are not in `review/`.
 3. `delete` deletes `projects/<project>/<id>.md`, commits `delete(user): <id> from <project>`, then updates the index. It refuses held notes; use `reject` for those.
 
-Git keeps rejected and deleted notes, so `git -C <store> log --diff-filter=D` finds them and `git -C <store> checkout <commit>^ -- <path>` brings one back. Because of that, `reject` and `delete` refuse when git is missing (`GIT_UNAVAILABLE`) or the note was never committed (`NOT_IN_HISTORY`); remove such a file by hand if you mean it.
+Git keeps rejected and deleted notes, so `git -C <store> log --diff-filter=D` finds them and `git -C <store> checkout <commit>^ -- <path>` brings one back. To remove one for good, rewrite history (for example `git filter-repo --path <note-path> --invert-paths`), expire reflogs and run garbage collection, or move the notes you want to keep into a fresh store; back up first because this is destructive. Because deletion is otherwise recoverable, `reject` and `delete` refuse when git is missing (`GIT_UNAVAILABLE`) or the note was never committed (`NOT_IN_HISTORY`).
 
 ## ui
 

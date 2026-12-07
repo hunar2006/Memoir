@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- README, setup output and docs now state plainly where notes live, what connected apps may do with them, the measured secret-detection miss rate, git's optional role, and how deleted notes remain in history.
 - Handoffs are scoped by git branch: a new handoff replaces only the previous one on the same branch, and readers say when the latest handoff belongs to another branch.
 ## 0.2.2 (2026-12-06)
 
