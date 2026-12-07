@@ -82,7 +82,7 @@ An agent can add one by saving a note tagged `instruction` when you ask; it appl
 
 ## link
 
-Agents in a code repo can leave out `project`: Memoir uses the repo's folder name as the project (from `CLAUDE_PROJECT_DIR`, which Claude Code sets, `MEMOIR_PROJECT_DIR` if you set it, or the folder the server runs in). Subfolders and worktrees share the repo's project. `memoir link fec` inside a repo uses `fec` instead; `memoir link` alone shows what a folder gets and why; `memoir link --remove` drops the link. Links live in `links.yaml` in your store, never in the repo, so a cloned repo can't steer your notes.
+Agents in a code repo can leave out `project`: Memoir detects the repository from `CLAUDE_PROJECT_DIR` (which Claude Code sets), `MEMOIR_PROJECT_DIR` if you set it, or the folder the server runs in. It uses the repo's first remote URL as its stable identity, or the repo path when there is no remote, and remembers the identity in `project-identities.yaml`; two unrelated repos named `api` therefore do not share notes. Subfolders and valid linked worktrees share the repo's project. `memoir link fec` inside a repo uses `fec` instead; `memoir link` alone shows what a folder gets and why; `memoir link --remove` drops the link. Links live in `links.yaml` in your store, never in the repo, so a cloned repo can't steer your notes.
 
 ## export and import repo
 

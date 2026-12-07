@@ -14,7 +14,7 @@ Treat a request as explicit when the user names Memoir or asks for memory in wor
 ## Pick the project
 
 1. Use the project name the user gives.
-2. In a code repo, `project` can be left out: Memoir works it out from the folder.
+2. In a code repo, `project` can be left out: Memoir works it out from the repo's first remote URL, or its path when there is no remote.
 3. Otherwise ask. Personal facts that belong to no project go in `global`.
 
 ## Writing

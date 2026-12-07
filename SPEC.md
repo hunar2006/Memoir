@@ -66,6 +66,7 @@ evals/            evaluation set, Supervisor only (docs/evals/README.md)
   .gitignore                ignores .index/ and .write.lock
   .gitattributes            * text=auto eol=lf
   permissions.yaml          per client access (section 6), edited by the user only
+  project-identities.yaml   stable git remote or path identity to project slug (D-86)
   approvals.yaml            memories released from review by `memoir approve` (section 9.6)
   projects/
     <project>/
@@ -84,6 +85,10 @@ evals/            evaluation set, Supervisor only (docs/evals/README.md)
 5. Write lock: exclusive create of `.write.lock` holding pid and timestamp; held for write, commit and index update. Proposed defaults: wait up to 5 s, treat a lock older than 30 s as stale. On timeout return `LOCK_TIMEOUT`.
 6. File writes are atomic: write `<id>.md.tmp` in the same folder, then rename.
 7. Keep the store (`MEMOIR_HOME`, or the default folder) outside any folder a coding agent works in, such as a repo opened in Claude Code, Cursor or Codex. An agent with file access there can write memory files directly instead of calling `save_memory`. Those files still go through the section 10.1 checks, but their writer is recorded as `external`, because the server cannot tell who wrote them (D-29). The setup guides repeat this warning.
+
+## 3.1 Project detection
+
+Automatic project detection uses a stable identity rather than only the folder name: the repository's first remote URL when one exists, otherwise the resolved git root path. The first use stores the identity-to-slug mapping in `project-identities.yaml`; same-named unrelated repositories receive distinct slugs rather than sharing notes. A valid linked git worktree resolves to its main checkout, while submodules and malformed `.git` files keep the nearest-folder behavior. When explicit and stored identities conflict, nothing is detected automatically and the user is told to run `memoir link`.
 
 ## 4. Memory file format
 
