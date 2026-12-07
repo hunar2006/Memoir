@@ -1615,6 +1615,45 @@ export class MemoryIndex {
   }
 
   /**
+   * Direct in-memory upsert for a brand-new note just written and verified by
+   * `save_memory`. Avoids re-listing project directories, re-reading disk bytes,
+   * and re-running `scoreMemory` on the save hot path while writing the exact
+   * same `memories`, `memories_fts`, `memory_supersedes`, and `fts_scopes` rows
+   * that `addMemory` and `rebuild` produce.
+   */
+  upsertMemoryRecord(record: ScannedMemoryRecord): IndexedMemory {
+    try {
+      const db = this.requireWritableDb();
+      if (
+        validateSlug(record.project) !== null ||
+        validateId(record.id) !== null
+      ) {
+        throw new IndexError(INDEX_ERROR_CODES.INVALID_RECORD);
+      }
+      retrySqliteLocked(this.config.busyTimeoutMs, () =>
+        runWriteTransaction(db, () => {
+          upsertSingleRecordInTransaction(db, record);
+          syncPersistentScopesAfterWrite(db);
+          refreshMetaStats(db, { bumpGeneration: true });
+        }),
+      );
+      return {
+        id: record.id,
+        project: record.project,
+        tags: record.tags,
+        writer: record.writer,
+        created: record.created,
+        status: record.status,
+        flags: record.flags,
+        content: record.content,
+      };
+    } catch (error) {
+      if (this.closed) throw new IndexError(INDEX_ERROR_CODES.INDEX_CLOSED);
+      throw toIndexError(error);
+    }
+  }
+
+  /**
    * Lazily builds a persistent contentless FTS5 table for a multi-project
    * scope when it has at least 256 notes and is a strict subset of the store.
    */

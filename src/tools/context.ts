@@ -1,7 +1,12 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
-import { createStoreGit, type StoreGit } from "../git/index.js";
+import {
+  BackgroundGitCommitter,
+  createStoreGit,
+  isBackgroundGitEnabled,
+  type StoreGit,
+} from "../git/index.js";
 import {
   indexDir,
   indexFilePath,
@@ -131,26 +136,40 @@ async function indexIdentity(storePath: string): Promise<string | null> {
   }
 }
 
+export interface ToolContextOptions {
+  /** Override `MEMOIR_BACKGROUND_GIT` for this context (D-93). */
+  readonly backgroundGit?: boolean;
+}
+
 export class ToolContext {
   private index: MemoryIndex | null = null;
   private identity: string | null = null;
   private pending: Promise<unknown> = Promise.resolve();
   private stopped = false;
   private readonly cursorKey: Buffer = randomBytes(32);
+  private readonly backgroundGitOverride: boolean | undefined;
   readonly storePath: string;
   readonly safety: SaveSafetyConfig;
   readonly git: StoreGit;
+  readonly gitJournal: BackgroundGitCommitter;
   readonly permissions: PermissionsLoader;
 
   constructor(
     storePath: string,
     safety: SaveSafetyConfig = PACKAGE_SAFETY_CONFIG,
     git: StoreGit = createStoreGit(),
+    options?: ToolContextOptions,
   ) {
     this.storePath = storePath;
     this.safety = safety;
     this.git = git;
+    this.backgroundGitOverride = options?.backgroundGit;
+    this.gitJournal = new BackgroundGitCommitter(storePath);
     this.permissions = new PermissionsLoader(storePath);
+  }
+
+  get backgroundGitEnabled(): boolean {
+    return isBackgroundGitEnabled(this.backgroundGitOverride);
   }
 
   async loadClientPermission(client: string): Promise<ClientPermission> {
@@ -231,6 +250,7 @@ export class ToolContext {
   async close(): Promise<void> {
     this.stopped = true;
     await this.pending;
+    await this.gitJournal.close();
     this.invalidateIndex();
   }
 

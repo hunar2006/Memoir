@@ -4,14 +4,46 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-  LOCK_DEFAULTS,
-  LOCK_FILE_NAME,
-  LockLostError,
-  LockTimeoutError,
-  type WriteLock,
-  type WriteLockOptions,
-} from "./lock.js";
+import type { WriteLock, WriteLockOptions } from "./lock.js";
+
+const LOCK_FILE_NAME = ".write.lock";
+const DEFAULT_WAIT_TIMEOUT_MS = 5_000;
+const LEGACY_STALE_MS = 30_000;
+
+interface LockErrorConstructors {
+  readonly LockTimeoutError: new (waitTimeoutMs: number) => Error;
+  readonly LockLostError: new () => Error;
+}
+
+let cachedLockErrors: LockErrorConstructors | undefined;
+
+async function loadLockErrors(): Promise<LockErrorConstructors> {
+  if (cachedLockErrors !== undefined) return cachedLockErrors;
+  try {
+    const mod = await import("./lock.js");
+    cachedLockErrors = {
+      LockTimeoutError: mod.LockTimeoutError,
+      LockLostError: mod.LockLostError,
+    };
+    return cachedLockErrors;
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === "ERR_MODULE_NOT_FOUND" &&
+      import.meta.url.endsWith(".ts")
+    ) {
+      const mod = (await import("./lock.ts" as string)) as LockErrorConstructors;
+      cachedLockErrors = {
+        LockTimeoutError: mod.LockTimeoutError,
+        LockLostError: mod.LockLostError,
+      };
+      return cachedLockErrors;
+    }
+    throw error;
+  }
+}
 
 export const OS_LOCK_DIR_NAME = ".lock";
 export const OS_WRITE_LOCK_DB_NAME = "write.sqlite";
@@ -20,7 +52,6 @@ export const OS_LOCK_SENTINEL_TAG = "os-v1";
 const SENTINEL_FRESH_MS = 10_000;
 const SENTINEL_ASSERT_REFRESH_MS = 20_000;
 const SENTINEL_IDLE_REMOVE_MS = 2_000;
-const LEGACY_STALE_MS = LOCK_DEFAULTS.staleThresholdMs;
 const RETRY_BASE_MS = 3;
 const RETRY_MAX_MS = 18;
 const SQLITE_BUSY = 5;
@@ -35,6 +66,7 @@ interface LockConnection {
   dev: bigint;
   ino: bigint;
   queue: Promise<void>;
+  waiters: number;
   held: boolean;
   sentinelRefreshedAt: number;
   idleTimer: NodeJS.Timeout | undefined;
@@ -133,6 +165,7 @@ function getOrOpenConnection(realStore: string): LockConnection {
     dev,
     ino,
     queue: Promise.resolve(),
+    waiters: 0,
     held: false,
     sentinelRefreshedAt: 0,
     idleTimer: undefined,
@@ -366,7 +399,8 @@ export async function withOsWriteLock<T>(
   callback: (lock: WriteLock) => Promise<T> | T,
   options: OsWriteLockOptions = {},
 ): Promise<T> {
-  const waitTimeoutMs = options.waitTimeoutMs ?? LOCK_DEFAULTS.waitTimeoutMs;
+  const { LockTimeoutError, LockLostError } = await loadLockErrors();
+  const waitTimeoutMs = options.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
   const staleThresholdMs = options.staleThresholdMs ?? LEGACY_STALE_MS;
   if (
     !Number.isFinite(waitTimeoutMs) ||
@@ -383,6 +417,7 @@ export async function withOsWriteLock<T>(
   const lockPath = path.join(realStore, LOCK_FILE_NAME);
   const deadline = performance.now() + waitTimeoutMs;
   const conn = getOrOpenConnection(realStore);
+  conn.waiters += 1;
 
   // In-process FIFO queue so same-process concurrent callers never spin.
   let releaseQueue!: () => void;
@@ -408,7 +443,20 @@ export async function withOsWriteLock<T>(
   }
   if (queueTimedOut) {
     // Wait for previous to finish before releasing our placeholder so FIFO order stays intact.
-    void previous.finally(() => releaseQueue());
+    void previous.finally(() => {
+      conn.waiters -= 1;
+      if (conn.waiters === 0 && !conn.held) {
+        if (conn.idleTimer !== undefined) {
+          clearTimeout(conn.idleTimer);
+          conn.idleTimer = undefined;
+        }
+        closeDbQuietly(conn.db);
+        if (connections.get(realStore) === conn) {
+          connections.delete(realStore);
+        }
+      }
+      releaseQueue();
+    });
     throw new LockTimeoutError(waitTimeoutMs);
   }
 
@@ -497,7 +545,21 @@ export async function withOsWriteLock<T>(
       released = true;
     }
   } finally {
+    conn.waiters -= 1;
+    const drainNow = conn.waiters === 0;
     if (acquired) {
+      if (drainNow) {
+        // Remove our os-v1 sentinel while still holding the SQLite exclusive lock
+        // so idle stores stay clean and Windows callers can remove temp dirs immediately.
+        const inspected = inspectSentinelSync(lockPath);
+        if (inspected !== "missing" && inspected.kind === "os-v1") {
+          try {
+            fsSync.unlinkSync(lockPath);
+          } catch {
+            // Ignore transient unlink failure; next acquirer re-verifies.
+          }
+        }
+      }
       conn.held = false;
       try {
         conn.db.exec("ROLLBACK");
@@ -505,8 +567,18 @@ export async function withOsWriteLock<T>(
         // If the connection broke, reopen cleanly on next acquire.
         closeDbQuietly(conn.db);
       }
-      if ((options.sentinelIdleMs ?? SENTINEL_IDLE_REMOVE_MS) > 0) {
+      if (!drainNow && (options.sentinelIdleMs ?? SENTINEL_IDLE_REMOVE_MS) > 0) {
         scheduleIdleSentinelCleanup(conn);
+      }
+    }
+    if (drainNow && !conn.held) {
+      if (conn.idleTimer !== undefined) {
+        clearTimeout(conn.idleTimer);
+        conn.idleTimer = undefined;
+      }
+      closeDbQuietly(conn.db);
+      if (connections.get(realStore) === conn) {
+        connections.delete(realStore);
       }
     }
     releaseQueue();

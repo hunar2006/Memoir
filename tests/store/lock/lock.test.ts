@@ -23,6 +23,7 @@ function spawnWorker(args: string[]): ChildProcessWithoutNullStreams {
     process.execPath,
     ["--experimental-strip-types", WORKER_SCRIPT, ...args],
     {
+      env: { ...process.env, MEMOIR_LEGACY_LOCK: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
@@ -195,10 +196,12 @@ describe("store write lock", () => {
   let storeDir = "";
 
   beforeEach(async () => {
+    vi.stubEnv("MEMOIR_LEGACY_LOCK", "1");
     storeDir = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-lock-test-"));
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     if (storeDir) {
       await fs.rm(storeDir, {

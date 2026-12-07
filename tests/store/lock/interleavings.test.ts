@@ -60,12 +60,14 @@ describe("write lock interleavings", () => {
   let lock: string;
   let guard: string;
   beforeEach(async () => {
+    vi.stubEnv("MEMOIR_LEGACY_LOCK", "1");
     store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-lock-race-"));
     lock = path.join(store, LOCK_FILE_NAME);
     guard = path.join(store, LOCK_RECOVERY_GUARD_NAME);
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
     vi.restoreAllMocks();
     await fs.rm(store, {

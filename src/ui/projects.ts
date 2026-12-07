@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { flushGitJournalIfPresent } from "../git/index.js";
 import { promisify } from "node:util";
 import {
   CONTEXT_FULL_LIMIT,
@@ -243,6 +244,8 @@ export async function activity(
   store: string,
   page: Page = {},
 ): Promise<ActivityRow[]> {
+  // D-93: best-effort flush so recent background-git saves appear in Activity.
+  await flushGitJournalIfPresent(store).catch(() => {});
   // Paged callers pass limit + 1 to learn whether another page exists.
   const count = page.limit ?? 60;
   try {

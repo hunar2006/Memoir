@@ -187,10 +187,53 @@ function parseRecord(
 }
 
 /**
+ * Acquires the store write lock. Uses the OS-backed SQLite lock (D-92) by
+ * default for immediate kernel release on process death, or falls back to the
+ * legacy `.write.lock` guard protocol when `MEMOIR_LEGACY_LOCK=1`.
+ */
+async function loadOsLock(): Promise<{
+  withOsWriteLock: typeof import("./os-lock.js").withOsWriteLock;
+}> {
+  try {
+    return await import("./os-lock.js");
+  } catch (error) {
+    // Allow direct `node --experimental-strip-types` workers without a `.js`->`.ts` loader.
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === "ERR_MODULE_NOT_FOUND" &&
+      import.meta.url.endsWith(".ts")
+    ) {
+      return (await import("./os-lock.ts" as string)) as {
+        withOsWriteLock: typeof import("./os-lock.js").withOsWriteLock;
+      };
+    }
+    throw error;
+  }
+}
+
+export async function withWriteLock<T>(
+  storePath: string,
+  callback: (lock: WriteLock) => Promise<T> | T,
+  options: WriteLockOptions = {},
+): Promise<T> {
+  if (process.env.MEMOIR_LEGACY_LOCK === "1") {
+    return withLegacyWriteLock(storePath, callback, options);
+  }
+  const { withOsWriteLock } = await loadOsLock();
+  return withOsWriteLock(storePath, callback, {
+    waitTimeoutMs: options.waitTimeoutMs,
+    staleThresholdMs: options.staleThresholdMs,
+  });
+}
+
+/**
+ * Legacy v0.2.3 directory-guard lock (`MEMOIR_LEGACY_LOCK=1`).
  * Holds .write.lock until callback settlement. All mutations use a short-lived
  * guard whose unique child directory binds renames to that guard generation.
  */
-export async function withWriteLock<T>(
+export async function withLegacyWriteLock<T>(
   storePath: string,
   callback: (lock: WriteLock) => Promise<T> | T,
   options: WriteLockOptions = {},

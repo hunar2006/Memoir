@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import type { StoreGit } from "../git/index.js";
+import { flushGitJournalIfPresent, type StoreGit } from "../git/index.js";
 import { openIndex, rebuildIndex } from "../index/index.js";
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
@@ -177,6 +177,7 @@ export async function runImport(options: ImportRunOptions) {
         index.close();
       }
       if (written.length === 0) return finish("");
+      await flushGitJournalIfPresent(store);
 
       const committed = await options.git.commitImport(store, {
         filePaths: written,

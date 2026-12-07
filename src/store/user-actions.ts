@@ -2,12 +2,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   createStoreGit,
+  flushGitJournalIfPresent,
   GIT_FAILURE_REASONS,
+  hasUncommittedJournalPath,
   type GitCommitResult,
   type StoreGit,
 } from "../git/index.js";
 import { sha256Text } from "../index/hash.js";
-import { rebuildIndex } from "../index/index.js";
+import { memoryRelativePath, rebuildIndex } from "../index/index.js";
 import { approvalsFilePath, recordApproval } from "./approvals.js";
 import { readMemoryFile, writeMemoryFile } from "./files.js";
 import { parseMemory } from "./format.js";
@@ -205,6 +207,7 @@ export async function approveHeld(
   assertId(id);
   const git = gitFor(options);
   return withWriteLock(storePath, async (lock) => {
+    await flushGitJournalIfPresent(storePath);
     const note = await readHeldNote(storePath, id);
     assertSameBody(note, expectedBodySha256);
     const held = note.memory;
@@ -331,6 +334,7 @@ export async function rejectHeld(
   assertId(id);
   const git = gitFor(options);
   return withWriteLock(storePath, async (lock) => {
+    await flushGitJournalIfPresent(storePath);
     const note = await readHeldNote(storePath, id);
     assertSameBody(note, expectedBodySha256);
     const commit = await removeAndCommit(storePath, note, "reject", git, () =>
@@ -351,6 +355,7 @@ export async function confirmInstruction(
   assertId(id);
   const git = gitFor(options);
   return withWriteLock(storePath, async (lock) => {
+    await flushGitJournalIfPresent(storePath);
     const note = await readStoredNote(storePath, id);
     assertSameBody(note, expectedBodySha256);
     const memory = note.memory;
@@ -407,8 +412,18 @@ export async function deleteMemory(
   assertId(id);
   const git = gitFor(options);
   return withWriteLock(storePath, async (lock) => {
+    // D-93: flush any pending background git journal entries first, and refuse
+    // deletion if this note still has an uncommitted journal entry.
+    await flushGitJournalIfPresent(storePath);
     const note = await readStoredNote(storePath, id);
     assertSameBody(note, expectedBodySha256);
+    const relPath = memoryRelativePath(note.memory.project, note.memory.id);
+    if (hasUncommittedJournalPath(storePath, relPath)) {
+      throw new UserActionError(
+        "NOT_IN_HISTORY",
+        "this note still has a pending background git commit that could not be flushed; nothing was removed",
+      );
+    }
     const commit = await removeAndCommit(storePath, note, "delete", git, () =>
       lock.assertHeld(),
     );

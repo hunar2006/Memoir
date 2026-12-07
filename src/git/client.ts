@@ -92,6 +92,10 @@ const INTERNAL_STORE_ROOT_EXCLUSIONS: ReadonlySet<string> = new Set([
   ".git",
   ".index",
   ".write.lock",
+  ".lock",
+  ".journal",
+  ".daemon",
+  ".semantic",
 ]);
 
 const GIT_METADATA_SUBDIRS: readonly string[] = [

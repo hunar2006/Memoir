@@ -56,7 +56,7 @@ try {
     await serve(resolveStorePath());
   } else if (args.length === 1 && command === "reindex") {
     const [
-      { createStoreGit },
+      { createStoreGit, flushGitJournalIfPresent },
       { rebuildIndex },
       { resolveStorePath },
       { withWriteLock },
@@ -75,6 +75,7 @@ try {
     });
     const stats = await withWriteLock(store, async (lock) => {
       await lock.assertHeld();
+      await flushGitJournalIfPresent(store);
       return rebuildIndex(store, {
         git,
         assertWriteLock: () => lock.assertHeld(),

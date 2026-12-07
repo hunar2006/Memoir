@@ -4,7 +4,14 @@ import {
   type GitCommitResult,
   type SaveMemoryStatus,
 } from "../git/index.js";
-import type { MemoryIndex } from "../index/index.js";
+import { sha256Bytes, sha256Text } from "../index/hash.js";
+import { memoryRelativePath, type MemoryIndex } from "../index/index.js";
+import { extractCodeTokens } from "../index/query.js";
+import {
+  bigIntStatMtimeMs,
+  computeRecordRowDigest,
+  type ScannedMemoryRecord,
+} from "../index/scan-core.js";
 import { canReadProject, canWriteProject } from "../permissions/index.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import { MAX_BRIEF_CODE_POINTS } from "../importers/run.js";
@@ -12,9 +19,11 @@ import {
   countCodePoints,
   formatCreated,
   generateId,
+  memoryFilePath,
   projectDir,
   projectsDir,
-  writeMemoryFile,
+  serializeMemory,
+  writeFileAtomic,
   type MemoryFile,
 } from "../store/index.js";
 import { LOCK_TIMEOUT_CODE, withWriteLock } from "../store/lock.js";
@@ -227,32 +236,89 @@ export async function saveMemory(
           ...(status === "active"
             ? {}
             : {
-                flags: [...scored.labels],
+                flags: [...new Set(scored.labels)],
               }),
           ...(supersedes.length > 0 ? { supersedes } : {}),
           ...stamp,
         };
+        const serialized = serializeMemory(memory);
+        const rawBytes = Buffer.from(serialized, "utf8");
+        const relPath = memoryRelativePath(memory.project, memory.id);
+        const filePath = memoryFilePath(
+          context.storePath,
+          memory.project,
+          memory.id,
+        );
+
         await ensureDirectory(projectsDir(context.storePath));
         await ensureDirectory(projectDir(context.storePath, memory.project));
         await lock.assertHeld();
-        const filePath = await writeMemoryFile(context.storePath, memory, {
+
+        const backgroundGit = context.backgroundGitEnabled;
+        if (backgroundGit) {
+          // D-93: record durable intent before writing `<id>.md` on disk.
+          context.gitJournal.enqueueSave({
+            id: memory.id,
+            project: memory.project,
+            relPath,
+            writer: memory.writer,
+            status: memory.status,
+            flags: memory.flags,
+            fileBytes: rawBytes,
+          });
+        }
+
+        await writeFileAtomic(filePath, rawBytes, {
           beforeRename: () => lock.assertHeld(),
         });
 
-        const committed = await commitWrittenMemory(
-          context,
-          memory,
-          filePath,
-          () => lock.assertHeld(),
-        );
-        const { commit, gitWarning } = committed;
+        let commit: string | undefined;
+        let gitWarning: "GIT_UNAVAILABLE" | undefined;
+        if (!backgroundGit) {
+          const committed = await commitWrittenMemory(
+            context,
+            memory,
+            filePath,
+            () => lock.assertHeld(),
+          );
+          commit = committed.commit;
+          gitWarning = committed.gitWarning;
+        }
         written = { memory, commit, gitWarning };
 
         if (!index) {
           return (completed = staleSave(memory, commit, gitWarning));
         }
         await lock.assertHeld();
-        await index.addMemory(memory.project, memory.id);
+        if (typeof index.upsertMemoryRecord === "function") {
+          const writtenStat = await fs.stat(filePath, { bigint: true });
+          const baseRecord: ScannedMemoryRecord = {
+            id: memory.id,
+            project: memory.project,
+            tags: [...memory.tags],
+            writer: memory.writer,
+            created: memory.created,
+            status: memory.status,
+            flags: memory.status === "flagged" ? [...(memory.flags ?? [])] : [],
+            content: memory.body,
+            path: relPath,
+            mtime: bigIntStatMtimeMs(writtenStat),
+            hash: sha256Bytes(rawBytes),
+            bodyHash: sha256Text(memory.body),
+            extra: JSON.stringify({
+              ...(memory.supersedes ? { supersedes: memory.supersedes } : {}),
+              ...(memory.git_branch ? { git_branch: memory.git_branch } : {}),
+              ...(memory.git_commit ? { git_commit: memory.git_commit } : {}),
+            }),
+          };
+          index.upsertMemoryRecord({
+            ...baseRecord,
+            codeTokens: extractCodeTokens(baseRecord.content),
+            rowDigest: computeRecordRowDigest(baseRecord),
+          });
+        } else {
+          await index.addMemory(memory.project, memory.id);
+        }
         return (completed = saveResult(memory, {
           commit,
           warnings: gitWarning ? [gitWarning] : undefined,

@@ -8,7 +8,7 @@ import {
   LOCK_FILE_NAME,
   LockLostError,
   LockTimeoutError,
-  withWriteLock,
+  withLegacyWriteLock,
 } from "../../src/store/lock.js";
 import {
   acquireSingletonLock,
@@ -206,12 +206,12 @@ describe("OS-backed SQLite write lock (D-92)", () => {
     expect(result).toBe("recovered");
   });
 
-  it("causes a legacy v0.2.3 withWriteLock to fail safe while os-v1 sentinel is fresh", async () => {
+  it("causes a legacy v0.2.3 withLegacyWriteLock to fail safe while os-v1 sentinel is fresh", async () => {
     await withOsWriteLock(
       store,
       async () => {
         await expect(
-          withWriteLock(store, () => "should-not-enter", {
+          withLegacyWriteLock(store, () => "should-not-enter", {
             waitTimeoutMs: 120,
             staleThresholdMs: 30_000,
           }),

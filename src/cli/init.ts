@@ -29,7 +29,8 @@ function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-export const GITIGNORE_CONTENT = ".index/\n.write.lock\n";
+export const GITIGNORE_CONTENT =
+  ".index/\n.write.lock\n.lock/\n.journal/\n.daemon/\n.semantic/\n";
 export const GITATTRIBUTES_CONTENT = "* text=auto eol=lf\n";
 
 export interface OutputStream {
@@ -140,11 +141,16 @@ const STORE_ENTRY_NAMES = new Set([
   ".gitignore",
   ".gitattributes",
   ".index",
+  ".lock",
+  ".journal",
+  ".daemon",
+  ".semantic",
   "projects",
   "review",
   "permissions.yaml",
   "approvals.yaml",
   "links.yaml",
+  "project-identities.yaml",
   ".DS_Store",
   "desktop.ini",
   "Thumbs.db",

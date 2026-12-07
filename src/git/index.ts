@@ -1,4 +1,26 @@
 export {
+  BackgroundGitCommitter,
+  flushGitJournalIfPresent,
+  hasUncommittedJournalPath,
+  isBackgroundGitEnabled,
+  type BackgroundGitCommitterOptions,
+} from "./background.js";
+export {
+  GIT_JOURNAL_DB_NAME,
+  GIT_JOURNAL_DIR_NAME,
+  GIT_LOCK_DB_NAME,
+  type GitJournal,
+  computeGitBlobOid,
+  journalDbPath,
+  openGitJournal,
+  type EnqueueSaveInput,
+  type GitObjectFormat,
+  type JournalEntryState,
+  type JournalFlushOptions,
+  type JournalFlushResult,
+  type JournalRow,
+} from "./journal.js";
+export {
   StoreGit,
   createGitProcessState,
   createStoreGit,

@@ -91,7 +91,77 @@ type Identity = {
 type RemoteLookup =
   { readonly ok: true; readonly url: string | null } | { readonly ok: false };
 
+async function resolveGitCommonDir(root: string): Promise<string | null> {
+  const dotGit = path.join(root, ".git");
+  const stat = await fs.lstat(dotGit).catch(() => null);
+  if (!stat) return null;
+  if (stat.isDirectory()) return dotGit;
+  if (!stat.isFile()) return null;
+  const text = await fs.readFile(dotGit, "utf8").catch(() => "");
+  const match = /^gitdir:\s*(.+?)\s*$/mu.exec(text);
+  if (!match) return null;
+  const gitdir = path.resolve(root, match[1]!);
+  const commonText = await fs
+    .readFile(path.join(gitdir, "commondir"), "utf8")
+    .catch(() => null);
+  return commonText !== null ? path.resolve(gitdir, commonText.trim()) : gitdir;
+}
+
+/**
+ * Fast-path direct `.git/config` remote lookup (avoids spawning two `git`
+ * processes per save). Returns `null` when config is missing, complex
+ * (`include`, `includeIf`, `insteadOf`), or ambiguous so caller falls back to git.
+ */
+async function readFirstRemoteUrlFast(
+  root: string,
+): Promise<RemoteLookup | null> {
+  const commonDir = await resolveGitCommonDir(root);
+  if (!commonDir) return { ok: true, url: null };
+  const configText = await fs
+    .readFile(path.join(commonDir, "config"), "utf8")
+    .catch(() => null);
+  if (configText === null) return null;
+  if (
+    /^\s*\[include(?:if)?[\s\]]/imu.test(configText) ||
+    /insteadof/iu.test(configText)
+  ) {
+    return null;
+  }
+  let inRemote = false;
+  let firstUrl: string | null = null;
+  let sawRemoteSection = false;
+  for (const rawLine of configText.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    if (line.startsWith("[")) {
+      if (inRemote && firstUrl !== null) break;
+      inRemote = /^\[remote\s+"[^"]+"\]$/iu.test(line);
+      if (inRemote) sawRemoteSection = true;
+      continue;
+    }
+    if (!inRemote) continue;
+    const eq = line.indexOf("=");
+    if (eq === -1) continue;
+    const keyName = line.slice(0, eq).trim().toLowerCase();
+    if (keyName === "url") {
+      const value = line
+        .slice(eq + 1)
+        .replace(/\s+[#;].*$/u, "")
+        .trim();
+      if (value !== "" && !value.includes('"') && !value.includes("\\")) {
+        firstUrl = value;
+        break;
+      }
+      return null;
+    }
+  }
+  if (!sawRemoteSection) return { ok: true, url: null };
+  return firstUrl !== null ? { ok: true, url: firstUrl } : null;
+}
+
 async function firstRemoteUrl(root: string): Promise<RemoteLookup> {
+  const fast = await readFirstRemoteUrlFast(root);
+  if (fast !== null) return fast;
   const opts = { timeout: 5_000, windowsHide: true };
   try {
     const remotes = await runGit("git", ["-C", root, "remote"], opts);

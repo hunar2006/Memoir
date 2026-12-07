@@ -400,7 +400,7 @@ describe("MCP stdio", () => {
       await rebuildIndex(store, { logger: () => {} });
       const rpc = await server("workbench");
       try {
-        acl("/deny", ":(AD)");
+        acl("/deny", ":(W)");
         expect(success(await rpc.call("list_memories")).projects).toEqual([
           "orchard",
         ]);
@@ -764,6 +764,7 @@ describe("Index and lock lifecycle", () => {
   }, 40_000);
 
   it("preserves a completed save if releasing the write lock fails", async () => {
+    vi.stubEnv("MEMOIR_LEGACY_LOCK", "1");
     const context = new ToolContext(store);
     await context.start();
     const rename = fs.rename;
@@ -792,6 +793,7 @@ describe("Index and lock lifecycle", () => {
       ).toMatchObject({ id: saved.structuredContent.id });
       expect(stderr.mock.calls).toEqual([["[memoir] LOCK_RELEASE_FAILED\n"]]);
     } finally {
+      vi.unstubAllEnvs();
       stderr.mockRestore();
       release.mockRestore();
       await context.close();
