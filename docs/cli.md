@@ -190,13 +190,15 @@ memoir ui --no-open   # print the link, open nothing
 
 Starts a small web server on `127.0.0.1` (your machine only, a random port) and opens the page. On Windows it opens an Edge app window with its own profile, so browser extensions cannot read the page; if Edge is missing it uses your default browser. It always prints the link. The link holds a one time key: the page swaps it for a session when it loads, so opening the same link again shows "This link was already used." Run `memoir ui` again for a new one.
 
-The page has five views:
+The page has seven views:
 
-1. **Review** opens first when anything is held. Saves are never held now (D-84); this only covers notes held before and notes edited by hand outside Memoir. It shows each held note's full text in a framed box, with hidden characters shown as visible chips, why it was held, and where it would go. "As a model will see it" shows the exact text a tool would get back after you approve it.
+1. **Review** opens first when anything is held. Saves are never held now (D-84); this only covers notes held before and notes edited by hand outside Memoir. It shows each held note's full text in a framed box, with hidden characters shown as visible chips, why it was held, and where it would go. "As a model will see it" shows the exact text a tool would get back after you approve it. Skipping-file scans run on demand from the "Scan for skipped files" button.
 2. **Memories** lists active and flagged notes with search and filters. You can edit a note (the new text is saved as a note by `user` that replaces it; the old file never changes), pin it as the project's brief, or delete it. Held notes never appear here.
 3. **Projects** lists each project with its brief, counts, writers and last write. From a project you can add a note or an instruction, copy its context (the same text `memoir context` prints, or the short version) and jump to its notes or instructions.
-4. **Activity** lists every save, approval and deletion, newest first, from the store's git history. It needs git.
-5. **Tools** shows each client in `permissions.yaml` and what it may do. It is read only; edit the file to change access.
+4. **Timeline** shows a read-only chronological stream across projects, branches, and writers with keyset pagination.
+5. **Quality** shows read-only suggestions for near-duplicates, contradictions, stale handoffs, and outdated briefs. Nothing is changed automatically.
+6. **Activity** lists every save, approval and deletion, newest first, from the store's git history. It needs git.
+7. **Tools** shows each client in `permissions.yaml` and what it may do. It is read only; edit the file to change access.
 
 Approve, reject and delete in the page use the same code, write lock and commits as the commands above. The click on the dialog's button is the confirmation, so there is no `y` to type. That means a program on your machine that can start `memoir ui` can also click, just as one that can fake a terminal can type `y`. Edit, pin and add save as `user` through the same checks as `memoir add`. If the note changed after the page showed it, the action stops and changes nothing.
 
