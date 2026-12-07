@@ -24,6 +24,9 @@ export interface ImportItem {
   readonly tags?: readonly string[];
   /** D-78: ids this note replaces; the caller checks they are in the project. */
   readonly supersedes?: readonly string[];
+  /** D-79: the project folder's git state, when the caller knows it. */
+  readonly git_branch?: string;
+  readonly git_commit?: string;
 }
 
 /** D-76: a project brief is short enough to load into every session. */
@@ -159,6 +162,8 @@ export async function runImport(options: ImportRunOptions) {
             status: p.tier,
             body: p.body,
             ...(p.tier === "active" ? {} : { flags: [...p.labels] }),
+            ...(p.item.git_branch ? { git_branch: p.item.git_branch } : {}),
+            ...(p.item.git_commit ? { git_commit: p.item.git_commit } : {}),
           };
           await fs.mkdir(projectDir(store, project), { recursive: true });
           await lock.assertHeld();
