@@ -2,7 +2,7 @@
 
 Stop in one AI tool and keep going in another. Ask Claude Code to save a handoff, then tell Cursor to continue: Memoir gives Cursor the handoff for the same git branch, plus the project rules and brief it may read. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app share one memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Status:** 0.2.2. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
+**Status:** 0.2.3. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
 
 ## What it does
 
@@ -31,11 +31,11 @@ Results come back wrapped as stored data, with the writer and safety status on e
 
 ## Using it across tools
 
-Memoir does nothing on its own. An agent reads or writes it only when you ask, in plain words: "use Memoir, read the fec project", "check Memoir for how we deploy", "save this to Memoir". The server tells each tool exactly that when it connects (the text below), and `memoir setup` installs a Memoir skill for Claude Code, Codex and Cursor that explains how. In the Claude desktop app, add the skill folder setup prints.
+Memoir never saves on its own, and agents read it when you ask, in plain words: "use Memoir, read the fec project", "check Memoir for how we deploy", "save this to Memoir". The server tells each tool exactly that when it connects (the text below), and `memoir setup` installs a Memoir skill for Claude Code, Codex and Cursor that explains how. In the Claude desktop app, add the skill folder setup prints. One exception, which setup asks about and turns on by default: in Claude Code, Cursor and Codex, a new session in a project folder starts with a short block of that project's rules, brief and the handoff for the current branch, within what that tool may read (`memoir setup --no-session-start` turns it off).
 
-Memoir keeps two kinds of things apart. Memories are what happened (facts, decisions, context), saved by any tool when you ask. Instructions are rules you want agents to follow ("use pnpm", "no hyphens in drafts"), for one project or every project. You add them with `memoir instruct` or the UI, or ask an agent to save one, and agents get them in their own list.
+Memoir keeps two kinds of things apart. Memories are what happened (facts, decisions, context), saved by any tool when you ask. Instructions are rules you want agents to follow ("use pnpm", "no hyphens in drafts"), for one project or every project. You add them with `memoir instruct` or the UI. When an agent saves one, it is kept as a suggestion, not a rule, until you click "Make it a rule" in the UI.
 
-In a code repo you don't need to name the project: Memoir works it out from the folder (`memoir link <name>` picks a different name). Each project can have a brief, a short summary agents get first when they read it (`memoir brief`).
+In a code repo you don't need to name the project: Memoir works it out from the repo itself (its remote, or its path), so two unrelated repos with the same folder name never share a project and worktrees join their main repo (`memoir link <name>` picks a different name). Each project can have a brief, a short summary agents get first when they read it (`memoir brief`).
 
 Tools that can't run Memoir, such as ChatGPT and claude.ai in a browser, still share it by copy and paste:
 
