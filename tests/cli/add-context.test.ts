@@ -129,6 +129,26 @@ describe("memoir context", { timeout: 30_000 }, () => {
     expect((await context(["--project", "Bad Name"])).code).toBe(1);
   });
 
+  it("says when the only handoff is from another branch", () => {
+    const text = formatContext(
+      "fec",
+      {
+        handoff: {
+          content: "Continue the release from main.",
+          writer: "codex",
+          created: "2026-12-07T10:00:00Z",
+          git_branch: "main",
+        },
+        handoffOtherBranch: true,
+        notes: [],
+      },
+      CONTEXT_SHORT_LIMIT,
+      Date.parse("2026-12-07T12:00:00Z"),
+    );
+    expect(text).toContain("No handoff for the current branch");
+    expect(text).toContain("branch main");
+  });
+
   it("stays inside the limit and counts what it left out", () => {
     const notes = Array.from({ length: 40 }, (_, i) => ({
       content: `Fact number ${i} about the project, long enough to take some room.`,

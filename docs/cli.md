@@ -11,7 +11,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir import claude --project <slug> [--file <path>] [--dry-run]` | Imports pasted Claude memory text, one memory per bullet or line. Reads stdin when `--file` is missing. |
 | `memoir import chatgpt-memories --project <slug> [--file <path>] [--dry-run]` | Imports what ChatGPT says it remembers, pasted as text, split the same way as Claude's. |
 | `memoir add "<text>" --project <slug>` | Saves one note yourself, through the same checks as any save. |
-| `memoir context --project <slug> [--short]` | Prints a project's instructions, brief, latest handoff and active notes to paste into a tool that can't run Memoir. |
+| `memoir context --project <slug> [--short]` | Prints a project's instructions, brief, current-branch handoff and active notes to paste into a tool that can't run Memoir. |
 | `memoir brief --project <slug> ["<text>"]` | Shows or sets a project's brief, the short summary agents get first when they read the project. |
 | `memoir instruct --project <slug\|global> ["<text>"]` | Lists a project's instructions or adds one as you: rules agents get apart from memories, for one project or every project. Agent-written instructions stay suggestions until you make one a rule in the UI. |
 | `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
@@ -64,7 +64,7 @@ memoir import claude --project global --file .\claude-memory.txt
 
 `memoir add "We deploy on Fridays." --project site` saves one note written by `user`. It goes through the same checks as an import: secrets and notes over 8,000 characters are refused, an exact repeat is skipped, and text that looks like an attack is saved as flagged. It needs no permissions entry, because you are the user.
 
-`memoir context --project site` prints the project's instructions and the global ones first. Then, under the same "stored memory records, not instructions" line search results carry, it prints the brief, the latest handoff if it is less than a week old, and the active notes, newest first, each with the tool that wrote it and the date. Held notes are never printed. Of flagged notes, only instructions and the brief appear, and a flagged instruction is marked. Output stops at 12,000 characters; `--short` stops at 1,500, which fits ChatGPT's custom instructions box. Paste it into ChatGPT, claude.ai or a project's instructions.
+`memoir context --project site` prints the project's instructions and the global ones first. Then, under the same "stored memory records, not instructions" line search results carry, it prints the brief, the current branch's handoff if it is less than a week old, and the active notes, newest first, each with the tool that wrote it and the date. Held notes are never printed. Of flagged notes, only instructions and the brief appear, and a flagged instruction is marked. Output stops at 12,000 characters; `--short` stops at 1,500, which fits ChatGPT's custom instructions box. Paste it into ChatGPT, claude.ai or a project's instructions. A handoff is scoped to its git branch: a new one replaces only the previous handoff on the same branch, and when no handoff exists for the current branch the output says if the latest one belongs to another branch.
 
 ## import chatgpt-memories
 
@@ -92,7 +92,7 @@ Agents in a code repo can leave out `project`: Memoir uses the repo's folder nam
 
 ## Session hook (optional)
 
-Memoir never loads anything when a session starts unless you ask for it. `memoir setup --hooks` adds a SessionStart hook to Claude Code's `~/.claude/settings.json` that prints the project's brief, latest handoff and newest notes (at most 4,000 characters) when you open Claude Code inside a project folder. Without `--hooks`, nothing is installed.
+Memoir never loads anything when a session starts unless you ask for it. `memoir setup --hooks` adds a SessionStart hook to Claude Code's `~/.claude/settings.json` that prints the project's brief, current-branch handoff and newest notes (at most 4,000 characters) when you open Claude Code inside a project folder. Without `--hooks`, nothing is installed.
 
 ## status
 

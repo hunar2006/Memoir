@@ -256,6 +256,20 @@ const GET_PROJECT_OUTPUT_SCHEMA = {
         },
       },
     },
+    handoff: {
+      type: "object" as const,
+      additionalProperties: false,
+      required: ["id", "content", "writer", "created", "status", "other_branch"],
+      properties: {
+        id: { type: "string" },
+        content: { type: "string" },
+        writer: { type: "string" },
+        created: { type: "string" },
+        status: { enum: ["active", "flagged"] },
+        git_branch: { type: "string" },
+        other_branch: { type: "boolean" },
+      },
+    },
     brief: {
       type: "object" as const,
       additionalProperties: false,

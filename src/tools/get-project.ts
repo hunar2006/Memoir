@@ -6,6 +6,8 @@ import {
   MEMORY_NOTICE,
   renderMemoryRecords,
 } from "./render-memory.js";
+import { gitStamp } from "./git-stamp.js";
+import { selectHandoff } from "./handoffs.js";
 import {
   splitInstructions,
   trustedBrief,
@@ -61,6 +63,7 @@ export async function getProject(
   if (!canReadProject(permission, input.project)) {
     throw new ToolError("NOT_FOUND");
   }
+  const stamp = await gitStamp(context.storePath, input.project);
   const result = await context.read((index) => {
     if (index.getProjectSummary(input.project, [input.project]) === null) {
       throw new ToolError("NOT_FOUND");
@@ -72,21 +75,34 @@ export async function getProject(
       input.project,
       canReadProject(permission, "global"),
     );
+    const handoff = selectHandoff(index, input.project, stamp.git_branch);
     const page = index.getProject({
       ...input,
       project: input.project,
       includeSuperseded: input.include_superseded,
       allowedProjects: [input.project],
     });
-    return page && { page, brief, instructions };
+    return page && { page, brief, instructions, handoff };
   });
   if (!result) throw new ToolError("NOT_FOUND");
   const { nextCursor, ...project } = result.page;
-  const { brief, instructions } = result;
+  const { brief, instructions, handoff } = result;
   const instructionText = renderInstructionBlocks(instructions);
-  const text = instructionText
-    ? `${instructionText}\n\n${renderMemoryRecords(project.memories)}`
-    : renderMemoryRecords(project.memories);
+  const handoffText = handoff.handoff
+    ? handoff.otherBranch
+      ? `No handoff for the current branch; the latest handoff is from branch ${handoff.handoff.git_branch ?? "unknown"} (${handoff.handoff.writer}):
+  ${flattenDisplayLine(handoff.handoff.content)}
+
+`
+      : `Current branch handoff (${handoff.handoff.writer}):
+  ${flattenDisplayLine(handoff.handoff.content)}
+
+`
+    : "";
+  const records = renderMemoryRecords(project.memories);
+  const text = `${handoffText}${instructionText ? `${instructionText}
+
+${records}` : records}`;
   return toolSuccess(text, {
     notice: MEMORY_NOTICE,
     ...project,
@@ -111,6 +127,21 @@ export async function getProject(
       ...(note.confirmed_by ? { confirmed_by: note.confirmed_by } : {}),
       ...(note.confirmed_at ? { confirmed_at: note.confirmed_at } : {}),
     })),
+    ...(handoff.handoff
+      ? {
+          handoff: {
+            id: handoff.handoff.id,
+            content: handoff.handoff.content,
+            writer: handoff.handoff.writer,
+            created: handoff.handoff.created,
+            status: handoff.handoff.status,
+            ...(handoff.handoff.git_branch
+              ? { git_branch: handoff.handoff.git_branch }
+              : {}),
+            other_branch: handoff.otherBranch,
+          },
+        }
+      : {}),
     next_cursor: nextCursor,
   });
 }

@@ -113,7 +113,7 @@ Prefers pnpm over npm in every repo.
 
 Body: the memory text after hidden Unicode stripping, CRLF converted to LF. Maximum size: 8,000 characters (D-30), counted in Unicode code points on the `content` argument as received. The limit is checked in code, not in the published schema, and a larger save returns `CONTENT_TOO_LARGE`. The same limit applies to each item in the importers (the item is refused and counted) and to the section 10.1 check (an oversized external file is skipped, logged and left untouched).
 
-Optional fields: `supersedes` (1 to 5 ids of older notes in the same project this note replaces, D-78), and `git_branch` and `git_commit` (the project folder's git state at save time, D-79).
+Optional fields: `supersedes` (1 to 5 ids of older notes in the same project this note replaces, D-78), and `git_branch` and `git_commit` (the project folder's git state at save time, D-79). A new handoff supersedes only a previous handoff with the same branch stamp (D-87).
 
 Notes are never changed in place by the server: a newer note supersedes an older one instead (D-78). The user deletes with `memoir delete` or by hand. Files added or edited outside the server are checked before they are indexed (section 10.1).
 
@@ -305,11 +305,16 @@ Output:
   "writers": ["claude-code", "cursor"],
   "tags": ["preference", "tooling"],
   "memories": [ { "...": "same record shape as search results" } ],
+  "handoff": {
+    "id": "01J...", "content": "Goal, done, next and open questions.",
+    "writer": "claude-code", "created": "2026-12-07T10:00:00Z",
+    "status": "active", "git_branch": "main", "other_branch": false
+  },
   "next_cursor": null
 }
 ```
 
-Unreadable or missing project: `NOT_FOUND`.
+Unreadable or missing project: `NOT_FOUND`. The handoff field is the active handoff for the current branch when one exists; otherwise it is an unstamped legacy handoff, or the latest other-branch handoff with `other_branch: true` and text saying no current-branch handoff exists.
 
 Instructions are divided by trust. User-written instructions, and tool-written instructions the user promoted, are rules. Unpromoted tool-written instructions are context only and render under `Suggestions from tools (not rules)` with writer and date, never under the instructions header. Instruction and brief text is flattened to one display line. Agents may not save instructions to `global` or supersede a user-written or user-promoted instruction or brief; both failures return `PERMISSION_DENIED`.
 
