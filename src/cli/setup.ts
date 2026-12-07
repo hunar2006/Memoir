@@ -334,13 +334,23 @@ async function installNativeHook(
       throw new Error();
     config = parsed as Record<string, unknown>;
   } catch {
-    return { outcome: "skipped", file, detail: "settings are not a JSON object; left untouched" };
+    return {
+      outcome: "skipped",
+      file,
+      detail: "settings are not a JSON object; left untouched",
+    };
   }
   const hooks = (config.hooks ?? {}) as Record<string, unknown>;
   if (typeof hooks !== "object" || Array.isArray(hooks))
-    return { outcome: "skipped", file, detail: "hooks is not an object; left untouched" };
+    return {
+      outcome: "skipped",
+      file,
+      detail: "hooks is not an object; left untouched",
+    };
   const event = client === "cursor" ? "sessionStart" : "SessionStart";
-  const groups = Array.isArray(hooks[event]) ? [...(hooks[event] as unknown[])] : [];
+  const groups = Array.isArray(hooks[event])
+    ? [...(hooks[event] as unknown[])]
+    : [];
   const kept = groups.filter((group) => !isMemoirHookEntry(group));
   const entry =
     client === "cursor"
@@ -349,8 +359,13 @@ async function installNativeHook(
           matcher: "startup|resume",
           hooks: [{ type: "command", command, additionalContextLimit: 4000 }],
         };
-  if (remove && kept.length === groups.length) return { outcome: "unchanged", file };
-  if (!remove && kept.length !== groups.length && JSON.stringify(groups.find(isMemoirHookEntry)) === JSON.stringify(entry))
+  if (remove && kept.length === groups.length)
+    return { outcome: "unchanged", file };
+  if (
+    !remove &&
+    kept.length !== groups.length &&
+    JSON.stringify(groups.find(isMemoirHookEntry)) === JSON.stringify(entry)
+  )
     return { outcome: "unchanged", file };
   const nextGroups = remove ? kept : [...kept, entry];
   const nextConfig: Record<string, unknown> = {
@@ -359,10 +374,14 @@ async function installNativeHook(
   };
   if (client === "cursor") nextConfig.version = 1;
   if (!dryRun) {
-    if (current !== null) await fs.copyFile(file, `${file}.memoir-backup`).catch(() => {});
+    if (current !== null)
+      await fs.copyFile(file, `${file}.memoir-backup`).catch(() => {});
     await fs.mkdir(path.dirname(file), { recursive: true });
-    await writeFileAtomic(file, `${JSON.stringify(nextConfig, null, 2)}
-`);
+    await writeFileAtomic(
+      file,
+      `${JSON.stringify(nextConfig, null, 2)}
+`,
+    );
   }
   return { outcome: current === null ? "added" : "updated", file };
 }
@@ -405,7 +424,8 @@ async function installHook(
     JSON.stringify(group).includes('context\\" \\"--hook');
   const kept = groups.filter((g) => !ours(g));
   const entry = { hooks: [{ type: "command", command }] };
-  if (remove && kept.length === groups.length) return { outcome: "unchanged", file };
+  if (remove && kept.length === groups.length)
+    return { outcome: "unchanged", file };
   if (
     !remove &&
     kept.length !== groups.length &&
@@ -444,7 +464,8 @@ function clientAccessText(permission: ClientPermission): string {
 }
 
 function templateAccessText(access: PermissionsTemplateAccess): string {
-  if (access.fullAccess !== false) return "read all projects; write all projects";
+  if (access.fullAccess !== false)
+    return "read all projects; write all projects";
   if (access.project === undefined) return "read global; write nothing";
   return `read ${access.project}, global; write ${access.project}`;
 }
@@ -464,7 +485,7 @@ export async function runSetup(
   let dryRun: boolean;
   let skill: boolean;
   let hooks: boolean;
-  let fullAccess: boolean;
+  let scoped: boolean;
   try {
     const { values } = parseArgs({
       args: [...args],
@@ -472,7 +493,7 @@ export async function runSetup(
         "dry-run": { type: "boolean" },
         "no-skill": { type: "boolean" },
         "no-session-start": { type: "boolean" },
-        "full-access": { type: "boolean" },
+        scoped: { type: "boolean" },
         hooks: { type: "boolean" },
       },
       strict: true,
@@ -500,7 +521,7 @@ export async function runSetup(
         prompt.close();
       }
     }
-    fullAccess = values["full-access"] ?? false;
+    scoped = values.scoped ?? false;
   } catch (error) {
     const first =
       error instanceof Error ? error.message.split(/\r?\n/u, 1)[0] : "";
@@ -521,22 +542,27 @@ export async function runSetup(
   }
 
   const storePath = resolveStorePath(env, homeDir);
-  const detected = await detectProject(storePath, [
-    {
-      folder: options?.cwd ?? process.cwd(),
-      explicit: true,
-      source: "setup folder",
-    },
-  ]);
-  const access: PermissionsTemplateAccess = fullAccess
-    ? { fullAccess: true }
-    : {
-        fullAccess: false,
-        ...(detected.ok ? { project: detected.project } : {}),
-      };
+  // D-88: full access by default, so saving works in every repo; --scoped narrows a new store.
+  const detected = scoped
+    ? await detectProject(storePath, [
+        {
+          folder: options?.cwd ?? process.cwd(),
+          explicit: true,
+          source: "setup folder",
+        },
+      ])
+    : null;
+  const access: PermissionsTemplateAccess =
+    !scoped || detected === null
+      ? { fullAccess: true }
+      : {
+          fullAccess: false,
+          ...(detected.ok ? { project: detected.project } : {}),
+        };
   const permPath = permissionsFilePath(storePath);
   const permText = await readOptional(permPath).catch(() => null);
-  let existingPolicy: import("../permissions/index.js").PermissionsPolicy | null = null;
+  let existingPolicy:
+    import("../permissions/index.js").PermissionsPolicy | null = null;
   if (permText === null) {
     if (dryRun) {
       stdout.write(`Would create the store at ${storePath}
@@ -582,9 +608,13 @@ export async function runSetup(
           : "unknown, because permissions.yaml is invalid";
     stdout.write(`  ${target.name} (${target.id}): ${text}\n`);
   }
-  if (permText === null && detected.ok && !fullAccess)
+  if (permText === null && !scoped)
+    stdout.write(
+      "To limit what an app can reach, edit permissions.yaml in the store (see docs/setup), or start a new store with memoir setup --scoped.\n",
+    );
+  if (permText === null && detected?.ok)
     stdout.write(`Current project for this setup: ${detected.project}\n`);
-  if (permText === null && !detected.ok && !fullAccess)
+  if (permText === null && detected && !detected.ok)
     stdout.write(
       "Current project: none detected, so new tools can read global but get no project write access; edit permissions.yaml to grant one.\n",
     );
@@ -626,15 +656,16 @@ export async function runSetup(
           : target.id === "cursor"
             ? path.join(homeDir, ".cursor", "hooks.json")
             : path.join(homeDir, ".codex", "hooks.json");
-      const hook = await (target.id === "claude-code"
-        ? installHook(homeDir, launch, storePath, dryRun)
-        : installNativeHook(
-            file,
-            target.id as "cursor" | "codex",
-            launch,
-            storePath,
-            dryRun,
-          )
+      const hook = await (
+        target.id === "claude-code"
+          ? installHook(homeDir, launch, storePath, dryRun)
+          : installNativeHook(
+              file,
+              target.id as "cursor" | "codex",
+              launch,
+              storePath,
+              dryRun,
+            )
       ).catch(() => ({
         outcome: "skipped" as const,
         file,
@@ -647,16 +678,21 @@ export async function runSetup(
         skipped: "skipped",
       }[hook.outcome];
       stdout.write(
-        `Session hook (${target.id}): ${verb} (${hook.file})${hook.detail ? `: ${hook.detail}` : ""}` + String.fromCharCode(10),
+        `Session hook (${target.id}): ${verb} (${hook.file})${hook.detail ? `: ${hook.detail}` : ""}` +
+          String.fromCharCode(10),
       );
       if (hook.outcome === "skipped") failed = true;
     }
     if (found.some((t) => t.id === "claude-desktop"))
       stdout.write(
-        "Session hook: Claude Desktop has no session-start hook; nothing was installed for it" + String.fromCharCode(10),
+        "Session hook: Claude Desktop has no session-start hook; nothing was installed for it" +
+          String.fromCharCode(10),
       );
     if (supported.length === 0)
-      stdout.write("Session hook: no tool with a session-start hook was found" + String.fromCharCode(10));
+      stdout.write(
+        "Session hook: no tool with a session-start hook was found" +
+          String.fromCharCode(10),
+      );
   } else {
     const supported = found.filter((t) =>
       ["claude-code", "cursor", "codex"].includes(t.id),
@@ -668,19 +704,22 @@ export async function runSetup(
           : target.id === "cursor"
             ? path.join(homeDir, ".cursor", "hooks.json")
             : path.join(homeDir, ".codex", "hooks.json");
-      const hook = await (target.id === "claude-code"
-        ? installHook(homeDir, launch, storePath, dryRun, true)
-        : installNativeHook(
-            file,
-            target.id as "cursor" | "codex",
-            launch,
-            storePath,
-            dryRun,
-            true,
-          )
+      const hook = await (
+        target.id === "claude-code"
+          ? installHook(homeDir, launch, storePath, dryRun, true)
+          : installNativeHook(
+              file,
+              target.id as "cursor" | "codex",
+              launch,
+              storePath,
+              dryRun,
+              true,
+            )
       ).catch(() => ({ outcome: "skipped" as const, file }));
       if (hook.outcome === "updated" || hook.outcome === "added")
-        stdout.write(`Session hook (${target.id}): removed` + String.fromCharCode(10));
+        stdout.write(
+          `Session hook (${target.id}): removed` + String.fromCharCode(10),
+        );
     }
     stdout.write("Session hook: off" + String.fromCharCode(10));
   }
@@ -709,6 +748,9 @@ export async function runSetup(
     stdout.write(
       "In the ChatGPT app, Memoir works in Codex threads, which run on your PC. Normal chats run online and can't reach it; use memoir context there.\n",
     );
-  stdout.write("Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider." + String.fromCharCode(10));
+  stdout.write(
+    "Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider." +
+      String.fromCharCode(10),
+  );
   return failed ? 1 : 0;
 }

@@ -92,7 +92,9 @@ describe("memoir setup", () => {
       "Restart Claude Desktop, Cursor, and Codex (and the ChatGPT app)",
     );
     expect(out).toContain("In the ChatGPT app, Memoir works in Codex threads");
-    expect(out).toContain("Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider.");
+    expect(out).toContain(
+      "Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider.",
+    );
 
     expect(await run()).toBe(0);
     expect(out.match(/^(?!Skill).*already set/gmu)).toHaveLength(5);
@@ -267,10 +269,10 @@ describe("memoir setup", () => {
     expect(out).toContain("Session hook (claude-code): already set");
   });
 
-  it("defaults new apps to the current project plus global read access", async () => {
+  it("--scoped gives new apps the current project plus global read access", async () => {
     await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
 
-    expect(await run()).toBe(0);
+    expect(await run(["--scoped"])).toBe(0);
 
     const perms = await fs.readFile(
       path.join(store, "permissions.yaml"),
@@ -287,12 +289,12 @@ describe("memoir setup", () => {
     );
   });
 
-  it("keeps global read access when no current project is detected", async () => {
+  it("--scoped keeps global read access when no current project is detected", async () => {
     await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
     const odd = path.join(root, "!!!");
     await fs.mkdir(odd, { recursive: true });
 
-    expect(await run([], odd)).toBe(0);
+    expect(await run(["--scoped"], odd)).toBe(0);
 
     const perms = await fs.readFile(
       path.join(store, "permissions.yaml"),
@@ -301,14 +303,16 @@ describe("memoir setup", () => {
     expect(perms).toContain("projects: [global]");
     expect(perms).not.toContain("write_projects");
     expect(out).toContain("Cursor (cursor): read global; write nothing");
-    expect(out).toContain("new tools can read global but get no project write access");
+    expect(out).toContain(
+      "new tools can read global but get no project write access",
+    );
     expect(out).not.toContain("run memoir link and setup again");
   });
 
-  it("keeps full access with --full-access", async () => {
+  it("defaults to full access, shown before configs are written", async () => {
     await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
 
-    expect(await run(["--full-access"])).toBe(0);
+    expect(await run()).toBe(0);
 
     const perms = await fs.readFile(
       path.join(store, "permissions.yaml"),
@@ -316,34 +320,40 @@ describe("memoir setup", () => {
     );
     expect(perms).toContain('projects: ["*"]');
     expect(perms).not.toContain("write_projects");
-    expect(out).toContain("Cursor (cursor): read all projects; write all projects");
+    expect(out).toContain(
+      "Cursor (cursor): read all projects; write all projects",
+    );
+    expect(out).toContain("memoir setup --scoped");
   });
 
   it("shows existing access without changing permissions.yaml", async () => {
     await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
     await fs.mkdir(store, { recursive: true });
-    const original = [
-      "version: 1",
-      "defaults:",
-      "  read: false",
-      "  write: false",
-      "  projects: []",
-      "clients:",
-      "  cursor:",
-      "    read: true",
-      "    write: true",
-      "    projects: [alpha, global]",
-      "    write_projects: [alpha]",
-    ].join(String.fromCharCode(10)) + String.fromCharCode(10);
+    const original =
+      [
+        "version: 1",
+        "defaults:",
+        "  read: false",
+        "  write: false",
+        "  projects: []",
+        "clients:",
+        "  cursor:",
+        "    read: true",
+        "    write: true",
+        "    projects: [alpha, global]",
+        "    write_projects: [alpha]",
+      ].join(String.fromCharCode(10)) + String.fromCharCode(10);
     await fs.writeFile(path.join(store, "permissions.yaml"), original);
 
     expect(await run()).toBe(0);
 
-    expect(out).toContain("Permissions: existing permissions.yaml left unchanged");
-    expect(out).toContain("Cursor (cursor): read alpha, global; write alpha");
-    expect(await fs.readFile(path.join(store, "permissions.yaml"), "utf8")).toBe(
-      original,
+    expect(out).toContain(
+      "Permissions: existing permissions.yaml left unchanged",
     );
+    expect(out).toContain("Cursor (cursor): read alpha, global; write alpha");
+    expect(
+      await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
+    ).toBe(original);
   });
 
   it("skips the skill with --no-skill", async () => {
