@@ -360,7 +360,7 @@ function appendFilterClauses(
   }
 
   if (filter.branch !== null) {
-    clauses.push("json_extract(m.extra, '$.git_branch') = ?");
+    clauses.push("m.git_branch = ?");
     params.push(filter.branch);
   }
   if (filter.since !== null) {
@@ -1369,7 +1369,12 @@ export class MemoryIndex {
       if (writer !== null && writer !== writers[0]) emptyResult = true;
       writer = writers[0]!;
     }
-    const filter: NormalizedFilter = { ...normalized, writer };
+    let branch = normalized.branch;
+    if (branches.length === 1) {
+      if (branch !== null && branch !== branches[0]) emptyResult = true;
+      branch = branches[0]!;
+    }
+    const filter: NormalizedFilter = { ...normalized, writer, branch };
     const tiers = buildTieredMatchExpressions(parsed.terms, parsed.operators);
 
     if (
@@ -1381,10 +1386,6 @@ export class MemoryIndex {
 
     const appendClauses = (clauses: string[], params: SQLInputValue[]) => {
       appendFilterClauses(filter, clauses, params);
-      if (branches.length === 1) {
-        clauses.push("m.git_branch = ?");
-        params.push(branches[0]!);
-      }
     };
 
     try {
