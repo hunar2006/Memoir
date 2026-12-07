@@ -127,7 +127,13 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
           name: string;
         }[]
       ).map((c) => c.name);
-      expect(ftsCols).toEqual(["content", "tags"]);
+      expect(ftsCols).toEqual(["content", "tags", "code"]);
+
+      // Generated columns are hidden from table_info but not table_xinfo.
+      const memXCols = (
+        db.prepare("PRAGMA table_xinfo(memories)").all() as { name: string }[]
+      ).map((c) => c.name);
+      expect(memXCols.slice(-2)).toEqual(["is_instruction", "git_branch"]);
 
       const ftsMaster = db
         .prepare(
@@ -327,7 +333,7 @@ describe("index schema, startup recovery, rebuild, and WAL concurrency", () => {
     );
   });
 
-  it.each(["content", "tags"] as const)(
+  it.each(["content", "tags", "code"] as const)(
     "rejects and rebuilds stale FTS %s with unchanged rowids",
     async (field) => {
       const store = await createTempStore();

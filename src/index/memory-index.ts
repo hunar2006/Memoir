@@ -23,7 +23,14 @@ import {
   type SkipLogDetails,
 } from "./log.js";
 import { indexDir, indexFilePath, memoryRelativePath } from "./paths.js";
-import { buildFtsMatchExpressions } from "./query.js";
+import {
+  buildTieredMatchExpressions,
+  extractCodeTokens,
+  parseSearchQuery,
+  smartRankScore,
+  type InlineOperatorKey,
+  type SmartRankContext,
+} from "./query.js";
 import { resolveIndexSafety, type ScanSafety } from "./safety.js";
 import {
   checkMemoryCandidate,
@@ -120,6 +127,33 @@ interface NormalizedFilter {
   readonly branch: string | null;
   readonly since: string | null;
   readonly until: string | null;
+}
+
+interface RankedRow {
+  readonly memory: IndexedMemory;
+  readonly bm25: number;
+}
+
+/** Top bm25 candidates per tier that smart ranking reorders. */
+const SMART_RANK_CANDIDATES = 200;
+
+/** Smart score descending, then newest first. Row-local, so D-58 safe. */
+function sortBySmartRank(
+  rows: readonly RankedRow[],
+  context: SmartRankContext,
+): RankedRow[] {
+  return rows
+    .map((row) => ({
+      row,
+      score: smartRankScore(row.bm25, row.memory, context),
+    }))
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        compareCodeUnitOrder(b.row.memory.created, a.row.memory.created) ||
+        compareCodeUnitOrder(b.row.memory.id, a.row.memory.id),
+    )
+    .map(({ row }) => row);
 }
 
 export interface StartIndexResult {
@@ -326,7 +360,7 @@ function appendFilterClauses(
   }
 
   if (filter.branch !== null) {
-    clauses.push("json_extract(m.extra, '$.git_branch') = ?");
+    clauses.push("m.git_branch = ?");
     params.push(filter.branch);
   }
   if (filter.since !== null) {
@@ -608,6 +642,17 @@ function memoryValues(record: ScannedMemoryRecord): SQLInputValue[] {
   return [...values, rowDigest(values)];
 }
 
+const INSERT_FTS =
+  "INSERT INTO memories_fts (rowid, content, tags, code) VALUES (?, ?, ?, ?)";
+
+function ftsValues(record: ScannedMemoryRecord): SQLInputValue[] {
+  return [
+    record.content,
+    record.tags.join(" "),
+    extractCodeTokens(record.content),
+  ];
+}
+
 const DELETE_EDGES_FROM = `DELETE FROM memory_supersedes
   WHERE superseder_id = (SELECT id FROM memories WHERE rowid = ?)`;
 
@@ -622,10 +667,10 @@ function insertMemoryRow(db: DatabaseSync, record: ScannedMemoryRecord): void {
   const inserted = prepareCached(db, INSERT_MEMORY).run(
     ...memoryValues(record),
   );
-  prepareCached(
-    db,
-    "INSERT INTO memories_fts (rowid, content, tags) VALUES (?, ?, ?)",
-  ).run(inserted.lastInsertRowid, record.content, record.tags.join(" "));
+  prepareCached(db, INSERT_FTS).run(
+    inserted.lastInsertRowid,
+    ...ftsValues(record),
+  );
   prepareCached(db, `${INSERT_SUPERSEDES_EDGES} AND n.rowid = ?`).run(
     inserted.lastInsertRowid,
   );
@@ -636,17 +681,11 @@ function insertRecordsIntoFreshTables(
   records: readonly ScannedMemoryRecord[],
 ): void {
   const insertMemory = db.prepare(INSERT_MEMORY);
-  const insertFts = db.prepare(`
-    INSERT INTO memories_fts (rowid, content, tags) VALUES (?, ?, ?)
-  `);
+  const insertFts = db.prepare(INSERT_FTS);
 
   for (const record of records) {
     const result = insertMemory.run(...memoryValues(record));
-    insertFts.run(
-      result.lastInsertRowid,
-      record.content,
-      record.tags.join(" "),
-    );
+    insertFts.run(result.lastInsertRowid, ...ftsValues(record));
   }
   db.exec(INSERT_SUPERSEDES_EDGES);
 }
@@ -699,7 +738,7 @@ function runWriteTransaction<T>(db: DatabaseSync, fn: () => T): T {
 
 function fillScopedFts(db: DatabaseSync, filter: NormalizedFilter): void {
   db.exec(
-    "CREATE VIRTUAL TABLE IF NOT EXISTS temp.scoped_fts USING fts5(content, tags, tokenize='unicode61')",
+    "CREATE VIRTUAL TABLE IF NOT EXISTS temp.scoped_fts USING fts5(content, tags, code, tokenize='unicode61')",
   );
   db.exec("DELETE FROM temp.scoped_fts");
   const [clause, param] =
@@ -710,8 +749,8 @@ function fillScopedFts(db: DatabaseSync, filter: NormalizedFilter): void {
           JSON.stringify(filter.projects),
         ];
   db.prepare(
-    `INSERT INTO temp.scoped_fts (rowid, content, tags)
-     SELECT f.rowid, f.content, f.tags FROM memories_fts f
+    `INSERT INTO temp.scoped_fts (rowid, content, tags, code)
+     SELECT f.rowid, f.content, f.tags, f.code FROM memories_fts f
      JOIN memories m ON m.rowid = f.rowid WHERE ${clause}`,
   ).run(param);
 }
@@ -1293,57 +1332,146 @@ export class MemoryIndex {
       throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
     }
 
-    const matchExpressions = buildFtsMatchExpressions(options.query);
+    const parsed = parseSearchQuery(options.query);
     const limit = validateLimit(options.limit, DEFAULT_SEARCH_LIMIT);
-    const filter = normalizeFilter(options);
+    const rank = options.rank ?? "smart";
+    if (
+      (rank !== "smart" && rank !== "text") ||
+      (options.currentBranch !== undefined &&
+        typeof options.currentBranch !== "string") ||
+      (options.now !== undefined && !Number.isFinite(options.now))
+    ) {
+      throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
+    }
+    const inline = (key: InlineOperatorKey): string[] => [
+      ...new Set(
+        parsed.operators.filter((op) => op.key === key).map((op) => op.value),
+      ),
+    ];
+    const inlineTags = inline("tag");
+    const writers = inline("writer");
+    const branches = inline("branch");
 
-    if (matchExpressions === null || filter.emptyResult) {
+    // tag: joins the tag filter before normalizeFilter, so the D-83
+    // instruction gate in appendFilterClauses stays the only one.
+    const normalized = normalizeFilter(
+      inlineTags.length > 0
+        ? {
+            ...options,
+            tags: [...validateStringArray(options.tags ?? []), ...inlineTags],
+          }
+        : options,
+    );
+    let emptyResult =
+      normalized.emptyResult || writers.length > 1 || branches.length > 1;
+    let writer = normalized.writer;
+    if (writers.length === 1) {
+      if (writer !== null && writer !== writers[0]) emptyResult = true;
+      writer = writers[0]!;
+    }
+    let branch = normalized.branch;
+    if (branches.length === 1) {
+      if (branch !== null && branch !== branches[0]) emptyResult = true;
+      branch = branches[0]!;
+    }
+    const filter: NormalizedFilter = { ...normalized, writer, branch };
+    const tiers = buildTieredMatchExpressions(parsed.terms, parsed.operators);
+
+    if (
+      emptyResult ||
+      (tiers.tier1 === null && parsed.operators.length === 0)
+    ) {
       return { results: [], truncated: false };
     }
 
-    // Rank against only the projects in scope, so notes outside it
-    // cannot shift bm25 corpus statistics and leak through result order.
-    const scoped = filter.project !== null || filter.projects !== null;
-    const fts = scoped ? "scoped_fts" : "memories_fts";
-    const runQuery = (matchExpr: string): RawMemoryRow[] => {
-      const clauses = [`${fts} MATCH ?`];
-      const params: SQLInputValue[] = [matchExpr];
+    const appendClauses = (clauses: string[], params: SQLInputValue[]) => {
       appendFilterClauses(filter, clauses, params);
-      params.push(limit + 1);
-
-      const sql = `
-        SELECT
-          ${selectMemoryRowColumns(`${fts}.content`)}
-        FROM ${fts}
-        JOIN memories m ON m.rowid = ${fts}.rowid
-        WHERE ${clauses.join(" AND ")}
-        ORDER BY bm25(${fts}) ASC, m.created DESC, m.id DESC
-        LIMIT ?
-      `;
-      return prepareCached(db, sql).all(...params) as unknown as RawMemoryRow[];
     };
 
     try {
-      // Keep the AND pass and optional OR fallback inside one read snapshot
-      // so a concurrent WAL commit cannot make them disagree.
-      const rows = runReadSnapshot(db, () => {
+      if (tiers.tier1 === null) {
+        // Only metadata operators: newest matching notes in scope.
+        const clauses: string[] = [];
+        const params: SQLInputValue[] = [];
+        appendClauses(clauses, params);
+        params.push(limit + 1);
+        const rows = prepareCached(
+          db,
+          `SELECT ${selectMemoryRowColumns("f.content")}
+           FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+           WHERE ${clauses.join(" AND ")}
+           ORDER BY m.created DESC, m.id DESC
+           LIMIT ?`,
+        ).all(...params) as unknown as RawMemoryRow[];
+        return {
+          results: rows.slice(0, limit).map(mapRawRow),
+          truncated: rows.length > limit,
+        };
+      }
+
+      // Rank against only the projects in scope, so notes outside it
+      // cannot shift bm25 corpus statistics and leak through result order.
+      const scoped = filter.project !== null || filter.projects !== null;
+      const fts = scoped ? "scoped_fts" : "memories_fts";
+      const cap =
+        rank === "text"
+          ? limit + 1
+          : Math.max(SMART_RANK_CANDIDATES, limit + 1);
+      const runTier = (matchExpr: string, take: number): RankedRow[] => {
+        const clauses = [`${fts} MATCH ?`];
+        const params: SQLInputValue[] = [matchExpr];
+        appendClauses(clauses, params);
+        params.push(take);
+        const sql = `
+          SELECT
+            ${selectMemoryRowColumns(`${fts}.content`)},
+            bm25(${fts}) AS bm25
+          FROM ${fts}
+          JOIN memories m ON m.rowid = ${fts}.rowid
+          WHERE ${clauses.join(" AND ")}
+          ORDER BY bm25(${fts}) ASC, m.created DESC, m.id DESC
+          LIMIT ?
+        `;
+        return (
+          prepareCached(db, sql).all(...params) as unknown as (RawMemoryRow & {
+            bm25: number;
+          })[]
+        ).map((row) => ({ memory: mapRawRow(row), bm25: row.bm25 }));
+      };
+
+      // Keep every tier inside one read snapshot so a concurrent WAL
+      // commit cannot make them disagree.
+      const tiered = runReadSnapshot(db, () => {
         if (scoped) fillScopedFts(db, filter);
         try {
-          const andRows = runQuery(matchExpressions.andExpr);
-          if (andRows.length > 0 || matchExpressions.orExpr === null) {
-            return andRows;
+          const tier1 = runTier(tiers.tier1!, cap);
+          let tier2: RankedRow[] = [];
+          if (tiers.tier2 !== null && tier1.length < cap) {
+            // Tier 2 matches everything tier 1 did; keep only new rows.
+            const seen = new Set(tier1.map((r) => r.memory.id));
+            tier2 = runTier(tiers.tier2, cap + tier1.length)
+              .filter((r) => !seen.has(r.memory.id))
+              .slice(0, cap - tier1.length);
           }
-          return runQuery(matchExpressions.orExpr);
+          if (tier1.length > 0 || tier2.length > 0 || tiers.tier3 === null) {
+            return [tier1, tier2];
+          }
+          return [runTier(tiers.tier3, cap)];
         } finally {
           if (scoped) db.exec("DELETE FROM temp.scoped_fts");
         }
       });
 
-      const truncated = rows.length > limit;
-      const sliced = truncated ? rows.slice(0, limit) : rows;
+      const context = {
+        nowMs: options.now ?? Date.now(),
+        currentBranch: options.currentBranch,
+      };
+      const ordered = tiered.flatMap((rows) =>
+        rank === "text" ? rows : sortBySmartRank(rows, context),
+      );
       return {
-        results: sliced.map(mapRawRow),
-        truncated,
+        results: ordered.slice(0, limit).map((r) => r.memory),
+        truncated: ordered.length > limit,
       };
     } catch (error) {
       throw toIndexError(error);

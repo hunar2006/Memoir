@@ -18,7 +18,11 @@ import {
   rebuildIndex,
   type MemoryIndex,
 } from "../../src/index/index.js";
-import { buildFtsMatchExpressions } from "../../src/index/query.js";
+import {
+  buildTieredMatchExpressions,
+  parseSearchQuery,
+  smartRankScore,
+} from "../../src/index/query.js";
 
 export const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 export const CLI_ENTRY = path.join(REPO_ROOT, "dist", "cli", "main.js");
@@ -106,7 +110,12 @@ export async function materializeV023Store(
     if (options.buildIndex) await rebuildIndex(store);
   } catch (error) {
     await fs
-      .rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      .rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      })
       .catch(() => {});
     throw error;
   }
@@ -211,15 +220,11 @@ export function normalizeText(
     if (!out.includes(needle)) return;
     const index = sentinels.length;
     sentinels.push(needle);
-    out = out
-      .split(needle)
-      .join(`${SENTINEL_START}${index}${SENTINEL_END}`);
+    out = out.split(needle).join(`${SENTINEL_START}${index}${SENTINEL_END}`);
   };
   for (const needle of statics) protect(needle);
 
-  const ordered = [...replacements].sort(
-    (a, b) => b[0].length - a[0].length,
-  );
+  const ordered = [...replacements].sort((a, b) => b[0].length - a[0].length);
   for (const [needle, replacement] of ordered) {
     if (needle.length === 0) continue;
     out = out.split(needle).join(replacement);
@@ -300,17 +305,31 @@ interface OracleRow {
   id: string;
   project: string;
   tags: string;
+  writer: string;
   created: string;
   status: string;
   extra: string;
   content: string;
+  code: string;
+}
+
+interface OracleHit {
+  id: string;
+  bm25: number;
+  tags: string;
+  writer: string;
+  created: string;
+  status: string;
+  extra: string;
 }
 
 /**
  * D-58 differential oracle: re-runs a scoped search against a fresh, reference
  * SQLite temp-FTS5 table populated only with the scoped project rows, and
- * asserts `index.search` returns the same ids in the same order. Later PRs
- * (S1/S3) import and run this oracle directly.
+ * asserts `index.search` returns the same ids in the same order, for both
+ * `rank: "text"` (pure bm25 per tier) and `rank: "smart"` (row-local rerank of
+ * the same bm25 candidates). Later PRs (S1/S3) import and run this oracle.
+ * Free-text queries only: operators and filters are not mirrored.
  */
 export function assertScopedRankingMatchesTempOracle(
   store: string,
@@ -323,7 +342,9 @@ export function assertScopedRankingMatchesTempOracle(
     scope.project !== undefined
       ? [scope.project]
       : [...(scope.projects ?? [])].sort();
-  const actual = index.search({ query, projects, limit });
+  const now = Date.UTC(2026, 11, 7);
+  const actualText = index.search({ query, projects, limit, rank: "text" });
+  const actualSmart = index.search({ query, projects, limit, now });
 
   const source = new DatabaseSync(indexFilePath(store), { readOnly: true });
   let rows: OracleRow[];
@@ -331,8 +352,9 @@ export function assertScopedRankingMatchesTempOracle(
     rows = source
       .prepare(
         `SELECT m.rowid AS rowid, m.id AS id, m.project AS project,
-                m.tags AS tags, m.created AS created, m.status AS status,
-                m.extra AS extra, f.content AS content
+                m.tags AS tags, m.writer AS writer, m.created AS created,
+                m.status AS status, m.extra AS extra, f.content AS content,
+                f.code AS code
          FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
          WHERE m.project IN (SELECT value FROM json_each(?))`,
       )
@@ -344,27 +366,28 @@ export function assertScopedRankingMatchesTempOracle(
   const oracle = new DatabaseSync(":memory:");
   try {
     oracle.exec(
-      "CREATE VIRTUAL TABLE temp.oracle_fts USING fts5(content, tags, tokenize='unicode61')",
+      "CREATE VIRTUAL TABLE temp.oracle_fts USING fts5(content, tags, code, tokenize='unicode61')",
     );
     oracle.exec(
       `CREATE TABLE oracle_meta (
          rowid INTEGER PRIMARY KEY, id TEXT NOT NULL, project TEXT NOT NULL,
-         created TEXT NOT NULL, status TEXT NOT NULL, tags TEXT NOT NULL,
-         extra TEXT NOT NULL
+         writer TEXT NOT NULL, created TEXT NOT NULL, status TEXT NOT NULL,
+         tags TEXT NOT NULL, extra TEXT NOT NULL
        )`,
     );
     const insertFts = oracle.prepare(
-      "INSERT INTO oracle_fts (rowid, content, tags) VALUES (?, ?, ?)",
+      "INSERT INTO oracle_fts (rowid, content, tags, code) VALUES (?, ?, ?, ?)",
     );
     const insertMeta = oracle.prepare(
-      "INSERT INTO oracle_meta (rowid, id, project, created, status, tags, extra) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO oracle_meta (rowid, id, project, writer, created, status, tags, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
     for (const row of rows) {
-      insertFts.run(row.rowid, row.content, row.tags);
+      insertFts.run(row.rowid, row.content, row.tags, row.code);
       insertMeta.run(
         row.rowid,
         row.id,
         row.project,
+        row.writer,
         row.created,
         row.status,
         row.tags,
@@ -372,33 +395,84 @@ export function assertScopedRankingMatchesTempOracle(
       );
     }
 
-    const expressions = buildFtsMatchExpressions(query);
-    if (expressions === null) {
-      expect(actual.results).toEqual([]);
+    const parsed = parseSearchQuery(query);
+    const tiers = buildTieredMatchExpressions(parsed.terms, parsed.operators);
+    if (tiers.tier1 === null) {
+      expect(actualText.results).toEqual([]);
       return;
     }
-    const runQuery = (matchExpr: string): string[] =>
-      (
-        oracle
-          .prepare(
-            `SELECT m.id AS id FROM oracle_fts
-             JOIN oracle_meta m ON m.rowid = oracle_fts.rowid
-             WHERE oracle_fts MATCH ?
-               AND ${ORACLE_NOT_INSTRUCTION}
-               AND ${ORACLE_SUPERSEDED_BY} IS NULL
-             ORDER BY bm25(oracle_fts) ASC, m.created DESC, m.id DESC
-             LIMIT ?`,
-          )
-          .all(matchExpr, limit) as unknown as { id: string }[]
-      ).map((row) => row.id);
-    let expected = runQuery(expressions.andExpr);
-    if (expected.length === 0 && expressions.orExpr !== null) {
-      expected = runQuery(expressions.orExpr);
-    }
+    const runQuery = (matchExpr: string, take: number): OracleHit[] =>
+      oracle
+        .prepare(
+          `SELECT m.id AS id, bm25(oracle_fts) AS bm25, m.tags AS tags,
+                  m.writer AS writer, m.created AS created,
+                  m.status AS status, m.extra AS extra
+           FROM oracle_fts
+           JOIN oracle_meta m ON m.rowid = oracle_fts.rowid
+           WHERE oracle_fts MATCH ?
+             AND ${ORACLE_NOT_INSTRUCTION}
+             AND ${ORACLE_SUPERSEDED_BY} IS NULL
+           ORDER BY bm25(oracle_fts) ASC, m.created DESC, m.id DESC
+           LIMIT ?`,
+        )
+        .all(matchExpr, take) as unknown as OracleHit[];
+    const runTiers = (cap: number): OracleHit[][] => {
+      const tier1 = runQuery(tiers.tier1!, cap);
+      let tier2: OracleHit[] = [];
+      if (tiers.tier2 !== null && tier1.length < cap) {
+        const seen = new Set(tier1.map((hit) => hit.id));
+        tier2 = runQuery(tiers.tier2, cap + tier1.length)
+          .filter((hit) => !seen.has(hit.id))
+          .slice(0, cap - tier1.length);
+      }
+      if (tier1.length > 0 || tier2.length > 0 || tiers.tier3 === null) {
+        return [tier1, tier2];
+      }
+      return [runQuery(tiers.tier3, cap)];
+    };
+    const ids = (hits: OracleHit[]): string[] =>
+      hits.slice(0, limit).map((hit) => hit.id);
+
     expect(
-      actual.results.map((memory) => memory.id),
-      `scoped ranking for ${JSON.stringify(query)} must match the temp-FTS5 oracle`,
-    ).toEqual(expected);
+      actualText.results.map((memory) => memory.id),
+      `text ranking for ${JSON.stringify(query)} must match the temp-FTS5 oracle`,
+    ).toEqual(ids(runTiers(limit + 1).flat()));
+
+    const smart = runTiers(Math.max(200, limit + 1)).flatMap((hits) =>
+      hits
+        .map((hit) => {
+          const extra = JSON.parse(hit.extra) as { git_branch?: unknown };
+          const score = smartRankScore(
+            hit.bm25,
+            {
+              created: hit.created,
+              status: hit.status as "active" | "flagged",
+              writer: hit.writer,
+              tags: JSON.parse(hit.tags) as string[],
+              ...(typeof extra.git_branch === "string"
+                ? { git_branch: extra.git_branch }
+                : {}),
+            },
+            { nowMs: now },
+          );
+          return { hit, score };
+        })
+        .sort(
+          (a, b) =>
+            b.score - a.score ||
+            (b.hit.created < a.hit.created
+              ? -1
+              : b.hit.created > a.hit.created
+                ? 1
+                : 0) ||
+            (b.hit.id < a.hit.id ? -1 : b.hit.id > a.hit.id ? 1 : 0),
+        )
+        .map(({ hit }) => hit),
+    );
+    expect(
+      actualSmart.results.map((memory) => memory.id),
+      `smart ranking for ${JSON.stringify(query)} must match the temp-FTS5 oracle`,
+    ).toEqual(ids(smart));
   } finally {
     oracle.close();
   }
@@ -536,8 +610,7 @@ export function pathReplacements(
   materialized: MaterializedStore,
   extra: readonly Replacement[] = [],
 ): Replacement[] {
-  const stripTrailing = (value: string) =>
-    value.replace(/[\\\/]+$/u, "");
+  const stripTrailing = (value: string) => value.replace(/[\\\/]+$/u, "");
   const replacements: Replacement[] = [
     [CLI_ENTRY, "<CLI>"],
     [CLI_SOURCE_ENTRY, "<CLI>"],

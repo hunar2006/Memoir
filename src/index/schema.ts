@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { sha256Text } from "./hash.js";
+import { extractCodeTokens } from "./query.js";
 
 export const META_KEY_SCHEMA_VERSION = "schema_version";
 export const META_KEY_SAFETY_RULES_VERSION = "safety_rules_version";
@@ -121,7 +122,13 @@ export function rowDigest(values: readonly unknown[]): string {
   return sha256Text(JSON.stringify(values));
 }
 
-const EXPECTED_FTS_COLUMNS = ["content", "tags", "memories_fts", "rank"];
+const EXPECTED_FTS_COLUMNS = [
+  "content",
+  "tags",
+  "code",
+  "memories_fts",
+  "rank",
+];
 
 function getSqlitePrimaryErrcode(error: unknown): number | undefined {
   if (
@@ -233,6 +240,13 @@ export function createSchema(
       -- isDatabaseUsable checks it against a real JSON parse of tags.
       is_instruction INTEGER NOT NULL GENERATED ALWAYS AS (
         instr(',' || substr(tags, 2, length(tags) - 2) || ',', ',"instruction",') > 0
+      ) VIRTUAL,
+      -- The note's git_branch (extra JSON) for branch: filters and ranking.
+      -- isDatabaseUsable checks it against a real JSON parse of extra.
+      git_branch TEXT GENERATED ALWAYS AS (
+        CASE WHEN json_type(extra, '$.git_branch') = 'text'
+             THEN json_extract(extra, '$.git_branch')
+             ELSE NULL END
       ) VIRTUAL
     );
 
@@ -244,9 +258,11 @@ export function createSchema(
       PRIMARY KEY (project, superseded_id, superseder_id)
     );
 
+    -- code holds extractCodeTokens(content): camelCase and letter/digit splits.
     CREATE VIRTUAL TABLE memories_fts USING fts5(
       content,
       tags,
+      code,
       tokenize='unicode61'
     );
 
@@ -264,6 +280,8 @@ export function createSchema(
       ON memories (writer);
     CREATE INDEX idx_memories_project_instr_created
       ON memories (project, is_instruction, created DESC, id DESC);
+    CREATE INDEX idx_memories_project_branch
+      ON memories (project, git_branch);
     CREATE INDEX idx_memories_instr_created
       ON memories (is_instruction, created DESC, id DESC);
     CREATE INDEX idx_memory_supersedes_lookup
@@ -323,6 +341,7 @@ export function isDatabaseUsable(
       ...MEMORY_COLUMNS,
       "row_digest",
       "is_instruction",
+      "git_branch",
     ]) ||
     !hasExactColumns(db, "meta", ["key", "value"]) ||
     !hasExactColumns(db, "memory_supersedes", SUPERSEDES_COLUMNS)
@@ -365,8 +384,11 @@ export function isDatabaseUsable(
              ${selectSqliteTextAsBlob("m.extra", "extra")},
              ${selectSqliteTextAsBlob("m.row_digest", "row_digest")},
              m.is_instruction AS is_instruction,
+             typeof(m.git_branch) AS git_branch_type,
+             ${selectSqliteTextAsBlob("m.git_branch", "git_branch")},
              ${selectSqliteTextAsBlob("f.content", "content")},
-             ${selectSqliteTextAsBlob("f.tags", "tags")}
+             ${selectSqliteTextAsBlob("f.tags", "tags")},
+             ${selectSqliteTextAsBlob("f.code", "code")}
       FROM memories m FULL OUTER JOIN memories_fts f ON f.rowid = m.rowid
     `,
       )
@@ -386,6 +408,11 @@ export function isDatabaseUsable(
       const digest = decodeSqliteUtf8Blob(row.row_digest);
       const content = decodeSqliteUtf8Blob(row.content, { allowNul: true });
       const tags = decodeSqliteUtf8Blob(row.tags);
+      const code = decodeSqliteUtf8Blob(row.code);
+      const gitBranch =
+        row.git_branch_type === "null"
+          ? null
+          : decodeSqliteUtf8Blob(row.git_branch, { allowNul: true });
       if (
         row.memory_rowid === null ||
         row.fts_rowid === null ||
@@ -408,6 +435,10 @@ export function isDatabaseUsable(
         sha256Text(content) !== bodyHash ||
         tags === null ||
         !ftsTagsMatch(expectedTags, tags) ||
+        code === null ||
+        code !== extractCodeTokens(content) ||
+        (row.git_branch_type !== "null" && gitBranch === null) ||
+        gitBranch !== extraGitBranch(extra) ||
         row.is_instruction !==
           (parseSqliteJsonStringArray(expectedTags)?.includes("instruction")
             ? 1
@@ -456,6 +487,24 @@ export function isDatabaseUsable(
       return false;
     }
     throw error;
+  }
+}
+
+/** The git_branch string in extra JSON, or null; mirrors the generated column. */
+function extraGitBranch(extra: string | null): string | null {
+  try {
+    const parsed: unknown = JSON.parse(extra ?? "");
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return null;
+    }
+    const value = (parsed as Record<string, unknown>).git_branch;
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
   }
 }
 
