@@ -22,6 +22,14 @@ import { buildFtsMatchExpressions } from "../../src/index/query.js";
 
 export const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 export const CLI_ENTRY = path.join(REPO_ROOT, "dist", "cli", "main.js");
+export const CLI_SOURCE_ENTRY = path.join(REPO_ROOT, "src", "cli", "main.ts");
+const CLI_SOURCE_LAUNCH = path.join(REPO_ROOT, "src", "cli", "main.js");
+const SOURCE_LOADER = new URL("../tools/source-loader.mjs", import.meta.url);
+const REGISTER_LOADER =
+  "data:text/javascript," +
+  encodeURIComponent(
+    `import { register } from "node:module"; register(${JSON.stringify(SOURCE_LOADER.href)});`,
+  );
 
 const FIXTURE_PATH = fileURLToPath(
   new URL("./fixtures/v0.2.3-store.json", import.meta.url),
@@ -443,12 +451,23 @@ export async function runCli(
   }
   env.TZ = "UTC";
 
-  const child = spawn(process.execPath, [CLI_ENTRY, ...args], {
-    cwd: options.cwd ?? REPO_ROOT,
-    env,
-    windowsHide: true,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const child = spawn(
+    process.execPath,
+    [
+      "--disable-warning=ExperimentalWarning",
+      "--experimental-strip-types",
+      "--import",
+      REGISTER_LOADER,
+      CLI_SOURCE_ENTRY,
+      ...args,
+    ],
+    {
+      cwd: options.cwd ?? options.home ?? os.tmpdir(),
+      env,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
   const stdoutChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
   child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
@@ -521,6 +540,8 @@ export function pathReplacements(
     value.replace(/[\\\/]+$/u, "");
   const replacements: Replacement[] = [
     [CLI_ENTRY, "<CLI>"],
+    [CLI_SOURCE_ENTRY, "<CLI>"],
+    [CLI_SOURCE_LAUNCH, "<CLI>"],
     [materialized.store, "<STORE>"],
     [materialized.home, "<HOME>"],
     [materialized.root, "<ROOT>"],
