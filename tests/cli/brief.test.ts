@@ -157,11 +157,11 @@ describe("memoir context --hook (D-77)", { timeout: 30_000 }, () => {
 
     const inRepo = await run(
       runContextCommand,
-      ["--hook"],
+      ["--hook", "--client", "codex"],
       JSON.stringify({ cwd: path.join(repo), source: "startup" }),
     );
     expect(inRepo.code).toBe(0);
-    expect(inRepo.out).toContain("Brief (user):\n  The FEC pricing project.");
+    expect(inRepo.out).toContain("Brief (user): The FEC pricing project.");
     expect(inRepo.out.length).toBeLessThanOrEqual(4000);
 
     for (const stdin of [
@@ -169,7 +169,7 @@ describe("memoir context --hook (D-77)", { timeout: 30_000 }, () => {
       "not json",
       JSON.stringify({}),
     ]) {
-      const quiet = await run(runContextCommand, ["--hook"], stdin);
+      const quiet = await run(runContextCommand, ["--hook", "--client", "codex"], stdin);
       expect(quiet).toEqual({ code: 0, out: "", err: "" });
     }
   });

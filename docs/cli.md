@@ -4,7 +4,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 
 | Command | What it does |
 |---|---|
-| `memoir setup [--dry-run] [--no-skill] [--hooks]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex (which also covers Codex threads in the ChatGPT desktop app), adds Memoir to each one's config (backing up the old file), and installs the Memoir skill for the tools that read skills. Safe to run again. |
+| `memoir setup [--dry-run] [--no-skill] [--hooks] [--no-session-start]` | Creates the store if needed, finds Claude Desktop, Claude Code, Cursor and Codex (which also covers Codex threads in the ChatGPT desktop app), adds Memoir to each one's config (backing up the old file), and installs the Memoir skill for the tools that read skills. Safe to run again. |
 | `memoir init --client <id> [--client <id> ...]` | Creates the store and a `permissions.yaml` that gives the named clients full access and denies everyone else. Never overwrites an existing permissions file. |
 | `memoir` or `memoir serve` | Runs the MCP server over stdio. Your AI tool starts this; you rarely run it yourself. Needs `MEMOIR_CLIENT`. |
 | `memoir reindex` | Rebuilds the search index from the files, checking every file again. |
@@ -17,7 +17,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
 | `memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]` | Writes the brief and user-approved instructions into a rules file such as AGENTS.md, inside a Memoir block. |
 | `memoir import repo [<dir>] --project <slug> [--yes]` | Imports a repo's AGENTS.md, CLAUDE.md, GEMINI.md, Copilot, Cline and Cursor rules, one note per section. |
-| `memoir status` | Shows the store path, how many notes are active, flagged and held, and the state of the index and git. Changes nothing. |
+| `memoir status` | Shows the store path, whether session-start rules are on, how many notes are active, flagged and held, and the state of the index and git. Changes nothing. |
 | `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. Asks you to type `y`. |
 | `memoir reject <id>` | Deletes a memory held in `review/`. Asks you to type `y`. |
 | `memoir delete <id>` | Deletes an active or flagged memory from its project. Asks you to type `y`. |

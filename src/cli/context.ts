@@ -2,6 +2,12 @@ import fs from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { createStoreGit } from "../git/index.js";
 import {
+  canReadProject,
+  parsePermissions,
+  permissionsFilePath,
+  resolveClientPermission,
+} from "../permissions/index.js";
+import {
   indexFilePath,
   openIndex,
   rebuildIndex,
@@ -19,7 +25,11 @@ import { assertStoreAvailable } from "../tools/context.js";
 import { renderInstructionBlocks } from "../tools/get-project.js";
 import { gitStamp, gitStateForFolder } from "../tools/git-stamp.js";
 import { selectHandoff } from "../tools/handoffs.js";
-import { trustedBrief, trustedInstructions } from "../tools/trusted.js";
+import {
+  isUserConfirmedInstruction,
+  trustedBrief,
+  trustedInstructions,
+} from "../tools/trusted.js";
 import {
   flattenDisplayLine,
   MEMORY_NOTICE,
@@ -191,6 +201,51 @@ Last handoff (${handoff.writer}, ${age(handoff.created, now)}):
   );
 }
 
+interface SessionEntry {
+  readonly label: string;
+  readonly note: Pick<IndexedMemory, "content" | "writer">;
+}
+
+/** D-89: bounded session-start context. Entries are whole lines and never include ordinary notes. */
+export function formatSessionStartContext(
+  project: string,
+  branch: string | undefined,
+  instructions: readonly (IndexedMemory & { project?: string })[],
+  brief: IndexedMemory | undefined,
+  handoff: IndexedMemory | undefined,
+  limit = CONTEXT_HOOK_LIMIT,
+): string {
+  const newline = String.fromCharCode(10);
+  let text = `Project: ${project}${newline}Git branch: ${branch ?? "not a git repository"}${newline}`;
+  const entries: SessionEntry[] = [
+    ...instructions.map((note) => ({
+      label: `${note.project === "global" ? "Global rule" : "Rule"} (${note.writer})`,
+      note,
+    })),
+    ...(brief ? [{ label: `Brief (${brief.writer})`, note: brief }] : []),
+    ...(handoff ? [{ label: `Latest handoff (${handoff.writer})`, note: handoff }] : []),
+  ];
+  for (const entry of entries) {
+    const line = `${entry.label}: ${flattenDisplayLine(entry.note.content)}${newline}`;
+    if (text.length + line.length > limit) break;
+    text += line;
+  }
+  return text;
+}
+
+async function readHookPermissions(store: string, client: string | undefined) {
+  if (client === undefined) return null;
+  try {
+    const parsed = parsePermissions(
+      await fs.readFile(permissionsFilePath(store), "utf8"),
+    );
+    if (!parsed.ok) return null;
+    return resolveClientPermission(parsed.policy, client);
+  } catch {
+    return null;
+  }
+}
+
 async function readStdin(
   stdin: AsyncIterable<Buffer | string>,
 ): Promise<string> {
@@ -216,6 +271,7 @@ export async function runContextCommand(
   let short: boolean;
   let hook: boolean;
   let home: string | undefined;
+  let client: string | undefined;
   try {
     const { values } = parseArgs({
       args: [...args],
@@ -226,12 +282,14 @@ export async function runContextCommand(
         short: { type: "boolean", default: false },
         hook: { type: "boolean", default: false },
         home: { type: "string" },
+        client: { type: "string" },
       },
     });
     project = values.project;
     short = values.short === true;
     hook = values.hook === true;
     home = values.home;
+    client = values.client;
   } catch {
     err(`[memoir] INVALID_INPUT: ${USAGE}\n`);
     return 1;
@@ -246,23 +304,69 @@ export async function runContextCommand(
           await readStdin(io.stdin ?? process.stdin),
         ) as {
           cwd?: unknown;
+          workspace_roots?: unknown;
         };
-        if (typeof input.cwd !== "string") return 0;
+        const workspaceRoots = Array.isArray(input.workspace_roots)
+          ? input.workspace_roots
+          : [];
+        const folder =
+          typeof input.cwd === "string"
+            ? input.cwd
+            : typeof workspaceRoots[0] === "string"
+              ? workspaceRoots[0]
+              : undefined;
+        if (folder === undefined) return 0;
         await assertStoreAvailable(store);
+        const permission = await readHookPermissions(store, client);
+        if (permission === null) return 0;
         const found = await detectProject(store, [
-          { folder: input.cwd, explicit: false, source: "session folder" },
+          { folder, explicit: false, source: "session folder" },
         ]);
-        if (!found.ok) return 0;
+        if (!found.ok || !canReadProject(permission, found.project)) return 0;
         const stamp = await gitStateForFolder(found.folder);
-        const ctx = await readIndex(store, null, (index) =>
-          loadProjectContext(index, found.project, Date.now(), stamp.git_branch),
-        );
-        if (
-          !ctx ||
-          (!ctx.instructions && !ctx.brief && !ctx.handoff && !ctx.notes.length)
-        )
-          return 0;
-        out(formatContext(found.project, ctx, CONTEXT_HOOK_LIMIT));
+        const text = await readIndex(store, null, (index) => {
+          const instructions = trustedInstructions(index, found.project, true)
+            .filter(
+              (note) =>
+                note.status === "active" &&
+                isUserConfirmedInstruction(note) &&
+                (note.project === found.project ||
+                  (note.project === "global" &&
+                    canReadProject(permission, "global"))),
+            );
+          const briefCandidate = trustedBrief(index, found.project);
+          const brief =
+            briefCandidate?.status === "active" ? briefCandidate : undefined;
+          const selected = selectHandoff(index, found.project, stamp.git_branch);
+          const handoff =
+            !selected.otherBranch && selected.handoff?.status === "active"
+              ? selected.handoff
+              : undefined;
+          if (!instructions.length && !brief && !handoff) return null;
+          return formatSessionStartContext(
+            found.project,
+            stamp.git_branch,
+            instructions,
+            brief,
+            handoff,
+            CONTEXT_HOOK_LIMIT,
+          );
+        });
+        if (text === null) return 0;
+        if (client === "cursor") {
+          out(`${JSON.stringify({ additional_context: text })}\n`);
+        } else if (client === "codex") {
+          out(
+            `${JSON.stringify({
+              hookSpecificOutput: {
+                hookEventName: "SessionStart",
+                additionalContext: text,
+              },
+            })}\n`,
+          );
+        } else {
+          out(text);
+        }
       } catch {
         // fall through: nothing printed
       }

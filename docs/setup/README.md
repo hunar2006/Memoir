@@ -33,6 +33,10 @@ The dry run shows what would change. Then `setup`:
 
 **Keep the store outside every folder an AI coding tool works in**, such as a repo you open in Claude Code, Cursor or Codex. A tool that can edit files there can bypass Memoir's checks by writing memory files directly.
 
+## Session-start rules
+
+Setup asks whether project rules should load when a session starts and defaults to yes. Use `memoir setup --no-session-start` to turn this off; run setup again to turn it back on. Claude Code, Cursor and Codex support the needed hook. The Claude desktop app does not, so nothing is installed for it. The loaded block is bounded and contains rules, the brief and the current branch handoff only—never ordinary notes or flagged content.
+
 ## 4. Restart
 
 Fully quit and reopen each tool `setup` listed. Each client's page says how to check it loaded:

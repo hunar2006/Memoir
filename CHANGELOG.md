@@ -4,6 +4,7 @@
 
 - README, setup output and docs now state plainly where notes live, what connected apps may do with them, the measured secret-detection miss rate, git's optional role, and how deleted notes remain in history.
 - Added `scripts/bench.mjs` and `docs/performance.md` with a local three-process, 10,000-note benchmark covering cold start, concurrent saves, lock timeouts, cross-process visibility and crash recovery.
+- Session-start hooks can load a bounded project-rules block where supported. Setup enables it by default, `--no-session-start` turns it off, and `memoir status` shows whether it is on.
 - Handoffs are scoped by git branch: a new handoff replaces only the previous one on the same branch, and readers say when the latest handoff belongs to another branch.
 - Automatic project detection now uses a stable git remote or path identity, so unrelated same-named repos no longer share a project; valid linked worktrees still share their main repo's project.
 
