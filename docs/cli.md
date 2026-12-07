@@ -16,6 +16,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir continue [--project <slug>] [--branch <name>] [--short] [--json]` | Prints a ready-to-continue briefing for the current project and branch: brief, confirmed rules, current-branch handoff (with staleness and file/commit drift checks), and recent decisions. |
 | `memoir handoff "<goal>" [--project <slug>] [--done "..."] [--decision "..."] [--file "<path>"] [--next "..."] [--open "..."] [--from-git]` | Saves a structured handoff as `user` for the current branch, replacing only the previous handoff on that branch. |
 | `memoir doctor [--project <slug> \| --all] [--repo <dir>] [--json]` | Read-only quality check: suggests cleanup for near-duplicates, contradictions, notes citing missing repo files, stale handoffs, and outdated briefs. Never changes files or takes a write lock. |
+| `memoir timeline [--project <slug> \| --here] [--branch <name>] [--writer <client>] [--since <iso\|24h\|7d\|today>] [--until <iso>] [--limit 1-200] [--cursor <token>] [--include-superseded] [--json] [--full]` | Read-only chronological timeline across projects, branches, and writers with keyset pagination. |
 | `memoir brief --project <slug> ["<text>"]` | Shows or sets a project's brief, the short summary agents get first when they read the project. |
 | `memoir instruct --project <slug\|global> ["<text>"]` | Lists a project's instructions or adds one as you: rules agents get apart from memories, for one project or every project. Agent-written instructions stay suggestions until you make one a rule in the UI. |
 | `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
@@ -102,6 +103,16 @@ memoir doctor --all --json
 ```
 
 Inspects your indexed memories read-only (taking no write lock and modifying zero store or repository files) and reports actionable suggestions: near-duplicate clusters, likely contradictions (opposite directives or conflicting settings/tools), notes citing files that no longer exist inside the repo, stale handoffs older than 7 days, and fresh brief drafts when a project has outgrown its current brief. Every finding is a suggestion only; you decide whether to edit, replace, or delete any note.
+
+## timeline
+
+```powershell
+memoir timeline --since 7d
+memoir timeline --here --branch main --limit 20
+memoir timeline --project site --writer cursor --json
+```
+
+Shows a read-only chronological view of what each tool recorded and decided, grouped by date with `[project]`, `(branch)`, writer, and kind (`brief`, `handoff`, `decision`, `note`) under the stored-data notice. Supports relative `--since` shorthands (`24h`, `7d`, `2w`, `today`, `yesterday`), ISO timestamps, keyset pagination (`--cursor`), `--full` note bodies, and `--json` for agent or script consumption.
 
 ## import chatgpt-memories
 

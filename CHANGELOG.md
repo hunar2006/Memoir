@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added `src/timeline/` and `memoir timeline` (plus additive `branch`, `since`, `until`, and `includeInstructions` keyset-paginated filters on `MemoryIndex.list()`): chronological view across projects, branches, and writers in plain text or `--json` (~0.7–1.6 ms p50, ~0.9–2.0 ms p95 on 1,000 notes; D-100).
 - Added `src/quality/` and `memoir doctor` (100% read-only): flags near-duplicate clusters, heuristic contradictions, notes referencing deleted repo files, stale handoffs (> 7 days), and fresh brief draft suggestions, running in ~78 ms across 2,000 notes without modifying or locking the store (D-99).
 - Added `memoir disconnect` (removes Memoir's MCP config entries, unmodified skills, session hooks, and Windows shortcuts with backups while leaving the memory store untouched), `memoir setup --verify` (isolated cross-tool save-and-search self-test), `scripts/build-sea.mjs` (Node SEA single-executable build script with `--check`, no downloads), and the Tauri 2 + WebView2 tray app design in `docs/design-tray-app.md` (D-98).
 - `memoir ui` Review no longer scans every note in the store on load (`/api/left-in-place` now runs on demand from a "Scan for skipped files" button); `/api/held`, `/api/projects`, and `/api/activity` support `limit`/`offset` pagination with Load more buttons, and `/api/memories/get` uses O(1) `MemoryIndex.getById` instead of scanning project pages.

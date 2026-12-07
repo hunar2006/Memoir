@@ -67,6 +67,14 @@ export interface MemoryFilter {
   status?: IndexedMemoryStatus;
   /** D-78: also return notes hidden by a newer active note. */
   includeSuperseded?: boolean;
+  /** D-83: also return instruction notes without asking for them by tag. */
+  includeInstructions?: boolean;
+  /** Matches the git branch stamped on the note (D-79). */
+  branch?: string;
+  /** ISO-8601 timestamp; keeps notes created at or after it. */
+  since?: string;
+  /** ISO-8601 timestamp; keeps notes created at or before it. */
+  until?: string;
 }
 
 export interface SearchMemoriesOptions extends MemoryFilter {

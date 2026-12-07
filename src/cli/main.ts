@@ -13,7 +13,7 @@ silenceSqliteExperimentalWarning();
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
 
-const HELP = `Usage: memoir [serve|reindex|setup|disconnect|init|import|export|add|brief|instruct|context|continue|handoff|doctor|link|approve|reject|delete|status|ui]
+const HELP = `Usage: memoir [serve|reindex|setup|disconnect|init|import|export|add|brief|instruct|context|continue|handoff|doctor|timeline|link|approve|reject|delete|status|ui]
 
   setup            Create the store and connect Claude, Cursor and Codex
   disconnect       Remove Memoir from your tools (keeps your notes)
@@ -29,6 +29,7 @@ const HELP = `Usage: memoir [serve|reindex|setup|disconnect|init|import|export|a
   continue         Print a ready-to-continue briefing for the current project and branch
   handoff "<goal>" Save a structured handoff for the current branch
   doctor           Find duplicates, contradictions and stale notes (read only)
+  timeline         Show recent notes across projects, newest first
   link [<name>]    Tie this folder to a project, or show which one it gets
   import claude    Import pasted Claude memory text, one memory per line
   import chatgpt-memories  Import pasted ChatGPT memory text the same way
@@ -117,6 +118,9 @@ try {
   } else if (command === "doctor") {
     const { runDoctorCommand } = await import("./doctor.js");
     process.exitCode = await runDoctorCommand(args.slice(1));
+  } else if (command === "timeline") {
+    const { runTimeline } = await import("./timeline.js");
+    process.exitCode = await runTimeline(args.slice(1));
   } else if (command === "export") {
     const { runExportCommand } = await import("./rules.js");
     process.exitCode = await runExportCommand(args.slice(1));
