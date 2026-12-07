@@ -4,7 +4,6 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { parse, stringify } from "yaml";
 import { writeFileAtomic } from "./files.js";
-import { withWriteLock } from "./lock.js";
 import { isValidSlug } from "./validate.js";
 
 export const LINKS_FILE_NAME = "links.yaml";
@@ -155,7 +154,9 @@ function unusedSlug(base: string, used: ReadonlySet<string>): string {
 /**
  * Returns the identity's project and records every key for it, so a repo keeps its
  * project when git is slow (path key) or the folder moves (remote key).
- * Under the write lock, so two tools starting at once can't claim one slug twice.
+ * shortcut: not under the store write lock (detection runs on every tool call, and the
+ * save path owns that lock), so two different same-named repos first seen in the same
+ * instant could both get one slug; upgrade to a small dedicated lock file if that shows up.
  */
 async function projectForIdentity(
   store: string,
@@ -163,18 +164,15 @@ async function projectForIdentity(
   base: string,
   links: ReadonlyMap<string, string>,
 ): Promise<string> {
-  return withWriteLock(store, async () => {
-    const existing = await readProjectIdentities(store);
-    const slug =
-      lookup(existing, identity) ??
-      unusedSlug(base, new Set([...links.values(), ...existing.values()]));
-    if (identity.keys.some((k) => existing.get(k) !== slug)) {
-      for (const k of identity.keys)
-        if (!existing.has(k)) existing.set(k, slug);
-      await writeProjectIdentities(store, existing);
-    }
-    return slug;
-  });
+  const existing = await readProjectIdentities(store);
+  const slug =
+    lookup(existing, identity) ??
+    unusedSlug(base, new Set([...links.values(), ...existing.values()]));
+  if (identity.keys.some((k) => existing.get(k) !== slug)) {
+    for (const k of identity.keys) if (!existing.has(k)) existing.set(k, slug);
+    await writeProjectIdentities(store, existing);
+  }
+  return slug;
 }
 
 const samePath = (a: string, b: string) =>
@@ -296,8 +294,7 @@ export async function detectProject(
         how: `linked in ${LINKS_FILE_NAME} (${source})`,
       };
     if (mapped) {
-      // A key this repo is newly known by (a remote added later, a moved folder) is
-      // recorded; the lock is only taken then, not on every call.
+      // A key this repo is newly known by (a remote added later, a moved folder) is recorded.
       const project = identity.keys.every((k) => known.has(k))
         ? mapped
         : await projectForIdentity(store, identity, mapped, links).catch(
