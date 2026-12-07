@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2026-12-07)
 
 - README, setup output and docs now state plainly where notes live, what connected apps may do with them, the measured secret-detection miss rate, git's optional role, and how deleted notes remain in history.
 - Added `scripts/bench.mjs` and `docs/performance.md` with a local three-process, 10,000-note benchmark covering cold start, concurrent saves, lock timeouts, cross-process visibility and crash recovery.
@@ -8,6 +8,7 @@
 - Handoffs are scoped by git branch: a new handoff replaces only the previous one on the same branch, and readers say when the latest handoff belongs to another branch.
 - Automatic project detection now uses a stable git remote or path identity, so unrelated same-named repos no longer share a project; valid linked worktrees still share their main repo's project.
 - `memoir setup` shows each connected app's read and write access before writing configs. New stores still get full access by default; `memoir setup --scoped` limits new tools to the current project plus reading `global`, and a client entry can narrow writes with `write_projects`.
+
 ## 0.2.2 (2026-12-06)
 
 0.2.1 was never published; its change is included here.
