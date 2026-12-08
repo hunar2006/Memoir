@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tryParseCanonicalPermissionsFast } from "../../src/permissions/fast-parse.js";
 import {
   PERMISSIONS_FAILURE_CODES,
   canReadProject,
@@ -30,6 +31,64 @@ clients:
 `;
 
 describe("parsePermissions", () => {
+  it.each([
+    "true",
+    "false",
+    "yes",
+    "no",
+    "on",
+    "off",
+    "null",
+    "~",
+    "123",
+    "01",
+    "0x10",
+    "1.5",
+    "1e3",
+    "1e-3",
+    ".inf",
+    ".nan",
+    "2026-12-07",
+  ])(
+    "defers ambiguous plain scalar %s in keys and both project list forms",
+    (token) => {
+      expect(
+        tryParseCanonicalPermissionsFast(
+          SPEC_EXAMPLE.replace("reader-only:", `${token}:`),
+        ),
+      ).toBeNull();
+      expect(
+        tryParseCanonicalPermissionsFast(
+          SPEC_EXAMPLE.replace("[alpha]", `[${token}]`),
+        ),
+      ).toBeNull();
+      expect(
+        tryParseCanonicalPermissionsFast(
+          SPEC_EXAMPLE.replace(
+            "projects: [alpha]",
+            `projects:\n      - ${token}`,
+          ),
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it("uses the canonical path for CRLF and quoted slugs, and defers bare CR", () => {
+    const quoted = SPEC_EXAMPLE.replace(
+      "[alpha]",
+      '["true", "123", "2026-12-07"]',
+    );
+    const crlf = quoted.replaceAll("\n", "\r\n");
+    expect(tryParseCanonicalPermissionsFast(crlf)).toEqual(
+      parsePermissions(crlf),
+    );
+    expect(
+      tryParseCanonicalPermissionsFast(
+        quoted.replace("version: 1\n", "version: 1\r\r\n"),
+      ),
+    ).toBeNull();
+  });
+
   it("parses a valid version 1 permissions file including wildcard, explicit slugs, global and defaults", () => {
     const result = parsePermissions(SPEC_EXAMPLE);
     expect(result.ok).toBe(true);

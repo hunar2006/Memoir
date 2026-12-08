@@ -8,6 +8,9 @@ import {
 
 const ASCII_SAFE_PATTERN = /^[\x20-\x7e\r\n]*$/u;
 const FORBIDDEN_YAML_TOKENS = /[\t&{}|>!'\\]|<<|^(?:---|\.\.\.)(?:\s|$)/mu;
+// Non-string YAML scalars that also fit the lowercase slug or client ID grammar.
+const AMBIGUOUS_PLAIN_SCALAR =
+  /^(?:true|false|y|n|yes|no|on|off|null|\d+(?:e-?\d+)?|0(?:x[0-9a-f]+|o[0-7]+|b[01]+)|\d{4}-\d{2}-\d{2})$/u;
 
 interface ParsedProjectsList {
   readonly wildcard: boolean;
@@ -25,7 +28,9 @@ function parseProjectItem(rawToken: string): string | null {
   if (token.includes('"') || token.includes("#") || token.includes("*")) {
     return null;
   }
-  return isValidSlug(token) ? token : null;
+  return isValidSlug(token) && !AMBIGUOUS_PLAIN_SCALAR.test(token)
+    ? token
+    : null;
 }
 
 function parseInlineProjects(rawValue: string): ParsedProjectsList | null {
@@ -187,6 +192,7 @@ export function tryParseCanonicalPermissionsFast(
   const withoutBom = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
   if (
     !ASCII_SAFE_PATTERN.test(withoutBom) ||
+    /\r(?!\n)/u.test(withoutBom) ||
     FORBIDDEN_YAML_TOKENS.test(withoutBom)
   ) {
     return null;
@@ -246,6 +252,7 @@ export function tryParseCanonicalPermissionsFast(
         const clientId = clientTrim.slice(0, -1);
         if (
           !WRITER_PATTERN.test(clientId) ||
+          AMBIGUOUS_PLAIN_SCALAR.test(clientId) ||
           RESERVED_CLIENT_IDS.has(clientId) ||
           map.has(clientId)
         ) {

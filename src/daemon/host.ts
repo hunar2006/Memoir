@@ -1,3 +1,4 @@
+import { isIndexMetaCompatibleSync } from "../index/meta.js";
 import { resolveIndexSafety } from "../index/safety.js";
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { ToolContext } from "../tools/context.js";
@@ -38,7 +39,18 @@ export async function runStoreDaemon(storePath: string): Promise<void> {
   const { safetyRulesVersion } = resolveIndexSafety(PACKAGE_SAFETY_CONFIG);
 
   let closing = false;
-  let bgVerifyRan = false;
+  const needsStartupReconcile = !isIndexMetaCompatibleSync(
+    storePath,
+    safetyRulesVersion,
+  );
+  let startupReconcile: Promise<void> | undefined;
+  const reconcileAtStartup = () => {
+    if (needsStartupReconcile) {
+      startupReconcile ??= context.run(() => context.start());
+    }
+    return startupReconcile;
+  };
+  let bgVerifyRan = needsStartupReconcile;
   let bgVerifyTimer: NodeJS.Timeout | undefined;
   const resetBgVerifyTimer = () => {
     if (bgVerifyRan || closing || bgVerifyDelayMs <= 0) return;
@@ -71,7 +83,8 @@ export async function runStoreDaemon(storePath: string): Promise<void> {
       // sections while allowing read-only save pre-work (permissions, scoring)
       // to overlap across concurrent writers.
       isMutatingTool: () => false,
-      onToolCall: (session, name, args, emitStderr) => {
+      onToolCall: async (session, name, args, emitStderr) => {
+        await reconcileAtStartup();
         resetBgVerifyTimer();
         return isToolName(name)
           ? dispatchToolCall(context, name, args, {
@@ -97,6 +110,8 @@ export async function runStoreDaemon(storePath: string): Promise<void> {
     }
     throw error;
   }
+
+  void reconcileAtStartup()?.catch(() => {});
 
   // D-94 / Review #8: schedule one non-blocking background full verify + disk
   // reconciliation once the daemon is genuinely idle so in-place external edits

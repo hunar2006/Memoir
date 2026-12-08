@@ -11,9 +11,11 @@ import {
   buildRandomEndpoint,
   computeClientMac,
   computeServerMac,
+  daemonDirPath,
   DAEMON_LOCK_DB_NAME,
   endpointFilePath,
   isValidDaemonClientId,
+  isValidEndpointForStore,
   isValidNonce,
   MAX_DAEMON_CONNECTIONS,
   MAX_PREAUTH_FRAME_BYTES,
@@ -73,6 +75,38 @@ function sendJsonLine(socket: net.Socket, payload: unknown): void {
   }
 }
 
+async function prepareUnixSocketDir(
+  realStore: string,
+  endpoint: string,
+): Promise<void> {
+  if (!isValidEndpointForStore(endpoint, realStore)) {
+    throw new Error("DAEMON_DIR_UNSAFE");
+  }
+  const dir = path.dirname(endpoint);
+  const privateTempDir = dir !== daemonDirPath(realStore);
+  const dirs = privateTempDir ? [path.dirname(dir), dir] : [dir];
+  for (const target of dirs) {
+    await fs
+      .mkdir(target, { mode: 0o700 })
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "EEXIST") throw error;
+      });
+    const stat = await fs.lstat(target);
+    if (
+      !stat.isDirectory() ||
+      stat.isSymbolicLink() ||
+      (privateTempDir &&
+        (stat.uid !== process.getuid?.() || (stat.mode & 0o7777) !== 0o700))
+    ) {
+      throw new Error("DAEMON_DIR_UNSAFE");
+    }
+  }
+  if (!privateTempDir) {
+    if ((await fs.realpath(dir)) !== dir) throw new Error("DAEMON_DIR_UNSAFE");
+    await fs.chmod(dir, 0o700).catch(() => {});
+  }
+}
+
 /**
  * Shared per-store Memoir background daemon (D-91 / Fable Consultation #3).
  *
@@ -88,6 +122,8 @@ export async function startDaemonServer(
   options: DaemonServerOptions,
 ): Promise<RunningDaemon> {
   const realStore = await fs.realpath(options.storePath);
+  const token = crypto.randomBytes(32).toString("hex");
+  const endpointStr = buildRandomEndpoint(realStore);
   const lockPath = path.join(realStore, OS_LOCK_DIR_NAME, DAEMON_LOCK_DB_NAME);
   const singleton: SingletonLockHandle | null = await acquireSingletonLock(
     lockPath,
@@ -97,8 +133,6 @@ export async function startDaemonServer(
     throw new Error("DAEMON_ALREADY_RUNNING");
   }
 
-  const token = crypto.randomBytes(32).toString("hex");
-  const endpointStr = buildRandomEndpoint(realStore);
   const endpoint: DaemonEndpoint = {
     endpoint: endpointStr,
     token,
@@ -106,40 +140,6 @@ export async function startDaemonServer(
     safetyRulesVersion: options.safetyRulesVersion,
     startedAt: new Date().toISOString(),
   };
-
-  if (process.platform !== "win32") {
-    const socketDir = path.dirname(endpointStr);
-    const existingDirStat = await fs.lstat(socketDir).catch(() => null);
-    if (existingDirStat !== null) {
-      if (existingDirStat.isSymbolicLink() || !existingDirStat.isDirectory()) {
-        try {
-          singleton.release();
-        } catch {
-          // Ignore release error during startup abort.
-        }
-        throw new Error("DAEMON_DIR_UNSAFE");
-      }
-    } else {
-      await fs.mkdir(socketDir, { recursive: true, mode: 0o700 });
-    }
-    const realSocketDir = await fs.realpath(socketDir);
-    const relSocketDir = path.relative(realStore, realSocketDir);
-    if (
-      relSocketDir === "" ||
-      relSocketDir.startsWith("..") ||
-      path.isAbsolute(relSocketDir)
-    ) {
-      try {
-        singleton.release();
-      } catch {
-        // Ignore release error during startup abort.
-      }
-      throw new Error("DAEMON_DIR_UNSAFE");
-    }
-    await fs.chmod(realSocketDir, 0o700).catch(() => {});
-    const safeSocketPath = path.join(realSocketDir, path.basename(endpointStr));
-    await fs.unlink(safeSocketPath).catch(() => {});
-  }
 
   const maxConnections = options.maxConnections ?? MAX_DAEMON_CONNECTIONS;
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
@@ -416,14 +416,8 @@ export async function startDaemonServer(
     socket.on("error", onDisconnect);
   });
 
-  const cleanupArtifacts = async () => {
-    await fs.unlink(endpointFilePath(realStore)).catch(() => {});
-    if (process.platform !== "win32") {
-      await fs.unlink(endpointStr).catch(() => {});
-    }
-    singleton.release();
-  };
-
+  let bound = false;
+  let endpointPublished = false;
   let closePromise: Promise<void> | undefined;
   const close = (): Promise<void> => {
     if (closePromise) return closePromise;
@@ -437,25 +431,37 @@ export async function startDaemonServer(
         s.destroy();
       }
       sockets.clear();
-      await new Promise<void>((resolve) => {
-        server.close(() => resolve());
-      });
+      if (bound) {
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        });
+        if (process.platform !== "win32") {
+          await fs.unlink(endpointStr).catch(() => {});
+        }
+      }
       await writeTail;
       try {
         await options.onBeforeCleanup?.();
       } catch {
         // Always release endpoint and singleton lock even if context close throws.
       }
-      await cleanupArtifacts();
+      if (endpointPublished) {
+        await fs.unlink(endpointFilePath(realStore)).catch(() => {});
+      }
+      singleton.release();
       resolveClosed();
     })();
     return closePromise;
   };
 
   try {
+    if (process.platform !== "win32") {
+      await prepareUnixSocketDir(realStore, endpointStr);
+    }
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(endpointStr, () => {
+        bound = true;
         server.off("error", reject);
         resolve();
       });
@@ -464,9 +470,10 @@ export async function startDaemonServer(
       await fs.chmod(endpointStr, 0o600).catch(() => {});
     }
     await writeHardenedEndpoint(realStore, endpoint);
+    endpointPublished = true;
     resetIdleTimer();
   } catch (error) {
-    await cleanupArtifacts();
+    await close();
     throw error;
   }
 

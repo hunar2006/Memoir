@@ -124,6 +124,53 @@ afterEach(async () => {
 });
 
 describe("Draft S1: O(1) deferred open, verify-on-read, and persistent scoped FTS5", () => {
+  it("isolates deferred superseder verification by project and verification stamp", async () => {
+    const store = await createTempStore();
+    const alpha = makeNote({ body: "Walrus in the healthy project." });
+    const beta = makeNote({ project: "beta" });
+    const replacement = makeNote({ project: "beta", supersedes: [beta.id] });
+    for (const note of [alpha, beta, replacement])
+      await writeMemoryFile(store, note);
+    await rebuildIndex(store, { logger: () => {} });
+    const index = track(
+      await openIndex(store, { mode: "readonly", verify: "deferred" }),
+    );
+    expect(index.list({ projects: ["alpha", "beta"] }).items).toHaveLength(2);
+
+    const db = new DatabaseSync(indexFilePath(store));
+    try {
+      db.prepare(
+        "UPDATE memory_supersedes SET superseder_created = ? WHERE project = 'beta'",
+      ).run(alpha.created);
+    } finally {
+      db.close();
+    }
+    expect(
+      index.list({ projects: ["alpha"] }).items.map((note) => note.id),
+    ).toEqual([alpha.id]);
+    expect(
+      index
+        .search({ query: "walrus", project: "alpha" })
+        .results.map((note) => note.id),
+    ).toEqual([alpha.id]);
+    expect(
+      index
+        .search({ query: "tag:note", project: "alpha" })
+        .results.map((note) => note.id),
+    ).toEqual([alpha.id]);
+    expect(index.getProject({ project: "alpha" })).not.toBeNull();
+    expect(index.getById(alpha.id)?.id).toBe(alpha.id);
+    expect(index.findInProject("alpha", [alpha.id])).toHaveLength(1);
+    expect(index.findDuplicate("alpha", alpha.body, alpha.tags)?.id).toBe(
+      alpha.id,
+    );
+    for (const projects of [["beta"], ["beta", "alpha"], undefined]) {
+      expect(() => index.list({ projects })).toThrow(
+        expect.objectContaining({ code: INDEX_ERROR_CODES.INDEX_FAILED }),
+      );
+    }
+  });
+
   it("fails closed on first read when row_digest, body_hash, or FTS partner is tampered under deferred verification", async () => {
     const store = await createTempStore();
     const n1 = makeNote({ body: "First clean alpha memory about walruses." });

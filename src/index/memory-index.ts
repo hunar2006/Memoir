@@ -1240,15 +1240,34 @@ async function prepareGitScan(
   // D-93 / Review #4: flush any durable background git journal before catchup/adoption
   // so journaled saves are committed cleanly instead of being adopted as external.
   const journalFile = path.join(storePath, ".journal", "commits.sqlite");
-  let hasJournal = fsSync.existsSync(journalFile);
-  if (hasJournal) {
+  const pendingJournalHashes = new Map<string, Set<string>>();
+  if (fsSync.existsSync(journalFile)) {
     try {
       const { flushGitJournalIfPresent } = await import("../git/background.js");
       await flushGitJournalIfPresent(storePath);
     } catch {
-      // Fall through; still filter any still-uncommitted journaled paths below.
+      // Pending intents still matter when the flush fails.
     }
-    hasJournal = fsSync.existsSync(journalFile);
+    if (fsSync.existsSync(journalFile)) {
+      try {
+        const { openGitJournal } = await import("../git/journal.js");
+        const journal = openGitJournal(storePath);
+        try {
+          for (const row of journal.listPending(-1)) {
+            let hashes = pendingJournalHashes.get(row.rel_path);
+            if (hashes === undefined) {
+              hashes = new Set<string>();
+              pendingJournalHashes.set(row.rel_path, hashes);
+            }
+            hashes.add(row.file_sha256);
+          }
+        } finally {
+          journal.close();
+        }
+      } catch {
+        // Without a readable intent, use the normal external-edit checks.
+      }
+    }
   }
 
   // Fast single-pass rebuild path: when `existingByPath === null` (full rebuild,
@@ -1287,29 +1306,13 @@ async function prepareGitScan(
       process.stderr.write("[memoir] GIT_FAILED\n");
       return undefined;
     }
-    const skipJournalPaths = new Set<string>();
-    if (hasJournal) {
-      try {
-        const { openGitJournal } = await import("../git/journal.js");
-        const j = openGitJournal(storePath);
-        try {
-          for (const row of j.listPending(5_000)) {
-            skipJournalPaths.add(row.rel_path);
-          }
-        } finally {
-          j.close();
-        }
-      } catch {
-        // Ignore journal read errors.
-      }
-    }
     return {
       storePath,
       git,
       externalPaths: new Set<string>(),
       headBlobs: headResult.headBlobs,
       headObjectFormat: headResult.objectFormat,
-      ...(skipJournalPaths.size > 0 ? { skipJournalPaths } : {}),
+      pendingJournalHashes,
     };
   }
 
@@ -1328,26 +1331,13 @@ async function prepareGitScan(
     return undefined;
   }
 
-  let { untracked, modifiedSinceCommit } = reconciliation.facts;
-  if (hasJournal && (untracked.length > 0 || modifiedSinceCommit.length > 0)) {
-    try {
-      const { hasUncommittedJournalPath } = await import("../git/background.js");
-      untracked = untracked.filter(
-        (rel) => !hasUncommittedJournalPath(storePath, rel),
-      );
-      modifiedSinceCommit = modifiedSinceCommit.filter(
-        (rel) => !hasUncommittedJournalPath(storePath, rel),
-      );
-    } catch {
-      // Ignore journal read errors; git facts remain usable.
-    }
-  }
+  const { untracked, modifiedSinceCommit } = reconciliation.facts;
   const catchupPaths = new Set<string>();
   if (existingByPath && untracked.length > 0) {
     const { selectCatchupEntries } = await loadScanModule();
     const entries = await selectCatchupEntries(
       storePath,
-      untracked,
+      untracked.filter((relPath) => !pendingJournalHashes.has(relPath)),
       existingByPath,
     );
     for (const entry of entries) {
@@ -1394,7 +1384,7 @@ async function prepareGitScan(
       externalPaths.add(relPath);
     }
   }
-  return { storePath, git, externalPaths };
+  return { storePath, git, externalPaths, pendingJournalHashes };
 }
 
 export class MemoryIndex {
@@ -1404,7 +1394,7 @@ export class MemoryIndex {
   private readonly verifyOnRead: boolean;
   private db: DatabaseSync | null;
   private closed = false;
-  private verifiedSupersederStamp: string | null = null;
+  private readonly verifiedSupersederStamps = new Map<string, string>();
   private readonly verifiedProjectSummaryStamps = new Map<string, string>();
   private readonly verifiedScopeStamps = new Map<string, string>();
 
@@ -1461,12 +1451,23 @@ export class MemoryIndex {
    * Under deferred verification, verifies every row referenced in
    * `memory_supersedes` (digest, body_hash, fts_rowid, active status, and exact
    * edge membership) before any query evaluates `NOT_SUPERSEDED` or
-   * `SUPERSEDED_BY_EXPR`. Cached per `(data_version, write_generation)`.
+   * `SUPERSEDED_BY_EXPR`. Cached by project scope and verification stamp.
    */
-  private ensureSupersedersVerified(db: DatabaseSync): void {
+  private ensureSupersedersVerified(
+    db: DatabaseSync,
+    scopeProjects: readonly string[] | null,
+  ): void {
     if (!this.verifyOnRead) return;
+    if (scopeProjects?.length === 0) return;
+    const scopeKey =
+      scopeProjects === null ? "*" : canonicalScopeKey(scopeProjects);
+    const scopeParams = scopeProjects === null ? [] : [scopeKey];
+    const projectFilter =
+      scopeProjects === null
+        ? ""
+        : "project IN (SELECT value FROM json_each(?))";
     const stamp = this.readVerificationStamp(db);
-    if (this.verifiedSupersederStamp === stamp) return;
+    if (this.verifiedSupersederStamps.get(scopeKey) === stamp) return;
 
     const edges = prepareCached(
       db,
@@ -1474,8 +1475,8 @@ export class MemoryIndex {
               ${selectSqliteTextAsBlob("superseded_id", "superseded_id")},
               ${selectSqliteTextAsBlob("superseder_id", "superseder_id")},
               ${selectSqliteTextAsBlob("superseder_created", "superseder_created")}
-       FROM memory_supersedes`,
-    ).all() as {
+       FROM memory_supersedes ${projectFilter ? `WHERE ${projectFilter}` : ""}`,
+    ).all(...scopeParams) as {
       project: unknown;
       superseded_id: unknown;
       superseder_id: unknown;
@@ -1521,8 +1522,12 @@ export class MemoryIndex {
         `SELECT ${selectMemoryRowColumns("f.content", true)}
          FROM memories m
          LEFT JOIN memories_fts f ON f.rowid = m.rowid
-         WHERE m.id IN (SELECT value FROM json_each(?))`,
-      ).all(JSON.stringify([...uniqueIds])) as unknown as RawMemoryRow[];
+         WHERE m.id IN (SELECT value FROM json_each(?))
+         ${projectFilter ? `AND m.${projectFilter}` : ""}`,
+      ).all(
+        JSON.stringify([...uniqueIds]),
+        ...scopeParams,
+      ) as unknown as RawMemoryRow[];
 
       const verifiedById = new Map<string, IndexedMemory>();
       for (const row of supRows) {
@@ -1551,8 +1556,9 @@ export class MemoryIndex {
       `SELECT ${selectMemoryRowColumns("f.content", true)}
        FROM memories m
        LEFT JOIN memories_fts f ON f.rowid = m.rowid
-       WHERE m.status = 'active' AND m.extra LIKE '%"supersedes"%'`,
-    ).all() as unknown as RawMemoryRow[];
+       WHERE m.status = 'active' AND m.extra LIKE '%"supersedes"%'
+       ${projectFilter ? `AND m.${projectFilter}` : ""}`,
+    ).all(...scopeParams) as unknown as RawMemoryRow[];
     for (const row of activeWithSupersedes) {
       const parsed = mapRawRow(row, true);
       if (parsed.supersedes === undefined) continue;
@@ -1567,7 +1573,7 @@ export class MemoryIndex {
       }
     }
 
-    this.verifiedSupersederStamp = stamp;
+    this.verifiedSupersederStamps.set(scopeKey, stamp);
   }
 
   private ensureProjectMetadataVerified(db: DatabaseSync, project: string): void {
@@ -2243,6 +2249,8 @@ export class MemoryIndex {
     }
     const filter: NormalizedFilter = { ...normalized, writer, branch };
     const tiers = buildTieredMatchExpressions(parsed.terms, parsed.operators);
+    const requestedProjects =
+      filter.project === null ? filter.projects : [filter.project];
 
     if (
       emptyResult ||
@@ -2259,7 +2267,7 @@ export class MemoryIndex {
       if (tiers.tier1 === null) {
         // Only metadata operators: newest matching notes in scope.
         return runReadSnapshot(db, () => {
-          this.ensureSupersedersVerified(db);
+          this.ensureSupersedersVerified(db, requestedProjects);
           const clauses: string[] = [];
           const params: SQLInputValue[] = [];
           appendClauses(clauses, params);
@@ -2285,13 +2293,6 @@ export class MemoryIndex {
 
       // Rank against only the projects in scope, so notes outside it
       // cannot shift bm25 corpus statistics and leak through result order (D-58).
-      const scoped = filter.project !== null || filter.projects !== null;
-      const requestedProjects = scoped
-        ? filter.project !== null
-          ? [filter.project]
-          : [...(filter.projects ?? [])]
-        : null;
-
       // D-95: lazily materialize a persistent contentless FTS5 table for large
       // strict-subset scopes on writable handles so rebuild stays fast and
       // subsequent scoped queries (including read-only handles) run in O(hits).
@@ -2337,7 +2338,7 @@ export class MemoryIndex {
       // Keep scope resolution and every tier inside one read snapshot so a
       // concurrent WAL commit cannot make them disagree.
       const tiered = runReadSnapshot(db, () => {
-        this.ensureSupersedersVerified(db);
+        this.ensureSupersedersVerified(db, requestedProjects);
         let fts = "memories_fts";
         let usesTempScopedFts = false;
 
@@ -2621,7 +2622,10 @@ export class MemoryIndex {
 
     try {
       return runReadSnapshot(db, () => {
-        this.ensureSupersedersVerified(db);
+        this.ensureSupersedersVerified(
+          db,
+          filter.project === null ? filter.projects : [filter.project],
+        );
         const rows = prepareCached(db, sql).all(
           ...params,
         ) as unknown as RawMemoryRow[];
@@ -2736,7 +2740,7 @@ export class MemoryIndex {
 
     try {
       return runReadSnapshot(db, () => {
-        this.ensureSupersedersVerified(db);
+        this.ensureSupersedersVerified(db, [options.project]);
         this.ensureProjectMetadataVerified(db, options.project);
         const summary = readProjectSummary(db, options.project);
         if (summary === null) {
@@ -2796,7 +2800,7 @@ export class MemoryIndex {
     const db = this.requireDb();
     try {
       return runReadSnapshot(db, () => {
-        this.ensureSupersedersVerified(db);
+        this.ensureSupersedersVerified(db, [project]);
         const rows = db
           .prepare(
             `SELECT ${selectMemoryRowColumns("f.content", this.verifyOnRead)}
@@ -2822,14 +2826,16 @@ export class MemoryIndex {
     }
     try {
       return runReadSnapshot(db, () => {
-        this.ensureSupersedersVerified(db);
         const row = prepareCached(
           db,
           `SELECT ${selectMemoryRowColumns("f.content", this.verifyOnRead)}
            FROM memories m LEFT JOIN memories_fts f ON f.rowid = m.rowid
            WHERE m.id = ?`,
         ).get(id) as RawMemoryRow | undefined;
-        return row === undefined ? null : mapRawRow(row, this.verifyOnRead);
+        if (row === undefined) return null;
+        const memory = mapRawRow(row, this.verifyOnRead);
+        this.ensureSupersedersVerified(db, [memory.project]);
+        return memory;
       });
     } catch (error) {
       throw toIndexError(error);
@@ -2850,7 +2856,7 @@ export class MemoryIndex {
 
     try {
       return runReadSnapshot(db, () => {
-        this.ensureSupersedersVerified(db);
+        this.ensureSupersedersVerified(db, [project]);
         const rows = prepareCached(
           db,
           `

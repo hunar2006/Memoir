@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildRandomEndpoint,
   connectToDaemon,
@@ -45,6 +45,77 @@ afterEach(async () => {
 });
 
 describe("Shared per-store daemon with mutual HMAC auth (D-91)", () => {
+  it.skipIf(process.platform === "win32")(
+    "listens in a private temp directory for long Unix socket paths",
+    async () => {
+      const longStore = await fs.realpath(store);
+      const nested = path.join(longStore, "long".repeat(30));
+      await fs.mkdir(nested);
+      const fallbackDir = path.dirname(buildRandomEndpoint(nested));
+      try {
+        daemon = await startDaemonServer({
+          storePath: nested,
+          version: VERSION,
+          safetyRulesVersion: RULES_HASH,
+          idleTimeoutMs: 0,
+          onToolCall: () => ({}),
+        });
+        expect(path.dirname(daemon.endpoint.endpoint)).toBe(fallbackDir);
+        const stat = await fs.lstat(fallbackDir);
+        expect(stat.uid).toBe(process.getuid?.());
+        expect(stat.mode & 0o7777).toBe(0o700);
+        const client = await connectToDaemon({
+          storePath: nested,
+          version: VERSION,
+          safetyRulesVersion: RULES_HASH,
+          client: "cursor",
+        });
+        expect(client).not.toBeNull();
+        try {
+          await client?.ping();
+        } finally {
+          client?.close();
+        }
+      } finally {
+        await daemon?.close();
+        await fs.rmdir(fallbackDir).catch(() => {});
+      }
+    },
+  );
+
+  it("closes the listener when endpoint publication fails and releases the singleton", async () => {
+    const target = endpointFilePath(store);
+    await fs.mkdir(target, { recursive: true });
+    const listen = vi.spyOn(net.Server.prototype, "listen");
+    const options = {
+      storePath: store,
+      version: VERSION,
+      safetyRulesVersion: RULES_HASH,
+      idleTimeoutMs: 0,
+      onToolCall: () => ({}),
+    };
+    try {
+      await expect(startDaemonServer(options)).rejects.toThrow();
+      expect(listen).toHaveBeenCalledTimes(1);
+      expect(
+        (listen.mock.instances[0] as net.Server | undefined)?.listening,
+      ).toBe(false);
+      if (process.platform !== "win32") {
+        const socketPath = listen.mock.calls[0]?.[0];
+        expect(typeof socketPath).toBe("string");
+        await expect(fs.lstat(socketPath as string)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      }
+    } finally {
+      const server = listen.mock.instances[0] as net.Server | undefined;
+      if (server?.listening) server.close();
+      listen.mockRestore();
+    }
+    await fs.rmdir(target);
+    daemon = await startDaemonServer(options);
+  });
+
   it("authenticates 3 concurrent clients, binds client identity, and serializes mutating calls FIFO", async () => {
     const order: string[] = [];
     let activeWrites = 0;

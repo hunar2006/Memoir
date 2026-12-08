@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -60,6 +61,39 @@ function spawnTs(code: string) {
 }
 
 describe("OS-backed SQLite write lock (D-92)", () => {
+  it("tracks pooled write and singleton locks without DatabaseSync.isOpen", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      DatabaseSync.prototype,
+      "isOpen",
+    );
+    Object.defineProperty(DatabaseSync.prototype, "isOpen", {
+      configurable: true,
+      get() {
+        throw new Error("DatabaseSync.isOpen is unavailable");
+      },
+    });
+    try {
+      await withOsWriteLock(store, (lock) => lock.assertHeld(), {
+        keepWarmMs: 1_000,
+      });
+      await withOsWriteLock(store, (lock) => lock.assertHeld());
+      const singleton = await acquireSingletonLock(
+        path.join(store, "singleton.sqlite"),
+      );
+      expect(singleton).not.toBeNull();
+      try {
+        expect(singleton?.isHeld).toBe(true);
+      } finally {
+        singleton?.release();
+      }
+      expect(singleton?.isHeld).toBe(false);
+    } finally {
+      if (descriptor)
+        Object.defineProperty(DatabaseSync.prototype, "isOpen", descriptor);
+      else Reflect.deleteProperty(DatabaseSync.prototype, "isOpen");
+    }
+  });
+
   it("acquires, checks assertHeld, and rejects assertHeld after release", async () => {
     let escapedLock: { assertHeld(): Promise<void> } | undefined;
     const value = await withOsWriteLock(

@@ -3,7 +3,10 @@ import fsSync from "node:fs";
 import path from "node:path";
 import type { DaemonClient } from "../daemon/client.js";
 import { endpointFilePath } from "../daemon/protocol.js";
+import { isIndexMetaCompatibleSync } from "../index/meta.js";
 import { indexFilePath } from "../index/paths.js";
+import { resolveIndexSafety } from "../index/safety.js";
+import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import type { ToolContext } from "../tools/context.js";
 import { isToolName } from "../tools/definitions.js";
 import { isValidClientIdentity } from "../tools/identity.js";
@@ -37,8 +40,8 @@ function isRegularFileSync(filePath: string): boolean {
 
 /**
  * Checks in O(P) (~0.15 ms) whether a small existing store has newer directory
- * entries under `projects/` than its index file. Large stores (> 512 KiB) skip
- * blocking startup scans so cold start stays under 200 ms (D-94 / D-105).
+ * entries under `projects/` than its index file. Large compatible stores
+ * skip the directory scan so cold start stays under 200 ms (D-94 / D-105).
  */
 function needsSmallStoreStartupReconcileSync(storePath: string): boolean {
   let idxStat: fsSync.BigIntStats;
@@ -49,6 +52,8 @@ function needsSmallStoreStartupReconcileSync(storePath: string): boolean {
   }
   if (!idxStat.isFile()) return true;
   if (idxStat.size <= BigInt(TINY_STORE_ALWAYS_SYNC_BYTES)) return true;
+  const { safetyRulesVersion } = resolveIndexSafety(PACKAGE_SAFETY_CONFIG);
+  if (!isIndexMetaCompatibleSync(storePath, safetyRulesVersion)) return true;
   if (idxStat.size > BigInt(SMALL_STORE_INDEX_BYTES)) return false;
 
   let indexMtimeNs = idxStat.mtimeNs;
@@ -239,15 +244,7 @@ export async function serve(storePath: string): Promise<void> {
     if (!isRegularFileSync(indexFilePath(storePath))) {
       return null;
     }
-    const [
-      { connectToDaemon },
-      { resolveIndexSafety },
-      { PACKAGE_SAFETY_CONFIG },
-    ] = await Promise.all([
-      import("../daemon/client.js"),
-      import("../index/safety.js"),
-      import("../safety/config.js"),
-    ]);
+    const { connectToDaemon } = await import("../daemon/client.js");
     if (stopping) return null;
 
     const { safetyRulesVersion } = resolveIndexSafety(PACKAGE_SAFETY_CONFIG);
@@ -312,8 +309,8 @@ export async function serve(storePath: string): Promise<void> {
       });
   };
 
-  // Fresh, missing, corrupt, or externally modified small stores keep synchronous
-  // startup reconciliation; clean warm stores defer open to the first call (D-94).
+  // Reconcile incompatible indexes and externally modified small stores
+  // before serving requests. Compatible warm stores defer opening (D-94).
   const ranStartupSync = needsSmallStoreStartupReconcileSync(storePath);
   if (ranStartupSync) {
     const ctx = await getDirectContext();

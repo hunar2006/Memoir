@@ -81,6 +81,15 @@ export function endpointFilePath(realStorePath: string): string {
   return path.join(realStorePath, DAEMON_DIR_NAME, DAEMON_ENDPOINT_FILE);
 }
 
+function fallbackSocketDir(realStorePath: string): string {
+  const uid = process.getuid?.() ?? "u";
+  return path.resolve(
+    os.tmpdir(),
+    `memoir-d-${uid}`,
+    storeHash16(realStorePath),
+  );
+}
+
 /**
  * Generates an unpredictable per-instance IPC endpoint path.
  * Windows: `\\.\pipe\memoir-<storeHash16>-<128-bit random hex>` (blocks pipe squatting).
@@ -100,8 +109,7 @@ export function buildRandomEndpoint(
   if (Buffer.byteLength(preferred, "utf8") <= 96) {
     return preferred;
   }
-  const uid = typeof process.getuid === "function" ? String(process.getuid()) : "u";
-  return path.join(os.tmpdir(), `memoir-d-${uid}`, hash, `s-${rand.slice(0, 12)}`);
+  return path.join(fallbackSocketDir(realStorePath), `s-${rand.slice(0, 12)}`);
 }
 
 /**
@@ -131,10 +139,8 @@ export function isValidEndpointForStore(
   ) {
     return true;
   }
-  const uid = typeof process.getuid === "function" ? String(process.getuid()) : "u";
-  const fallbackDir = path.resolve(os.tmpdir(), `memoir-d-${uid}`, hash);
   return (
-    path.dirname(resolved) === fallbackDir &&
+    path.dirname(resolved) === fallbackSocketDir(realStorePath) &&
     /^s-[0-9a-f]{12}$/.test(path.basename(resolved))
   );
 }

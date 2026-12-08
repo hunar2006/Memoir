@@ -424,6 +424,7 @@ export interface CompactScanItem {
   readonly filename: string;
   readonly existing: ExistingRowMeta | null;
   readonly gitExternal: boolean;
+  readonly pendingJournalHashes?: readonly string[];
   /**
    * Optional HEAD blob OID from `git ls-tree` for single-pass rebuilds:
    * when set, the worker hashes `rawBytes` in-memory to detect modifications
@@ -455,6 +456,7 @@ export type ScanWorkOutcome =
       readonly id: string;
       readonly project: string;
       readonly relativePath: string;
+      readonly hash: string;
     };
 
 function readFailureSkip(
@@ -494,8 +496,14 @@ function finishCompactItem(
 
   const hash = sha256Bytes(read.rawBytes);
   const mtime = bigIntStatMtimeMs(read.stat);
-  let gitExternal = item.gitExternal;
-  if (!gitExternal && item.expectedHeadOid !== undefined) {
+  const matchesPendingIntent =
+    item.pendingJournalHashes?.includes(hash) ?? false;
+  let gitExternal = !matchesPendingIntent && item.gitExternal;
+  if (
+    !matchesPendingIntent &&
+    !gitExternal &&
+    item.expectedHeadOid !== undefined
+  ) {
     const liveOid = createHash(item.headObjectFormat ?? "sha1")
       .update(`blob ${read.rawBytes.byteLength}\0`)
       .update(read.rawBytes)
@@ -522,6 +530,7 @@ function finishCompactItem(
       id,
       project: projectRef.project,
       relativePath,
+      hash,
     };
   }
 

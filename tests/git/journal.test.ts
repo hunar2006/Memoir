@@ -2,9 +2,14 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openGitJournal, type GitJournal } from "../../src/git/journal.js";
+import {
+  journalDbPath,
+  openGitJournal,
+  type GitJournal,
+} from "../../src/git/journal.js";
 import { formatSaveCommitMessage } from "../../src/git/messages.js";
 import { generateId } from "../../src/store/id.js";
 import { closeAllOsWriteLocks } from "../../src/store/os-lock.js";
@@ -160,6 +165,77 @@ describe("Durable git commit journal + batched fast-import (D-93)", () => {
     const staged = (await git(["diff", "--cached", "--name-only"])).trim();
     expect(staged).toBe("user-notes.txt");
   }, 20_000);
+
+  it.each([
+    "staged mode",
+    "recovery with staged mode",
+    "recovery with newer HEAD",
+    "recovery with unchanged index",
+  ])(
+    "preserves the correct Git index entry for %s",
+    async (scenario) => {
+      await initStoreRepo(true);
+      const id = generateId();
+      const { relPath } = await writeNote("alpha", id, "Old note.");
+      await git(["add", "--", relPath]);
+      await git(["commit", "-m", "Old note"]);
+      const oldOid = (await git(["rev-parse", `HEAD:${relPath}`])).trim();
+      const { bytes } = await writeNote("alpha", id, "Journaled revision.");
+      journal = openGitJournal(store);
+      const seq = journal.enqueueSave({
+        id,
+        project: "alpha",
+        relPath,
+        writer: "claude-code",
+        status: "active",
+        fileBytes: bytes,
+      });
+
+      const indexLock = path.join(store, ".git", "index.lock");
+      const stageModeOnly = () =>
+        git(["update-index", "--cacheinfo", `100755,${oldOid},${relPath}`]);
+      if (scenario === "staged mode") {
+        await stageModeOnly();
+      } else {
+        await fs.writeFile(indexLock, "", { flag: "wx" });
+      }
+      try {
+        expect((await journal.flush()).committed).toBe(1);
+      } finally {
+        await fs.rm(indexLock, { force: true });
+      }
+
+      const db = new DatabaseSync(journalDbPath(store), { readOnly: true });
+      try {
+        const readSynced = () =>
+          db
+            .prepare("SELECT index_synced FROM journal_entries WHERE seq = ?")
+            .get(seq)?.index_synced;
+        if (scenario !== "staged mode") {
+          expect(readSynced()).toBe(0);
+          if (scenario === "recovery with staged mode") {
+            await stageModeOnly();
+          } else if (scenario === "recovery with newer HEAD") {
+            await writeNote("alpha", id, "Newer user revision.");
+            await git(["add", "--", relPath]);
+            await git(["commit", "-m", "Newer user revision"]);
+          }
+          expect((await journal.flush()).status).toBe("ok");
+        }
+        expect(readSynced()).toBe(1);
+      } finally {
+        db.close();
+      }
+      const stage = await git(["ls-files", "--stage", "--", relPath]);
+      if (scenario.endsWith("staged mode")) {
+        expect(stage).toBe(`100755 ${oldOid} 0\t${relPath}\n`);
+      } else {
+        const headOid = (await git(["rev-parse", `HEAD:${relPath}`])).trim();
+        expect(stage).toBe(`100644 ${headOid} 0\t${relPath}\n`);
+      }
+    },
+    20_000,
+  );
 
   it("marks externally edited files as external_skipped instead of committing them under original writer", async () => {
     await initStoreRepo(true);

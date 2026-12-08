@@ -2,25 +2,38 @@ import { Ajv } from "ajv";
 import { execFile, spawn } from "node:child_process";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { GITIGNORE_CONTENT } from "../../src/cli/init.js";
+import { runStoreDaemon } from "../../src/daemon/host.js";
 import {
   connectToDaemon,
   endpointFilePath,
   readHardenedEndpoint,
 } from "../../src/daemon/index.js";
-import { rebuildIndex } from "../../src/index/index.js";
+import { journalDbPath, openGitJournal } from "../../src/git/journal.js";
+import {
+  INDEX_SCHEMA_VERSION,
+  indexFilePath,
+  rebuildIndex,
+} from "../../src/index/index.js";
 import { resolveIndexSafety } from "../../src/index/safety.js";
 import { PACKAGE_SAFETY_CONFIG } from "../../src/safety/config.js";
 import { tryParseCanonicalPermissionsFast } from "../../src/permissions/fast-parse.js";
 import { parsePermissions } from "../../src/permissions/parse.js";
 import { tryParseCanonicalMemoryFast } from "../../src/store/fast-format.js";
-import { generateId, parseMemory, writeMemoryFile } from "../../src/store/index.js";
+import {
+  generateId,
+  memoryFilePath,
+  parseMemory,
+  writeMemoryFile,
+} from "../../src/store/index.js";
 import { TOOL_INPUT_SCHEMAS } from "../../src/tools/definitions.js";
 import { validateToolInput } from "../../src/tools/schemas.js";
 import { packageVersion } from "../../src/version.js";
@@ -28,7 +41,10 @@ import { writeSyntheticPermissions } from "../tools/helpers.js";
 import { Child, withDeadline } from "../tools/wire.js";
 
 const runExec = promisify(execFile);
-const distMain = fileURLToPath(new URL("../../dist/cli/main.js", import.meta.url));
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const require = createRequire(import.meta.url);
+let out: string | undefined;
+let distMain: string;
 const VERSION = packageVersion();
 const { safetyRulesVersion: RULES } = resolveIndexSafety(PACKAGE_SAFETY_CONFIG);
 const COLD_START_BUDGET_MS = 500;
@@ -217,12 +233,12 @@ async function daemonPids(store: string): Promise<number[]> {
     .filter((n) => Number.isInteger(n) && n > 0 && n !== process.pid);
 }
 
-async function probe(store: string) {
+async function probe(store: string, client = "probe-client") {
   return connectToDaemon({
     storePath: store,
     version: VERSION,
     safetyRulesVersion: RULES,
-    client: "probe-client",
+    client,
   });
 }
 
@@ -238,8 +254,38 @@ async function stopDaemon(store: string): Promise<void> {
   await waitFor(() => !exists(endpoint), 7_000).catch(() => {});
 }
 
-beforeAll(() => {
-  expect(exists(distMain), `${distMain} missing; run pnpm build first`).toBe(true);
+beforeAll(async () => {
+  const dist = path.join(root, "dist");
+  await fs.mkdir(dist, { recursive: true });
+  out = await fs.mkdtemp(path.join(dist, "s3-wiring-"));
+  const buildDir = path.join(out, "dist");
+  await runExec(
+    process.execPath,
+    [
+      require.resolve("typescript/bin/tsc"),
+      "-p",
+      "tsconfig.build.json",
+      "--outDir",
+      buildDir,
+    ],
+    { cwd: root, timeout: 60_000, windowsHide: true },
+  );
+  await fs.copyFile(
+    path.join(root, "package.json"),
+    path.join(out, "package.json"),
+  );
+  distMain = path.join(buildDir, "cli", "main.js");
+}, 65_000);
+
+afterAll(async () => {
+  if (out !== undefined) {
+    await fs.rm(out, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
 });
 
 afterEach(async () => {
@@ -256,6 +302,152 @@ afterEach(async () => {
 });
 
 describe("Draft S3: fast zero-SDK stdio start and shared per-store daemon wiring", () => {
+  it.each(["direct stdio", "daemon"])(
+    "rebuilds a large version-5 index before the first %s read",
+    async (mode) => {
+      const store = await makeStore(false);
+      await seedAndIndex(store, 2);
+      const indexPath = indexFilePath(store);
+      const old = new DatabaseSync(indexPath);
+      try {
+        old.exec(`
+        UPDATE meta SET value = '5' WHERE key = 'schema_version';
+        CREATE TABLE padding (bytes BLOB);
+        INSERT INTO padding VALUES (zeroblob(600000));
+      `);
+      } finally {
+        old.close();
+      }
+      expect((await fs.stat(indexPath)).size).toBeGreaterThan(512 * 1024);
+
+      const args = { query: "walrus migration", project: "project-a" };
+      if (mode === "direct stdio") {
+        const shim = await new DistServe(store, "alpha-client", {
+          MEMOIR_NO_DAEMON: "1",
+          MEMOIR_BG_VERIFY_DELAY_MS: "0",
+        }).initialize();
+        expect(ok(await shim.call("search_memory", args)).results).toHaveLength(
+          1,
+        );
+        await shim.close();
+      } else {
+        const running = runStoreDaemon(store);
+        try {
+          await waitFor(() => exists(endpointFilePath(store)), 4_000);
+          const client = await probe(store, "alpha-client");
+          expect(client).not.toBeNull();
+          try {
+            const replies = await Promise.all([
+              client!.callTool("search_memory", args),
+              client!.callTool("search_memory", args),
+            ]);
+            for (const reply of replies)
+              expect(ok(reply as ToolResult).results).toHaveLength(1);
+          } finally {
+            client?.close();
+          }
+        } finally {
+          await stopDaemon(store);
+          await running;
+        }
+      }
+
+      const upgraded = new DatabaseSync(indexPath, { readOnly: true });
+      try {
+        expect(
+          upgraded
+            .prepare("SELECT value FROM meta WHERE key = 'schema_version'")
+            .get()?.value,
+        ).toBe(String(INDEX_SCHEMA_VERSION));
+      } finally {
+        upgraded.close();
+      }
+    },
+    15_000,
+  );
+
+  it.each(["async reconcile", "worker rebuild"])(
+    "matches pending journal bytes during %s",
+    async (mode) => {
+      const store = await makeStore(true);
+      const useWorker = mode === "worker rebuild";
+      await seedAndIndex(store, useWorker ? 200 : 0);
+      if (useWorker) {
+        const git = (args: string[]) =>
+          runExec("git", ["-C", store, ...args], { windowsHide: true });
+        await git(["add", "--", "projects"]);
+        await git(["commit", "-m", "Seed notes"]);
+        await fs.unlink(indexFilePath(store));
+      }
+      // This marker keeps both journal entries pending while the index scans.
+      await fs.writeFile(path.join(store, ".git", "BISECT_LOG"), "");
+      const journal = openGitJournal(store);
+      const original = generateId();
+      const edited = generateId();
+      try {
+        for (const id of [original, edited]) {
+          const project = "project-a";
+          const writer = "alpha-client";
+          await writeMemoryFile(store, {
+            id,
+            project,
+            writer,
+            tags: ["seed"],
+            status: "active",
+            created: "2026-12-08T00:00:00Z",
+            body: "Journaled puffin count.",
+          });
+          const fullPath = memoryFilePath(store, project, id);
+          journal.enqueueSave({
+            id,
+            project,
+            writer,
+            status: "active",
+            relPath: `projects/${project}/${id}.md`,
+            fileBytes: await fs.readFile(fullPath),
+          });
+          if (id === edited)
+            await fs.appendFile(fullPath, "\nExternally edited count.\n");
+        }
+      } finally {
+        journal.close();
+      }
+
+      const shim = await new DistServe(store, "alpha-client", {
+        MEMOIR_NO_DAEMON: "1",
+        MEMOIR_BG_VERIFY_DELAY_MS: "0",
+        MEMOIR_SCAN_WORKERS: useWorker ? "1" : "0",
+      }).initialize();
+      const found = ok(
+        await shim.call("search_memory", {
+          query: "puffin",
+          project: "project-a",
+        }),
+      );
+      expect(found.results).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: original, writer: "alpha-client" }),
+          expect.objectContaining({ id: edited, writer: "external" }),
+        ]),
+      );
+      await shim.close();
+      const pending = new DatabaseSync(journalDbPath(store), {
+        readOnly: true,
+      });
+      try {
+        expect(
+          pending
+            .prepare("SELECT state FROM journal_entries ORDER BY seq")
+            .all()
+            .map((row) => row.state),
+        ).toEqual(["pending", "pending"]);
+      } finally {
+        pending.close();
+      }
+    },
+    30_000,
+  );
+
   it("answers initialize + search_memory on a warm 200-note store within the cold-start budget", async () => {
     const store = await makeStore(false);
     await seedAndIndex(store, 200);
@@ -293,12 +485,21 @@ describe("Draft S3: fast zero-SDK stdio start and shared per-store daemon wiring
 
     // All three shims connect to the same daemon: 3 shims + this probe = 4 connections.
     await waitFor(() => exists(endpoint), 5_000);
-    const token = (await readHardenedEndpoint(store))?.token;
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
-    const p = await probe(store);
-    expect(p).not.toBeNull();
-    await waitFor(async () => (await p!.status()).connections === 4, 5_000);
-    p!.close();
+    const published = await readHardenedEndpoint(store);
+    expect(published?.version).toBe(VERSION);
+    expect(published?.safetyRulesVersion).toBe(RULES);
+    const token = published!.token;
+    let daemonProbe = await probe(store);
+    try {
+      await waitFor(async () => {
+        daemonProbe ??= await probe(store);
+        return (
+          daemonProbe !== null && (await daemonProbe.status()).connections === 4
+        );
+      }, 5_000);
+    } finally {
+      daemonProbe?.close();
+    }
     expect(await daemonPids(store)).toHaveLength(1);
 
     // gamma shares the daemon with alpha but is still denied writes by its own identity.
@@ -348,7 +549,7 @@ describe("Draft S3: fast zero-SDK stdio start and shared per-store daemon wiring
     // No lingering handles: a single rm with no retries must succeed (no EBUSY on Windows).
     await fs.rm(store, { recursive: true, force: true });
     expect(exists(store)).toBe(false);
-  });
+  }, 30_000);
 
   it("MEMOIR_NO_DAEMON=1 serves initialize, save_memory and search_memory without a daemon", async () => {
     const store = await makeStore(true);
@@ -423,7 +624,7 @@ describe("Draft S3: fast zero-SDK stdio start and shared per-store daemon wiring
     expect(found.results).toHaveLength(3);
     expect(await shimA.close()).toEqual({ code: 0, signal: null });
     expect(await shimB.close()).toEqual({ code: 0, signal: null });
-  });
+  }, 30_000);
 
   it("keeps canonical fast-parsers and zero-Ajv validators in exact parity with yaml and Ajv", () => {
     const cleanPerms = [

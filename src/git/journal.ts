@@ -226,14 +226,19 @@ async function readHeadInfo(
   };
 }
 
-async function readTreeBlobOids(
+interface GitTreeEntry {
+  readonly mode: string;
+  readonly oid: string;
+}
+
+async function readTreeEntries(
   storePath: string,
   treeish: string,
   paths: readonly string[],
   gitExecutable: string | undefined,
   workspace: Parameters<typeof runHermeticGit>[0]["workspace"],
-): Promise<Map<string, string> | null> {
-  const map = new Map<string, string>();
+): Promise<Map<string, GitTreeEntry> | null> {
+  const map = new Map<string, GitTreeEntry>();
   if (paths.length === 0) return map;
   const res = await runHermeticGit({
     gitExecutable,
@@ -249,16 +254,14 @@ async function readTreeBlobOids(
     const header = record.slice(0, tab);
     const filePath = record.slice(tab + 1);
     const parts = header.split(" ");
-    if (parts.length === 3 && parts[1] === "blob" && OID_PATTERN.test(parts[2]!)) {
-      map.set(filePath, parts[2]!);
+    if (parts.length === 3 && OID_PATTERN.test(parts[2]!)) {
+      map.set(filePath, { mode: parts[0]!, oid: parts[2]! });
     }
   }
   return map;
 }
 
-interface IndexStageEntry {
-  readonly mode: string;
-  readonly oid: string;
+interface IndexStageEntry extends GitTreeEntry {
   readonly hasConflict: boolean;
 }
 
@@ -425,22 +428,39 @@ export function openGitJournal(storePath: string): GitJournal {
   let closed = false;
 
   const ensureOpen = (): DatabaseSync => {
-    if (closed || !db.isOpen) {
+    if (closed) {
       throw new Error("Git journal is closed");
     }
     return db;
   };
 
   const syncPathsToGitIndex = async (
-    entries: readonly { readonly relPath: string; readonly blobOid: string }[],
+    entries: readonly {
+      readonly relPath: string;
+      readonly blobOid: string;
+      readonly commitOid?: string | null;
+    }[],
     preBatchHeadOid: string | null,
     gitExecutable: string | undefined,
     workspace: Parameters<typeof runHermeticGit>[0]["workspace"],
+    recover = false,
   ): Promise<boolean> => {
     if (entries.length === 0) return true;
+    if (recover && preBatchHeadOid === null) return true;
     const beforeStamp = await statGitIndexStamp(storePath);
     if (beforeStamp === null) return false;
     const paths = entries.map((e) => e.relPath);
+    paths.forEach(validateRelPath);
+    const recoveredHead = recover
+      ? await readTreeEntries(
+          storePath,
+          "HEAD",
+          paths,
+          gitExecutable,
+          workspace,
+        )
+      : null;
+    if (recover && recoveredHead === null) return false;
     const currentIndex = await readIndexStageEntries(
       storePath,
       paths,
@@ -449,31 +469,80 @@ export function openGitJournal(storePath: string): GitJournal {
     );
     if (currentIndex === null) return false;
     const preBatchTree =
-      preBatchHeadOid !== null
-        ? await readTreeBlobOids(
+      !recover && preBatchHeadOid !== null
+        ? await readTreeEntries(
             storePath,
             preBatchHeadOid,
             paths,
             gitExecutable,
             workspace,
           )
-        : new Map<string, string>();
+        : new Map<string, GitTreeEntry>();
     if (preBatchTree === null) return false;
 
-    const infoLines: string[] = [];
-    for (const { relPath, blobOid } of entries) {
+    const eligible: { relPath: string; blobOid: string }[] = [];
+    for (const { relPath, blobOid, commitOid } of entries) {
       const idxEntry = currentIndex.get(relPath);
       if (idxEntry?.hasConflict) continue;
-      const oldTreeOid = preBatchTree.get(relPath);
+      let oldTree = preBatchTree.get(relPath);
+      if (recover) {
+        const headEntry = recoveredHead?.get(relPath);
+        if (headEntry?.oid !== blobOid || headEntry.mode !== "100644") continue;
+        if (idxEntry?.oid === blobOid && idxEntry.mode === "100644") continue;
+        if (!commitOid || !OID_PATTERN.test(commitOid)) continue;
+        const parent = await runHermeticGit({
+          gitExecutable,
+          cwd: storePath,
+          workspace,
+          args: ["show", "-s", "--format=%P", commitOid],
+        });
+        if (!parent.ok) return false;
+        const parentOid = parent.stdout.trim();
+        if (parentOid !== "") {
+          if (!OID_PATTERN.test(parentOid)) return false;
+          const parentTree = await readTreeEntries(
+            storePath,
+            parentOid,
+            [relPath],
+            gitExecutable,
+            workspace,
+          );
+          if (parentTree === null) return false;
+          oldTree = parentTree.get(relPath);
+        }
+      }
       // Only update `.git/index` if the path was untracked in both HEAD and index,
       // or matched pre-batch HEAD. Leave manually staged edits AND staged deletions
       // (present in pre-batch HEAD, absent from `.git/index`) intact (Fable Consultation #3).
-      const untracked = idxEntry === undefined && oldTreeOid === undefined;
+      const untracked = idxEntry === undefined && oldTree === undefined;
       const cleanTracked =
         idxEntry !== undefined &&
-        oldTreeOid !== undefined &&
-        idxEntry.oid === oldTreeOid;
+        oldTree !== undefined &&
+        idxEntry.oid === oldTree.oid &&
+        idxEntry.mode === oldTree.mode;
       if (untracked || cleanTracked) {
+        eligible.push({ relPath, blobOid });
+      }
+    }
+    if (eligible.length === 0) return true;
+    // HEAD can move while recovering the expected index pre-state.
+    const latestHead = recover
+      ? await readTreeEntries(
+          storePath,
+          "HEAD",
+          eligible.map((entry) => entry.relPath),
+          gitExecutable,
+          workspace,
+        )
+      : null;
+    if (recover && latestHead === null) return false;
+    const infoLines: string[] = [];
+    for (const { relPath, blobOid } of eligible) {
+      const headEntry = latestHead?.get(relPath);
+      if (
+        !recover ||
+        (headEntry?.oid === blobOid && headEntry.mode === "100644")
+      ) {
         infoLines.push(`100644 blob ${blobOid}\t${relPath}\0`);
       }
     }
@@ -628,10 +697,15 @@ export function openGitJournal(storePath: string): GitJournal {
           // Retry durable index sync for any already-committed rows.
           if (unsynced.length > 0) {
             const ok = await syncPathsToGitIndex(
-              unsynced.map((r) => ({ relPath: r.rel_path, blobOid: r.blob_oid })),
+              unsynced.map((r) => ({
+                relPath: r.rel_path,
+                blobOid: r.blob_oid,
+                commitOid: r.commit_oid,
+              })),
               head.headOid,
               options.gitExecutable,
               workspace,
+              true,
             );
             if (ok) {
               const markSynced = conn.prepare(
@@ -667,10 +741,17 @@ export function openGitJournal(storePath: string): GitJournal {
               }
               if (landed) {
                 const synced = await syncPathsToGitIndex(
-                  [{ relPath: row.rel_path, blobOid: row.blob_oid }],
+                  [
+                    {
+                      relPath: row.rel_path,
+                      blobOid: row.blob_oid,
+                      commitOid: row.commit_oid,
+                    },
+                  ],
                   head.headOid,
                   options.gitExecutable,
                   workspace,
+                  true,
                 );
                 conn
                   .prepare(
@@ -708,14 +789,14 @@ export function openGitJournal(storePath: string): GitJournal {
           // are never re-committed as duplicate empty commits.
           const headBlobs =
             head.headOid !== null
-              ? await readTreeBlobOids(
+              ? await readTreeEntries(
                   storePath,
                   head.headOid,
                   pendingRows.map((r) => r.rel_path),
                   options.gitExecutable,
                   workspace,
                 )
-              : new Map<string, string>();
+              : new Map<string, GitTreeEntry>();
           if (headBlobs === null) {
             return {
               status: "failed",
@@ -736,7 +817,11 @@ export function openGitJournal(storePath: string): GitJournal {
               // Live in-flight write in this process; leave pending for next flush.
               continue;
             }
-            if (headBlobs.get(row.rel_path) === row.blob_oid) {
+            const headEntry = headBlobs.get(row.rel_path);
+            if (
+              headEntry?.oid === row.blob_oid &&
+              headEntry.mode === "100644"
+            ) {
               conn
                 .prepare(
                   "UPDATE journal_entries SET state = 'committed', index_synced = 1 WHERE seq = ?",

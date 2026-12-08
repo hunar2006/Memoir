@@ -61,7 +61,7 @@ export interface GitScanContext {
     { readonly mode: string; readonly oid: string }
   >;
   readonly headObjectFormat?: "sha1" | "sha256";
-  readonly skipJournalPaths?: ReadonlySet<string>;
+  readonly pendingJournalHashes: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 export interface StoreScanResult {
@@ -559,16 +559,15 @@ export async function scanStoreForIndex(
       let gitExternal = false;
       let expectedHeadOid: string | undefined;
       let headObjectFormat: "sha1" | "sha256" | undefined;
+      const pendingHashes = gitScan?.pendingJournalHashes.get(relativePath);
       if (gitScan) {
         if (gitScan.headBlobs !== undefined) {
-          if (!gitScan.skipJournalPaths?.has(relativePath)) {
-            const headEntry = gitScan.headBlobs.get(relativePath);
-            if (headEntry === undefined || headEntry.mode !== "100644") {
-              gitExternal = true;
-            } else {
-              expectedHeadOid = headEntry.oid;
-              headObjectFormat = gitScan.headObjectFormat ?? "sha1";
-            }
+          const headEntry = gitScan.headBlobs.get(relativePath);
+          if (headEntry === undefined || headEntry.mode !== "100644") {
+            gitExternal = true;
+          } else {
+            expectedHeadOid = headEntry.oid;
+            headObjectFormat = gitScan.headObjectFormat ?? "sha1";
           }
         } else {
           gitExternal = gitScan.externalPaths.has(relativePath);
@@ -579,6 +578,9 @@ export async function scanStoreForIndex(
         filename,
         existing: existingByPath?.get(relativePath) ?? null,
         gitExternal,
+        ...(pendingHashes !== undefined
+          ? { pendingJournalHashes: [...pendingHashes] }
+          : {}),
         ...(expectedHeadOid !== undefined
           ? { expectedHeadOid, headObjectFormat }
           : {}),
@@ -653,6 +655,12 @@ export async function scanStoreForIndex(
         );
         if (!candidate.ok) {
           skip(outcome.relativePath, candidate.skip);
+          continue;
+        }
+        if (candidate.hash !== outcome.hash) {
+          skip(outcome.relativePath, {
+            code: INDEX_SKIP_REASON_CODES.FILE_CHANGED,
+          });
           continue;
         }
         const checked = checkMemoryCandidate(candidate, safety);

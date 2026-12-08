@@ -63,6 +63,7 @@ interface LockConnection {
   readonly realStore: string;
   readonly dbPath: string;
   db: DatabaseSync;
+  dbOpen: boolean;
   dev: bigint;
   ino: bigint;
   queue: Promise<void>;
@@ -153,7 +154,7 @@ function openLockDatabase(dbPath: string): {
 
 function getOrOpenConnection(realStore: string): LockConnection {
   const existing = connections.get(realStore);
-  if (existing && existing.db.isOpen) {
+  if (existing) {
     return existing;
   }
   const dbPath = path.join(realStore, OS_LOCK_DIR_NAME, OS_WRITE_LOCK_DB_NAME);
@@ -162,6 +163,7 @@ function getOrOpenConnection(realStore: string): LockConnection {
     realStore,
     dbPath,
     db,
+    dbOpen: true,
     dev,
     ino,
     queue: Promise.resolve(),
@@ -174,10 +176,17 @@ function getOrOpenConnection(realStore: string): LockConnection {
   return conn;
 }
 
-function reopenConnection(conn: LockConnection): void {
+function closeConnectionDb(conn: LockConnection): void {
+  if (!conn.dbOpen) return;
+  conn.dbOpen = false;
   closeDbQuietly(conn.db);
+}
+
+function reopenConnection(conn: LockConnection): void {
+  closeConnectionDb(conn);
   const { db, dev, ino } = openLockDatabase(conn.dbPath);
   conn.db = db;
+  conn.dbOpen = true;
   conn.dev = dev;
   conn.ino = ino;
 }
@@ -351,7 +360,7 @@ function scheduleIdleSentinelCleanup(conn: LockConnection): void {
   }
   conn.idleTimer = setTimeout(() => {
     conn.idleTimer = undefined;
-    if (conn.held || !conn.db.isOpen) return;
+    if (conn.held || !conn.dbOpen) return;
     // Acquire briefly under the SQLite lock and unlink only if still os-v1.
     try {
       conn.db.exec("BEGIN EXCLUSIVE");
@@ -463,7 +472,7 @@ export async function withOsWriteLock<T>(
           clearTimeout(conn.idleTimer);
           conn.idleTimer = undefined;
         }
-        closeDbQuietly(conn.db);
+        closeConnectionDb(conn);
         if (connections.get(realStore) === conn) {
           connections.delete(realStore);
         }
@@ -482,7 +491,7 @@ export async function withOsWriteLock<T>(
   try {
     let attempt = 0;
     for (;;) {
-      if (!conn.db.isOpen) {
+      if (!conn.dbOpen) {
         reopenConnection(conn);
       }
       let sqliteLocked = false;
@@ -543,7 +552,7 @@ export async function withOsWriteLock<T>(
       Math.min(SENTINEL_FRESH_MS, Math.floor(staleThresholdMs / 3)),
     );
     const heartbeat = setInterval(() => {
-      if (released || !conn.held || !conn.db.isOpen) return;
+      if (released || !conn.held || !conn.dbOpen) return;
       try {
         const inspected = inspectSentinelSync(lockPath);
         if (inspected !== "missing" && inspected.kind === "os-v1") {
@@ -558,7 +567,7 @@ export async function withOsWriteLock<T>(
 
     const lockHandle: WriteLock = {
       async assertHeld(): Promise<void> {
-        if (released || !conn.held || !conn.db.isOpen) {
+        if (released || !conn.held || !conn.dbOpen) {
           throw new LockLostError();
         }
         const elapsed = performance.now() - conn.sentinelRefreshedAt;
@@ -601,7 +610,7 @@ export async function withOsWriteLock<T>(
         conn.db.exec("ROLLBACK");
       } catch {
         // If the connection broke, reopen cleanly on next acquire.
-        closeDbQuietly(conn.db);
+        closeConnectionDb(conn);
       }
       if (!drainNow && (options.sentinelIdleMs ?? SENTINEL_IDLE_REMOVE_MS) > 0) {
         scheduleIdleSentinelCleanup(conn);
@@ -612,7 +621,7 @@ export async function withOsWriteLock<T>(
         clearTimeout(conn.idleTimer);
         conn.idleTimer = undefined;
       }
-      if (keepWarmMs > 0 && conn.db.isOpen) {
+      if (keepWarmMs > 0 && conn.dbOpen) {
         conn.idleTimer = setTimeout(() => {
           conn.idleTimer = undefined;
           if (conn.waiters > 0 || conn.held) return;
@@ -620,7 +629,7 @@ export async function withOsWriteLock<T>(
         }, keepWarmMs);
         conn.idleTimer.unref();
       } else {
-        closeDbQuietly(conn.db);
+        closeConnectionDb(conn);
         if (connections.get(realStore) === conn) {
           connections.delete(realStore);
         }
@@ -635,7 +644,7 @@ function drainConnectionNow(conn: LockConnection): void {
     clearTimeout(conn.idleTimer);
     conn.idleTimer = undefined;
   }
-  if (conn.db.isOpen && !conn.held) {
+  if (conn.dbOpen && !conn.held) {
     const lockPath = path.join(conn.realStore, LOCK_FILE_NAME);
     let locked = false;
     try {
@@ -661,7 +670,7 @@ function drainConnectionNow(conn: LockConnection): void {
       }
     }
   }
-  closeDbQuietly(conn.db);
+  closeConnectionDb(conn);
   if (connections.get(conn.realStore) === conn) {
     connections.delete(conn.realStore);
   }
@@ -679,7 +688,7 @@ export async function drainOsWriteLock(storePath: string): Promise<void> {
 /** Close and drop all cached OS write lock handles (for clean shutdown/tests). */
 export function closeAllOsWriteLocks(): void {
   for (const conn of [...connections.values()]) {
-    if (conn.held && conn.db.isOpen) {
+    if (conn.held && conn.dbOpen) {
       try {
         conn.db.exec("ROLLBACK");
       } catch {
@@ -749,7 +758,7 @@ export async function acquireSingletonLock(
   return {
     lockPath: lockFilePath,
     get isHeld() {
-      return held && Boolean(db?.isOpen);
+      return held && db !== undefined;
     },
     release() {
       if (!held) return;
