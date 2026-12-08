@@ -3596,6 +3596,114 @@ export class StoreGit {
     );
   }
 
+  /**
+   * Lists committed HEAD blob entries (`mode` + `oid`) via a single `git ls-tree`
+   * without reading live working-tree files, enabling single-pass worker rebuilds.
+   */
+  async getHeadBlobs(storePath: string): Promise<
+    | { readonly status: "unavailable" }
+    | { readonly status: "failed"; readonly error: GitError }
+    | {
+        readonly status: "ok";
+        readonly objectFormat: GitObjectFormat;
+        readonly headBlobs: Map<
+          string,
+          { readonly mode: string; readonly oid: string }
+        >;
+      }
+  > {
+    const resolvedStore = await assertStoreDirectoryExists(storePath);
+    const probeState = await this.probeOrFail();
+    if (probeState.state === "unavailable") {
+      return { status: "unavailable" };
+    }
+    if (probeState.state === "failed") {
+      return { status: "failed", error: probeState.error };
+    }
+
+    type HeadBlobsResult =
+      | { readonly status: "unavailable" }
+      | { readonly status: "failed"; readonly error: GitError }
+      | {
+          readonly status: "ok";
+          readonly objectFormat: GitObjectFormat;
+          readonly headBlobs: Map<
+            string,
+            { readonly mode: string; readonly oid: string }
+          >;
+        };
+    return this.withWorkspaceOrFail<HeadBlobsResult>(
+      (error) => ({ status: "failed", error }),
+      async (workspace) => {
+        const ensureResult = await this.ensureRepoWithWorkspace(
+          resolvedStore,
+          workspace,
+        );
+        if (ensureResult.status === "unavailable") {
+          return { status: "unavailable" as const };
+        }
+        if (ensureResult.status === "failed") {
+          return { status: "failed" as const, error: ensureResult.error };
+        }
+
+        const { objectFormat, dynamicConfigOverrides } = ensureResult;
+        const headInfo = await this.readRefOid(
+          resolvedStore,
+          workspace,
+          dynamicConfigOverrides,
+          "HEAD",
+        );
+        if (!headInfo.ok) {
+          return { status: "failed" as const, error: headInfo.error };
+        }
+
+        const headBlobs = new Map<
+          string,
+          { readonly mode: string; readonly oid: string }
+        >();
+        if (headInfo.oid !== null) {
+          const treeResult = await this.runRepoGit(
+            resolvedStore,
+            workspace,
+            ["ls-tree", "-r", "-z", "HEAD"],
+            {
+              extraConfigOverrides: dynamicConfigOverrides,
+              failureReason: GIT_FAILURE_REASONS.STATUS_FAILED,
+              failureMessage: "Failed to list committed store files",
+            },
+          );
+          if (!treeResult.ok) {
+            return {
+              status: "failed" as const,
+              error: toGitFailure(
+                treeResult,
+                GIT_FAILURE_REASONS.STATUS_FAILED,
+                "Failed to list committed store files",
+              ),
+            };
+          }
+          const parsedTree = parseLsTreeEntries(treeResult.stdout);
+          if (!parsedTree.ok) {
+            return {
+              status: "failed" as const,
+              error: new GitError({
+                code: GIT_ERROR_CODES.GIT_FAILED,
+                reason: GIT_FAILURE_REASONS.STATUS_FAILED,
+                message: "Failed to parse committed store files",
+              }),
+            };
+          }
+          for (const [k, v] of parsedTree.entries) {
+            if (v.type === "blob") {
+              headBlobs.set(k, { mode: v.mode, oid: v.oid });
+            }
+          }
+        }
+        return { status: "ok" as const, objectFormat, headBlobs };
+      },
+    );
+  }
+
   async getReconciliationFacts(
     storePath: string,
   ): Promise<GitReconciliationResult> {

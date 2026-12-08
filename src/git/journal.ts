@@ -70,6 +70,8 @@ export interface JournalFlushOptions {
   readonly gitExecutable?: string;
   readonly maxBatchSize?: number;
   readonly lockTimeoutMs?: number;
+  /** Relative paths currently mid-write in this process; leave pending for next flush. */
+  readonly skipPaths?: ReadonlySet<string>;
 }
 
 export interface JournalFlushResult {
@@ -117,7 +119,7 @@ function openJournalDb(storePath: string): DatabaseSync {
   db.exec(`
     PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = FULL;
+    PRAGMA synchronous = NORMAL;
     CREATE TABLE IF NOT EXISTS journal_entries (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
       op TEXT NOT NULL CHECK (op IN ('save')),
@@ -230,7 +232,7 @@ async function readTreeBlobOids(
   paths: readonly string[],
   gitExecutable: string | undefined,
   workspace: Parameters<typeof runHermeticGit>[0]["workspace"],
-): Promise<Map<string, string>> {
+): Promise<Map<string, string> | null> {
   const map = new Map<string, string>();
   if (paths.length === 0) return map;
   const res = await runHermeticGit({
@@ -239,7 +241,7 @@ async function readTreeBlobOids(
     workspace,
     args: ["ls-tree", "-z", treeish, "--", ...paths],
   });
-  if (!res.ok) return map;
+  if (!res.ok) return null;
   for (const record of res.stdout.split("\0")) {
     if (!record) continue;
     const tab = record.indexOf("\t");
@@ -254,13 +256,19 @@ async function readTreeBlobOids(
   return map;
 }
 
+interface IndexStageEntry {
+  readonly mode: string;
+  readonly oid: string;
+  readonly hasConflict: boolean;
+}
+
 async function readIndexStageEntries(
   storePath: string,
   paths: readonly string[],
   gitExecutable: string | undefined,
   workspace: Parameters<typeof runHermeticGit>[0]["workspace"],
-): Promise<Map<string, { readonly mode: string; readonly oid: string }>> {
-  const map = new Map<string, { readonly mode: string; readonly oid: string }>();
+): Promise<Map<string, IndexStageEntry> | null> {
+  const map = new Map<string, IndexStageEntry>();
   if (paths.length === 0) return map;
   const res = await runHermeticGit({
     gitExecutable,
@@ -268,7 +276,7 @@ async function readIndexStageEntries(
     workspace,
     args: ["ls-files", "--stage", "-z", "--", ...paths],
   });
-  if (!res.ok) return map;
+  if (!res.ok) return null;
   for (const record of res.stdout.split("\0")) {
     if (!record) continue;
     const tab = record.indexOf("\t");
@@ -276,16 +284,42 @@ async function readIndexStageEntries(
     const header = record.slice(0, tab);
     const filePath = record.slice(tab + 1);
     const parts = header.split(" ");
-    // Only capture stage-0 entries; conflicted entries (stages 1-3) are left alone.
-    if (
-      parts.length === 3 &&
-      parts[2] === "0" &&
-      OID_PATTERN.test(parts[1]!)
-    ) {
-      map.set(filePath, { mode: parts[0]!, oid: parts[1]! });
+    if (parts.length !== 3 || !OID_PATTERN.test(parts[1]!)) continue;
+    const stage = parts[2];
+    if (stage === "0") {
+      const existing = map.get(filePath);
+      map.set(filePath, {
+        mode: parts[0]!,
+        oid: parts[1]!,
+        hasConflict: existing?.hasConflict ?? false,
+      });
+    } else if (stage === "1" || stage === "2" || stage === "3") {
+      const existing = map.get(filePath);
+      map.set(filePath, {
+        mode: existing?.mode ?? parts[0]!,
+        oid: existing?.oid ?? parts[1]!,
+        hasConflict: true,
+      });
     }
   }
   return map;
+}
+
+async function statGitIndexStamp(storePath: string): Promise<string | null> {
+  const indexLock = path.join(storePath, ".git", "index.lock");
+  if (await fs.lstat(indexLock).then(() => true, () => false)) {
+    return null;
+  }
+  try {
+    const st = await fs.lstat(path.join(storePath, ".git", "index"), {
+      bigint: true,
+    });
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    return code === "ENOENT" ? "missing" : null;
+  }
 }
 
 async function cleanupBatchRefs(
@@ -404,6 +438,8 @@ export function openGitJournal(storePath: string): GitJournal {
     workspace: Parameters<typeof runHermeticGit>[0]["workspace"],
   ): Promise<boolean> => {
     if (entries.length === 0) return true;
+    const beforeStamp = await statGitIndexStamp(storePath);
+    if (beforeStamp === null) return false;
     const paths = entries.map((e) => e.relPath);
     const currentIndex = await readIndexStageEntries(
       storePath,
@@ -411,6 +447,7 @@ export function openGitJournal(storePath: string): GitJournal {
       gitExecutable,
       workspace,
     );
+    if (currentIndex === null) return false;
     const preBatchTree =
       preBatchHeadOid !== null
         ? await readTreeBlobOids(
@@ -421,19 +458,29 @@ export function openGitJournal(storePath: string): GitJournal {
             workspace,
           )
         : new Map<string, string>();
+    if (preBatchTree === null) return false;
 
     const infoLines: string[] = [];
     for (const { relPath, blobOid } of entries) {
       const idxEntry = currentIndex.get(relPath);
+      if (idxEntry?.hasConflict) continue;
       const oldTreeOid = preBatchTree.get(relPath);
-      // Only update `.git/index` if the path was untracked in the index or
-      // matched pre-batch HEAD. If the user manually staged a different edit
-      // for this path, leave their staged entry intact (Fable Consultation #3).
-      if (idxEntry === undefined || idxEntry.oid === oldTreeOid) {
+      // Only update `.git/index` if the path was untracked in both HEAD and index,
+      // or matched pre-batch HEAD. Leave manually staged edits AND staged deletions
+      // (present in pre-batch HEAD, absent from `.git/index`) intact (Fable Consultation #3).
+      const untracked = idxEntry === undefined && oldTreeOid === undefined;
+      const cleanTracked =
+        idxEntry !== undefined &&
+        oldTreeOid !== undefined &&
+        idxEntry.oid === oldTreeOid;
+      if (untracked || cleanTracked) {
         infoLines.push(`100644 blob ${blobOid}\t${relPath}\0`);
       }
     }
     if (infoLines.length === 0) return true;
+    // Fail closed if `.git/index` changed or became locked since `ls-files`.
+    const afterStamp = await statGitIndexStamp(storePath);
+    if (afterStamp === null || afterStamp !== beforeStamp) return false;
     const updated = await runHermeticGit({
       gitExecutable,
       cwd: storePath,
@@ -669,12 +716,26 @@ export function openGitJournal(storePath: string): GitJournal {
                   workspace,
                 )
               : new Map<string, string>();
+          if (headBlobs === null) {
+            return {
+              status: "failed",
+              committed: 0,
+              alreadyCommitted,
+              externalSkipped: 0,
+              remaining: this.pendingCount(),
+              error: "Failed to inspect HEAD tree",
+            };
+          }
 
           const ready: { readonly row: JournalRow; readonly bytes: Buffer }[] = [];
           let externalSkipped = 0;
 
           for (const row of pendingRows) {
             validateRelPath(row.rel_path);
+            if (options.skipPaths?.has(row.rel_path)) {
+              // Live in-flight write in this process; leave pending for next flush.
+              continue;
+            }
             if (headBlobs.get(row.rel_path) === row.blob_oid) {
               conn
                 .prepare(
@@ -692,7 +753,22 @@ export function openGitJournal(storePath: string): GitJournal {
                 throw new Error("not a regular file");
               }
               bytes = await fs.readFile(fullPath);
-            } catch {
+            } catch (readErr) {
+              const code = (readErr as { code?: unknown } | null)?.code;
+              // Never retire a staged save intent while another writer actively
+              // holds the store write lock (sentinel heartbeat updates `.write.lock`
+              // every 5 s; rename may still be in progress even beyond 10 s).
+              if (code === "ENOENT") {
+                const lockStat = await fs
+                  .lstat(path.join(storePath, ".write.lock"))
+                  .catch(() => null);
+                const liveLock =
+                  lockStat !== null &&
+                  Date.now() - lockStat.mtimeMs < 15_000;
+                if (liveLock) {
+                  continue;
+                }
+              }
               conn
                 .prepare(
                   "UPDATE journal_entries SET state = 'external_skipped', last_error = 'missing_or_unreadable' WHERE seq = ?",

@@ -51,20 +51,30 @@ try {
   } else if (args.length <= 1 && command === "serve") {
     const [{ serve }, { resolveStorePath }] = await Promise.all([
       import("../server/stdio.js"),
-      import("../store/index.js"),
+      import("../store/paths.js"),
     ]);
     await serve(resolveStorePath());
+  } else if (
+    command === "__daemon" &&
+    args.length === 3 &&
+    args[1] === "--store" &&
+    args[2]
+  ) {
+    const { runStoreDaemon } = await import("../daemon/host.js");
+    await runStoreDaemon(args[2]);
   } else if (args.length === 1 && command === "reindex") {
     const [
-      { createStoreGit, flushGitJournalIfPresent },
+      { createStoreGit },
+      { flushGitJournalIfPresent },
       { rebuildIndex },
       { resolveStorePath },
       { withWriteLock },
       { assertStoreAvailable },
     ] = await Promise.all([
-      import("../git/index.js"),
-      import("../index/index.js"),
-      import("../store/index.js"),
+      import("../git/client.js"),
+      import("../git/background.js"),
+      import("../index/memory-index.js"),
+      import("../store/paths.js"),
       import("../store/lock.js"),
       import("../tools/context.js"),
     ]);

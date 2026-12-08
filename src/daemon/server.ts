@@ -37,16 +37,21 @@ export interface DaemonServerOptions {
   readonly storePath: string;
   readonly version: string;
   readonly safetyRulesVersion: string;
-  /** Idle auto-shutdown timeout in ms (default 5 minutes; 0 disables timer). */
+  /** Idle auto-shutdown timeout in ms after clients disconnect (default 5 minutes; 0 disables timer). */
   readonly idleTimeoutMs?: number;
+  /** Optional startup grace period in ms before the first client connects (defaults to idleTimeoutMs). */
+  readonly initialIdleTimeoutMs?: number;
   readonly maxConnections?: number;
   readonly onToolCall: (
     session: DaemonSessionInfo,
     name: string,
     args: unknown,
+    emitStderr: (line: string) => void,
   ) => Promise<unknown> | unknown;
   /** Optional hook to classify whether a tool call mutates state (serialized via FIFO). */
   readonly isMutatingTool?: (name: string) => boolean;
+  /** Optional async cleanup run after draining in-flight writes and before releasing the singleton lock. */
+  readonly onBeforeCleanup?: () => Promise<void>;
 }
 
 export interface RunningDaemon {
@@ -103,17 +108,47 @@ export async function startDaemonServer(
   };
 
   if (process.platform !== "win32") {
-    await fs.mkdir(path.dirname(endpointStr), { recursive: true, mode: 0o700 });
-    await fs.chmod(path.dirname(endpointStr), 0o700).catch(() => {});
-    await fs.unlink(endpointStr).catch(() => {});
+    const socketDir = path.dirname(endpointStr);
+    const existingDirStat = await fs.lstat(socketDir).catch(() => null);
+    if (existingDirStat !== null) {
+      if (existingDirStat.isSymbolicLink() || !existingDirStat.isDirectory()) {
+        try {
+          singleton.release();
+        } catch {
+          // Ignore release error during startup abort.
+        }
+        throw new Error("DAEMON_DIR_UNSAFE");
+      }
+    } else {
+      await fs.mkdir(socketDir, { recursive: true, mode: 0o700 });
+    }
+    const realSocketDir = await fs.realpath(socketDir);
+    const relSocketDir = path.relative(realStore, realSocketDir);
+    if (
+      relSocketDir === "" ||
+      relSocketDir.startsWith("..") ||
+      path.isAbsolute(relSocketDir)
+    ) {
+      try {
+        singleton.release();
+      } catch {
+        // Ignore release error during startup abort.
+      }
+      throw new Error("DAEMON_DIR_UNSAFE");
+    }
+    await fs.chmod(realSocketDir, 0o700).catch(() => {});
+    const safeSocketPath = path.join(realSocketDir, path.basename(endpointStr));
+    await fs.unlink(safeSocketPath).catch(() => {});
   }
 
   const maxConnections = options.maxConnections ?? MAX_DAEMON_CONNECTIONS;
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+  const initialIdleTimeoutMs = options.initialIdleTimeoutMs ?? idleTimeoutMs;
   const isMutating =
     options.isMutatingTool ?? ((name: string) => name === "save_memory");
 
   const sockets = new Set<net.Socket>();
+  let seenConnection = false;
   let writeTail: Promise<void> = Promise.resolve();
   let inFlightCalls = 0;
   let idleTimer: NodeJS.Timeout | undefined;
@@ -137,14 +172,15 @@ export async function startDaemonServer(
       clearTimeout(idleTimer);
       idleTimer = undefined;
     }
-    if (idleTimeoutMs <= 0 || closing) return;
+    const activeIdleMs = seenConnection ? idleTimeoutMs : initialIdleTimeoutMs;
+    if (activeIdleMs <= 0 || closing) return;
     if (sockets.size > 0 || inFlightCalls > 0) return;
     idleTimer = setTimeout(() => {
       idleTimer = undefined;
       if (sockets.size === 0 && inFlightCalls === 0 && !closing) {
         void close();
       }
-    }, idleTimeoutMs);
+    }, activeIdleMs);
     idleTimer.unref();
   };
 
@@ -153,6 +189,7 @@ export async function startDaemonServer(
       socket.destroy();
       return;
     }
+    seenConnection = true;
     sockets.add(socket);
     if (idleTimer !== undefined) {
       clearTimeout(idleTimer);
@@ -219,6 +256,7 @@ export async function startDaemonServer(
           serverNonce,
           msg.clientNonce,
           msg.client,
+          msg.projectDirs,
         );
         session = {
           client: msg.client,
@@ -293,17 +331,29 @@ export async function startDaemonServer(
         // Pass arguments by reference so __proto__ survives to Ajv.
         const toolArgs = params.arguments;
         inFlightCalls += 1;
+        const stderrLines: string[] = [];
+        const emitStderr = (line: string) => {
+          if (stderrLines.length < 32) stderrLines.push(line);
+        };
         const execCall = () =>
-          Promise.resolve(options.onToolCall(boundSession, toolName, toolArgs));
+          Promise.resolve(
+            options.onToolCall(boundSession, toolName, toolArgs, emitStderr),
+          );
         const promise = isMutating(toolName)
           ? enqueueWrite(execCall)
           : execCall();
         void promise
           .then(
-            (result) => reply({ id: req.id, result }),
+            (result) =>
+              reply(
+                stderrLines.length > 0
+                  ? { id: req.id, result, stderr: stderrLines }
+                  : { id: req.id, result },
+              ),
             (error) =>
               reply({
                 id: req.id,
+                ...(stderrLines.length > 0 ? { stderr: stderrLines } : {}),
                 error: {
                   code: "INTERNAL",
                   message:
@@ -391,6 +441,11 @@ export async function startDaemonServer(
         server.close(() => resolve());
       });
       await writeTail;
+      try {
+        await options.onBeforeCleanup?.();
+      } catch {
+        // Always release endpoint and singleton lock even if context close throws.
+      }
       await cleanupArtifacts();
       resolveClosed();
     })();

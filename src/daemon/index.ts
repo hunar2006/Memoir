@@ -27,3 +27,4 @@ export {
   type DaemonSessionInfo,
   type RunningDaemon,
 } from "./server.js";
+export { runStoreDaemon } from "./host.js";

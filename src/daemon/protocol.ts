@@ -3,7 +3,7 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { isValidWriter } from "../store/index.js";
+import { isValidClientIdentity } from "../tools/identity.js";
 
 export const DAEMON_DIR_NAME = ".daemon";
 export const DAEMON_ENDPOINT_FILE = "endpoint.json";
@@ -61,6 +61,7 @@ export interface DaemonRpcRequest {
 export interface DaemonRpcResponse {
   readonly id: number | string;
   readonly result?: unknown;
+  readonly stderr?: readonly string[];
   readonly error?: { readonly code: string; readonly message: string };
 }
 
@@ -159,10 +160,14 @@ export function computeClientMac(
   serverNonce: string,
   clientNonce: string,
   client: string,
+  projectDirs: readonly string[] = [],
 ): string {
   return crypto
     .createHmac("sha256", Buffer.from(tokenHex, "hex"))
-    .update(`client:${serverNonce}:${clientNonce}:${client}`, "utf8")
+    .update(
+      `client:${serverNonce}:${clientNonce}:${client}:${JSON.stringify(projectDirs)}`,
+      "utf8",
+    )
     .digest("hex");
 }
 
@@ -178,7 +183,7 @@ export function isValidNonce(value: unknown): value is string {
 }
 
 export function isValidDaemonClientId(value: unknown): value is string {
-  return typeof value === "string" && isValidWriter(value);
+  return isValidClientIdentity(value);
 }
 
 /**
@@ -277,13 +282,22 @@ export async function writeHardenedEndpoint(
   endpoint: DaemonEndpoint,
   platform: NodeJS.Platform = process.platform,
 ): Promise<void> {
-  const dir = daemonDirPath(realStorePath);
+  const canonicalStore = await fs.realpath(realStorePath);
+  const dir = daemonDirPath(canonicalStore);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  if (platform !== "win32") {
-    await fs.chmod(dir, 0o700).catch(() => {});
+  const dirStat = await fs.lstat(dir, { bigint: true });
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    throw new Error("Refusing to write daemon endpoint into non-directory or symlink");
   }
-  const target = endpointFilePath(realStorePath);
-  const tmp = path.join(dir, `.endpoint.${process.pid}.${crypto.randomUUID()}.tmp`);
+  const realDir = await fs.realpath(dir);
+  if (path.dirname(realDir) !== canonicalStore) {
+    throw new Error("Refusing to write daemon endpoint outside store directory");
+  }
+  if (platform !== "win32") {
+    await fs.chmod(realDir, 0o700).catch(() => {});
+  }
+  const target = endpointFilePath(canonicalStore);
+  const tmp = path.join(realDir, `.endpoint.${process.pid}.${crypto.randomUUID()}.tmp`);
   const content = `${JSON.stringify(endpoint, null, 2)}\n`;
   await fs.writeFile(tmp, content, {
     encoding: "utf8",

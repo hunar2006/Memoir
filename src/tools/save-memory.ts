@@ -1,3 +1,4 @@
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import {
   GIT_FAILURE_REASONS,
@@ -79,7 +80,17 @@ function saveResult(
   );
 }
 
-async function ensureDirectory(dir: string): Promise<void> {
+async function ensureDirectory(
+  dir: string,
+  cache?: Set<string>,
+): Promise<void> {
+  if (cache?.has(dir)) {
+    try {
+      if (fsSync.lstatSync(dir).isDirectory()) return;
+    } catch {
+      cache.delete(dir);
+    }
+  }
   try {
     await fs.mkdir(dir);
   } catch (error) {
@@ -87,14 +98,17 @@ async function ensureDirectory(dir: string): Promise<void> {
     if (!(await fs.lstat(dir)).isDirectory())
       throw new ToolError("STORE_UNAVAILABLE");
   }
+  cache?.add(dir);
 }
 
 export async function saveMemory(
   context: ToolContext,
   client: string,
   input: SaveMemoryInput,
+  projectDirs?: readonly string[],
+  onDiagnostic?: (line: string) => void,
 ) {
-  const permission = await context.loadClientPermission(client);
+  const permission = await context.loadClientPermission(client, onDiagnostic);
   if (!canWriteProject(permission, input.project)) {
     throw new ToolError("PERMISSION_DENIED");
   }
@@ -135,7 +149,7 @@ export async function saveMemory(
   const checkDuplicates = canReadProject(permission, input.project);
   if (input.supersedes && !checkDuplicates)
     throw new ToolError("INVALID_INPUT");
-  const stamp = await gitStamp(context.storePath, input.project);
+  const stamp = await gitStamp(context.storePath, input.project, projectDirs);
 
   let written:
     | {
@@ -146,9 +160,10 @@ export async function saveMemory(
     | undefined;
   let completed: ReturnType<typeof saveResult> | undefined;
   try {
-    return await withWriteLock(
-      context.storePath,
-      async (lock) => {
+    return await context.run(() =>
+      withWriteLock(
+        context.storePath,
+        async (lock) => {
         let index: MemoryIndex | undefined;
         let existing;
         {
@@ -250,14 +265,20 @@ export async function saveMemory(
           memory.id,
         );
 
-        await ensureDirectory(projectsDir(context.storePath));
-        await ensureDirectory(projectDir(context.storePath, memory.project));
+        await ensureDirectory(projectsDir(context.storePath), context.ensuredDirs);
+        await ensureDirectory(
+          projectDir(context.storePath, memory.project),
+          context.ensuredDirs,
+        );
         await lock.assertHeld();
 
         const backgroundGit = context.backgroundGitEnabled;
+        let bgJournal: Awaited<ReturnType<ToolContext["getGitJournal"]>> | undefined;
         if (backgroundGit) {
-          // D-93: record durable intent before writing `<id>.md` on disk.
-          context.gitJournal.enqueueSave({
+          // D-93: record durable intent before writing `<id>.md` on disk,
+          // and schedule the batched flush only AFTER atomic rename completes.
+          bgJournal = await context.getGitJournal();
+          bgJournal.stageSave({
             id: memory.id,
             project: memory.project,
             relPath,
@@ -268,9 +289,16 @@ export async function saveMemory(
           });
         }
 
-        await writeFileAtomic(filePath, rawBytes, {
-          beforeRename: () => lock.assertHeld(),
-        });
+        let fileWritten = false;
+        try {
+          await writeFileAtomic(filePath, rawBytes, {
+            beforeRename: () => lock.assertHeld(),
+            skipMkdir: true,
+          });
+          fileWritten = true;
+        } finally {
+          bgJournal?.markPublished(relPath, fileWritten);
+        }
 
         let commit: string | undefined;
         let gitWarning: "GIT_UNAVAILABLE" | undefined;
@@ -291,7 +319,7 @@ export async function saveMemory(
         }
         await lock.assertHeld();
         if (typeof index.upsertMemoryRecord === "function") {
-          const writtenStat = await fs.stat(filePath, { bigint: true });
+          const writtenStat = fsSync.statSync(filePath, { bigint: true });
           const baseRecord: ScannedMemoryRecord = {
             id: memory.id,
             project: memory.project,
@@ -325,8 +353,8 @@ export async function saveMemory(
           similar,
         }));
       },
-      { waitTimeoutMs: 10_000 },
-    );
+      { waitTimeoutMs: 10_000, keepWarmMs: 250 },
+    ));
   } catch (error) {
     if (completed) {
       process.stderr.write("[memoir] LOCK_RELEASE_FAILED\n");
@@ -352,7 +380,8 @@ async function commitWrittenMemory(
   let result: GitCommitResult;
   try {
     await assertHeld();
-    result = await context.git.commitSave(context.storePath, {
+    const git = await context.getGit();
+    result = await git.commitSave(context.storePath, {
       filePath,
       writer: memory.writer,
       id: memory.id,

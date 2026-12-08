@@ -56,8 +56,9 @@ export async function listMemories(
   context: ToolContext,
   client: string,
   input: ListMemoriesInput,
+  onDiagnostic?: (line: string) => void,
 ) {
-  const permission = await context.loadClientPermission(client);
+  const permission = await context.loadClientPermission(client, onDiagnostic);
   const scope = resolveReadScope(permission);
   const binding = buildCursorBinding(client, scope, input);
 

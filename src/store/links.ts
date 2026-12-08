@@ -91,35 +91,21 @@ type Identity = {
 type RemoteLookup =
   { readonly ok: true; readonly url: string | null } | { readonly ok: false };
 
-async function resolveGitCommonDir(root: string): Promise<string | null> {
-  const dotGit = path.join(root, ".git");
-  const stat = await fs.lstat(dotGit).catch(() => null);
-  if (!stat) return null;
-  if (stat.isDirectory()) return dotGit;
-  if (!stat.isFile()) return null;
-  const text = await fs.readFile(dotGit, "utf8").catch(() => "");
-  const match = /^gitdir:\s*(.+?)\s*$/mu.exec(text);
-  if (!match) return null;
-  const gitdir = path.resolve(root, match[1]!);
-  const commonText = await fs
-    .readFile(path.join(gitdir, "commondir"), "utf8")
-    .catch(() => null);
-  return commonText !== null ? path.resolve(gitdir, commonText.trim()) : gitdir;
-}
-
-/**
- * Fast-path direct `.git/config` remote lookup (avoids spawning two `git`
- * processes per save). Returns `null` when config is missing, complex
- * (`include`, `includeIf`, `insteadOf`), or ambiguous so caller falls back to git.
- */
 async function readFirstRemoteUrlFast(
   root: string,
 ): Promise<RemoteLookup | null> {
-  const commonDir = await resolveGitCommonDir(root);
-  if (!commonDir) return { ok: true, url: null };
-  const configText = await fs
-    .readFile(path.join(commonDir, "config"), "utf8")
-    .catch(() => null);
+  const dotGit = path.join(root, ".git");
+  const dotStat = await fs.lstat(dotGit).catch(() => null);
+  if (!dotStat) return { ok: true, url: null };
+  // Only handle standard `.git` directories on the fast path; linked worktrees
+  // (`.git` files) and symlinks fall back to `git` CLI so repository boundaries stay exact.
+  if (dotStat.isSymbolicLink() || !dotStat.isDirectory()) return null;
+  const configPath = path.join(dotGit, "config");
+  const configStat = await fs.lstat(configPath).catch(() => null);
+  if (!configStat || configStat.isSymbolicLink() || !configStat.isFile()) {
+    return null;
+  }
+  const configText = await fs.readFile(configPath, "utf8").catch(() => null);
   if (configText === null) return null;
   if (
     /^\s*\[include(?:if)?[\s\]]/imu.test(configText) ||
@@ -129,14 +115,23 @@ async function readFirstRemoteUrlFast(
   }
   let inRemote = false;
   let firstUrl: string | null = null;
-  let sawRemoteSection = false;
+  let remoteSectionCount = 0;
+  let urlCountInRemote = 0;
   for (const rawLine of configText.split(/\r?\n/u)) {
     const line = rawLine.trim();
     if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
     if (line.startsWith("[")) {
-      if (inRemote && firstUrl !== null) break;
+      const closeBracket = line.lastIndexOf("]");
+      if (closeBracket === -1 || closeBracket !== line.length - 1) {
+        // Section header with inline comments or extra tokens: fall back to git CLI.
+        return null;
+      }
       inRemote = /^\[remote\s+"[^"]+"\]$/iu.test(line);
-      if (inRemote) sawRemoteSection = true;
+      if (inRemote) {
+        remoteSectionCount += 1;
+        // Multi-remote repos fall back to `git remote` so ordering and overrides stay exact.
+        if (remoteSectionCount > 1) return null;
+      }
       continue;
     }
     if (!inRemote) continue;
@@ -144,18 +139,20 @@ async function readFirstRemoteUrlFast(
     if (eq === -1) continue;
     const keyName = line.slice(0, eq).trim().toLowerCase();
     if (keyName === "url") {
+      urlCountInRemote += 1;
+      if (urlCountInRemote > 1) return null;
       const value = line
         .slice(eq + 1)
         .replace(/\s+[#;].*$/u, "")
         .trim();
       if (value !== "" && !value.includes('"') && !value.includes("\\")) {
         firstUrl = value;
-        break;
+      } else {
+        return null;
       }
-      return null;
     }
   }
-  if (!sawRemoteSection) return { ok: true, url: null };
+  if (remoteSectionCount === 0) return { ok: true, url: null };
   return firstUrl !== null ? { ok: true, url: firstUrl } : null;
 }
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fsSync, {
   constants as fsConstants,
   type BigIntStats,
@@ -5,7 +6,8 @@ import fsSync, {
 import fs from "node:fs/promises";
 import path from "node:path";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
-import { parseMemory } from "../store/format.js";
+import { tryParseCanonicalMemoryFast } from "../store/fast-format.js";
+import type { ParseMemoryResult } from "../store/types.js";
 import { validateId } from "../store/id.js";
 import { MEMORY_REJECTION_CODES } from "../store/types.js";
 import {
@@ -112,6 +114,19 @@ export function sameFileVersion(
   );
 }
 
+function isDirectChildInsidePath(
+  childRealPath: string,
+  parentRealPath: string,
+): boolean {
+  const rel = path.relative(parentRealPath, childRealPath);
+  return (
+    rel !== "" &&
+    !rel.startsWith("..") &&
+    !path.isAbsolute(rel) &&
+    path.dirname(childRealPath) === parentRealPath
+  );
+}
+
 export type VerifiedFileReadResult =
   | { readonly ok: true; readonly rawBytes: Buffer; readonly stat: BigIntStats }
   | {
@@ -133,6 +148,10 @@ export function readVerifiedFileInProjectSync(
   }
   let fd: number | undefined;
   try {
+    const dirBefore = fsSync.lstatSync(realProjectPath, { bigint: true });
+    if (dirBefore.isSymbolicLink() || !dirBefore.isDirectory()) {
+      return { ok: false, reason: "symlink" };
+    }
     const before = fsSync.lstatSync(fullFilePath, { bigint: true });
     if (before.isSymbolicLink()) return { ok: false, reason: "symlink" };
     if (!before.isFile()) return { ok: false, reason: "not_a_file" };
@@ -144,10 +163,32 @@ export function readVerifiedFileInProjectSync(
       return { ok: false, reason: "read_failed" };
 
     const rawBytes = fsSync.readFileSync(fd);
-    const after = fsSync.fstatSync(fd, { bigint: true });
-    if (!after.isFile() || !sameFileVersion(opened, after))
+    const afterFd = fsSync.fstatSync(fd, { bigint: true });
+    if (!afterFd.isFile() || !sameFileVersion(opened, afterFd))
       return { ok: false, reason: "changed" };
-    return { ok: true, rawBytes, stat: after };
+
+    // Confirm both the resolved file path and its parent directory identity
+    // remained unchanged and directly inside the verified project directory.
+    const realAfter = fsSync.realpathSync.native(fullFilePath);
+    if (!isDirectChildInsidePath(realAfter, realProjectPath)) {
+      return { ok: false, reason: "symlink" };
+    }
+    const dirAfter = fsSync.lstatSync(path.dirname(realAfter), { bigint: true });
+    if (
+      dirAfter.isSymbolicLink() ||
+      !dirAfter.isDirectory() ||
+      !sameFileIdentity(dirBefore, dirAfter)
+    ) {
+      return { ok: false, reason: "symlink" };
+    }
+    const realAfterStat = fsSync.lstatSync(realAfter, { bigint: true });
+    if (realAfterStat.isSymbolicLink()) return { ok: false, reason: "symlink" };
+    if (!realAfterStat.isFile() || !sameFileVersion(opened, realAfterStat))
+      return { ok: false, reason: "changed" };
+    if (fsSync.realpathSync.native(fullFilePath) !== realAfter) {
+      return { ok: false, reason: "changed" };
+    }
+    return { ok: true, rawBytes, stat: realAfterStat };
   } catch (error) {
     const code = getOsCode(error);
     if (code === "ENOENT") return { ok: false, reason: "missing" };
@@ -174,6 +215,10 @@ export async function readVerifiedFileInProject(
   }
   let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
   try {
+    const dirBefore = await fs.lstat(realProjectPath, { bigint: true });
+    if (dirBefore.isSymbolicLink() || !dirBefore.isDirectory()) {
+      return { ok: false, reason: "symlink" };
+    }
     const before = await fs.lstat(fullFilePath, { bigint: true });
     if (before.isSymbolicLink()) return { ok: false, reason: "symlink" };
     if (!before.isFile()) return { ok: false, reason: "not_a_file" };
@@ -185,10 +230,29 @@ export async function readVerifiedFileInProject(
       return { ok: false, reason: "read_failed" };
 
     const rawBytes = await handle.readFile();
-    const stat = await fs.lstat(fullFilePath, { bigint: true });
+    const afterHandle = await handle.stat({ bigint: true });
+    if (!afterHandle.isFile() || !sameFileVersion(opened, afterHandle)) {
+      return { ok: false, reason: "changed" };
+    }
+    const realAfter = await fs.realpath(fullFilePath);
+    if (!isDirectChildInsidePath(realAfter, realProjectPath)) {
+      return { ok: false, reason: "symlink" };
+    }
+    const dirAfter = await fs.lstat(path.dirname(realAfter), { bigint: true });
+    if (
+      dirAfter.isSymbolicLink() ||
+      !dirAfter.isDirectory() ||
+      !sameFileIdentity(dirBefore, dirAfter)
+    ) {
+      return { ok: false, reason: "symlink" };
+    }
+    const stat = await fs.lstat(realAfter, { bigint: true });
     if (stat.isSymbolicLink()) return { ok: false, reason: "symlink" };
     if (!stat.isFile() || !sameFileVersion(opened, stat))
       return { ok: false, reason: "changed" };
+    if ((await fs.realpath(fullFilePath)) !== realAfter) {
+      return { ok: false, reason: "changed" };
+    }
     return { ok: true, rawBytes, stat };
   } catch (error) {
     const code = getOsCode(error);
@@ -222,6 +286,17 @@ export function invalidRecord(skip: SkipLogDetails): MemorySkip {
   return { ok: false, errorCode: INDEX_ERROR_CODES.INVALID_RECORD, skip };
 }
 
+type FallbackMemoryParser = (
+  raw: string,
+  options?: { preserveBodyLineEndings: boolean },
+) => ParseMemoryResult;
+
+let fallbackParser: FallbackMemoryParser | undefined;
+
+export function setFallbackMemoryParser(parser: FallbackMemoryParser): void {
+  fallbackParser = parser;
+}
+
 export function checkMemoryCandidate(
   candidate: MemoryCandidate,
   safety: ScanSafety,
@@ -239,7 +314,12 @@ export function checkMemoryCandidate(
     return invalidRecord({ code: INDEX_SKIP_REASON_CODES.INVALID_UTF8 });
   }
 
-  const parsed = parseMemory(text, { preserveBodyLineEndings: true });
+  const parsed =
+    tryParseCanonicalMemoryFast(text, { preserveBodyLineEndings: true }) ??
+    fallbackParser?.(text, { preserveBodyLineEndings: true });
+  if (parsed === undefined) {
+    throw new Error("FALLBACK_PARSER_REQUIRED");
+  }
   if (!parsed.ok) {
     if (
       parsed.error.code === MEMORY_REJECTION_CODES.FLAGS_NOT_ALLOWED ||
@@ -344,6 +424,13 @@ export interface CompactScanItem {
   readonly filename: string;
   readonly existing: ExistingRowMeta | null;
   readonly gitExternal: boolean;
+  /**
+   * Optional HEAD blob OID from `git ls-tree` for single-pass rebuilds:
+   * when set, the worker hashes `rawBytes` in-memory to detect modifications
+   * without a second disk pass.
+   */
+  readonly expectedHeadOid?: string;
+  readonly headObjectFormat?: "sha1" | "sha256";
 }
 
 export type ScanWorkOutcome =
@@ -407,8 +494,18 @@ function finishCompactItem(
 
   const hash = sha256Bytes(read.rawBytes);
   const mtime = bigIntStatMtimeMs(read.stat);
+  let gitExternal = item.gitExternal;
+  if (!gitExternal && item.expectedHeadOid !== undefined) {
+    const liveOid = createHash(item.headObjectFormat ?? "sha1")
+      .update(`blob ${read.rawBytes.byteLength}\0`)
+      .update(read.rawBytes)
+      .digest("hex");
+    if (liveOid !== item.expectedHeadOid) {
+      gitExternal = true;
+    }
+  }
   const unchanged =
-    !item.gitExternal &&
+    !gitExternal &&
     item.existing?.id === id &&
     item.existing.mtime === mtime &&
     item.existing.hash === hash;
@@ -417,7 +514,7 @@ function finishCompactItem(
   }
 
   const external = hasGitScan
-    ? item.gitExternal
+    ? gitExternal
     : Boolean(hasExistingByPath && item.existing?.hash !== hash);
   if (external && hasAssertWriteLock) {
     return {

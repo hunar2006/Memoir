@@ -1,4 +1,4 @@
-import { canReadProject, resolveReadScope } from "../permissions/index.js";
+import { canReadProject, resolveReadScope } from "../permissions/policy.js";
 import type { ToolContext } from "./context.js";
 import { ToolError, toolSuccess } from "./errors.js";
 import { MEMORY_NOTICE, renderMemoryRecords } from "./render-memory.js";
@@ -8,8 +8,9 @@ export async function searchMemory(
   context: ToolContext,
   client: string,
   input: SearchMemoryInput,
+  onDiagnostic?: (line: string) => void,
 ) {
-  const permission = await context.loadClientPermission(client);
+  const permission = await context.loadClientPermission(client, onDiagnostic);
   if (input.project !== undefined) {
     const project = input.project;
     if (!canReadProject(permission, project)) {

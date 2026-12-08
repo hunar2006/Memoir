@@ -46,8 +46,9 @@ export interface OpenIndexOptions extends IndexOptions {
   /**
    * "start" (default) checks health/versions and rebuilds or reconciles.
    * "readonly" opens an existing valid WAL index without modifying it.
+   * "readwrite" opens an existing valid WAL index for incremental writes without scanning disk.
    */
-  mode?: "start" | "readonly";
+  mode?: "start" | "readonly" | "readwrite";
   /**
    * "full" (default) scans every row at open time.
    * "deferred" checks schema/DDL/edge metadata in O(1) at open time and

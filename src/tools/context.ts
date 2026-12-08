@@ -1,30 +1,22 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { constants } from "node:fs";
+import fsSync, { constants } from "node:fs";
 import fs from "node:fs/promises";
+import type { BackgroundGitCommitter } from "../git/background.js";
+import type { StoreGit } from "../git/client.js";
 import {
-  BackgroundGitCommitter,
-  createStoreGit,
-  isBackgroundGitEnabled,
-  type StoreGit,
-} from "../git/index.js";
-import {
-  indexDir,
-  indexFilePath,
   openIndex,
   startIndex,
   type MemoryIndex,
-} from "../index/index.js";
-import {
-  PermissionsLoader,
-  resolveClientPermission,
-  type ClientPermission,
-  type ReadScope,
-} from "../permissions/index.js";
+} from "../index/memory-index.js";
+import { indexDir, indexFilePath } from "../index/paths.js";
+import { PermissionsLoader } from "../permissions/loader.js";
+import { resolveClientPermission } from "../permissions/policy.js";
+import type { ClientPermission, ReadScope } from "../permissions/types.js";
 import {
   PACKAGE_SAFETY_CONFIG,
   type SaveSafetyConfig,
 } from "../safety/config.js";
-import { withWriteLock, type WriteLock } from "../store/lock.js";
+import { drainWriteLock, withWriteLock, type WriteLock } from "../store/lock.js";
 import { errorCode, storeUnavailable, ToolError } from "./errors.js";
 
 const LIST_CURSOR_MAC_VERSION = 1;
@@ -88,7 +80,7 @@ function decodeCanonicalBase64Url(
 
 export async function assertStoreAvailable(storePath: string): Promise<void> {
   try {
-    if (!(await fs.stat(storePath)).isDirectory())
+    if (!fsSync.statSync(storePath).isDirectory())
       throw new ToolError("STORE_UNAVAILABLE");
   } catch {
     throw new ToolError("STORE_UNAVAILABLE");
@@ -124,9 +116,9 @@ async function classifyIndexFailure(
   throw error;
 }
 
-async function indexIdentity(storePath: string): Promise<string | null> {
+function indexIdentity(storePath: string): string | null {
   try {
-    const { dev, ino } = await fs.lstat(indexFilePath(storePath), {
+    const { dev, ino } = fsSync.lstatSync(indexFilePath(storePath), {
       bigint: true,
     });
     return `${dev}:${ino}`;
@@ -148,32 +140,56 @@ export class ToolContext {
   private stopped = false;
   private readonly cursorKey: Buffer = randomBytes(32);
   private readonly backgroundGitOverride: boolean | undefined;
+  private gitInstance: StoreGit | undefined;
+  private gitJournalInstance: BackgroundGitCommitter | undefined;
+  readonly ensuredDirs = new Set<string>();
   readonly storePath: string;
   readonly safety: SaveSafetyConfig;
-  readonly git: StoreGit;
-  readonly gitJournal: BackgroundGitCommitter;
   readonly permissions: PermissionsLoader;
 
   constructor(
     storePath: string,
     safety: SaveSafetyConfig = PACKAGE_SAFETY_CONFIG,
-    git: StoreGit = createStoreGit(),
+    git?: StoreGit,
     options?: ToolContextOptions,
   ) {
     this.storePath = storePath;
     this.safety = safety;
-    this.git = git;
+    this.gitInstance = git;
     this.backgroundGitOverride = options?.backgroundGit;
-    this.gitJournal = new BackgroundGitCommitter(storePath);
     this.permissions = new PermissionsLoader(storePath);
   }
 
   get backgroundGitEnabled(): boolean {
-    return isBackgroundGitEnabled(this.backgroundGitOverride);
+    if (this.backgroundGitOverride !== undefined) {
+      return this.backgroundGitOverride;
+    }
+    return process.env.MEMOIR_BACKGROUND_GIT === "1";
   }
 
-  async loadClientPermission(client: string): Promise<ClientPermission> {
-    const loaded = await this.permissions.load();
+  async getGit(): Promise<StoreGit> {
+    if (!this.gitInstance) {
+      const { createStoreGit } = await import("../git/client.js");
+      this.gitInstance = createStoreGit();
+    }
+    return this.gitInstance;
+  }
+
+  async getGitJournal(): Promise<BackgroundGitCommitter> {
+    if (!this.gitJournalInstance) {
+      const { BackgroundGitCommitter } = await import("../git/background.js");
+      this.gitJournalInstance = new BackgroundGitCommitter(this.storePath);
+    }
+    return this.gitJournalInstance;
+  }
+
+  async loadClientPermission(
+    client: string,
+    onDiagnostic?: (line: string) => void,
+  ): Promise<ClientPermission> {
+    const loaded = await this.permissions.load(
+      onDiagnostic ? { logger: onDiagnostic } : undefined,
+    );
     if (!loaded.ok) throw new ToolError("PERMISSION_DENIED");
     return resolveClientPermission(loaded.policy, client);
   }
@@ -225,8 +241,11 @@ export class ToolContext {
   async start(): Promise<void> {
     try {
       await assertStoreAvailable(this.storePath);
-      await this.git.probe().catch(() => {});
-      await withWriteLock(this.storePath, (lock) => this.writableIndex(lock));
+      const git = await this.getGit();
+      await git.probe().catch(() => {});
+      await withWriteLock(this.storePath, (lock) =>
+        this.writableIndex(lock, true),
+      );
     } catch (error) {
       this.invalidateIndex();
       const unavailable =
@@ -250,8 +269,12 @@ export class ToolContext {
   async close(): Promise<void> {
     this.stopped = true;
     await this.pending;
-    await this.gitJournal.close();
+    if (this.gitJournalInstance) {
+      await this.gitJournalInstance.close();
+      this.gitJournalInstance = undefined;
+    }
     this.invalidateIndex();
+    await drainWriteLock(this.storePath).catch(() => {});
   }
 
   invalidateIndex(): void {
@@ -273,29 +296,48 @@ export class ToolContext {
     return null;
   }
 
-  private async openForWrite(lock: WriteLock): Promise<MemoryIndex> {
+  private async openForWrite(
+    lock: WriteLock,
+    forceSync = false,
+  ): Promise<MemoryIndex> {
     this.invalidateIndex();
     await lock.assertHeld();
+    if (!forceSync) {
+      const fast = await openIndex(this.storePath, {
+        mode: "readwrite",
+        verify: process.env.MEMOIR_VERIFY_FULL === "1" ? "full" : "deferred",
+        safety: this.safety,
+      }).catch(() => null);
+      if (fast !== null) {
+        this.index = fast;
+        this.identity = indexIdentity(this.storePath);
+        return fast;
+      }
+    }
+    const git = await this.getGit();
     const { index, stats } = await startIndex(this.storePath, {
       safety: this.safety,
       assertWriteLock: () => lock.assertHeld(),
-      git: this.git,
+      git,
     });
     this.index = index;
-    this.identity = await indexIdentity(this.storePath);
+    this.identity = indexIdentity(this.storePath);
     process.stderr.write(
       `[memoir] indexed=${stats.indexed} skipped=${stats.skipped}\n`,
     );
     return index;
   }
 
-  async writableIndex(lock: WriteLock): Promise<MemoryIndex> {
+  async writableIndex(
+    lock: WriteLock,
+    forceSync = false,
+  ): Promise<MemoryIndex> {
     try {
-      if (this.index && !this.index.isReadOnly) {
-        const index = this.currentIndex(await indexIdentity(this.storePath));
+      if (!forceSync && this.index && !this.index.isReadOnly) {
+        const index = this.currentIndex(indexIdentity(this.storePath));
         if (index) return index;
       }
-      return await this.openForWrite(lock);
+      return await this.openForWrite(lock, forceSync);
     } catch (error) {
       return classifyIndexFailure(this.storePath, error);
     }
@@ -303,7 +345,7 @@ export class ToolContext {
 
   private async readIndex(): Promise<MemoryIndex> {
     try {
-      const before = await indexIdentity(this.storePath);
+      const before = indexIdentity(this.storePath);
       const current = this.currentIndex(before);
       if (current) return current;
       if (before === null) throw new ToolError("INDEX_FAILED");
@@ -313,7 +355,7 @@ export class ToolContext {
         safety: this.safety,
       });
       this.index = index;
-      this.identity = await indexIdentity(this.storePath);
+      this.identity = indexIdentity(this.storePath);
       if (this.identity === null || this.identity !== before) {
         this.invalidateIndex();
         throw new ToolError("INDEX_FAILED");

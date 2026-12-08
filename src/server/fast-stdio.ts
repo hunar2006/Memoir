@@ -1,5 +1,5 @@
 import type { Readable, Writable } from "node:stream";
-import { TOOL_DEFINITIONS } from "../tools/schemas.js";
+import { TOOL_DEFINITIONS } from "../tools/definitions.js";
 import { packageVersion } from "../version.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 
@@ -40,6 +40,8 @@ export interface FastStdioOptions {
     name: string,
     args: unknown,
   ) => Promise<unknown> | unknown;
+  /** Optional hook invoked immediately after writing the `initialize` response. */
+  readonly onInitialize?: () => void;
   /**
    * Optional factory invoked lazily on the first unknown method to engage the
    * full @modelcontextprotocol/sdk Server one-way (D-91 / Fable Consultation #3).
@@ -303,6 +305,7 @@ export function startFastStdio(options: FastStdioOptions): FastStdioHandle {
           instructions: SERVER_INSTRUCTIONS,
         },
       });
+      options.onInitialize?.();
       return;
     }
 

@@ -58,12 +58,14 @@ export async function getProject(
   context: ToolContext,
   client: string,
   input: GetProjectInput,
+  projectDirs?: readonly string[],
+  onDiagnostic?: (line: string) => void,
 ) {
-  const permission = await context.loadClientPermission(client);
+  const permission = await context.loadClientPermission(client, onDiagnostic);
   if (!canReadProject(permission, input.project)) {
     throw new ToolError("NOT_FOUND");
   }
-  const stamp = await gitStamp(context.storePath, input.project);
+  const stamp = await gitStamp(context.storePath, input.project, projectDirs);
   const result = await context.read((index) => {
     if (index.getProjectSummary(input.project, [input.project]) === null) {
       throw new ToolError("NOT_FOUND");

@@ -2,6 +2,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { ScanSafety } from "./safety.js";
 import {
   processCompactWorkItemsSync,
+  setFallbackMemoryParser,
   type CompactProjectRef,
   type CompactScanItem,
 } from "./scan-core.js";
@@ -22,15 +23,35 @@ if (!parentPort) {
 
 try {
   const data = workerData as ScanWorkerData;
-  const results = processCompactWorkItemsSync(
-    data.projectsPath,
-    data.projectRefs,
-    data.items,
-    data.safety,
-    data.hasExistingByPath,
-    data.hasGitScan,
-    data.hasAssertWriteLock,
-  );
+  let results;
+  try {
+    results = processCompactWorkItemsSync(
+      data.projectsPath,
+      data.projectRefs,
+      data.items,
+      data.safety,
+      data.hasExistingByPath,
+      data.hasGitScan,
+      data.hasAssertWriteLock,
+    );
+  } catch (err) {
+    if (err instanceof Error && err.message === "FALLBACK_PARSER_REQUIRED") {
+      // Load full `yaml` parser lazily only when a note uses non-canonical YAML.
+      const { parseMemory } = await import("../store/format.js");
+      setFallbackMemoryParser(parseMemory);
+      results = processCompactWorkItemsSync(
+        data.projectsPath,
+        data.projectRefs,
+        data.items,
+        data.safety,
+        data.hasExistingByPath,
+        data.hasGitScan,
+        data.hasAssertWriteLock,
+      );
+    } else {
+      throw err;
+    }
+  }
   const encoded = Buffer.from(JSON.stringify(results), "utf8");
   const transfer = new Uint8Array(
     encoded.buffer,

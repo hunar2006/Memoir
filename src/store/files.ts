@@ -22,6 +22,8 @@ export {
 export interface WriteAtomicOptions {
   beforeRename?: (tmpPath: string, targetPath: string) => void | Promise<void>;
   replacing?: boolean;
+  /** Caller already verified the parent directory exists. */
+  skipMkdir?: boolean;
 }
 
 const OS_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
@@ -106,7 +108,7 @@ export async function writeFileAtomic(
 ): Promise<void> {
   let tmpPath = tempFilePath(targetPath);
 
-  if (!options?.replacing) {
+  if (!options?.replacing && !options?.skipMkdir) {
     try {
       await fs.mkdir(path.dirname(targetPath), { recursive: true });
     } catch (error) {
@@ -119,8 +121,9 @@ export async function writeFileAtomic(
     let handle: fs.FileHandle;
     try {
       handle = await fs.open(tmpPath, "wx").catch((error: unknown) => {
-        if (!options?.replacing || extractOsCode(error) !== "EEXIST")
+        if (!options?.replacing || extractOsCode(error) !== "EEXIST") {
           throw error;
+        }
         // Leave an abandoned stage alone and create a fresh sibling exclusively.
         tmpPath = `${tmpPath}.${randomUUID()}.tmp`;
         return fs.open(tmpPath, "wx");

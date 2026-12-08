@@ -1,5 +1,5 @@
-import { isIndexError } from "../index/index.js";
-import { StoreFileError } from "../store/index.js";
+import { isIndexError } from "../index/errors.js";
+import { StoreFileError } from "../store/types.js";
 
 const messages = {
   INVALID_INPUT: "Invalid tool arguments.",

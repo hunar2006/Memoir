@@ -20,9 +20,22 @@ export interface DaemonClientOptions {
   readonly client: string;
   readonly projectDirs?: readonly string[];
   readonly connectTimeoutMs?: number;
+  /** Optional sink for safe diagnostic stderr lines emitted during a tool call. */
+  readonly onStderr?: (line: string) => void;
+  /** Optional callback invoked immediately when the daemon pipe closes. */
+  readonly onDisconnect?: () => void;
+}
+
+export class DaemonWriteNotSentError extends Error {
+  readonly notSent = true;
+  constructor(message = "DAEMON_DISCONNECTED") {
+    super(message);
+    this.name = "DaemonWriteNotSentError";
+  }
 }
 
 export interface DaemonClient {
+  isConnected(): boolean;
   callTool(name: string, args: unknown): Promise<unknown>;
   ping(): Promise<void>;
   status(): Promise<Record<string, unknown>>;
@@ -71,18 +84,24 @@ export async function connectToDaemon(
     timer.unref();
 
     let phase: "challenge" | "ready" | "open" = "challenge";
+    let disconnected = false;
     let nextId = 1;
     const pending = new Map<
       number,
       {
         resolve: (value: unknown) => void;
         reject: (error: Error) => void;
+        writeStarted: boolean;
       }
     >();
 
     const rejectAllPending = (reason: string) => {
       for (const entry of pending.values()) {
-        entry.reject(new Error(reason));
+        entry.reject(
+          entry.writeStarted
+            ? new Error(reason)
+            : new DaemonWriteNotSentError(reason),
+        );
       }
       pending.clear();
     };
@@ -140,6 +159,7 @@ export async function connectToDaemon(
           msg.serverNonce,
           clientNonce,
           options.client,
+          projectDirs,
         );
         phase = "ready";
         sendLine({ type: "auth", clientMac });
@@ -159,17 +179,54 @@ export async function connectToDaemon(
           method: DaemonRpcRequest["method"],
           params?: Record<string, unknown>,
         ): Promise<unknown> => {
-          if (socket.destroyed || !socket.writable) {
-            return Promise.reject(new Error("DAEMON_DISCONNECTED"));
+          if (
+            disconnected ||
+            socket.destroyed ||
+            !socket.writable ||
+            socket.readableEnded
+          ) {
+            return Promise.reject(new DaemonWriteNotSentError());
           }
           const id = nextId++;
           return new Promise<unknown>((res, rej) => {
-            pending.set(id, { resolve: res, reject: rej });
-            sendLine(params !== undefined ? { id, method, params } : { id, method });
+            const entry = {
+              resolve: res,
+              reject: rej,
+              writeStarted: false,
+            };
+            pending.set(id, entry);
+            const payload = `${JSON.stringify(
+              params !== undefined ? { id, method, params } : { id, method },
+            )}\n`;
+            try {
+              // Once `socket.write` is invoked on a live pipe, delivery is
+              // indeterminate if the peer disconnects before responding.
+              entry.writeStarted = true;
+              socket.write(payload, (writeErr) => {
+                if (writeErr) {
+                  const waiter = pending.get(id);
+                  if (waiter) {
+                    pending.delete(id);
+                    waiter.reject(new Error("DAEMON_WRITE_FAILED"));
+                  }
+                }
+              });
+            } catch {
+              pending.delete(id);
+              rej(new DaemonWriteNotSentError());
+            }
           });
         };
 
         resolve({
+          isConnected(): boolean {
+            return (
+              !disconnected &&
+              !socket.destroyed &&
+              socket.writable &&
+              !socket.readableEnded
+            );
+          },
           callTool(name: string, args: unknown): Promise<unknown> {
             return rpc("tool.call", { name, arguments: args });
           },
@@ -196,6 +253,11 @@ export async function connectToDaemon(
       const waiter = pending.get(res.id);
       if (!waiter) return;
       pending.delete(res.id);
+      if (Array.isArray(res.stderr) && options.onStderr) {
+        for (const line of res.stderr) {
+          if (typeof line === "string") options.onStderr(line);
+        }
+      }
       if (res.error) {
         waiter.reject(new Error(`${res.error.code}: ${res.error.message}`));
       } else {
@@ -247,14 +309,20 @@ export async function connectToDaemon(
       });
     });
 
-    socket.once("error", () => {
-      if (phase !== "open") failHandshake(socket);
-      else rejectAllPending("DAEMON_DISCONNECTED");
-    });
+    const handleDisconnect = () => {
+      if (disconnected) return;
+      disconnected = true;
+      if (phase !== "open") {
+        failHandshake(socket);
+      } else {
+        rejectAllPending("DAEMON_DISCONNECTED");
+        options.onDisconnect?.();
+      }
+      if (!socket.destroyed) socket.destroy();
+    };
 
-    socket.once("close", () => {
-      if (phase !== "open") failHandshake(socket);
-      else rejectAllPending("DAEMON_DISCONNECTED");
-    });
+    socket.once("end", handleDisconnect);
+    socket.once("error", handleDisconnect);
+    socket.once("close", handleDisconnect);
   });
 }

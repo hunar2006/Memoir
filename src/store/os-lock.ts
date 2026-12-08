@@ -385,6 +385,12 @@ export interface OsWriteLockOptions extends Pick<
 > {
   /** Override idle sentinel removal delay (ms); 0 disables delayed cleanup. */
   readonly sentinelIdleMs?: number;
+  /**
+   * Optional ms to keep the SQLite lock handle & os-v1 sentinel warm across
+   * burst saves inside a long-lived context/daemon before draining cleanly.
+   * Defaults to 0 (immediate drain & handle close).
+   */
+  readonly keepWarmMs?: number;
 }
 
 /**
@@ -413,7 +419,9 @@ export async function withOsWriteLock<T>(
     );
   }
 
-  const realStore = await fs.realpath(storePath);
+  const realStore = connections.has(storePath)
+    ? storePath
+    : await fs.realpath(storePath);
   const lockPath = path.join(realStore, LOCK_FILE_NAME);
   const deadline = performance.now() + waitTimeoutMs;
   const conn = getOrOpenConnection(realStore);
@@ -432,11 +440,16 @@ export async function withOsWriteLock<T>(
     await previous;
   } else {
     const remainingForQueue = Math.max(0, deadline - performance.now());
-    const timer = delay(remainingForQueue).then(() => "timeout" as const);
+    let queueTimer: NodeJS.Timeout | undefined;
+    const timeoutPromise = new Promise<"timeout">((resolve) => {
+      queueTimer = setTimeout(() => resolve("timeout"), remainingForQueue);
+      queueTimer.unref();
+    });
     const outcome = await Promise.race([
       previous.then(() => "ready" as const),
-      timer,
+      timeoutPromise,
     ]);
+    if (queueTimer !== undefined) clearTimeout(queueTimer);
     if (outcome === "timeout") {
       queueTimedOut = true;
     }
@@ -522,6 +535,27 @@ export async function withOsWriteLock<T>(
     }
 
     let released = false;
+    // D-92 / Review #5: periodically refresh the legacy `.write.lock` sentinel
+    // while an OS-locked operation runs so long scans/git ops never let v0.2.3
+    // retire the sentinel and enter concurrently.
+    const heartbeatMs = Math.max(
+      1_000,
+      Math.min(SENTINEL_FRESH_MS, Math.floor(staleThresholdMs / 3)),
+    );
+    const heartbeat = setInterval(() => {
+      if (released || !conn.held || !conn.db.isOpen) return;
+      try {
+        const inspected = inspectSentinelSync(lockPath);
+        if (inspected !== "missing" && inspected.kind === "os-v1") {
+          refreshSentinelAtomic(lockPath);
+          conn.sentinelRefreshedAt = performance.now();
+        }
+      } catch {
+        // Best-effort heartbeat; assertHeld will re-verify before mutations.
+      }
+    }, heartbeatMs);
+    heartbeat.unref();
+
     const lockHandle: WriteLock = {
       async assertHeld(): Promise<void> {
         if (released || !conn.held || !conn.db.isOpen) {
@@ -543,12 +577,14 @@ export async function withOsWriteLock<T>(
       return await callback(lockHandle);
     } finally {
       released = true;
+      clearInterval(heartbeat);
     }
   } finally {
     conn.waiters -= 1;
     const drainNow = conn.waiters === 0;
+    const keepWarmMs = Math.max(0, options.keepWarmMs ?? 0);
     if (acquired) {
-      if (drainNow) {
+      if (drainNow && keepWarmMs === 0) {
         // Remove our os-v1 sentinel while still holding the SQLite exclusive lock
         // so idle stores stay clean and Windows callers can remove temp dirs immediately.
         const inspected = inspectSentinelSync(lockPath);
@@ -576,22 +612,73 @@ export async function withOsWriteLock<T>(
         clearTimeout(conn.idleTimer);
         conn.idleTimer = undefined;
       }
-      closeDbQuietly(conn.db);
-      if (connections.get(realStore) === conn) {
-        connections.delete(realStore);
+      if (keepWarmMs > 0 && conn.db.isOpen) {
+        conn.idleTimer = setTimeout(() => {
+          conn.idleTimer = undefined;
+          if (conn.waiters > 0 || conn.held) return;
+          drainConnectionNow(conn);
+        }, keepWarmMs);
+        conn.idleTimer.unref();
+      } else {
+        closeDbQuietly(conn.db);
+        if (connections.get(realStore) === conn) {
+          connections.delete(realStore);
+        }
       }
     }
     releaseQueue();
   }
 }
 
+function drainConnectionNow(conn: LockConnection): void {
+  if (conn.idleTimer !== undefined) {
+    clearTimeout(conn.idleTimer);
+    conn.idleTimer = undefined;
+  }
+  if (conn.db.isOpen && !conn.held) {
+    const lockPath = path.join(conn.realStore, LOCK_FILE_NAME);
+    let locked = false;
+    try {
+      conn.db.exec("BEGIN EXCLUSIVE");
+      locked = true;
+      const inspected = inspectSentinelSync(lockPath);
+      if (inspected !== "missing" && inspected.kind === "os-v1") {
+        try {
+          fsSync.unlinkSync(lockPath);
+        } catch {
+          // Ignore transient unlink error.
+        }
+      }
+    } catch {
+      // Another writer holds the lock; leave its sentinel alone.
+    } finally {
+      if (locked) {
+        try {
+          conn.db.exec("ROLLBACK");
+        } catch {
+          // Ignore rollback error.
+        }
+      }
+    }
+  }
+  closeDbQuietly(conn.db);
+  if (connections.get(conn.realStore) === conn) {
+    connections.delete(conn.realStore);
+  }
+}
+
+/** Immediately drains any warm OS write lock handle & sentinel for `storePath`. */
+export async function drainOsWriteLock(storePath: string): Promise<void> {
+  const realStore = await fs.realpath(storePath).catch(() => path.resolve(storePath));
+  const conn = connections.get(realStore);
+  if (conn && !conn.held && conn.waiters === 0) {
+    drainConnectionNow(conn);
+  }
+}
+
 /** Close and drop all cached OS write lock handles (for clean shutdown/tests). */
 export function closeAllOsWriteLocks(): void {
-  for (const conn of connections.values()) {
-    if (conn.idleTimer !== undefined) {
-      clearTimeout(conn.idleTimer);
-      conn.idleTimer = undefined;
-    }
+  for (const conn of [...connections.values()]) {
     if (conn.held && conn.db.isOpen) {
       try {
         conn.db.exec("ROLLBACK");
@@ -600,7 +687,7 @@ export function closeAllOsWriteLocks(): void {
       }
       conn.held = false;
     }
-    closeDbQuietly(conn.db);
+    drainConnectionNow(conn);
   }
   connections.clear();
 }

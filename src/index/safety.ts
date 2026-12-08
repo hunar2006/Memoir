@@ -1,9 +1,5 @@
 import type { SaveSafetyConfig } from "../safety/config.js";
-import {
-  HEURISTIC_LABELS,
-  classifyMemory,
-  forcesReview,
-} from "../safety/pipeline.js";
+import { HEURISTIC_LABELS } from "../safety/heuristic.js";
 import { sha256Text } from "./hash.js";
 
 export type ScanSafety = SaveSafetyConfig;
@@ -17,8 +13,9 @@ const storedFlagLabels = new Set<string>([
   "project-brief",
   "instruction",
 ]);
-const forcedReviewLabels = HEURISTIC_LABELS.filter((label) =>
-  forcesReview([label]),
+// Matches `forcesReview` in src/safety/pipeline.ts without importing yaml on cold reads.
+const forcedReviewLabels = HEURISTIC_LABELS.filter(
+  (label) => label === "chat-token-spoofing",
 ).sort();
 
 export function areKnownFlags(flags: readonly string[]): boolean {
@@ -34,7 +31,17 @@ export function resolveIndexSafety(safety: SaveSafetyConfig) {
     flagCutoff: safety?.cutoffs?.flagCutoff,
     reviewCutoff: safety?.cutoffs?.reviewCutoff,
   };
-  classifyMemory({ score: 0, labels: [], secretLabels: [], body: "" }, cutoffs);
+  if (
+    !Number.isFinite(cutoffs.flagCutoff) ||
+    !Number.isFinite(cutoffs.reviewCutoff) ||
+    cutoffs.flagCutoff < 0 ||
+    cutoffs.flagCutoff >= cutoffs.reviewCutoff ||
+    cutoffs.reviewCutoff > 1
+  ) {
+    throw Object.assign(new Error("Invalid safety cutoffs."), {
+      code: "INTERNAL",
+    });
+  }
 
   const weights = Object.entries(safety.profile?.labelWeights ?? {}).sort();
   const imperativeCap = safety.profile?.imperativeCap;

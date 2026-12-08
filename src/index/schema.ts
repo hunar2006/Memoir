@@ -650,6 +650,12 @@ function checkCoreStructureAndMeta(
     ) {
       return { ok: false };
     }
+    const docsizeCount = db
+      .prepare(`SELECT COUNT(*) AS c FROM ${tableName}_docsize`)
+      .get() as { c?: unknown } | undefined;
+    if (docsizeCount?.c !== row.row_count) {
+      return { ok: false };
+    }
     expectedScopeTables.add(tableName);
     scopes.push({
       scopeKey,
@@ -826,15 +832,10 @@ export function isDatabaseUsable(
       return false;
     }
 
-    // Every persistent scoped FTS table must match its project subset count.
-    const scopeCountStmt = db.prepare(
-      "SELECT COUNT(*) AS c FROM memories WHERE project IN (SELECT value FROM json_each(?))",
-    );
+    // Every persistent scoped FTS table must contain the EXACT (id, sz) corpus
+    // of memories_fts for its authorized project subset (D-58 isolation).
     for (const scope of core.scopes) {
-      const actual = scopeCountStmt.get(scope.projectsJson) as
-        | { c?: unknown }
-        | undefined;
-      if (actual?.c !== scope.rowCount) {
+      if (!verifyScopeCorpusMatches(db, scope.tableName, scope.projectsJson)) {
         return false;
       }
     }
@@ -858,6 +859,41 @@ export function isDatabaseUsable(
     }
     throw error;
   }
+}
+
+/**
+ * Verifies exact D-58 corpus isolation for a persistent contentless scoped FTS5
+ * table by checking bidirectional set equality of `(id, sz)` against
+ * `memories_fts_docsize` restricted to the scope's authorized projects.
+ */
+export function verifyScopeCorpusMatches(
+  db: DatabaseSync,
+  tableName: string,
+  projectsJson: string,
+): boolean {
+  if (!FTS_SCOPE_TABLE_PATTERN.test(tableName)) {
+    return false;
+  }
+  const mismatch = db
+    .prepare(
+      `SELECT EXISTS (
+         SELECT id, sz FROM ${tableName}_docsize
+         EXCEPT
+         SELECT f.id, f.sz
+         FROM memories_fts_docsize f
+         JOIN memories m ON m.rowid = f.id
+         WHERE m.project IN (SELECT value FROM json_each(?))
+       ) OR EXISTS (
+         SELECT f.id, f.sz
+         FROM memories_fts_docsize f
+         JOIN memories m ON m.rowid = f.id
+         WHERE m.project IN (SELECT value FROM json_each(?))
+         EXCEPT
+         SELECT id, sz FROM ${tableName}_docsize
+       ) AS bad`,
+    )
+    .get(projectsJson, projectsJson) as { bad?: unknown } | undefined;
+  return mismatch?.bad === 0;
 }
 
 /** The git_branch string in extra JSON, or null; mirrors the generated column. */

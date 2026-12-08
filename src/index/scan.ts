@@ -2,12 +2,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import {
-  GIT_FAILURE_REASONS,
-  type CatchupEntry,
-  type StoreGit,
-} from "../git/index.js";
-import { adoptMemoryFrontmatter } from "../store/format.js";
+import type { StoreGit } from "../git/client.js";
+import { GIT_FAILURE_REASONS, type CatchupEntry } from "../git/types.js";
+import { adoptMemoryFrontmatter, parseMemory } from "../store/format.js";
 import {
   projectsDir,
   validateId,
@@ -32,6 +29,7 @@ import {
   readVerifiedFileInProject,
   sameFileIdentity,
   sameFileVersion,
+  setFallbackMemoryParser,
   type CompactProjectRef,
   type CompactScanItem,
   type ExistingRowMeta,
@@ -50,10 +48,20 @@ export {
   type ScannedMemoryRecord,
 } from "./scan-core.js";
 
+// Main-thread scan path already loads format.ts for adoption; wire fallback parser.
+setFallbackMemoryParser(parseMemory);
+
 export interface GitScanContext {
   readonly storePath: string;
   readonly git: StoreGit;
   readonly externalPaths: ReadonlySet<string>;
+  /** Optional single-pass HEAD blob map from `git ls-tree` (avoids double disk reads on rebuild). */
+  readonly headBlobs?: ReadonlyMap<
+    string,
+    { readonly mode: string; readonly oid: string }
+  >;
+  readonly headObjectFormat?: "sha1" | "sha256";
+  readonly skipJournalPaths?: ReadonlySet<string>;
 }
 
 export interface StoreScanResult {
@@ -548,11 +556,32 @@ export async function scanStoreForIndex(
     for (const filename of files.names) {
       if (!filename.endsWith(".md")) continue;
       const relativePath = `projects/${project}/${filename}`;
+      let gitExternal = false;
+      let expectedHeadOid: string | undefined;
+      let headObjectFormat: "sha1" | "sha256" | undefined;
+      if (gitScan) {
+        if (gitScan.headBlobs !== undefined) {
+          if (!gitScan.skipJournalPaths?.has(relativePath)) {
+            const headEntry = gitScan.headBlobs.get(relativePath);
+            if (headEntry === undefined || headEntry.mode !== "100644") {
+              gitExternal = true;
+            } else {
+              expectedHeadOid = headEntry.oid;
+              headObjectFormat = gitScan.headObjectFormat ?? "sha1";
+            }
+          }
+        } else {
+          gitExternal = gitScan.externalPaths.has(relativePath);
+        }
+      }
       workItems.push({
         projectIndex,
         filename,
         existing: existingByPath?.get(relativePath) ?? null,
-        gitExternal: gitScan ? gitScan.externalPaths.has(relativePath) : false,
+        gitExternal,
+        ...(expectedHeadOid !== undefined
+          ? { expectedHeadOid, headObjectFormat }
+          : {}),
       });
     }
     dirEvents.push({

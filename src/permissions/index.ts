@@ -1,6 +1,8 @@
 export {
   PermissionsLoader,
+  loadPermissionsParser,
   permissionsFilePath,
+  warmPermissionsParser,
   type PermissionsLoaderOptions,
 } from "./loader.js";
 export { parsePermissions } from "./parse.js";

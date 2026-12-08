@@ -263,8 +263,8 @@ describe("Draft S1: O(1) deferred open, verify-on-read, and persistent scoped FT
       }),
     ).rejects.toMatchObject({ code: INDEX_ERROR_CODES.INDEX_FAILED });
 
-    // 2. Even if meta.edge_count is also forged, verify-on-hide refuses to hide target
-    // because bystander.extra does not list target.id in supersedes.
+    // 2. Even if meta.edge_count is also forged, deferred read verification
+    // validates every superseder edge & row and fails closed with INDEX_FAILED.
     const db2 = new DatabaseSync(indexFilePath(store));
     try {
       db2
@@ -280,8 +280,8 @@ describe("Draft S1: O(1) deferred open, verify-on-read, and persistent scoped FT
         logger: () => {},
       }),
     );
-    expect(deferred.list().items.map((m) => m.id)).toContain(target.id);
-    expect(deferred.getById(target.id)?.superseded_by).toBeUndefined();
+    expect(() => deferred.list()).toThrow(/Memory index/);
+    expect(() => deferred.getById(target.id)).toThrow(/Memory index/);
     expect(deferred.verifyFull()).toBe(false);
     deferred.close();
 

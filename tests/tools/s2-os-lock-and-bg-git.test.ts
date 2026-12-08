@@ -170,7 +170,7 @@ describe("Draft S2: default OS write lock, fast git stamp, direct upsert, and ba
     );
 
     // Flush explicitly and verify all 10 exact commits landed in git log cleanly.
-    const flushed = await ctx.gitJournal.flushNow();
+    const flushed = await (await ctx.getGitJournal()).flushNow();
     expect(flushed.status).toBe("ok");
     expect(flushed.remaining).toBe(0);
 

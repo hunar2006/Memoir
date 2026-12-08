@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants as fsConstants, type BigIntStats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { parsePermissions } from "./parse.js";
+import { tryParseCanonicalPermissionsFast } from "./fast-parse.js";
 import {
   MAX_PERMISSIONS_FILE_BYTES,
   PERMISSIONS_FAILURE_CODES,
@@ -14,6 +14,26 @@ import {
   type PermissionsFailureCode,
   type PermissionsPolicy,
 } from "./types.js";
+
+type PermissionsParser = (raw: string) => ParsePermissionsResult;
+
+let cachedParserPromise: Promise<PermissionsParser> | undefined;
+
+/**
+ * Loads `parsePermissions` (and `yaml`) lazily so cold MCP startup can answer
+ * `initialize` before paying YAML parser import cost (D-102).
+ */
+export function loadPermissionsParser(): Promise<PermissionsParser> {
+  cachedParserPromise ??= import("./parse.js").then(
+    (mod) => mod.parsePermissions,
+  );
+  return cachedParserPromise;
+}
+
+/** Warms `parsePermissions` and `yaml` asynchronously without blocking callers. */
+export async function warmPermissionsParser(): Promise<void> {
+  await loadPermissionsParser();
+}
 
 const UTF8_STRICT_DECODER = new TextDecoder("utf-8", { fatal: true });
 const READ_CHUNK_BYTES = 64 * 1024;
@@ -193,7 +213,7 @@ export function permissionsFilePath(storePath: string): string {
 export class PermissionsLoader {
   private readonly storePath: string;
   private readonly logger: (line: string) => void;
-  private readonly parse: (raw: string) => ParsePermissionsResult;
+  private readonly customParse: PermissionsParser | undefined;
   private cached: CachedPolicy | null = null;
 
   constructor(storePath: string, options?: PermissionsLoaderOptions) {
@@ -203,22 +223,28 @@ export class PermissionsLoader {
       ((line: string) => {
         process.stderr.write(line);
       });
-    this.parse = options?.parse ?? parsePermissions;
+    this.customParse = options?.parse;
   }
 
-  private fail(error: PermissionsErrorInfo): LoadPermissionsResult {
+  private fail(
+    error: PermissionsErrorInfo,
+    logger?: (line: string) => void,
+  ): LoadPermissionsResult {
     this.cached = null;
-    this.logger(formatPermissionsLogLine(error));
+    (logger ?? this.logger)(formatPermissionsLogLine(error));
     return { ok: false, error };
   }
 
-  async load(): Promise<LoadPermissionsResult> {
+  async load(options?: {
+    readonly logger?: (line: string) => void;
+  }): Promise<LoadPermissionsResult> {
+    const log = options?.logger;
     let storeStat: BigIntStats;
     let realStorePath: string | null = null;
     try {
       storeStat = await fs.stat(this.storePath, { bigint: true });
       if (!storeStat.isDirectory()) {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE }, log);
       }
       try {
         realStorePath = await fs.realpath(this.storePath);
@@ -232,7 +258,7 @@ export class PermissionsLoader {
         }
       }
     } catch {
-      return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
+      return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE }, log);
     }
 
     const filePath = permissionsFilePath(this.storePath);
@@ -240,21 +266,28 @@ export class PermissionsLoader {
     try {
       const before = await fs.lstat(filePath, { bigint: true });
       if (before.isSymbolicLink()) {
-        return this.fail({
-          code: PERMISSIONS_FAILURE_CODES.SYMLINK_NOT_ALLOWED,
-        });
+        return this.fail(
+          { code: PERMISSIONS_FAILURE_CODES.SYMLINK_NOT_ALLOWED },
+          log,
+        );
       }
       if (!before.isFile()) {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_NOT_REGULAR });
+        return this.fail(
+          { code: PERMISSIONS_FAILURE_CODES.FILE_NOT_REGULAR },
+          log,
+        );
       }
 
       handle = await fs.open(filePath, OPEN_READ_FLAGS);
       const opened = await handle.stat({ bigint: true });
       if (!opened.isFile()) {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_NOT_REGULAR });
+        return this.fail(
+          { code: PERMISSIONS_FAILURE_CODES.FILE_NOT_REGULAR },
+          log,
+        );
       }
       if (!sameStatMetadata(before, opened)) {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE }, log);
       }
 
       const initialPath = await validatePathForHandle(
@@ -264,24 +297,24 @@ export class PermissionsLoader {
         opened,
       );
       if (!initialPath.ok) {
-        return this.fail(initialPath.error);
+        return this.fail(initialPath.error, log);
       }
 
       if (opened.size > BigInt(MAX_PERMISSIONS_FILE_BYTES)) {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_TOO_LARGE });
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_TOO_LARGE }, log);
       }
 
       const rawBytes = await readBounded(handle, MAX_PERMISSIONS_FILE_BYTES);
       if (rawBytes === null) {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_TOO_LARGE });
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_TOO_LARGE }, log);
       }
       if (BigInt(rawBytes.byteLength) !== opened.size) {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE }, log);
       }
 
       const afterRead = await handle.stat({ bigint: true });
       if (!sameStatMetadata(opened, afterRead)) {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE }, log);
       }
 
       const finalPath = await validatePathForHandle(
@@ -291,10 +324,10 @@ export class PermissionsLoader {
         opened,
       );
       if (!finalPath.ok) {
-        return this.fail(finalPath.error);
+        return this.fail(finalPath.error, log);
       }
       if (finalPath.realFilePath !== initialPath.realFilePath) {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE });
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.FILE_UNREADABLE }, log);
       }
 
       const stamp: FileStamp = {
@@ -320,18 +353,24 @@ export class PermissionsLoader {
       try {
         rawText = UTF8_STRICT_DECODER.decode(rawBytes);
       } catch {
-        return this.fail({ code: PERMISSIONS_FAILURE_CODES.INVALID_UTF8 });
+        return this.fail({ code: PERMISSIONS_FAILURE_CODES.INVALID_UTF8 }, log);
       }
 
-      const parsed = this.parse(rawText);
+      const fastParsed =
+        this.customParse === undefined
+          ? tryParseCanonicalPermissionsFast(rawText)
+          : null;
+      const parsed =
+        fastParsed ??
+        (this.customParse ?? (await loadPermissionsParser()))(rawText);
       if (!parsed.ok) {
-        return this.fail(parsed.error);
+        return this.fail(parsed.error, log);
       }
 
       this.cached = { stamp, contentHash, policy: parsed.policy };
       return { ok: true, policy: parsed.policy, fromCache: false };
     } catch (error) {
-      return this.fail({ code: classifyFsError(error) });
+      return this.fail({ code: classifyFsError(error) }, log);
     } finally {
       await handle?.close().catch(() => {});
     }

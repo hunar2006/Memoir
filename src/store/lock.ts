@@ -18,7 +18,10 @@ export const LOCK_DEFAULTS = {
 } as const;
 
 type LockConfig = Record<keyof typeof LOCK_DEFAULTS, number>;
-export type WriteLockOptions = Partial<LockConfig>;
+export type WriteLockOptions = Partial<LockConfig> & {
+  /** Optional warm-handle keepalive in ms for burst saves on long-lived contexts. */
+  readonly keepWarmMs?: number;
+};
 
 export interface WriteLock {
   /** Check immediately before each visible write, commit or index update. */
@@ -193,6 +196,7 @@ function parseRecord(
  */
 async function loadOsLock(): Promise<{
   withOsWriteLock: typeof import("./os-lock.js").withOsWriteLock;
+  drainOsWriteLock: typeof import("./os-lock.js").drainOsWriteLock;
 }> {
   try {
     return await import("./os-lock.js");
@@ -207,10 +211,17 @@ async function loadOsLock(): Promise<{
     ) {
       return (await import("./os-lock.ts" as string)) as {
         withOsWriteLock: typeof import("./os-lock.js").withOsWriteLock;
+        drainOsWriteLock: typeof import("./os-lock.js").drainOsWriteLock;
       };
     }
     throw error;
   }
+}
+
+export async function drainWriteLock(storePath: string): Promise<void> {
+  if (process.env.MEMOIR_LEGACY_LOCK === "1") return;
+  const { drainOsWriteLock } = await loadOsLock();
+  await drainOsWriteLock(storePath);
 }
 
 export async function withWriteLock<T>(
@@ -225,6 +236,7 @@ export async function withWriteLock<T>(
   return withOsWriteLock(storePath, callback, {
     waitTimeoutMs: options.waitTimeoutMs,
     staleThresholdMs: options.staleThresholdMs,
+    keepWarmMs: options.keepWarmMs,
   });
 }
 

@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { isValidCreated, isValidId } from "../store/index.js";
+import { isValidId } from "../store/id.js";
+import { isValidCreated } from "../store/validate.js";
 import { INDEX_ERROR_CODES, IndexError } from "./errors.js";
 import type { IndexedMemoryStatus } from "./types.js";
 

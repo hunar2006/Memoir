@@ -8,7 +8,7 @@ import {
   type JournalFlushResult,
 } from "./journal.js";
 
-const DEFAULT_DEBOUNCE_MS = 250;
+const DEFAULT_DEBOUNCE_MS = 1_000;
 const DEFAULT_BATCH_TRIGGER = 50;
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
@@ -113,6 +113,7 @@ export class BackgroundGitCommitter {
   private backoffMs = INITIAL_BACKOFF_MS;
   private warnedFailure = false;
   private closed = false;
+  private readonly inFlightPaths = new Set<string>();
 
   constructor(storePath: string, options?: BackgroundGitCommitterOptions) {
     this.storePath = storePath;
@@ -128,6 +129,35 @@ export class BackgroundGitCommitter {
       this.journal = openGitJournal(this.storePath);
     }
     return this.journal;
+  }
+
+  /**
+   * Records durable intent BEFORE `<id>.md` is written to disk without
+   * triggering a flush yet, so a concurrent flush can never retire an in-flight
+   * rename as `external_skipped` (D-93 / Review #4). Call `markPublished` once
+   * `writeFileAtomic` finishes.
+   */
+  stageSave(input: EnqueueSaveInput): number {
+    if (this.closed) {
+      throw new Error("Background git committer is closed");
+    }
+    this.inFlightPaths.add(input.relPath);
+    try {
+      return this.ensureJournal().enqueueSave(input);
+    } catch (error) {
+      this.inFlightPaths.delete(input.relPath);
+      throw error;
+    }
+  }
+
+  /** Marks a staged save's file as published on disk and schedules batched flush. */
+  markPublished(relPath: string, wroteFile: boolean): void {
+    this.inFlightPaths.delete(relPath);
+    if (!wroteFile || this.closed) return;
+    this.pendingSinceFlush += 1;
+    this.scheduleFlush(
+      this.pendingSinceFlush >= this.batchTrigger ? 0 : this.debounceMs,
+    );
   }
 
   enqueueSave(input: EnqueueSaveInput): number {
@@ -193,7 +223,12 @@ export class BackgroundGitCommitter {
 
       try {
         for (;;) {
-          const step = await journal.flush(this.flushOptions);
+          const step = await journal.flush({
+            ...this.flushOptions,
+            ...(this.inFlightPaths.size > 0
+              ? { skipPaths: new Set(this.inFlightPaths) }
+              : {}),
+          });
           totalCommitted += step.committed;
           totalAlready += step.alreadyCommitted;
           totalExternal += step.externalSkipped;
@@ -208,6 +243,15 @@ export class BackgroundGitCommitter {
           if (step.status === "empty" || step.remaining === 0) {
             this.backoffMs = INITIAL_BACKOFF_MS;
             this.warnedFailure = false;
+            return lastResult;
+          }
+          if (
+            step.status === "ok" &&
+            step.committed === 0 &&
+            step.alreadyCommitted === 0 &&
+            step.externalSkipped === 0
+          ) {
+            // Remaining rows are still in-flight; markPublished will schedule the next flush.
             return lastResult;
           }
           if (step.status !== "ok") {
