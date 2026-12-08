@@ -67,7 +67,9 @@ const SECRET_RULES: MatchRule[] = [
     family: "openai",
     kind: "secret",
     score: 0.9,
-    regex: /\bsk-[A-Za-z0-9]{20,}\b/gu,
+    // Plain sk- keys, plus the hyphenated Anthropic (sk-ant-api03-) and OpenAI project, service and admin forms.
+    regex:
+      /\bsk-(?:[A-Za-z0-9]{20,}|(?:ant-(?:api|admin)\d{2}|proj|svcacct|admin)-[A-Za-z0-9_-]{20,})\b/gu,
   },
   {
     label: "secret:github",

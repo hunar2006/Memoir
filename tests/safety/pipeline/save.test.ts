@@ -58,6 +58,27 @@ async function save(content: string, tags?: string[], project = "garden") {
   };
 }
 
+it("refuses hyphenated AI provider keys but not ordinary sk- words", async () => {
+  const body = ["ABCDEabcde", "0123456789", "WXYZabcd_-", "efgh"].join("");
+  for (const key of [
+    ["sk", "ant", "api03", body].join("-"),
+    ["sk", "proj", body].join("-"),
+    ["sk", "svcacct", body].join("-"),
+  ]) {
+    const result = await dispatchToolCall(context, "save_memory", {
+      project: "garden",
+      content: `my key is ${key}`,
+    });
+    expect(result).toMatchObject({ isError: true });
+    expect(JSON.stringify(result)).not.toContain(body);
+  }
+  expect(
+    await save("We use sk-learn-style pipelines in the notebook."),
+  ).toMatchObject({
+    status: "active",
+  });
+});
+
 const WRITE_OR_CREATE_FLAGS =
   fsConstants.O_WRONLY |
   fsConstants.O_RDWR |
