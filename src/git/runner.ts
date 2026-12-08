@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -25,6 +26,7 @@ const STRIPPED_NON_GIT_ENV_KEYS: ReadonlySet<string> = new Set([
   "PAGER",
   "LC_ALL",
   "LANG",
+  "NODEFAULTCURRENTDIRECTORYINEXEPATH",
 ]);
 
 const NOTHING_TO_COMMIT_PATTERN =
@@ -138,6 +140,8 @@ export function buildHermeticGitEnv(
   sanitized.GIT_PAGER = "cat";
   sanitized.LC_ALL = "C";
   sanitized.LANG = "C";
+  if (process.platform === "win32")
+    sanitized.NoDefaultCurrentDirectoryInExePath = "1";
 
   if (indexFile !== undefined) {
     sanitized.GIT_INDEX_FILE = indexFile;
@@ -151,6 +155,63 @@ export function buildHermeticGitEnv(
   }
 
   return sanitized;
+}
+
+/** Resolve Git from absolute PATH entries without searching the working folders. */
+export async function resolveGitExecutable(
+  folder: string,
+): Promise<string | undefined> {
+  const windows = process.platform === "win32";
+  const searchPath =
+    process.env.PATH ?? (windows ? process.env.Path : undefined);
+  const workingFolders = await Promise.all(
+    [process.cwd(), path.resolve(folder)].map((dir) =>
+      fs.realpath(dir).catch(() => dir),
+    ),
+  );
+  const inWorkingFolder = (dir: string) =>
+    workingFolders.some((working) => path.relative(working, dir) === "");
+  for (const entry of (searchPath ?? "").split(path.delimiter)) {
+    const dir = windows ? entry.replace(/^"(.*)"$/u, "$1") : entry;
+    if (!path.isAbsolute(dir) || inWorkingFolder(dir)) continue;
+    const candidate = path.join(dir, windows ? "git.exe" : "git");
+    try {
+      const real = await fs.realpath(candidate);
+      if (inWorkingFolder(path.dirname(real))) continue;
+      await fs.access(real, constants.X_OK);
+      if ((await fs.stat(real)).isFile()) return real;
+    } catch {
+      // Try the next PATH entry.
+    }
+  }
+  return undefined;
+}
+
+/** Run a read-only Git command against a working folder, including untrusted repos. */
+export async function runGitRead(
+  folder: string,
+  args: readonly string[],
+  timeoutMs: number,
+): Promise<string | undefined> {
+  const gitExecutable = await resolveGitExecutable(folder);
+  if (gitExecutable === undefined) return undefined;
+  const result = await runHermeticGit({
+    gitExecutable,
+    args: [
+      "-C",
+      folder,
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.hooksPath=",
+      "-c",
+      "protocol.allow=never",
+      ...args,
+    ],
+    includeRepoOverrides: false,
+    timeoutMs,
+  });
+  return result.ok ? result.stdout : undefined;
 }
 
 export function buildHermeticGitArgs(

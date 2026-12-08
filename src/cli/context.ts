@@ -1,8 +1,7 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs } from "node:util";
 import { createStoreGit } from "../git/index.js";
-import { buildHermeticGitEnv } from "../git/runner.js";
+import { resolveGitExecutable, runGitRead } from "../git/runner.js";
 import {
   canReadProject,
   parsePermissions,
@@ -44,7 +43,6 @@ export const CONTEXT_HOOK_LIMIT = 4_000;
 const HANDOFF_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const HOOK_GIT_TIMEOUT_MS = 1_500;
 const HOOK_COMMIT = /^[0-9a-f]{7,64}$/iu;
-const run = promisify(execFile);
 const USAGE =
   "usage: memoir context --project <slug> [--short] | memoir context --hook";
 
@@ -58,8 +56,11 @@ export async function openReadableIndex(store: string): Promise<MemoryIndex> {
   } catch {
     await withWriteLock(store, async (lock) => {
       await lock.assertHeld();
+      const gitExecutable = await resolveGitExecutable(store);
       await rebuildIndex(store, {
-        git: createStoreGit({ stderr: () => {} }),
+        ...(gitExecutable
+          ? { git: createStoreGit({ gitExecutable, stderr: () => {} }) }
+          : {}),
         assertWriteLock: () => lock.assertHeld(),
       });
     });
@@ -273,15 +274,15 @@ export function formatSessionStartContext(
   meta: SessionStartMeta = {},
 ): string {
   const newline = String.fromCharCode(10);
-  let text = `Project: ${project}${newline}Git branch: ${branch ?? "not a git repository"}${newline}`;
+  let text = "";
   const lines = [
+    `Project: ${flat(project)}`,
+    `Git branch: ${flat(branch ?? "not a git repository")}`,
     ...instructions.map(
       (note) =>
-        `${note.project === "global" ? "Global rule" : "Rule"} (${note.writer}): ${flattenDisplayLine(note.content)}`,
+        `${note.project === "global" ? "Global rule" : "Rule"} (${flat(note.writer)}): ${flat(note.content)}`,
     ),
-    ...(brief
-      ? [`Brief (${brief.writer}): ${flattenDisplayLine(brief.content)}`]
-      : []),
+    ...(brief ? [`Brief (${flat(brief.writer)}): ${flat(brief.content)}`] : []),
     ...(handoff ? sessionHandoffLines(handoff, meta) : []),
   ];
   for (const entry of lines) {
@@ -303,27 +304,12 @@ export async function hookCommitsBehind(
   if (head !== undefined && head.toLowerCase() === commit.toLowerCase())
     return 0;
   try {
-    const { stdout } = await run(
-      "git",
-      [
-        "-C",
-        folder,
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.hooksPath=",
-        "-c",
-        "protocol.allow=never",
-        "rev-list",
-        "--count",
-        `${commit}..HEAD`,
-      ],
-      {
-        timeout: HOOK_GIT_TIMEOUT_MS,
-        windowsHide: true,
-        env: buildHermeticGitEnv(),
-      },
+    const stdout = await runGitRead(
+      folder,
+      ["rev-list", "--count", `${commit}..HEAD`],
+      HOOK_GIT_TIMEOUT_MS,
     );
+    if (!stdout?.trim()) return undefined;
     const count = Number(stdout.trim());
     return Number.isSafeInteger(count) && count >= 0 ? count : undefined;
   } catch {
@@ -407,38 +393,40 @@ export async function runContextCommand(
         const workspaceRoots = Array.isArray(input.workspace_roots)
           ? input.workspace_roots
           : [];
-        const folder =
+        const sessionFolder =
           typeof input.cwd === "string"
             ? input.cwd
             : typeof workspaceRoots[0] === "string"
               ? workspaceRoots[0]
               : undefined;
-        if (folder === undefined) return 0;
+        if (sessionFolder === undefined) return 0;
         await assertStoreAvailable(store);
         const permission = await readHookPermissions(store, client);
         if (permission === null) return 0;
         const found = await detectProject(store, [
-          { folder, explicit: false, source: "session folder" },
+          { folder: sessionFolder, explicit: false, source: "session folder" },
         ]);
         if (!found.ok || !canReadProject(permission, found.project)) return 0;
-        const stamp = await gitStateForFolder(found.folder);
+        const stamp = await gitStateForFolder(sessionFolder);
         const picked = await readIndex(store, null, (index) => {
-          const instructions = trustedInstructions(index, found.project, true)
-            .filter(
-              (note) =>
-                note.status === "active" &&
-                isUserConfirmedInstruction(note) &&
-                (note.project === found.project ||
-                  (note.project === "global" &&
-                    canReadProject(permission, "global"))),
-            );
-          const briefCandidate = trustedBrief(index, found.project);
+          const instructions = trustedInstructions(
+            index,
+            found.project,
+            canReadProject(permission, "global"),
+          ).filter(
+            (note) => note.status === "active" && isUserConfirmedInstruction(note),
+          );
+          const projectNotesAllowed = found.project !== "global";
+          const briefCandidate = projectNotesAllowed
+            ? trustedBrief(index, found.project)
+            : undefined;
           const brief =
             briefCandidate?.status === "active" ? briefCandidate : undefined;
-          const selected = selectHandoff(index, found.project, stamp.git_branch);
           const handoff =
-            !selected.otherBranch && selected.handoff?.status === "active"
-              ? selected.handoff
+            projectNotesAllowed
+              ? selectHandoff(index, found.project, stamp.git_branch, {
+                  exactBranchOnly: true,
+                }).handoff
               : undefined;
           if (!instructions.length && !brief && !handoff) return null;
           return { instructions, brief, handoff };
@@ -457,7 +445,7 @@ export async function runContextCommand(
             ...(handoff
               ? {
                   commitsBehind: await hookCommitsBehind(
-                    found.folder,
+                    sessionFolder,
                     handoff.git_commit,
                     stamp.git_commit,
                   ),

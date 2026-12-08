@@ -1,31 +1,27 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { runGitRead } from "../git/runner.js";
 import {
   detectProject,
   gitTopLevel,
   serverCandidates,
 } from "../store/index.js";
 
-const run = promisify(execFile);
-
 /** The branch and commit at a project folder, when it sits in a git repo. */
 export async function gitStateForFolder(
   folder: string,
 ): Promise<{ git_branch?: string; git_commit?: string }> {
   try {
-    const top = await gitTopLevel(folder);
-    if (!top) return {};
-    const git = (args: string[]) =>
-      run("git", ["-C", top, ...args], {
-        timeout: 3000,
-        windowsHide: true,
-      }).then((r) => r.stdout.trim());
-    const [branch, commit] = await Promise.all([
-      git(["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => ""),
-      git(["rev-parse", "HEAD"]).catch(() => ""),
+    if (!(await gitTopLevel(folder))) return {};
+    const [ref, head] = await Promise.all([
+      runGitRead(folder, ["symbolic-ref", "--quiet", "HEAD"], 3_000),
+      runGitRead(folder, ["rev-parse", "--verify", "HEAD"], 3_000),
     ]);
+    const prefix = "refs/heads/";
+    const branch = ref?.startsWith(prefix)
+      ? ref.slice(prefix.length).replace(/\r?\n$/u, "")
+      : "";
+    const commit = head?.trim() ?? "";
     return {
-      ...(branch && branch !== "HEAD" ? { git_branch: branch } : {}),
+      ...(branch ? { git_branch: branch } : {}),
       ...(/^[0-9a-f]{40,64}$/u.test(commit) ? { git_commit: commit } : {}),
     };
   } catch {
