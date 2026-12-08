@@ -44,9 +44,20 @@ export async function runStoreDaemon(storePath: string): Promise<void> {
     safetyRulesVersion,
   );
   let startupReconcile: Promise<void> | undefined;
+  let startupReconciled = !needsStartupReconcile;
   const reconcileAtStartup = () => {
-    if (needsStartupReconcile) {
-      startupReconcile ??= context.run(() => context.start());
+    if (!startupReconciled) {
+      startupReconcile ??= context
+        .run(() => context.start())
+        .then(
+          () => {
+            startupReconciled = true;
+          },
+          (err: unknown) => {
+            startupReconcile = undefined;
+            throw err;
+          },
+        );
     }
     return startupReconcile;
   };

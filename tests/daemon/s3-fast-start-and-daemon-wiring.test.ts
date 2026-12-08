@@ -593,7 +593,7 @@ describe("Draft S3: fast zero-SDK stdio start and shared per-store daemon wiring
     const pids = await daemonPids(store);
     expect(pids).toHaveLength(1);
 
-    process.kill(pids[0]!);
+    process.kill(pids[0]!, "SIGKILL");
     await waitFor(() => !pidAlive(pids[0]!), 5_000);
     expect(exists(endpoint)).toBe(true); // hard kill leaves a stale endpoint behind
 
