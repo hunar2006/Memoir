@@ -49,7 +49,7 @@ export interface HermeticGitRunOptions {
   readonly gitExecutable?: string;
   readonly cwd?: string;
   readonly args: readonly string[];
-  readonly stdin?: string;
+  readonly stdin?: string | Buffer;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly identity?: GitAuthorIdentity;
   readonly indexFile?: string;
@@ -446,7 +446,11 @@ export async function runHermeticGit(
             // Child may exit before reading all stdin; execFile callback reports the exit.
           });
           if (options.stdin !== undefined) {
-            stdinStream.end(options.stdin, "utf8");
+            if (Buffer.isBuffer(options.stdin)) {
+              stdinStream.end(options.stdin);
+            } else {
+              stdinStream.end(options.stdin, "utf8");
+            }
           } else {
             stdinStream.end();
           }
