@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,16 +14,23 @@ import { rebuildIndex, type IndexedMemory } from "../../src/index/index.js";
 import {
   formatCreated,
   generateId,
+  readProjectIdentities,
   reviewFilePath,
   serializeMemory,
+  writeLink,
   writeMemoryFile,
   type MemoryFile,
 } from "../../src/store/index.js";
-import { formatStructuredHandoff } from "../../src/tools/handoff-format.js";
+import {
+  formatStructuredHandoff,
+  parseHandoff,
+} from "../../src/tools/handoff-format.js";
 import {
   writeFullAccessPermissions,
   writeSyntheticPermissions,
 } from "../tools/helpers.js";
+
+vi.mock("node:child_process", { spy: true });
 
 const NL = String.fromCharCode(10);
 const LS = String.fromCharCode(0x2028);
@@ -107,6 +114,48 @@ describe("formatSessionStartContext structured handoffs (D-89, D-97)", () => {
         4000,
       ),
     ).toContain("Latest handoff (codex");
+  });
+
+  it("accepts Open: and Open questions: as the same structured section", () => {
+    const body = [
+      "Goal: Finish tests",
+      "oPeN: Check Win32",
+      "Open questions: Check Linux",
+    ].join(NL);
+    expect(parseHandoff(body)).toMatchObject({
+      structured: true,
+      openQuestions: ["Check Win32", "Check Linux"],
+    });
+    expect(
+      formatSessionStartContext("fec", "main", [], undefined, memory(body)),
+    ).toContain("Handoff open: Check Win32; Check Linux");
+  });
+
+  it("keeps freeform text before structured-looking labels", () => {
+    const body = [
+      "Keep the pricing assumptions.",
+      "Goal: Finish tests",
+      "Next: Confirm outputs",
+    ].join(NL);
+    expect(parseHandoff(body)).toMatchObject({ structured: false, raw: body });
+    expect(
+      formatSessionStartContext("fec", "main", [], undefined, memory(body)),
+    ).toContain(
+      "Latest handoff (codex): Keep the pricing assumptions. Goal: Finish tests Next: Confirm outputs",
+    );
+  });
+
+  it("keeps the whole block within the budget even if a single header line is too long", () => {
+    const branch = `feature/${RLO.repeat(CONTEXT_HOOK_LIMIT)}`;
+    expect(
+      formatSessionStartContext(
+        "fec",
+        branch,
+        [],
+        undefined,
+        memory(STRUCTURED),
+      ),
+    ).toBe(`Project: fec${NL}`);
   });
 
   it("drops Done/Files before Goal/Next under the cap, whole lines only", () => {
@@ -272,7 +321,7 @@ async function note(fields: Partial<MemoryFile> & { body: string }) {
   return m;
 }
 
-async function hook(client = "codex") {
+async function hook(client = "codex", cwd = repo) {
   const r = { out: "", err: "" };
   const code = await runContextCommand(
     ["--hook", "--client", client, "--home", store],
@@ -280,7 +329,7 @@ async function hook(client = "codex") {
       out: (t) => (r.out += t),
       err: (t) => (r.err += t),
       stdin: (async function* () {
-        yield Buffer.from(JSON.stringify({ cwd: repo, source: "startup" }));
+        yield Buffer.from(JSON.stringify({ cwd, source: "startup" }));
       })(),
     },
   );
@@ -337,6 +386,172 @@ describe(
       expect(text).toContain(
         "Latest handoff (claude-code, 2 commit(s) since): Goal:",
       );
+    });
+
+    it("uses the linked worktree's exact branch and HEAD under the canonical project", async () => {
+      const worktree = path.join(root, "worktree");
+      const branch = "feature/linked";
+      git(repo, "worktree", "add", "-q", "-b", branch, worktree);
+      git(worktree, "commit", "--allow-empty", "-q", "-m", "worktree commit");
+      const nested = path.join(worktree, "src");
+      await fs.mkdir(nested);
+      await note({
+        tags: ["handoff"],
+        body: "Continue the linked worktree.",
+        git_branch: branch,
+        git_commit: git(worktree, "rev-parse", "HEAD"),
+      });
+      await note({
+        tags: ["handoff"],
+        body: "Main checkout handoff.",
+        git_branch: "main",
+      });
+
+      const fresh = codexText((await hook("codex", nested)).out);
+      expect(fresh).toBe(
+        [
+          "Project: fec",
+          `Git branch: ${branch}`,
+          "Latest handoff (claude-code): Continue the linked worktree.",
+          "",
+        ].join(NL),
+      );
+      git(worktree, "commit", "--allow-empty", "-q", "-m", "worktree update");
+      const stale = codexText((await hook("codex", nested)).out);
+      expect(stale).toContain(
+        "Latest handoff (claude-code, 1 commit(s) since): Continue the linked worktree.",
+      );
+    });
+
+    it("keeps legacy handoffs available explicitly and skips them at session start", async () => {
+      const body = "Continue the legacy handoff.";
+      await note({ tags: ["handoff"], body });
+      expect(await hook()).toEqual({ code: 0, out: "", err: "" });
+
+      vi.stubEnv("MEMOIR_PROJECT_DIR", repo);
+      let out = "";
+      expect(
+        await runContextCommand(["--project", "fec", "--home", store], {
+          out: (text) => (out += text),
+        }),
+      ).toBe(0);
+      expect(out).toContain(`Last handoff (claude-code, today):${NL}  ${body}`);
+
+      git(repo, "checkout", "--detach", "-q");
+      expect(await hook()).toEqual({ code: 0, out: "", err: "" });
+    });
+
+    it("finds the current branch's handoff after newer handoffs for other branches", async () => {
+      const matching = await note({
+        tags: ["handoff"],
+        body: "Current branch handoff.",
+        git_branch: "main",
+      });
+      for (let i = 1; i <= 20; i++) {
+        await writeMemoryFile(store, {
+          ...matching,
+          id: generateId(),
+          created: formatCreated(new Date(clock + i * 60_000)),
+          git_branch: `feature/${i}`,
+          body: `Another branch's handoff ${i}.`,
+        });
+      }
+      await rebuildIndex(store);
+      expect(codexText((await hook()).out)).toContain(
+        "Current branch handoff.",
+      );
+    });
+
+    it("loads only confirmed rules for a folder linked to global", async () => {
+      await writeLink(store, repo, "global");
+      const personal = { project: "global", writer: "user" };
+      await note({
+        ...personal,
+        tags: ["brief"],
+        body: "Personal global brief.",
+      });
+      await note({
+        ...personal,
+        tags: ["handoff"],
+        body: "Personal global handoff.",
+        git_branch: "main",
+      });
+      expect(await hook()).toEqual({ code: 0, out: "", err: "" });
+
+      await note({ ...personal, tags: ["instruction"], body: "Use pnpm." });
+      expect(codexText((await hook()).out)).toBe(
+        [
+          "Project: global",
+          "Git branch: main",
+          "Global rule (user): Use pnpm.",
+          "",
+        ].join(NL),
+      );
+      await writeSyntheticPermissions(store, {
+        clients: { codex: { read: true, write: false, projects: ["fec"] } },
+      });
+      expect(await hook()).toEqual({ code: 0, out: "", err: "" });
+    });
+
+    it("preserves raw branch matching and flattens branch metadata in the hook", async () => {
+      const branch = `feature/${LS}metadata${RLO}${LS}`;
+      git(repo, "checkout", "-q", "-b", branch);
+      await note({
+        tags: ["handoff"],
+        body: "Exact Unicode branch handoff.",
+        git_branch: branch,
+      });
+      const text = codexText((await hook()).out);
+      expect(text).toContain("Git branch: feature/ metadata\\u{202E}" + NL);
+      expect(text).toContain("Exact Unicode branch handoff.");
+      expect(text).not.toContain(LS);
+      expect(text).not.toContain(RLO);
+      expect(text.length).toBeLessThanOrEqual(CONTEXT_HOOK_LIMIT);
+    });
+
+    it("uses absolute Git and ignores ambient Git overrides for every hook read", async () => {
+      const remote = "https://example.invalid/fec.git";
+      git(repo, "remote", "add", "origin", remote);
+      await note({
+        tags: ["handoff"],
+        body: "Continue here.",
+        git_branch: "main",
+        git_commit: git(repo, "rev-parse", "HEAD"),
+      });
+      await commitFile("b.txt");
+      const gitName = process.platform === "win32" ? "git.exe" : "git";
+      const localGit = path.join(repo, gitName);
+      await fs.writeFile(localGit, "", { mode: 0o755 });
+      vi.stubEnv(
+        "PATH",
+        [".", repo, process.env.PATH ?? process.env.Path].join(path.delimiter),
+      );
+      vi.stubEnv("GIT_DIR", path.join(root, "missing-git-dir"));
+      vi.stubEnv("GIT_WORK_TREE", root);
+      vi.mocked(execFile).mockClear();
+
+      const text = codexText((await hook()).out);
+      expect(text).toContain("Git branch: main");
+      expect(text).toContain(
+        "Latest handoff (claude-code, 1 commit(s) since): Continue here.",
+      );
+      expect((await readProjectIdentities(store)).get(`remote:${remote}`)).toBe(
+        "fec",
+      );
+      const calls = vi.mocked(execFile).mock.calls;
+      expect(calls).toHaveLength(5);
+      for (const [executable, , options] of calls) {
+        expect(path.isAbsolute(executable)).toBe(true);
+        expect(executable).not.toBe(localGit);
+        expect(options).toHaveProperty("env");
+        expect(options).not.toHaveProperty("env.GIT_DIR");
+        expect(options).not.toHaveProperty("env.GIT_WORK_TREE");
+        if (process.platform === "win32")
+          expect(options).toHaveProperty(
+            "env.NoDefaultCurrentDirectoryInExePath",
+            "1",
+          );
+      }
     });
 
     it("shows a stale tag for an old handoff and ignores a malicious git_commit", async () => {

@@ -1,8 +1,7 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import { parse, stringify } from "yaml";
+import { runGitRead } from "../git/runner.js";
 import { writeFileAtomic } from "./files.js";
 import { isValidSlug } from "./validate.js";
 
@@ -13,8 +12,6 @@ export const linksFilePath = (store: string) =>
   path.join(store, LINKS_FILE_NAME);
 export const identitiesFilePath = (store: string) =>
   path.join(store, IDENTITIES_FILE_NAME);
-
-const runGit = promisify(execFile);
 
 // Windows paths are case-insensitive, so links match regardless of case there.
 const key = (folder: string, platform = process.platform) => {
@@ -92,20 +89,21 @@ type RemoteLookup =
   { readonly ok: true; readonly url: string | null } | { readonly ok: false };
 
 async function firstRemoteUrl(root: string): Promise<RemoteLookup> {
-  const opts = { timeout: 5_000, windowsHide: true };
   try {
-    const remotes = await runGit("git", ["-C", root, "remote"], opts);
-    const first = remotes.stdout
+    const remotes = await runGitRead(root, ["remote"], 5_000);
+    if (remotes === undefined) return { ok: false };
+    const first = remotes
       .split(/\r?\n/u)
       .map((line) => line.trim())
       .find(Boolean);
     if (!first) return { ok: true, url: null };
-    const url = await runGit(
-      "git",
-      ["-C", root, "remote", "get-url", first],
-      opts,
+    const url = await runGitRead(
+      root,
+      ["remote", "get-url", "--", first],
+      5_000,
     );
-    const value = url.stdout.trim();
+    if (url === undefined) return { ok: false };
+    const value = url.trim();
     return { ok: true, url: value === "" ? null : value };
   } catch {
     // Slow, missing or refusing git: unknown, not "no remote".

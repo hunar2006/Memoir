@@ -26,11 +26,13 @@ const LABELS: Record<string, Section> = {
   next: "next",
   "next step": "next",
   "next steps": "next",
+  open: "openQuestions",
   "open question": "openQuestions",
   "open questions": "openQuestions",
 };
 
-const LABEL = "(goal|done|decisions?|files?|next(?: steps?)?|open questions?)";
+const LABEL =
+  "(goal|done|decisions?|files?|next(?: steps?)?|open(?: questions?)?)";
 // "## Goal" (colon optional), or "Goal: text" / "**Goal:** text" (colon required).
 const HEADING = new RegExp(`^#{1,6}\\s+${LABEL}\\s*:?\\s*$`, "iu");
 const LABEL_LINE = new RegExp(
@@ -77,7 +79,7 @@ export function parseHandoff(body: string): StructuredHandoff {
       }
       continue;
     }
-    if (current === undefined) continue;
+    if (current === undefined) break;
     const item = BULLET.exec(line)?.[1]?.trim() ?? line;
     if (current === "goal") goal.push(item);
     else if (item) lists[current].push(item);
