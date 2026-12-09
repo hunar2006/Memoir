@@ -58,7 +58,7 @@ beforeAll(async () => {
   delete process.env.MEMOIR_PROJECT_DIR;
   delete process.env.CLAUDE_PROJECT_DIR;
   materialized = await materializeV023Store({
-    withGit: true,
+    withGit: false,
     buildIndex: true,
   });
   // A busy project: an old brief, then 64 notes of about 500 characters, then a handoff.
