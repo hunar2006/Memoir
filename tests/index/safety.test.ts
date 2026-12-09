@@ -940,3 +940,41 @@ it("keeps ineligible files out of MCP reads and preserves save rows across start
   }
   expect(await readRejected()).toEqual(before);
 }, 35_000);
+
+it("drops a secret indexed by the previous detector when an existing store starts", async () => {
+  // The rules version a store indexed before the hyphenated key fix carries.
+  const previousRules =
+    "38e043e59056a7ad816ec2a47d9504192c8d5b6f564f9518f783b625da09aa25";
+  const key = ["sk", "proj", "ABCDEabcde0123456789WXYZabcd_-efgh"].join("-");
+  const leaked = note(`deploy key ${key}`);
+  await writeMemoryFile(store, leaked);
+  await writeMemoryFile(store, note("Maple leaves."));
+
+  // Index the way the old detector did: it did not recognise this key.
+  const real = pipeline.scoreMemory;
+  const scored = vi
+    .spyOn(pipeline, "scoreMemory")
+    .mockImplementation((input) =>
+      input.content.includes(key)
+        ? { score: 0, labels: [], secretLabels: [], body: input.content }
+        : real(input),
+    );
+  {
+    const { index } = await sync();
+    using handle = index;
+    expect(handle.list().items.map(({ id }) => id)).toContain(leaked.id);
+    expect(handle.getMeta().safetyRulesVersion).not.toBe(previousRules);
+  }
+  scored.mockRestore();
+  sql((db) =>
+    db
+      .prepare("UPDATE meta SET value = ? WHERE key = 'safety_rules_version'")
+      .run(previousRules),
+  );
+
+  const { index, action } = await sync();
+  using handle = index;
+  expect(action).toBe("rebuilt");
+  expect(handle.list().items.map(({ id }) => id)).not.toContain(leaked.id);
+  expect(handle.search({ query: "deploy" }).results).toEqual([]);
+});
