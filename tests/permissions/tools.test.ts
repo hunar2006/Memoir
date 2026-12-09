@@ -435,6 +435,19 @@ describe("MCP tool permissions enforcement", () => {
       server("empty-scope"),
     ]);
 
+    // 0. Lookup by id returns readable notes only, and says nothing about the rest.
+    const byId = success(
+      await scoped.call("search_memory", {
+        ids: [deniedTop.id, a1.id, g1.id],
+      }),
+    );
+    expect(byId.results.map(({ id }) => id)).toEqual([a1.id]);
+    expect(JSON.stringify(byId)).not.toContain("secret-marker-denied");
+    expect(
+      success(await wildcard.call("search_memory", { ids: [deniedTop.id] }))
+        .results,
+    ).toHaveLength(1);
+
     // 1. Search with denied project having higher bm25 rank:
     const topTwo = await scoped.call("search_memory", {
       query: "maple",

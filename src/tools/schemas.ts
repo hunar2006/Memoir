@@ -20,7 +20,7 @@ const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   save_memory:
     "Saves a short note to the user's local memory store under a project. Each save is checked for secrets and prompt injection. Secrets are refused, and suspicious notes are saved with a visible flag. The writer is taken from the server configuration.",
   search_memory:
-    "Full text search over notes in the user's local memory store that this client may read. Results include each note's writer, project, date and safety status.",
+    "Full text search over notes in the user's local memory store that this client may read. Results include each note's writer, project, date and safety status. Long notes return the passage around the match, marked excerpt_of; ids returns chosen notes whole.",
   get_project:
     "Returns the notes stored under one project in the user's local memory store, newest first, with counts of notes by status.",
   list_memories:
@@ -57,9 +57,15 @@ const SAVE_MEMORY_INPUT_SCHEMA = {
 const SEARCH_MEMORY_INPUT_SCHEMA = {
   type: "object" as const,
   additionalProperties: false,
-  required: ["query"],
   properties: {
     query: { type: "string", minLength: 1, maxLength: 500 },
+    ids: {
+      type: "array",
+      minItems: 1,
+      maxItems: 20,
+      uniqueItems: true,
+      items: { type: "string", pattern: "^[0-7][0-9A-HJKMNP-TV-Z]{25}$" },
+    },
     project: {
       type: "string",
       pattern: "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$",
@@ -142,6 +148,7 @@ const MEMORY_RECORD_OUTPUT_SCHEMA = {
     superseded_by: { type: "string" },
     git_branch: { type: "string" },
     git_commit: { type: "string" },
+    excerpt_of: { type: "integer", minimum: 1 },
   },
 };
 
@@ -368,7 +375,8 @@ export interface SaveMemoryInput {
 }
 
 export interface SearchMemoryInput {
-  query: string;
+  query?: string;
+  ids?: string[];
   project?: string;
   tags?: string[];
   limit: number;
