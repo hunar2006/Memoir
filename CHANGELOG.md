@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-09)
+
+Highlights: pick up work in another tool with `memoir continue` and `memoir handoff`, much better search, `memoir doctor` and `memoir timeline`, safe `memoir disconnect`, a narrower session start that loads only your global rules, and much smaller project reads. Upgrading rebuilds the index once on first start.
+
 - `get_project` uses far fewer tokens on busy projects: whole recent notes within a size budget, with a cursor for more. On a 64 note test project, a startup read dropped from about 6,900 tokens to about 1,500 (D-107).
 - Fixed `get_project` losing the project brief from its text when few notes were requested, and sending the handoff twice. The brief and handoff now have their own place in both forms of the reply.
 - Search returns long notes as the passage around the match, marked `excerpt_of`; pass `ids` to `search_memory` to get chosen notes whole.
