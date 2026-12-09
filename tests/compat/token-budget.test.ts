@@ -23,7 +23,7 @@ import { materializeV023Store, type MaterializedStore } from "./helpers.js";
 
 // Recorded sizes. Raise one only on purpose, in the same change that explains why.
 const RECORDED = {
-  "tools-list": 2311,
+  "tools-list": 2346,
   "server-instructions": 107,
   skill: 630,
   "get-project-alpha.text": 556,

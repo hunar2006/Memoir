@@ -1741,6 +1741,41 @@ export class MemoryIndex {
     }
   }
 
+  /**
+   * Notes among `ids` that search would show: not instructions, not superseded
+   * unless asked, and in `projects` when given. The filter runs in SQL, so no
+   * other row is loaded.
+   */
+  findVisible(
+    ids: readonly string[],
+    projects: readonly string[] | null,
+    includeSuperseded = false,
+  ): IndexedMemory[] {
+    const db = this.requireDb();
+    const clauses = [
+      "m.id IN (SELECT value FROM json_each(?))",
+      NOT_INSTRUCTION,
+    ];
+    const params: SQLInputValue[] = [JSON.stringify(validateStringArray(ids))];
+    if (!includeSuperseded) clauses.push(NOT_SUPERSEDED);
+    if (projects !== null) {
+      clauses.push("m.project IN (SELECT value FROM json_each(?))");
+      params.push(JSON.stringify(validateStringArray(projects)));
+    }
+    try {
+      const rows = db
+        .prepare(
+          `SELECT ${selectMemoryRowColumns("f.content")}
+           FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+           WHERE ${clauses.join(" AND ")}`,
+        )
+        .all(...params) as unknown as RawMemoryRow[];
+      return rows.map(mapRawRow);
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
   /** The indexed note with this id, hidden or not, or null. */
   getById(id: string): IndexedMemory | null {
     const db = this.requireDb();

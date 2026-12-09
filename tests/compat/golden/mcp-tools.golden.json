@@ -144,6 +144,28 @@
         "inputSchema": {
           "type": "object",
           "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "query"
+              ],
+              "properties": {
+                "query": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "required": [
+                "ids"
+              ],
+              "properties": {
+                "ids": {
+                  "type": "array"
+                }
+              }
+            }
+          ],
           "properties": {
             "query": {
               "type": "string",

@@ -57,6 +57,11 @@ const SAVE_MEMORY_INPUT_SCHEMA = {
 const SEARCH_MEMORY_INPUT_SCHEMA = {
   type: "object" as const,
   additionalProperties: false,
+  // Exactly one of query or ids.
+  oneOf: [
+    { required: ["query"], properties: { query: { type: "string" } } },
+    { required: ["ids"], properties: { ids: { type: "array" } } },
+  ],
   properties: {
     query: { type: "string", minLength: 1, maxLength: 500 },
     ids: {

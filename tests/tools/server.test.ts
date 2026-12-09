@@ -928,6 +928,42 @@ describe("Index and lock lifecycle", () => {
     expect(whole.results).toEqual([expect.objectContaining({ content: long })]);
     expect(whole.results[0].excerpt_of).toBeUndefined();
     expectError(await rpc.call("search_memory", {}), "INVALID_INPUT");
+    expectError(
+      await rpc.call("search_memory", { query: "walrus", ids: [saved.id] }),
+      "INVALID_INPUT",
+    );
+
+    // A mixed batch follows search's rules: no instructions, no superseded notes unless asked.
+    const rule = success(
+      await rpc.call("save_memory", {
+        project: "garden",
+        tags: ["instruction"],
+        content: "Water on Fridays.",
+      }),
+    );
+    const newer = success(
+      await rpc.call("save_memory", {
+        project: "garden",
+        content: "Replacement maple note.",
+        supersedes: [saved.id],
+      }),
+    );
+    const ids = (input: Record<string, unknown>) =>
+      rpc
+        .call("search_memory", {
+          ids: [saved.id, rule.id, newer.id],
+          ...input,
+        })
+        .then((r) =>
+          (success(r) as unknown as { results: { id: string }[] }).results.map(
+            ({ id }) => id,
+          ),
+        );
+    expect(await ids({})).toEqual([newer.id]);
+    expect(await ids({ include_superseded: true })).toEqual([
+      saved.id,
+      newer.id,
+    ]);
   }, 35_000);
 
   it("caps handoffs at 2,000 characters and marks long notes LONG", async () => {
