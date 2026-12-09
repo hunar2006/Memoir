@@ -4,7 +4,14 @@
 
 ## 0.3.0 (2026-12-09)
 
-Highlights: pick up work in another tool with `memoir continue` and `memoir handoff`, much better search, `memoir doctor` and `memoir timeline`, safe `memoir disconnect`, and a narrower session start that loads only your global rules. Upgrading rebuilds the index once on first start.
+Highlights: pick up work in another tool with `memoir continue` and `memoir handoff`, much better search, `memoir doctor` and `memoir timeline`, safe `memoir disconnect`, a narrower session start that loads only your global rules, and much smaller project reads. Upgrading rebuilds the index once on first start.
+
+- `get_project` uses far fewer tokens on busy projects: whole recent notes within a size budget, with a cursor for more. On a 64 note test project, a startup read dropped from about 6,900 tokens to about 1,500 (D-107).
+- Fixed `get_project` losing the project brief from its text when few notes were requested, and sending the handoff twice. The brief and handoff now have their own place in both forms of the reply.
+- Each instruction in `get_project` now says whether it is a `rule` or a `suggestion`.
+- Note text is no longer over escaped: only `&` and `<` become entities, so code in notes reads as written.
+- Handoffs saved by tools are limited to 2,000 characters, and saves over 600 characters return a `LONG` warning.
+- The server instructions no longer claim nothing is read at session start.
 
 - The session start hook now sends only your global rules, the ones you wrote or promoted. Project briefs, handoffs and tool suggestions load only when you ask for them (D-106).
 - Fixed a save retried while the search index was unusable writing a second copy and a second commit; it now returns `DUPLICATE`. A save that replaces notes is refused until the index is back, so a protected rule can't be replaced unchecked.

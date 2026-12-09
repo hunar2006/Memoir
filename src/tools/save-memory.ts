@@ -32,7 +32,12 @@ import { findSimilar } from "./similar.js";
 import { haveSameTagSet } from "../index/hash.js";
 import path from "node:path";
 
-type SaveWarning = "DUPLICATE" | "INDEX_STALE" | "GIT_UNAVAILABLE" | "SIMILAR";
+type SaveWarning =
+  "DUPLICATE" | "INDEX_STALE" | "GIT_UNAVAILABLE" | "SIMILAR" | "LONG";
+
+// D-107: every read pays for these characters again, so long saves are capped or flagged.
+export const MAX_HANDOFF_CODE_POINTS = 2_000;
+export const LONG_NOTE_CODE_POINTS = 600;
 
 // D-84: a new save is never held, so it is always active or flagged.
 type SavedMemory = MemoryFile & { status: SaveMemoryStatus };
@@ -48,6 +53,7 @@ function saveResult(
     commit?: string;
     warnings?: readonly SaveWarning[];
     similar?: readonly string[];
+    long?: boolean;
   },
 ) {
   const { id, project, status, flags = [] } = record;
@@ -55,11 +61,12 @@ function saveResult(
   const warnings: SaveWarning[] = [
     ...(options?.warnings ?? []),
     ...(similar.length > 0 ? (["SIMILAR"] as const) : []),
+    ...(options?.long ? (["LONG"] as const) : []),
   ];
   const duplicate = warnings.includes("DUPLICATE");
   const summary = `${duplicate ? "Already saved" : "Saved"} memory ${id} in ${project}.`;
   return toolSuccess(
-    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}`,
+    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}${options?.long ? " The note is over 600 characters; every later read pays for its length." : ""}`,
     {
       id,
       project,
@@ -122,6 +129,16 @@ export async function saveMemory(
       undefined,
       `A ${reserved === "instruction" ? "instruction" : "project brief"} is at most 1,500 characters.`,
     );
+  if (
+    tags.includes("handoff") &&
+    countCodePoints(input.content) > MAX_HANDOFF_CODE_POINTS
+  )
+    throw new ToolError(
+      "CONTENT_TOO_LARGE",
+      undefined,
+      "A handoff is at most 2,000 characters. Keep the goal, next steps and open questions; leave out what is already in git.",
+    );
+  const long = countCodePoints(body) > LONG_NOTE_CODE_POINTS;
   // D-84: nothing waits for approval; a note that looks like an attack is saved flagged.
   const status: "active" | "flagged" =
     classifyMemory(scored, safety.cutoffs) === "active" ? "active" : "flagged";
@@ -269,7 +286,7 @@ export async function saveMemory(
         written = { memory, commit, gitWarning };
 
         if (!index) {
-          return (completed = staleSave(memory, commit, gitWarning));
+          return (completed = staleSave(memory, commit, gitWarning, long));
         }
         await lock.assertHeld();
         await index.addMemory(memory.project, memory.id);
@@ -277,6 +294,7 @@ export async function saveMemory(
           commit,
           warnings: gitWarning ? [gitWarning] : undefined,
           similar,
+          long,
         }));
       },
       { waitTimeoutMs: 10_000 },
@@ -288,7 +306,12 @@ export async function saveMemory(
     }
     if (written) {
       context.invalidateIndex();
-      return staleSave(written.memory, written.commit, written.gitWarning);
+      return staleSave(
+        written.memory,
+        written.commit,
+        written.gitWarning,
+        long,
+      );
     }
     if (errorCode(error) === LOCK_TIMEOUT_CODE)
       throw new ToolError("LOCK_TIMEOUT");
@@ -377,11 +400,12 @@ function staleSave(
   memory: SavedMemory,
   commit?: string,
   gitWarning?: "GIT_UNAVAILABLE",
+  long = false,
 ) {
   process.stderr.write(`[memoir] id=${memory.id} INDEX_STALE\n`);
   const warnings: SaveWarning[] = [
     ...(gitWarning ? [gitWarning] : []),
     "INDEX_STALE",
   ];
-  return saveResult(memory, { commit, warnings });
+  return saveResult(memory, { commit, warnings, long });
 }

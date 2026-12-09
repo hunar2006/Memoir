@@ -82,9 +82,10 @@ describe("memoir brief (D-76)", { timeout: 30_000 }, () => {
           "SPX option pricing with ML against Black Scholes, showcase Dec 7.",
         writer: "user",
       });
+      // D-107: the brief has its own slot and is not repeated in memories.
       expect(
         content.memories.filter((m) => m.tags.includes("brief")),
-      ).toHaveLength(1);
+      ).toHaveLength(0);
     } finally {
       await context.close();
     }

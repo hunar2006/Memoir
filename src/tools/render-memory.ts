@@ -40,6 +40,11 @@ export function displayHiddenCodePoints(text: string): string {
   return output;
 }
 
+/** One stored entry as one line, escaped like a record body so it cannot fake a <memory> tag. */
+export function escapedDisplayLine(text: string): string {
+  return escapeBody(flattenDisplayLine(text));
+}
+
 /** Render one logical entry as one line: every Unicode line break becomes a space. */
 export function flattenDisplayLine(text: string): string {
   return displayHiddenCodePoints(text)
@@ -67,15 +72,18 @@ export function splitHiddenCodePoints(
   return parts;
 }
 
-function escapeText(text: string): string {
-  return displayHiddenCodePoints(text)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+function escapeAttribute(text: string): string {
+  return escapeBody(text).replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-function renderMemory(record: RenderableMemory): string {
+// A body can only close or fake a <memory> tag with "<", so ">" and quotes stay as written.
+function escapeBody(text: string): string {
+  return displayHiddenCodePoints(text)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;");
+}
+
+export function renderMemory(record: RenderableMemory): string {
   const attributes = {
     id: record.id,
     project: record.project,
@@ -89,9 +97,9 @@ function renderMemory(record: RenderableMemory): string {
       : {}),
   };
   const opening = Object.entries(attributes)
-    .map(([name, value]) => `${name}="${escapeText(value)}"`)
+    .map(([name, value]) => `${name}="${escapeAttribute(value)}"`)
     .join(" ");
-  return `<memory ${opening}>\n${escapeText(record.content)}\n</memory>`;
+  return `<memory ${opening}>\n${escapeBody(record.content)}\n</memory>`;
 }
 
 export function renderMemoryRecords(

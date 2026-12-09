@@ -190,7 +190,13 @@ const SAVE_MEMORY_OUTPUT_SCHEMA = {
       minItems: 1,
       items: {
         type: "string",
-        enum: ["INDEX_STALE", "GIT_UNAVAILABLE", "DUPLICATE", "SIMILAR"],
+        enum: [
+          "INDEX_STALE",
+          "GIT_UNAVAILABLE",
+          "DUPLICATE",
+          "SIMILAR",
+          "LONG",
+        ],
       },
     },
     similar: {
@@ -245,8 +251,17 @@ const GET_PROJECT_OUTPUT_SCHEMA = {
       items: {
         type: "object" as const,
         additionalProperties: false,
-        required: ["id", "project", "content", "writer", "created", "status"],
+        required: [
+          "kind",
+          "id",
+          "project",
+          "content",
+          "writer",
+          "created",
+          "status",
+        ],
         properties: {
+          kind: { enum: ["rule", "suggestion"] },
           id: { type: "string" },
           project: { type: "string" },
           content: { type: "string" },
@@ -261,7 +276,14 @@ const GET_PROJECT_OUTPUT_SCHEMA = {
     handoff: {
       type: "object" as const,
       additionalProperties: false,
-      required: ["id", "content", "writer", "created", "status", "other_branch"],
+      required: [
+        "id",
+        "content",
+        "writer",
+        "created",
+        "status",
+        "other_branch",
+      ],
       properties: {
         id: { type: "string" },
         content: { type: "string" },

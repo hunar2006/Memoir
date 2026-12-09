@@ -122,6 +122,10 @@ export interface GetProjectOptions {
   limit?: number;
   cursor?: string;
   includeSuperseded?: boolean;
+  /** Ids left out before the limit applies (pinned notes shown elsewhere). */
+  excludeIds?: readonly string[];
+  /** Called per row in order with the count already kept; false ends the page there. */
+  fit?: (memory: IndexedMemory, kept: number) => boolean;
 }
 
 export interface GetProjectResult extends ProjectSummary {

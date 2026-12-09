@@ -282,7 +282,7 @@ describe("memoir ui page: hostile note", () => {
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     const expected = (await heldDetail(store, id)).model!;
     expect(box.textContent).toBe(expected);
-    expect(expected).toContain("&lt;script&gt;");
+    expect(expected).toContain("&lt;script>");
     expect(pageText(page)).toContain("Held notes are never recalled.");
     toggle.click();
     expect(box.textContent).toBe(displayHiddenCodePoints(hostileBody()));
