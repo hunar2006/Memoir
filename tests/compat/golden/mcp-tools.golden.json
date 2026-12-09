@@ -140,18 +140,47 @@
       },
       {
         "name": "search_memory",
-        "description": "Full text search over notes in the user's local memory store that this client may read. Results include each note's writer, project, date and safety status.",
+        "description": "Full text search over notes in the user's local memory store that this client may read. Results include each note's writer, project, date and safety status. Long notes return the passage around the match, marked excerpt_of; ids returns chosen notes whole.",
         "inputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "query"
+          "oneOf": [
+            {
+              "required": [
+                "query"
+              ],
+              "properties": {
+                "query": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "required": [
+                "ids"
+              ],
+              "properties": {
+                "ids": {
+                  "type": "array"
+                }
+              }
+            }
           ],
           "properties": {
             "query": {
               "type": "string",
               "minLength": 1,
               "maxLength": 500
+            },
+            "ids": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              }
             },
             "project": {
               "type": "string",
@@ -256,6 +285,10 @@
                       },
                       "git_commit": {
                         "type": "string"
+                      },
+                      "excerpt_of": {
+                        "type": "integer",
+                        "minimum": 1
                       }
                     }
                   }
@@ -441,6 +474,10 @@
                       },
                       "git_commit": {
                         "type": "string"
+                      },
+                      "excerpt_of": {
+                        "type": "integer",
+                        "minimum": 1
                       }
                     }
                   }

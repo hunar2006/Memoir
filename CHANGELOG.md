@@ -8,6 +8,7 @@ Highlights: pick up work in another tool with `memoir continue` and `memoir hand
 
 - `get_project` uses far fewer tokens on busy projects: whole recent notes within a size budget, with a cursor for more. On a 64 note test project, a startup read dropped from about 6,900 tokens to about 1,500 (D-107).
 - Fixed `get_project` losing the project brief from its text when few notes were requested, and sending the handoff twice. The brief and handoff now have their own place in both forms of the reply.
+- Search returns long notes as the passage around the match, marked `excerpt_of`; pass `ids` to `search_memory` to get chosen notes whole.
 - Each instruction in `get_project` now says whether it is a `rule` or a `suggestion`.
 - Note text is no longer over escaped: only `&` and `<` become entities, so code in notes reads as written.
 - Handoffs saved by tools are limited to 2,000 characters, and saves over 600 characters return a `LONG` warning.
