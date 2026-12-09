@@ -35,7 +35,7 @@ The dry run shows what would change, including what each connected app may read 
 
 ## Session-start rules
 
-Setup asks whether project rules should load when a session starts and defaults to yes. Use `memoir setup --no-session-start` to turn this off; run setup again to turn it back on. Claude Code, Cursor and Codex support the needed hook. The Claude desktop app does not, so nothing is installed for it. The loaded block is bounded and contains rules, the brief and the current branch handoff only—never ordinary notes or flagged content.
+Setup asks whether your global rules should load when a session starts and defaults to yes. Use `memoir setup --no-session-start` to turn this off; run setup again to turn it back on. Claude Code, Cursor and Codex support the needed hook. The Claude desktop app does not, so nothing is installed for it. The loaded block holds only global rules you wrote or promoted. Project briefs, handoffs, tool written suggestions, ordinary notes and flagged content never load on their own; a tool reads them when you ask, for example "continue from the last handoff".
 
 ## 4. Restart
 

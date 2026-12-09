@@ -622,7 +622,7 @@ export async function runSetup(
       });
       try {
         const answer = await prompt.question(
-          "Load project rules at session start? [Y/n] ",
+          "Load your global rules at session start? [Y/n] ",
         );
         hooks = !/^n(?:o)?$/iu.test(answer.trim());
       } finally {

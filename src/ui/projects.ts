@@ -12,9 +12,9 @@ import { MAX_BRIEF_CODE_POINTS, runImport } from "../importers/run.js";
 import { countCodePoints } from "../store/index.js";
 import { sha256Text } from "../index/hash.js";
 import {
-  isTrusted,
   isUserConfirmedInstruction,
   trustedBrief,
+  trustedInstructions,
 } from "../tools/trusted.js";
 import { readStoredNote, UserActionError } from "../store/user-actions.js";
 
@@ -100,18 +100,16 @@ export async function listProjectPage(
           brief: brief?.content ?? null,
           briefFlagged: brief?.status === "flagged",
           // D-84: flagged instructions still apply; the UI marks them for the user to check.
-          // Same rows as trustedInstructions(index, project, false): its newest 50, trusted only.
-          instructions: rules
-            .slice(0, 50)
-            .filter(isTrusted)
-            .map((note) => ({
+          instructions: trustedInstructions(index, project, false).map(
+            (note) => ({
               id: note.id,
               text: note.content,
               writer: note.writer,
               flagged: note.status === "flagged",
               confirmed: isUserConfirmedInstruction(note),
               bodySha256: sha256Text(note.content),
-            })),
+            }),
+          ),
         };
       });
       return { items, total: all.length };

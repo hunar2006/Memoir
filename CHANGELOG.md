@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The session start hook now sends only your global rules, the ones you wrote or promoted. Project briefs, handoffs and tool suggestions load only when you ask for them (D-106).
+- Fixed a save retried while the search index was unusable writing a second copy and a second commit; it now returns `DUPLICATE`. A save that replaces notes is refused until the index is back, so a protected rule can't be replaced unchecked.
+- Your own briefs and rules can no longer be pushed out of project context by many newer tool written notes.
+- The other apps guide now says to paste context into a chat message, not into custom instructions.
 - Secret detection now refuses hyphenated AI provider keys: Anthropic (`sk-ant-api03-…`) and OpenAI project, service account and admin keys (`sk-proj-…`). Before, they were saved like normal notes. Existing stores rescan on next start, so a key saved earlier drops out of search; it stays in git history, so rotate any key that was saved.
 - Added standalone, off-by-default performance building blocks (D-91, D-92, D-93, D-102): OS-backed SQLite write lock (`src/store/os-lock.ts`), durable git commit journal with batched hermetic `git fast-import` (`src/git/journal.ts`), zero-dependency MCP stdio shim with SDK differential parity (`src/server/fast-stdio.ts`), and shared per-store daemon with randomized pipe names and mutual HMAC-SHA256 authentication (`src/daemon/*`). Not yet wired into default paths; wiring lives in the safety-reviewed draft PR stack.
 - Added read-only **Timeline** (`POST /api/timeline`, filtered by project/branch/writer/time with keyset pagination) and **Quality** (`POST /api/quality`, suggestions only) views to `memoir ui` with `textContent`-only DOM rendering and zero breaking API changes.

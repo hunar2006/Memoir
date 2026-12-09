@@ -192,7 +192,7 @@ clients:
 
 ## 6.1 Session-start auto-read
 
-When the user leaves session-start loading on in `memoir setup` (the default), supported client hooks run `memoir context --hook --client <id>`. The command reads only through that client's permissions and prints nothing unless the session folder resolves to one unambiguous project. The block is capped at about 4,000 characters, keeps whole flattened entries, and contains only the project name, git branch, active user-written or user-promoted rules (project then readable global), the active brief and the latest active handoff for the current branch. It never includes ordinary notes, unconfirmed suggestions, flagged content or global personal notes. Claude Code, Cursor and Codex hooks are installed; Claude Desktop has no equivalent. Saving remains explicit (D-89).
+When the user leaves session-start loading on in `memoir setup` (the default), supported client hooks run `memoir context --hook --client <id>`. The command reads only through that client's permissions and prints nothing unless the client can read `global`. The block is capped at about 4,000 characters, keeps whole flattened entries, and contains only active `global` instructions the user wrote or promoted. It never includes project rules, briefs, handoffs, ordinary notes, unconfirmed suggestions or flagged content; a tool reads those when the user asks (D-106). Claude Code, Cursor and Codex hooks are installed; Claude Desktop has no equivalent. Saving remains explicit (D-89).
 
 ## 7. Tools
 
