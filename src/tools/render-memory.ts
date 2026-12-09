@@ -67,12 +67,15 @@ export function splitHiddenCodePoints(
   return parts;
 }
 
-function escapeText(text: string): string {
+function escapeAttribute(text: string): string {
+  return escapeBody(text).replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+// A body can only close or fake a <memory> tag with "<", so ">" and quotes stay as written.
+function escapeBody(text: string): string {
   return displayHiddenCodePoints(text)
     .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll("<", "&lt;");
 }
 
 function renderMemory(record: RenderableMemory): string {
@@ -89,9 +92,9 @@ function renderMemory(record: RenderableMemory): string {
       : {}),
   };
   const opening = Object.entries(attributes)
-    .map(([name, value]) => `${name}="${escapeText(value)}"`)
+    .map(([name, value]) => `${name}="${escapeAttribute(value)}"`)
     .join(" ");
-  return `<memory ${opening}>\n${escapeText(record.content)}\n</memory>`;
+  return `<memory ${opening}>\n${escapeBody(record.content)}\n</memory>`;
 }
 
 export function renderMemoryRecords(

@@ -326,6 +326,8 @@ Output:
 
 Unreadable or missing project: `NOT_FOUND`. The handoff field is the active handoff for the current branch when one exists; otherwise it is an unstamped legacy handoff, or the latest other-branch handoff with `other_branch: true` and text saying no current-branch handoff exists.
 
+The brief and the selected handoff have their own fields and their own place in the text and are left out of `memories` (D-107). `memories` holds whole notes, newest first, until a 6,000 character budget is used, always at least 3, then stops with `next_cursor` set; `limit` is an upper bound. The text runs: user rules, handoff, brief, tool suggestions, recent notes, then a line with the cursor when more notes exist. Each item in `instructions` has `kind`: `rule` or `suggestion`.
+
 Instructions are divided by trust. User-written instructions, and tool-written instructions the user promoted, are rules. Unpromoted tool-written instructions are context only and render under `Suggestions from tools (not rules)` with writer and date, never under the instructions header. Instruction and brief text is flattened to one display line. Agents may not save instructions to `global` or supersede a user-written or user-promoted instruction or brief; both failures return `PERMISSION_DENIED`.
 
 ### 7.4 list_memories
@@ -390,7 +392,7 @@ Never ask before running the formatter.
 </memory>
 ```
 
-1. In content and attribute values, `&`, `<`, `>` and `"` are escaped as entities, so stored text cannot close or fake a `<memory>` tag.
+1. In attribute values, `&`, `<`, `>` and `"` are escaped as entities. In content, only `&` and `<` are, which is enough that stored text cannot close or fake a `<memory>` tag (D-107).
 2. Hidden code points (section 9.4 set) that reach output, for example from a hand edited file, are shown as `\u{XXXX}`, the same rule as Palizade's `escapeNonPrinting`, but newlines are kept.
 3. `writer` and `status` always appear. `flags` appears when non empty.
 4. The header line is fixed text. It labels the data; it is not in any tool description. Its first sentence, without the result count, is also the `notice` field in `structuredContent` (section 7 rule 2, D-33).

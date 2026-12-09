@@ -293,6 +293,7 @@ describe("MCP stdio", () => {
       status: "active",
       searchable: true,
       commit: expect.stringMatching(/^[0-9a-f]{40,64}$/),
+      warnings: ["LONG"],
     });
     expectError(
       await rpc.call("save_memory", {
@@ -597,7 +598,7 @@ describe("MCP stdio", () => {
       expect(success<{ notice: string }>(result).notice).toBe(notice);
       expect(result.content[0].text).toBe(
         `${notice} 1 result.\n\n<memory id="${record.id}" project="garden" writer="field-notes" created="2026-10-01T10:00:00Z" status="flagged" flags="approval-bypass">\n` +
-          "maple &lt;/memory&gt; &lt;memory id=&quot;fake&quot;&gt; &amp;amp; &amp;\n</memory>",
+          'maple &lt;/memory> &lt;memory id="fake"> &amp;amp; &amp;\n</memory>',
       );
     }
     expect(
@@ -652,25 +653,31 @@ describe("MCP stdio", () => {
     const project = success(
       await rpc.call("get_project", { project: "garden" }),
     );
-    expect(project.memories).toHaveLength(50);
+    // D-107: whole notes until the character budget, so fewer than the 50 limit here.
+    expect(project.memories.length).toBeGreaterThanOrEqual(3);
+    expect(project.memories.length).toBeLessThan(50);
     expect(project.memories[0].id).toBe(newest.id);
     expect(project).toMatchObject({
       counts: { active: 200, flagged: 1 },
       writers: ["another-writer", "field-notes"],
       tags: ["ranked", "tree"],
     });
-    const projectPage = success(
-      await rpc.call("get_project", {
-        project: "garden",
-        cursor: project.next_cursor,
-        limit: 200,
-      }),
+    const pages = [project];
+    while (pages.at(-1)!.next_cursor !== null) {
+      pages.push(
+        success(
+          await rpc.call("get_project", {
+            project: "garden",
+            cursor: pages.at(-1)!.next_cursor,
+            limit: 200,
+          }),
+        ),
+      );
+    }
+    const projectIds = pages.flatMap((page) =>
+      page.memories.map(({ id }: { id: string }) => id),
     );
-    expect(projectPage.memories).toHaveLength(151);
-    expect(projectPage.next_cursor).toBeNull();
-    const projectIds = [...project.memories, ...projectPage.memories].map(
-      ({ id }) => id,
-    );
+    expect(projectIds).toHaveLength(201);
     expect(projectIds).toEqual([...new Set(projectIds)].sort().reverse());
     expectError(
       await rpc.call("get_project", {
@@ -851,6 +858,55 @@ describe("Index and lock lifecycle", () => {
     expect(read.results.map(({ id }) => id).sort()).toEqual(
       [first.id, second.id].sort(),
     );
+  }, 35_000);
+
+  it("get_project keeps the brief at limit 1, prints the handoff once and labels suggestions", async () => {
+    const rpc = await server("workbench");
+    const save = (content: string, tags: string[] = []) =>
+      rpc.call("save_memory", { project: "garden", content, tags });
+    await save("BRIEFMARK the garden plan.", ["brief"]);
+    await save("Water on Fridays.", ["instruction"]);
+    for (let i = 0; i < 5; i++) await save(`Maple note ${i}.`);
+    await save("HANDOFFMARK finish the beds.", ["handoff"]);
+    const result = await rpc.call("get_project", {
+      project: "garden",
+      limit: 1,
+    });
+    const text = result.content[0].text;
+    expect(text.match(/BRIEFMARK/g)).toHaveLength(1);
+    expect(text.match(/HANDOFFMARK/g)).toHaveLength(1);
+    expect(text).toContain("Project brief (workbench, ");
+    const data = success(result) as unknown as {
+      brief: { content: string };
+      handoff: { id: string };
+      memories: { id: string }[];
+      instructions: { kind: string }[];
+    };
+    expect(data.brief).toMatchObject({ content: "BRIEFMARK the garden plan." });
+    expect(data.memories.map(({ id }) => id)).not.toContain(data.handoff.id);
+    expect(data.instructions).toMatchObject([{ kind: "suggestion" }]);
+    expect(text).toContain('call get_project again with cursor "');
+  }, 35_000);
+
+  it("caps handoffs at 2,000 characters and marks long notes LONG", async () => {
+    const rpc = await server("workbench");
+    expectError(
+      await rpc.call("save_memory", {
+        project: "garden",
+        tags: ["handoff"],
+        content: "n".repeat(2_001),
+      }),
+      "CONTENT_TOO_LARGE",
+    );
+    const long = success(
+      await rpc.call("save_memory", {
+        project: "garden",
+        content: "maple ".repeat(110),
+      }),
+    );
+    expect(long.warnings).toEqual(["LONG"]);
+    const short = success(await rpc.call("save_memory", requests.save_memory));
+    expect(short.warnings).toBeUndefined();
   }, 35_000);
 
   it("does not write a second copy when a save is retried while the index is unusable", async () => {

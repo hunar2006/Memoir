@@ -149,7 +149,9 @@ describe("supersede (D-78)", () => {
       tags: ["handoff"],
     });
     const project = await call("get_project", { project: "fec" });
-    expect(ids(project.structuredContent.memories)).toEqual([second.id]);
+    // D-107: the current handoff has its own slot and is not repeated in memories.
+    expect(project.structuredContent.handoff).toMatchObject({ id: second.id });
+    expect(ids(project.structuredContent.memories)).toEqual([]);
     const file = await note("fec", second.id);
     expect(file.supersedes).toEqual([first.id]);
   }, 30_000);
