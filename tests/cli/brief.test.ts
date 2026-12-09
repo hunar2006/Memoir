@@ -144,33 +144,3 @@ describe("memoir brief (D-76)", { timeout: 30_000 }, () => {
     }
   });
 });
-
-describe("memoir context --hook (D-77)", { timeout: 30_000 }, () => {
-  it("prints the project context for a session in its repo, and nothing elsewhere", async () => {
-    const repo = path.join(root, "code", "fec");
-    await fs.mkdir(path.join(repo, ".git"), { recursive: true });
-    await run(runBriefCommand, [
-      "--project",
-      "fec",
-      "The FEC pricing project.",
-    ]);
-
-    const inRepo = await run(
-      runContextCommand,
-      ["--hook", "--client", "codex"],
-      JSON.stringify({ cwd: path.join(repo), source: "startup" }),
-    );
-    expect(inRepo.code).toBe(0);
-    expect(inRepo.out).toContain("Brief (user): The FEC pricing project.");
-    expect(inRepo.out.length).toBeLessThanOrEqual(4000);
-
-    for (const stdin of [
-      JSON.stringify({ cwd: root }),
-      "not json",
-      JSON.stringify({}),
-    ]) {
-      const quiet = await run(runContextCommand, ["--hook", "--client", "codex"], stdin);
-      expect(quiet).toEqual({ code: 0, out: "", err: "" });
-    }
-  });
-});

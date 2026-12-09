@@ -13,6 +13,23 @@ export function isUserConfirmedInstruction(note: IndexedMemory): boolean {
   );
 }
 
+// Briefs and instructions are capped at 1,500 characters each, so reading them all is cheap.
+// Paging first and preferring user entries second would let newer tool notes hide a user decision.
+function allTrusted(
+  index: MemoryIndex,
+  project: string,
+  tag: string,
+): IndexedMemory[] {
+  const notes: IndexedMemory[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = index.list({ project, tags: [tag], limit: 100, cursor });
+    notes.push(...page.items.filter((note) => isTrusted(note)));
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return notes;
+}
+
 /**
  * The project's current brief: the newest one the user wrote or promoted;
  * a tool's brief only when there is none (D-85), so a tool can't push the user's aside.
@@ -21,13 +38,14 @@ export function trustedBrief(
   index: MemoryIndex,
   project: string,
 ): IndexedMemory | undefined {
-  const briefs = index
-    .list({ project, tags: ["brief"], limit: 20 })
-    .items.filter((note) => isTrusted(note));
+  const briefs = allTrusted(index, project, "brief");
   return briefs.find(isUserConfirmedInstruction) ?? briefs[0];
 }
 
-/** Trusted instructions for a project, then `global`'s when `withGlobal`; newest first. */
+/**
+ * Trusted instructions for a project, then `global`'s when `withGlobal`; newest first.
+ * User and confirmed entries are always kept; tool suggestions fill up to 50 per scope.
+ */
 export function trustedInstructions(
   index: MemoryIndex,
   project: string,
@@ -35,11 +53,12 @@ export function trustedInstructions(
 ): IndexedMemory[] {
   const scopes =
     withGlobal && project !== "global" ? [project, "global"] : [project];
-  return scopes.flatMap((scope) =>
-    index
-      .list({ project: scope, tags: ["instruction"], limit: 50 })
-      .items.filter((note) => isTrusted(note)),
-  );
+  return scopes.flatMap((scope) => {
+    let suggestions = 0;
+    return allTrusted(index, scope, "instruction").filter(
+      (note) => isUserConfirmedInstruction(note) || suggestions++ < 50,
+    );
+  });
 }
 
 export interface SplitInstructions {

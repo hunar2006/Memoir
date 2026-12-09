@@ -71,17 +71,17 @@
   },
   "context-hook-claude-code": {
     "code": 0,
-    "stdout": "Project: alpha\nGit branch: main\nRule (claude-code): Prefer small, single-purpose modules in alpha.\nRule (user): Always run the linter before committing alpha changes.\nGlobal rule (user): Keep memory notes short; one fact per note.\nBrief (user): Alpha is a small notes service; keep the index rebuild cheap and the store portable.\nLatest handoff (claude-code): Handoff: alpha index work is done on main; next step is the migration benchmark for scoped search.\n",
+    "stdout": "Global rule (user): Keep memory notes short; one fact per note.\n",
     "stderr": ""
   },
   "context-hook-cursor": {
     "code": 0,
-    "stdout": "{\"additional_context\":\"Project: alpha\\nGit branch: main\\nRule (claude-code): Prefer small, single-purpose modules in alpha.\\nRule (user): Always run the linter before committing alpha changes.\\nGlobal rule (user): Keep memory notes short; one fact per note.\\nBrief (user): Alpha is a small notes service; keep the index rebuild cheap and the store portable.\\nLatest handoff (claude-code): Handoff: alpha index work is done on main; next step is the migration benchmark for scoped search.\\n\"}\n",
+    "stdout": "{\"additional_context\":\"Global rule (user): Keep memory notes short; one fact per note.\\n\"}\n",
     "stderr": ""
   },
   "context-hook-codex": {
     "code": 0,
-    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Project: alpha\\nGit branch: main\\nRule (claude-code): Prefer small, single-purpose modules in alpha.\\nRule (user): Always run the linter before committing alpha changes.\\nBrief (user): Alpha is a small notes service; keep the index rebuild cheap and the store portable.\\nLatest handoff (claude-code): Handoff: alpha index work is done on main; next step is the migration benchmark for scoped search.\\n\"}}\n",
+    "stdout": "",
     "stderr": ""
   },
   "link-show": {

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { createStoreGit } from "../git/index.js";
-import { resolveGitExecutable, runGitRead } from "../git/runner.js";
+import { resolveGitExecutable } from "../git/runner.js";
 import {
   canReadProject,
   parsePermissions,
@@ -16,33 +16,22 @@ import {
   type MemoryIndex,
 } from "../index/index.js";
 import { withWriteLock } from "../store/lock.js";
-import {
-  detectProject,
-  isValidSlug,
-  projectsDir,
-  resolveStorePath,
-} from "../store/index.js";
+import { isValidSlug, projectsDir, resolveStorePath } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { renderInstructionBlocks } from "../tools/get-project.js";
-import { gitStamp, gitStateForFolder } from "../tools/git-stamp.js";
-import { parseHandoff } from "../tools/handoff-format.js";
+import { gitStamp } from "../tools/git-stamp.js";
 import { selectHandoff } from "../tools/handoffs.js";
 import {
   isUserConfirmedInstruction,
   trustedBrief,
   trustedInstructions,
 } from "../tools/trusted.js";
-import {
-  flattenDisplayLine,
-  MEMORY_NOTICE,
-} from "../tools/render-memory.js";
+import { flattenDisplayLine, MEMORY_NOTICE } from "../tools/render-memory.js";
 
 export const CONTEXT_FULL_LIMIT = 12_000;
 export const CONTEXT_SHORT_LIMIT = 1_500;
 export const CONTEXT_HOOK_LIMIT = 4_000;
 const HANDOFF_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const HOOK_GIT_TIMEOUT_MS = 1_500;
-const HOOK_COMMIT = /^[0-9a-f]{7,64}$/iu;
 const USAGE =
   "usage: memoir context --project <slug> [--short] | memoir context --hook";
 
@@ -93,7 +82,12 @@ export async function readIndex<T>(
 
 type ContextNote = Pick<
   IndexedMemory,
-  "content" | "writer" | "created" | "confirmed_by" | "confirmed_at" | "git_branch"
+  | "content"
+  | "writer"
+  | "created"
+  | "confirmed_by"
+  | "confirmed_at"
+  | "git_branch"
 > & {
   readonly status?: IndexedMemory["status"];
 };
@@ -117,7 +111,8 @@ export function loadProjectContext(
   const instructions = trustedInstructions(index, project, true);
   const selected = selectHandoff(index, project, branch);
   const handoff =
-    selected.handoff && now - Date.parse(selected.handoff.created) < HANDOFF_MAX_AGE_MS
+    selected.handoff &&
+    now - Date.parse(selected.handoff.created) < HANDOFF_MAX_AGE_MS
       ? selected.handoff
       : undefined;
   const notes: IndexedMemory[] = [];
@@ -159,15 +154,16 @@ export function formatContext(
   limit: number,
   now = Date.now(),
 ): string {
-  const { instructions, brief, handoff, handoffOtherBranch, notes } = Array.isArray(context)
-    ? {
-        instructions: undefined,
-        brief: undefined,
-        handoff: undefined,
-        handoffOtherBranch: undefined,
-        notes: context as ContextNote[],
-      }
-    : (context as ProjectContext);
+  const { instructions, brief, handoff, handoffOtherBranch, notes } =
+    Array.isArray(context)
+      ? {
+          instructions: undefined,
+          brief: undefined,
+          handoff: undefined,
+          handoffOtherBranch: undefined,
+          notes: context as ContextNote[],
+        }
+      : (context as ProjectContext);
   // D-83: instructions come first, outside the "not instructions" records.
   let text = instructions?.length
     ? `${renderInstructionBlocks(instructions as readonly IndexedMemory[])}\n\n`
@@ -208,113 +204,23 @@ Last handoff (${handoff.writer}, ${age(handoff.created, now)}):
   );
 }
 
-/** Optional staleness inputs for the session-start handoff line. */
-export interface SessionStartMeta {
-  readonly now?: number;
-  readonly commitsBehind?: number;
-}
-
-/** ", stale: 9d old, 3 commit(s) since" style suffix; empty when the handoff is fresh. */
-export function handoffStalenessNote(
-  created: string,
-  commitsBehind: number | undefined,
-  now = Date.now(),
-): string {
-  const ms = now - Date.parse(created);
-  const ageDays = Number.isFinite(ms) ? Math.floor(ms / 86_400_000) : 0;
-  const behind =
-    commitsBehind !== undefined && commitsBehind > 0 ? commitsBehind : 0;
-  if (behind > 0 && ageDays >= 7)
-    return `, stale: ${ageDays}d old, ${behind} commit(s) since`;
-  if (behind > 0) return `, ${behind} commit(s) since`;
-  if (ageDays >= 7) return `, stale: ${ageDays}d old`;
-  return "";
-}
-
-/** D-89 + D-97: handoff lines in priority order, so the cap drops Done/Files before Goal/Next. */
-function sessionHandoffLines(
-  handoff: IndexedMemory,
-  meta: SessionStartMeta,
-): string[] {
-  const label = `Latest handoff (${flattenDisplayLine(handoff.writer)}${handoffStalenessNote(
-    handoff.created,
-    meta.commitsBehind,
-    meta.now,
-  )})`;
-  const parsed = parseHandoff(handoff.content);
-  if (!parsed.structured)
-    return [`${label}: ${flattenDisplayLine(handoff.content)}`];
-  const list = (items: readonly string[], sep: string) =>
-    items.map(flattenDisplayLine).filter(Boolean).join(sep);
-  const lines = [
-    `${label}: Goal: ${parsed.goal ? flattenDisplayLine(parsed.goal) : "(none)"}`,
-  ];
-  const sections: [string, readonly string[], string][] = [
-    ["next", parsed.next, "; "],
-    ["open", parsed.openQuestions, "; "],
-    ["done", parsed.done, "; "],
-    ["decisions", parsed.decisions, "; "],
-    ["files", parsed.files, ", "],
-  ];
-  for (const [name, items, sep] of sections) {
-    const joined = list(items, sep);
-    if (joined) lines.push(`Handoff ${name}: ${joined}`);
-  }
-  return lines;
-}
-
-/** D-89: bounded session-start context. Entries are whole lines and never include ordinary notes. */
+/**
+ * D-89 as narrowed for v0.3: a new session gets only the user's own global rules.
+ * Project briefs, handoffs and tool-written text load only when someone asks for them.
+ * Entries are whole lines, so the cap never cuts a rule in half.
+ */
 export function formatSessionStartContext(
-  project: string,
-  branch: string | undefined,
-  instructions: readonly (IndexedMemory & { project?: string })[],
-  brief: IndexedMemory | undefined,
-  handoff: IndexedMemory | undefined,
+  instructions: readonly IndexedMemory[],
   limit = CONTEXT_HOOK_LIMIT,
-  meta: SessionStartMeta = {},
 ): string {
   const newline = String.fromCharCode(10);
   let text = "";
-  const lines = [
-    `Project: ${flat(project)}`,
-    `Git branch: ${flat(branch ?? "not a git repository")}`,
-    ...instructions.map(
-      (note) =>
-        `${note.project === "global" ? "Global rule" : "Rule"} (${flat(note.writer)}): ${flat(note.content)}`,
-    ),
-    ...(brief ? [`Brief (${flat(brief.writer)}): ${flat(brief.content)}`] : []),
-    ...(handoff ? sessionHandoffLines(handoff, meta) : []),
-  ];
-  for (const entry of lines) {
-    const line = `${entry}${newline}`;
+  for (const note of instructions) {
+    const line = `Global rule (${flat(note.writer)}): ${flat(note.content)}${newline}`;
     if (text.length + line.length > limit) break;
     text += line;
   }
   return text;
-}
-
-/** Commits on HEAD since `commit`, or undefined on a bad hash, a slow git or any error. */
-export async function hookCommitsBehind(
-  folder: string,
-  commit: string | undefined,
-  head: string | undefined,
-): Promise<number | undefined> {
-  // Only a plain hex hash ever reaches git, so a stored value can't become an option or revision expression.
-  if (commit === undefined || !HOOK_COMMIT.test(commit)) return undefined;
-  if (head !== undefined && head.toLowerCase() === commit.toLowerCase())
-    return 0;
-  try {
-    const stdout = await runGitRead(
-      folder,
-      ["rev-list", "--count", `${commit}..HEAD`],
-      HOOK_GIT_TIMEOUT_MS,
-    );
-    if (!stdout?.trim()) return undefined;
-    const count = Number(stdout.trim());
-    return Number.isSafeInteger(count) && count >= 0 ? count : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 async function readHookPermissions(store: string, client: string | undefined) {
@@ -390,69 +296,20 @@ export async function runContextCommand(
           cwd?: unknown;
           workspace_roots?: unknown;
         };
-        const workspaceRoots = Array.isArray(input.workspace_roots)
-          ? input.workspace_roots
-          : [];
-        const sessionFolder =
-          typeof input.cwd === "string"
-            ? input.cwd
-            : typeof workspaceRoots[0] === "string"
-              ? workspaceRoots[0]
-              : undefined;
-        if (sessionFolder === undefined) return 0;
+        // Global rules apply in every folder, so the session folder no longer matters.
+        void input;
         await assertStoreAvailable(store);
         const permission = await readHookPermissions(store, client);
-        if (permission === null) return 0;
-        const found = await detectProject(store, [
-          { folder: sessionFolder, explicit: false, source: "session folder" },
-        ]);
-        if (!found.ok || !canReadProject(permission, found.project)) return 0;
-        const stamp = await gitStateForFolder(sessionFolder);
-        const picked = await readIndex(store, null, (index) => {
-          const instructions = trustedInstructions(
-            index,
-            found.project,
-            canReadProject(permission, "global"),
-          ).filter(
-            (note) => note.status === "active" && isUserConfirmedInstruction(note),
-          );
-          const projectNotesAllowed = found.project !== "global";
-          const briefCandidate = projectNotesAllowed
-            ? trustedBrief(index, found.project)
-            : undefined;
-          const brief =
-            briefCandidate?.status === "active" ? briefCandidate : undefined;
-          const handoff =
-            projectNotesAllowed
-              ? selectHandoff(index, found.project, stamp.git_branch, {
-                  exactBranchOnly: true,
-                }).handoff
-              : undefined;
-          if (!instructions.length && !brief && !handoff) return null;
-          return { instructions, brief, handoff };
-        });
-        if (picked === null) return 0;
-        const { instructions, brief, handoff } = picked;
-        const text = formatSessionStartContext(
-          found.project,
-          stamp.git_branch,
-          instructions,
-          brief,
-          handoff,
-          CONTEXT_HOOK_LIMIT,
-          {
-            now: Date.now(),
-            ...(handoff
-              ? {
-                  commitsBehind: await hookCommitsBehind(
-                    sessionFolder,
-                    handoff.git_commit,
-                    stamp.git_commit,
-                  ),
-                }
-              : {}),
-          },
+        if (permission === null || !canReadProject(permission, "global"))
+          return 0;
+        const instructions = await readIndex(store, [], (index) =>
+          trustedInstructions(index, "global", false).filter(
+            (note) =>
+              note.status === "active" && isUserConfirmedInstruction(note),
+          ),
         );
+        if (!instructions.length) return 0;
+        const text = formatSessionStartContext(instructions);
         if (client === "cursor") {
           out(`${JSON.stringify({ additional_context: text })}\n`);
         } else if (client === "codex") {

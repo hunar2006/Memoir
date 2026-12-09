@@ -853,6 +853,26 @@ describe("Index and lock lifecycle", () => {
     );
   }, 35_000);
 
+  it("does not write a second copy when a save is retried while the index is unusable", async () => {
+    await fs.mkdir(indexFilePath(store), { recursive: true });
+    const rpc = await server("workbench");
+    const first = success(await rpc.call("save_memory", requests.save_memory));
+    expect(first.warnings).toEqual(["INDEX_STALE"]);
+    const retry = success(await rpc.call("save_memory", requests.save_memory));
+    expect(retry).toMatchObject({ id: first.id, warnings: ["DUPLICATE"] });
+    expect(await fs.readdir(projectDir(store, "garden"))).toEqual([
+      `${first.id}.md`,
+    ]);
+    expectError(
+      await rpc.call("save_memory", {
+        ...requests.save_memory,
+        content: "A replacement maple note",
+        supersedes: [first.id],
+      }),
+      "INDEX_FAILED",
+    );
+  }, 35_000);
+
   it("reconciles on startup and forces a rebuild only for reindex", async () => {
     const first = await server("workbench");
     await first.close();

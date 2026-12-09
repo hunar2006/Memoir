@@ -21,12 +21,9 @@ For any app that cannot connect, give it your notes as text.
 
 1. Get the text, one of these ways:
    - `memoir context --project <name>` prints the project's instructions, brief and notes.
-   - `memoir context --project <name> --short` prints a shorter version, at most 1,500 characters, which fits ChatGPT's custom instructions box.
+   - `memoir context --project <name> --short` prints a shorter version, at most 1,500 characters.
    - `memoir ui`, then Projects, then Copy context.
-2. Paste it where it will stick:
-   - A ChatGPT or claude.ai project's instructions, so every chat in that project gets it.
-   - ChatGPT's custom instructions, for every chat.
-   - Or just the first message of a chat.
+2. Paste it into the first message of the chat. Do not paste it into custom instructions or project instructions: the block can include notes written by your tools, and those boxes would treat them as standing orders for every chat.
 3. Paste again after your notes change. The app only knows what you pasted.
 
 The app cannot save anything back. To keep something from that chat, save it yourself:

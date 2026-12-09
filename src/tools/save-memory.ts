@@ -14,6 +14,7 @@ import {
   generateId,
   projectDir,
   projectsDir,
+  readMemoryFile,
   writeMemoryFile,
   type MemoryFile,
 } from "../store/index.js";
@@ -28,6 +29,8 @@ import {
 import type { SaveMemoryInput } from "./schemas.js";
 import { gitStamp } from "./git-stamp.js";
 import { findSimilar } from "./similar.js";
+import { haveSameTagSet } from "../index/hash.js";
+import path from "node:path";
 
 type SaveWarning = "DUPLICATE" | "INDEX_STALE" | "GIT_UNAVAILABLE" | "SIMILAR";
 
@@ -162,6 +165,15 @@ export async function saveMemory(
           }
         }
 
+        // A retry while the index is down must not write a second copy.
+        if (!index && checkDuplicates)
+          existing = await findDuplicateOnDisk(
+            context.storePath,
+            input.project,
+            body,
+            tags,
+          );
+
         if (existing) {
           await lock.assertHeld();
           return (completed = saveResult(existing, {
@@ -170,6 +182,13 @@ export async function saveMemory(
         }
 
         let supersedes = input.supersedes ?? [];
+        // Without the index we cannot tell whether a target is a protected rule.
+        if (!index && supersedes.length > 0)
+          throw new ToolError(
+            "INDEX_FAILED",
+            undefined,
+            "Cannot check what supersedes replaces while the index is unavailable. Run memoir reindex and try again.",
+          );
         if (index && supersedes.length > 0) {
           const found = index.findInProject(input.project, supersedes);
           if (found.length !== supersedes.length)
@@ -180,7 +199,8 @@ export async function saveMemory(
             );
           const protectedRule = found.find(
             (note) =>
-              (note.tags.includes("instruction") || note.tags.includes("brief")) &&
+              (note.tags.includes("instruction") ||
+                note.tags.includes("brief")) &&
               (note.writer === "user" ||
                 (note.confirmed_by !== undefined &&
                   note.confirmed_at !== undefined)),
@@ -275,6 +295,36 @@ export async function saveMemory(
     if (storeUnavailable(error)) throw new ToolError("STORE_UNAVAILABLE");
     throw error;
   }
+}
+
+// shortcut: reads every note in the project, only on the rare no-index path; fine until projects hold many thousands of notes.
+async function findDuplicateOnDisk(
+  storePath: string,
+  project: string,
+  body: string,
+  tags: readonly string[],
+): Promise<SavedMemory | undefined> {
+  const dir = projectDir(storePath, project);
+  let names: string[];
+  try {
+    names = await fs.readdir(dir);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+  for (const name of names.sort()) {
+    if (!name.endsWith(".md")) continue;
+    const parsed = await readMemoryFile(path.join(dir, name)).catch(() => null);
+    if (!parsed?.ok) continue;
+    const { memory } = parsed;
+    if (
+      memory.project === project &&
+      memory.body === body &&
+      haveSameTagSet(memory.tags, tags)
+    )
+      return memory as SavedMemory;
+  }
+  return undefined;
 }
 
 async function commitWrittenMemory(
