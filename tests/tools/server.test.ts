@@ -888,6 +888,31 @@ describe("Index and lock lifecycle", () => {
     expect(text).toContain('call get_project again with cursor "');
   }, 35_000);
 
+  it("search returns the passage of a long hit and ids return it whole", async () => {
+    const rpc = await server("workbench");
+    const long = `${"filler words here ".repeat(80)}the walrus key fact ${"more filler text ".repeat(80)}`;
+    const saved = success(
+      await rpc.call("save_memory", { project: "garden", content: long }),
+    );
+    const hit = success(
+      await rpc.call("search_memory", { query: "walrus" }),
+    ) as unknown as {
+      results: { id: string; content: string; excerpt_of?: number }[];
+    };
+    expect(hit.results[0]).toMatchObject({
+      id: saved.id,
+      excerpt_of: long.length,
+    });
+    expect(hit.results[0].content).toContain("the walrus key fact");
+    expect(hit.results[0].content.length).toBeLessThan(700);
+    const whole = success(
+      await rpc.call("search_memory", { ids: [saved.id] }),
+    ) as unknown as { results: { content: string; excerpt_of?: number }[] };
+    expect(whole.results).toEqual([expect.objectContaining({ content: long })]);
+    expect(whole.results[0].excerpt_of).toBeUndefined();
+    expectError(await rpc.call("search_memory", {}), "INVALID_INPUT");
+  }, 35_000);
+
   it("caps handoffs at 2,000 characters and marks long notes LONG", async () => {
     const rpc = await server("workbench");
     expectError(

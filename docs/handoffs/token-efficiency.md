@@ -10,12 +10,12 @@ Date: 2026-12-09   Role: Orchestrator   Model: Claude Opus 5.5   Branch: feat/to
 5. `tests/compat/token-budget.test.ts` with `gpt-tokenizer` (dev only): per surface budgets at +10%, busy startup at most 2,000 tokens per channel, quality gate on brief, next step and trust labels.
 6. `docs/channel-test.md`: a no code test of which channel each app shows its model.
 7. D-107, SPEC 7.3, CHANGELOG, both reviews saved.
+8. Follow up branch `feat/search-passages`: long search hits return a 600 character passage marked `excerpt_of`; `search_memory` takes `ids` to return chosen notes whole (permission checked). Done in the tool layer rather than FTS5 `snippet()`, so ranking and the index are untouched.
 
 ## Not done
 1. Run the channel test in each app (needs the owner's laptop).
 2. Trim per note metadata and the `writers` and `tags` arrays: waits on the channel test; touches the structured schema.
-3. Search passages with FTS5 `snippet()`.
-4. The server instructions are still repeated as the skill's first paragraph (a test keeps them identical).
+3. The server instructions are still repeated as the skill's first paragraph (a test keeps them identical).
 
 ## Tests run
 | Command | Result |

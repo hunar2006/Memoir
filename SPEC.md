@@ -244,7 +244,7 @@ Output:
 
 ### 7.2 search_memory
 
-Description: "Full text search over notes in the user's local memory store that this client may read. Results include each note's writer, project, date and safety status."
+Description: "Full text search over notes in the user's local memory store that this client may read. Results include each note's writer, project, date and safety status. Long notes return the passage around the match, marked excerpt_of; ids returns chosen notes whole."
 
 Input:
 
@@ -252,9 +252,9 @@ Input:
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["query"],
   "properties": {
     "query": {"type": "string", "minLength": 1, "maxLength": 500},
+    "ids": {"type": "array", "minItems": 1, "maxItems": 20, "uniqueItems": true, "items": {"type": "string", "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"}},
     "project": {"type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"},
     "tags": {"type": "array", "maxItems": 10, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"}},
     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
@@ -285,6 +285,8 @@ Output:
 ```
 
 Ranking and query handling: section 10.
+
+`query` or `ids` is required; without either the call returns `INVALID_INPUT`. With `ids`, the readable notes among them come back whole, in the order given, and unreadable or unknown ids are left out without saying which. With `query`, a result whose content is over 800 characters carries a 600 character passage around the first query term, cut on word boundaries with `…` where text was cut, and `excerpt_of` set to the full length, both in `structuredContent` and as an attribute in the text (D-107).
 
 ### 7.3 get_project
 

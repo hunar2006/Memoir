@@ -21,7 +21,7 @@ Memoir is an [MCP](https://modelcontextprotocol.io) server that each AI tool sta
 | Tool | What it does |
 |---|---|
 | `save_memory` | Saves a short note under a project, after the safety checks |
-| `search_memory` | Full text search over notes this tool may read |
+| `search_memory` | Full text search over notes this tool may read, or chosen notes by id |
 | `get_project` | Returns a project's brief, instructions and notes, newest first |
 | `list_memories` | Lists notes with a short preview, filtered by project, tags, writer or status |
 
