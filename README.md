@@ -2,7 +2,7 @@
 
 Stop in one AI tool and keep going in another. Ask Claude Code to save a handoff, then tell Cursor to continue: Memoir gives Cursor the handoff for the same git branch, plus the project rules and brief it may read. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app share one memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Status:** 0.2.3. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
+**Status:** 0.3.0. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
 
 ## What it does
 

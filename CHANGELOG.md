@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-09)
+
+Highlights: pick up work in another tool with `memoir continue` and `memoir handoff`, much better search, `memoir doctor` and `memoir timeline`, safe `memoir disconnect`, and a narrower session start that loads only your global rules. Upgrading rebuilds the index once on first start.
+
 - The session start hook now sends only your global rules, the ones you wrote or promoted. Project briefs, handoffs and tool suggestions load only when you ask for them (D-106).
 - Fixed a save retried while the search index was unusable writing a second copy and a second commit; it now returns `DUPLICATE`. A save that replaces notes is refused until the index is back, so a protected rule can't be replaced unchecked.
 - Your own briefs and rules can no longer be pushed out of project context by many newer tool written notes.
