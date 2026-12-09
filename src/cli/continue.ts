@@ -21,6 +21,7 @@ import {
 } from "../tools/handoff-format.js";
 import {
   displayHiddenCodePoints,
+  escapedDisplayLine,
   flattenDisplayLine,
   MEMORY_NOTICE,
 } from "../tools/render-memory.js";
@@ -365,14 +366,14 @@ export function formatContinueBriefing(
     lines.push(
       "",
       `Brief (${by(b.brief)}${b.brief.status === "flagged" ? ", flagged" : ""}):`,
-      `  ${flattenDisplayLine(b.brief.content)}`,
+      `  ${escapedDisplayLine(b.brief.content)}`,
     );
   if (b.recentDecisions.length)
     lines.push(
       "",
       "Recent decisions:",
       ...b.recentDecisions.map(
-        (d) => `  - ${flattenDisplayLine(d.content)} (${by(d)})`,
+        (d) => `  - ${escapedDisplayLine(d.content)} (${by(d)})`,
       ),
     );
   return capLines(lines, short ? CONTINUE_SHORT_LIMIT : CONTINUE_FULL_LIMIT);

@@ -26,7 +26,7 @@ import {
   trustedBrief,
   trustedInstructions,
 } from "../tools/trusted.js";
-import { flattenDisplayLine, MEMORY_NOTICE } from "../tools/render-memory.js";
+import { escapedDisplayLine, MEMORY_NOTICE } from "../tools/render-memory.js";
 
 export const CONTEXT_FULL_LIMIT = 12_000;
 export const CONTEXT_SHORT_LIMIT = 1_500;
@@ -140,7 +140,8 @@ export function loadProjectContext(
   };
 }
 
-const flat = (text: string) => flattenDisplayLine(text);
+// Stored text is escaped like a record body, so pasted context cannot fake a <memory> tag.
+const flat = (text: string) => escapedDisplayLine(text);
 
 function age(created: string, now: number): string {
   const days = Math.floor((now - Date.parse(created)) / 86_400_000);

@@ -1,4 +1,4 @@
-import { flattenDisplayLine } from "./render-memory.js";
+import { escapedDisplayLine } from "./render-memory.js";
 
 /** A handoff note's labeled sections; `structured` is false for freeform (v0.2.3) notes. */
 export interface StructuredHandoff {
@@ -149,7 +149,8 @@ export function formatStructuredHandoff(input: {
 
 /** An indented summary for a terminal or agent; hidden code points are shown escaped. */
 export function renderHandoffBriefing(parsed: StructuredHandoff): string {
-  const flat = flattenDisplayLine;
+  // Escaped like a record body: this text is read by agents and pasted into chats.
+  const flat = escapedDisplayLine;
   if (!parsed.structured)
     return parsed.raw
       .split(/\r?\n/u)
