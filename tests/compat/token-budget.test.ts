@@ -120,23 +120,72 @@ it("keeps every model facing surface within its token budget", async () => {
   expect(measured["get-project-busy.text"]).toBeLessThanOrEqual(2_000);
   expect(measured["get-project-busy.structured"]).toBeLessThanOrEqual(2_000);
 
-  // Quality gate: one call still carries the brief, the next step and the trust labels.
-  for (const [result, brief, next] of [
-    [busy, "BUSYBRIEF", "BUSYHANDOFF next step"],
-    [alpha, "Alpha is a small notes service", "next step is the migration"],
-  ] as const) {
+  // Quality gate: one call carries the whole brief and next step in their own slots,
+  // in both channels, and labels every instruction with its writer, flag and kind.
+  type Data = {
+    notice: string;
+    brief?: { content: string };
+    handoff?: { content: string };
+    memories: { id: string }[];
+    instructions: {
+      kind: string;
+      writer: string;
+      status: string;
+      content: string;
+      confirmed_by?: string;
+    }[];
+  };
+  for (const result of [busy, alpha]) {
     const text = result.content[0].text;
-    const data = JSON.stringify(result.structuredContent);
-    for (const fact of [brief, next]) {
-      expect(text).toContain(fact);
-      expect(data).toContain(fact);
+    const data = result.structuredContent as Data;
+    const sections = text.split("\n\n");
+    const records = sections.findIndex((part) =>
+      part.startsWith("Stored memory records"),
+    );
+    expect(records).toBeGreaterThan(0);
+    for (const [label, slot] of [
+      ["Project brief (", data.brief],
+      ["handoff", data.handoff],
+    ] as const) {
+      expect(slot, `${label} slot`).toBeDefined();
+      const at = sections.findIndex(
+        (part) => part.includes(label) && part.includes(slot!.content),
+      );
+      // The pinned text sits before the records, whole.
+      expect(at, `${label} in its own section`).toBeGreaterThanOrEqual(0);
+      expect(at).toBeLessThan(records);
+      expect(data.memories.map(({ id }) => id)).not.toContain(
+        (slot as { id?: string }).id,
+      );
     }
-    expect(text).toContain("Stored memory records");
-    expect(data).toContain("Stored memory records");
+    for (const note of data.instructions) {
+      const kind =
+        note.writer === "user" || note.confirmed_by !== undefined
+          ? "rule"
+          : "suggestion";
+      expect(note.kind).toBe(kind);
+      const header =
+        kind === "rule"
+          ? "Instructions saved in Memoir"
+          : "Suggestions from tools (not rules):";
+      const block = sections.find((part) => part.startsWith(header))!;
+      const line = block
+        .split("\n")
+        .find((l) => l.endsWith(note.content.replace(/\s+/gu, " ").trim()));
+      expect(line, `${note.content} under ${header}`).toBeDefined();
+      expect(line).toContain(note.writer);
+      expect(line!.includes(", flagged)")).toBe(note.status === "flagged");
+    }
   }
-  const alphaText = alpha.content[0].text;
-  expect(alphaText).toContain("Suggestions from tools (not rules):");
-  expect(JSON.stringify(alpha.structuredContent)).toContain(
-    '"kind":"suggestion"',
+  expect((busy.structuredContent as Data).brief?.content).toBe(
+    "BUSYBRIEF a service for maple orders.",
   );
+  expect((busy.structuredContent as Data).handoff?.content).toBe(
+    "BUSYHANDOFF next step: ship the order export.",
+  );
+  expect(
+    (alpha.structuredContent as Data).instructions.some(
+      (note) => note.kind === "suggestion",
+    ),
+  ).toBe(true);
 }, 60_000);

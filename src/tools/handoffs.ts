@@ -25,7 +25,8 @@ export function selectHandoff(
   for (;;) {
     const exact = page.items.find((note) => note.git_branch === branch);
     if (exact) return { handoff: exact, otherBranch: false };
-    if (!exactBranchOnly || page.nextCursor === null) break;
+    // Look past the first page so the current branch's handoff wins over a fallback.
+    if (branch === undefined || page.nextCursor === null) break;
     page = index.list({ ...filter, cursor: page.nextCursor });
   }
   if (exactBranchOnly) return { otherBranch: false };

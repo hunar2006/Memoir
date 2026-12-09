@@ -1662,6 +1662,10 @@ export class MemoryIndex {
         const params: SQLInputValue[] = [options.project];
         if (options.includeSuperseded !== true) clauses.push(NOT_SUPERSEDED);
         clauses.push(NOT_INSTRUCTION);
+        if (options.excludeIds?.length) {
+          clauses.push("m.id NOT IN (SELECT value FROM json_each(?))");
+          params.push(JSON.stringify(validateStringArray(options.excludeIds)));
+        }
         if (decodedCursor !== null) {
           clauses.push("(m.created < ? OR (m.created = ? AND m.id < ?))");
           params.push(
@@ -1684,9 +1688,22 @@ export class MemoryIndex {
         const rows = prepareCached(db, sql).all(
           ...params,
         ) as unknown as RawMemoryRow[];
-        const hasMore = rows.length > limit;
+        let hasMore = rows.length > limit;
         const pageRows = hasMore ? rows.slice(0, limit) : rows;
-        const memories = pageRows.map(mapRawRow);
+        let memories = pageRows.map(mapRawRow);
+        if (options.fit !== undefined) {
+          // Cut inside this snapshot so the cursor resumes exactly after the last kept row.
+          const fit = options.fit;
+          const kept: IndexedMemory[] = [];
+          for (const memory of memories) {
+            if (!fit(memory, kept.length)) break;
+            kept.push(memory);
+          }
+          if (kept.length < memories.length) {
+            memories = kept;
+            hasMore = true;
+          }
+        }
         const lastItem = memories[memories.length - 1];
         const nextCursor =
           hasMore && lastItem !== undefined

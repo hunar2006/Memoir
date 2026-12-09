@@ -35,9 +35,12 @@ A model can guess, so treat a NONE as a NONE only when the other lines agree.
 
 ## Results
 
+Run by Astra on Windows, 2026-12-09, headless, against a throwaway store. A second run with independent random markers in each channel agreed: Claude Code returned only the structured marker, Codex returned both. Cursor and Claude Desktop are not tested yet.
+
+
 | App | Version | Line 1 | Line 2 | Line 3 length | Sees |
 |---|---|---|---|---|---|
-| Claude Code | | | | | |
-| Codex | | | | | |
+| Claude Code | 2.1.340 (Opus 5.5) | NONE | 6 | 40 | structured only |
+| Codex CLI | 0.174.0 | 3 | 6 | 40 | both: reads cost double |
 | Cursor | | | | | |
 | Claude Desktop | | | | | |

@@ -40,6 +40,11 @@ export function displayHiddenCodePoints(text: string): string {
   return output;
 }
 
+/** One stored entry as one line, escaped like a record body so it cannot fake a <memory> tag. */
+export function escapedDisplayLine(text: string): string {
+  return escapeBody(flattenDisplayLine(text));
+}
+
 /** Render one logical entry as one line: every Unicode line break becomes a space. */
 export function flattenDisplayLine(text: string): string {
   return displayHiddenCodePoints(text)
@@ -78,7 +83,7 @@ function escapeBody(text: string): string {
     .replaceAll("<", "&lt;");
 }
 
-function renderMemory(record: RenderableMemory): string {
+export function renderMemory(record: RenderableMemory): string {
   const attributes = {
     id: record.id,
     project: record.project,

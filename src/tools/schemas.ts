@@ -251,7 +251,15 @@ const GET_PROJECT_OUTPUT_SCHEMA = {
       items: {
         type: "object" as const,
         additionalProperties: false,
-        required: ["id", "project", "content", "writer", "created", "status"],
+        required: [
+          "kind",
+          "id",
+          "project",
+          "content",
+          "writer",
+          "created",
+          "status",
+        ],
         properties: {
           kind: { enum: ["rule", "suggestion"] },
           id: { type: "string" },

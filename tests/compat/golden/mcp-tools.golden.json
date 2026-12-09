@@ -451,6 +451,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
+                      "kind",
                       "id",
                       "project",
                       "content",
