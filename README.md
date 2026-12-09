@@ -37,6 +37,19 @@ Memoir keeps two kinds of things apart. Memories are what happened (facts, decis
 
 In a code repo you don't need to name the project: Memoir works it out from the repo itself (its remote, or its path), so two unrelated repos with the same folder name never share a project and worktrees join their main repo (`memoir link <name>` picks a different name). Each project can have a brief, a short summary agents get first when they read it (`memoir brief`).
 
+### Switching tools in the middle of a task
+
+When you stop in one tool, leave a handoff; when you start in another, ask it to continue:
+
+```powershell
+memoir handoff "Finish the plot editor" --next "Wire the save button" --from-git
+memoir continue            # what the next tool needs: your rules, the branch's handoff, the brief, recent decisions
+```
+
+Or just tell the agent "leave a Memoir handoff" and, in the next tool, "continue from the last Memoir handoff". Handoffs are kept per git branch, so parallel branches in different tools never overwrite each other.
+
+### Tools that can't run Memoir
+
 Tools that can't run Memoir, such as ChatGPT and claude.ai in a browser, still share it by copy and paste:
 
 ```powershell
@@ -115,7 +128,7 @@ npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memo
 memoir setup
 ```
 
-`memoir setup` creates your store (a `Memoir` folder in your home directory, or `MEMOIR_HOME`), finds Claude Desktop, Claude Code, Cursor and Codex (the ChatGPT desktop app shares Codex's config), and adds Memoir to each one's config, backing up the old file first. Restart those tools and they share one memory. Run `memoir setup --dry-run` first to see what it would change. To update, run the same two commands again. `memoir status` shows what is in your store, and `memoir --help` lists every command.
+`memoir setup` creates your store (a `Memoir` folder in your home directory, or `MEMOIR_HOME`), finds Claude Desktop, Claude Code, Cursor and Codex (the ChatGPT desktop app shares Codex's config), and adds Memoir to each one's config, backing up the old file first. Restart those tools and they share one memory. Run `memoir setup --dry-run` first to see what it would change, and `memoir setup --verify` after to check that one tool can save a note and another can read it (in a throwaway store; yours is not touched). To update, run the same two commands again. `memoir disconnect` removes Memoir from every tool and keeps your notes. `memoir status` shows what is in your store, and `memoir --help` lists every command.
 
 [docs/setup](docs/setup/README.md) has the details: other tools, controlling access, uninstalling.
 
@@ -126,6 +139,8 @@ memoir ui
 ```
 
 Opens a page on your own machine where you can browse, search, edit and delete memories, manage each project's brief, notes and instructions, inspect the rare notes held from before D-84 or edited outside Memoir, see the history of changes, and see which tools have access. Nothing is sent anywhere; the page talks only to `127.0.0.1` and stops after 15 minutes without use. [docs/cli.md](docs/cli.md#ui) explains how it is locked down.
+
+Two read only commands help keep it tidy: `memoir timeline` lists what was saved, newest first, by project, branch, tool or date, and `memoir doctor` points out near duplicates, possible contradictions, notes that mention files no longer in the repo, and old handoffs. Neither changes anything.
 
 ## Coming next
 
