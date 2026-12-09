@@ -10,7 +10,7 @@ Highlights: pick up work in another tool with `memoir continue` and `memoir hand
 - Fixed `get_project` losing the project brief from its text when few notes were requested, and sending the handoff twice. The brief and handoff now have their own place in both forms of the reply.
 - Search returns long notes as the passage around the match, marked `excerpt_of`; pass `ids` to `search_memory` to get chosen notes whole.
 - Each instruction in `get_project` now says whether it is a `rule` or a `suggestion`.
-- Note text is no longer over escaped: only `&` and `<` become entities, so code in notes reads as written.
+- Note text is no longer over escaped: only `&` and `<` become entities, so code in notes reads as written. The same escaping now applies to the brief, handoff and rule lines in `get_project`, `memoir context` and `memoir continue`, so pasted context cannot fake a note.
 - Handoffs saved by tools are limited to 2,000 characters, and saves over 600 characters return a `LONG` warning.
 - The server instructions no longer claim nothing is read at session start.
 
