@@ -2,7 +2,7 @@
 
 Stop in one AI tool and keep going in another. Ask Claude Code to save a handoff, then tell Cursor to continue: Memoir gives Cursor the handoff for the same git branch, plus the project rules and brief it may read. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app share one memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Try Ask** with `memoir ui --demo`. Explore three fictional projects, check a flagged note and compare two decisions. The demo uses temporary files and separate settings. [Setup](#setup) covers installation.
+**Try Ask** with `memoir ui --demo`. Explore three fictional projects, check a flagged note and compare two decisions. The demo uses temporary files and separate settings. Ask arrives in 0.4.0, which is not released yet: the install command in [Setup](#setup) gets the latest release, which has everything else on this page. To try Ask now, clone the repo, run `pnpm install` and `pnpm build`, then `node dist/cli/main.js ui --demo`.
 
 ## What it does
 
