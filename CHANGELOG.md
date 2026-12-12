@@ -9,6 +9,10 @@
 - Ask uses local Ollama by default. You can opt into another provider in Settings. A question then sends matching previews and project information to that provider.
 - Mark a flagged version as fine without changing what tools see. Compare two similar notes and confirm a merge to keep both originals in history.
 - Review and Memories count current notes consistently. Activity describes new user saves. The project tool description names the brief and handoff.
+- Memories distinguishes your notes from tool saves. Quality catches opposing instructions such as "Always use a checklist" and "Never use a checklist".
+- Single note saves update the relevant index entry. Ordinary UI writes no longer require a full index rebuild.
+
+See [Ask and privacy](docs/ask.md), [the screen measurements](docs/ask-results/README.md) and [the five minute Windows check](docs/ask-windows-checklist.md).
 
 ## 0.3.0 (2026-12-09)
 

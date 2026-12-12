@@ -17,7 +17,7 @@ A local MCP server over stdio that lets a person's AI tools share one memory, sa
 7. Every save runs through safety checks with two outcomes: store, or store with a visible flag (D-84). Detected secrets are refused and never stored. Only a note edited outside Memoir can be held in the review folder.
 8. Importers for the user's own ChatGPT data export ZIP and pasted Claude memory text, through the same checks.
 9. Search results are marked as stored data with their writer.
-10. Local only. No remote mode, hosted service, embeddings, GUI or browser extension.
+10. The store and MCP server are local. The local UI starts on Ask (D-108 to D-112). Opening Ask and its shortcuts requires no model. Only a submitted question can reach a model provider. The default is local Ollama. A user may select a remote provider after seeing what will be shared. No hosted store or browser extension.
 
 ## 2. Architecture
 
@@ -625,7 +625,7 @@ Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABL
 
 1. Remote or HTTP transport, OAuth, hosted service, sync across devices (phase 7 later).
 2. Embeddings or vector search.
-3. GUI, web UI, browser extension.
+3. A hosted UI or browser extension. The local session UI is in scope under D-108.
 4. ChatGPT as a client.
 5. Palizade's ML scanner (phase 7 optional plugin), shell analysis, egress allowlist.
 6. Update and delete tools (users edit files by hand).

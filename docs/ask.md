@@ -27,7 +27,9 @@ Opening the page, using its built in shortcuts and reading a card make no provid
 
 For a remote model, open **Settings**, choose OpenUI Cloud, OpenRouter, OpenAI or a custom endpoint, enter the key if needed and save. A custom base address should include the API version, such as `https://example.com/v1`. Check the destination above the results before submitting. The [OpenUI model list](https://www.openui.com/cloud/gateway/models) describes available models. Check the provider's data policy before using private notes.
 
-The server sends the question, the screen definitions, up to 20 project names with counts, and up to 12 matching note ids with short previews. When a named project has no text match, the server can include recent notes in that project. Held notes are excluded. Stored text is identified as untrusted data. Screen references load the actual notes and counts from the local API. Model text is plain text. A draft has to be saved and changes require confirmation.
+The server sends the question, the screen definitions, up to 20 project names with counts, and up to 12 matching note ids with short previews. When a named project has no text match, the server can include recent notes in that project. Held notes are excluded. [OpenUI says free model requests may be used for training](https://www.openui.com/cloud/gateway/models). Try the fictional demo before sharing personal notes.
+
+Stored text is identified as untrusted data. Screen references load the actual notes and counts from the local API. Model text is plain text. A draft has to be saved and changes require confirmation.
 
 Keys are stored in a separate JSON file, unencrypted on disk. The server never returns a saved key to the browser. Switching to Ollama removes the remote key from the active settings. Protect access to your account and its backups.
 
