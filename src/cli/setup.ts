@@ -483,7 +483,7 @@ export async function verifyCrossToolRoundtrip(
   const rule = '    read: true\n    write: true\n    projects: ["*"]\n';
   const contexts: InstanceType<typeof ToolContext>[] = [];
   const open = (client: string) => {
-    // ponytail: process-wide env swap; the tool layer reads MEMOIR_CLIENT from process.env.
+    // The tool layer reads MEMOIR_CLIENT from process.env, so each simulated client sets it before opening; the original value is restored after.
     process.env.MEMOIR_CLIENT = client;
     const context = new ToolContext(
       root,

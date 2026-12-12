@@ -292,6 +292,20 @@
         });
   }
 
+  function localTime(iso) {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? iso
+      : date.toLocaleTimeString(undefined, { timeStyle: "short" });
+  }
+
+  function localDay(iso) {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? iso.slice(0, 10)
+      : date.toLocaleDateString(undefined, { dateStyle: "medium" });
+  }
+
   function isNarrow() {
     return typeof window.matchMedia === "function"
       ? window.matchMedia(NARROW).matches
@@ -1685,7 +1699,10 @@
       );
     } else if (memories.items.length === 0) {
       body = filtered
-        ? emptyState("No matches", "No memories match these filters.")
+        ? emptyState(
+            "No matches",
+            "Try fewer words, another project, or clear the filters.",
+          )
         : h(
             "section",
             { class: "empty" },
@@ -1695,7 +1712,7 @@
               null,
               "Run ",
               h("code", null, "memoir setup"),
-              " to connect your AI tools. They save notes here as you work.",
+              " to connect your AI tools, then ask one to save a note to Memoir, for example: \u201cSave to Memoir: we deploy from main.\u201d",
             ),
           );
     } else {
@@ -2239,7 +2256,7 @@
       h(
         "div",
         { class: "row-meta" },
-        h("span", { class: "when" }, e.created.slice(11, 16)),
+        h("span", { class: "when" }, localTime(e.created)),
         h("bdi", { class: "proj" }, `[${e.project}]`),
         e.git_branch
           ? h("bdi", { class: "chip tl-branch" }, `(${e.git_branch})`)
@@ -2257,7 +2274,8 @@
   function timelineDays(entries) {
     const days = [];
     for (const e of entries) {
-      const day = e.created.slice(0, 10);
+      // Group by the local calendar day, like every other view.
+      const day = localDay(e.created);
       if (days.at(-1)?.day !== day) days.push({ day, entries: [] });
       days.at(-1).entries.push(e);
     }
@@ -2517,7 +2535,7 @@
         },
       },
       icon("file-cog"),
-      "Open permissions.yaml",
+      "Show permissions file location",
     );
     const rows = t.rows.map((r) =>
       h(
@@ -2570,9 +2588,9 @@
               null,
               [
                 "Tool",
-                "Config on this machine",
-                "Read",
-                "Write",
+                "Set up on this computer",
+                "Allowed to read",
+                "Allowed to write",
                 "Projects",
               ].map((label) => h("th", { scope: "col" }, label)),
             ),
@@ -2580,6 +2598,13 @@
           h("tbody", null, rows),
         ),
       ),
+      lastOverview?.demo
+        ? h(
+            "p",
+            { class: "muted" },
+            "These are example permissions for the demo, not the apps installed on your computer.",
+          )
+        : null,
       h("div", { class: "tools-actions" }, open),
       pathBox,
     );

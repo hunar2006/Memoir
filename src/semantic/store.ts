@@ -114,7 +114,7 @@ async function openEmbeddings(store: string): Promise<DatabaseSync> {
 
 /** Every indexed note the filter allows, paged through list(). */
 function listAll(index: MemoryIndex, filter: MemoryFilter): IndexedMemory[] {
-  // ponytail: loads the whole scope into memory; page vectors if stores pass ~100k notes.
+  // shortcut: loads the whole scope into memory; page vectors if stores pass ~100k notes.
   const all: IndexedMemory[] = [];
   let cursor: string | undefined;
   do {
