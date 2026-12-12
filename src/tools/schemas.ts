@@ -22,7 +22,7 @@ const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   search_memory:
     "Full text search over notes in the user's local memory store that this client may read. Results include each note's writer, project, date and safety status. Long notes return the passage around the match, marked excerpt_of; ids returns chosen notes whole.",
   get_project:
-    "Returns the notes stored under one project in the user's local memory store, newest first, with counts of notes by status.",
+    "Returns a project’s brief, branch handoff, instructions, recent notes and counts by status.",
   list_memories:
     "Lists notes in the user's local memory store that this client may read, with metadata and a short preview, filtered by project, tags, writer or status.",
 };

@@ -334,7 +334,7 @@
       },
       {
         "name": "get_project",
-        "description": "Returns the notes stored under one project in the user's local memory store, newest first, with counts of notes by status.",
+        "description": "Returns a project’s brief, branch handoff, instructions, recent notes and counts by status.",
         "inputSchema": {
           "type": "object",
           "additionalProperties": false,
