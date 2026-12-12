@@ -7,7 +7,7 @@ import {
   LATEST_PROTOCOL_VERSION as SDK_LATEST_PROTOCOL_VERSION,
   SUPPORTED_PROTOCOL_VERSIONS as SDK_SUPPORTED_PROTOCOL_VERSIONS,
 } from "@modelcontextprotocol/sdk/types.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LATEST_PROTOCOL_VERSION,
   startFastStdio,
@@ -44,6 +44,33 @@ afterEach(async () => {
   });
 });
 
+// This corpus checks exact wire parity. A fixed delay between requests lets a
+// later ping overtake a database read on a busy machine. Synchronize on replies
+// here. The separate gated save test exercises concurrent requests.
+async function sendCorpus(
+  stdin: PassThrough,
+  lines: readonly string[],
+  read: () => string,
+) {
+  for (const line of lines) {
+    stdin.write(`${line}\n`);
+    let id;
+    try {
+      id = JSON.parse(line).id;
+    } catch {
+      continue;
+    }
+    if (id == null) continue;
+    await vi.waitFor(
+      () => {
+        const replies = read().split("\n").slice(0, -1);
+        expect(replies.some((reply) => JSON.parse(reply).id === id)).toBe(true);
+      },
+      { timeout: 4000, interval: 10 },
+    );
+  }
+}
+
 async function runCorpusOnSdk(lines: readonly string[]): Promise<{
   messages: unknown[];
   stderr: string;
@@ -64,11 +91,7 @@ async function runCorpusOnSdk(lines: readonly string[]): Promise<{
 
   const transport = new StdioServerTransport(stdin, stdout);
   await server.connect(transport);
-  for (const line of lines) {
-    stdin.write(`${line}\n`);
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  await new Promise((r) => setTimeout(r, 150));
+  await sendCorpus(stdin, lines, () => outBuf);
   stdin.end();
   await server.close();
   await ctx.close();
@@ -109,11 +132,7 @@ async function runCorpusOnFastShim(lines: readonly string[]): Promise<{
     createSdkServer: async () => createMemoirServer(ctx),
   });
 
-  for (const line of lines) {
-    stdin.write(`${line}\n`);
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  await new Promise((r) => setTimeout(r, 150));
+  await sendCorpus(stdin, lines, () => outBuf);
   stdin.end();
   await handle.done;
   await ctx.close();
@@ -221,7 +240,9 @@ describe("Fast zero-dep MCP stdio shim (D-91)", () => {
     stdin.write(
       `${JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "slow_save", arguments: {} } })}\n`,
     );
-    stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 11, method: "ping" })}\n`);
+    stdin.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 11, method: "ping" })}\n`,
+    );
     await new Promise((r) => setTimeout(r, 30));
     expect(received.map((m) => m.id)).toEqual([11]);
 
@@ -254,8 +275,8 @@ describe("Fast zero-dep MCP stdio shim (D-91)", () => {
     expect(seenText).toBe("日本語 🚀 café");
     // id 12 was cancelled and must not appear in replies; ids 11, 13, 10 do.
     expect(received.some((m) => m.id === 12)).toBe(false);
-    expect(received.map((m) => m.id).sort((a, b) => Number(a) - Number(b))).toEqual([
-      10, 11, 13,
-    ]);
+    expect(
+      received.map((m) => m.id).sort((a, b) => Number(a) - Number(b)),
+    ).toEqual([10, 11, 13]);
   });
 });
