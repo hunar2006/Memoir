@@ -262,7 +262,7 @@ export async function startUiServer(
   const routes: Readonly<Record<string, (body: Body) => Promise<unknown>>> = {
     "/api/overview": async () => ({
       ...(await readStoreStatus(store, git, true)),
-      demo: options.demo === true,
+      ...(options.demo ? { demo: true } : {}),
     }),
     "/api/ask/visit": () => (lastVisit ??= visit(store)),
     "/api/ask/settings": () => ask.settings(),

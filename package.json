@@ -42,12 +42,13 @@
   },
   "packageManager": "pnpm@11.7.0",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && pnpm build:ask",
+    "build": "node scripts/build.mjs",
     "build:ask": "node scripts/build-ask.mjs",
-    "typecheck": "tsc --noEmit && tsc -p ask/tsconfig.json",
+    "typecheck": "node scripts/build.mjs --check",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "test": "pnpm build:ask && vitest run",
+    "pretest": "node scripts/build-ask.mjs",
+    "test": "vitest run",
     "check:rules": "node scripts/check-agent-rules.mjs",
     "prepack": "pnpm build"
   },
