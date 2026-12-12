@@ -18,7 +18,7 @@ None assigned to the reviewer.
 None.
 
 ## Risks
-Reconciliation after an offline rebuild still needs explicit recovery coverage.
+An offline rebuild cannot verify review markers. Commit f0102ca added recovery tests for both a genuine dismissal and a forged marker on an untracked file. Both passed. Neon approved the recovery code, Stop fix and sequential protocol test at b5e209a.
 
 ## Next step
-Review the recovery changes, then verify the final checks.
+Verify all four hosted test jobs and the rules check on the PR.

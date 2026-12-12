@@ -16,7 +16,12 @@ The Head's Application track brief is implemented together on `feat/ask`. Change
 | ASK-02 | Providers and retrieval | Neon | Bounded synthetic retrieval, settings isolation and streaming tests pass | in review |
 | ASK-03 | React components | Neon | Reference screens render under the existing CSP with keyboard interaction | in review |
 | ASK-04 | Temporary demo | SWE and Orchestrator | Three fictional projects and no use of the real store | in review |
-| ASK-05 | Integration, user actions and release checks | Orchestrator | Local and cloud measurements, screenshots, safety reviews and green CI | in progress |
+| ASK-05 | Integration, user actions and release checks | Orchestrator | Local and cloud measurements, screenshots, safety reviews and green CI | in review |
+| ASK-06 | D-51 review | Neon | Independent review of provenance, dismissals, recovery and writes | done |
+| ASK-07 | Browser checks | Antigravity Neon | Six views captured under the production CSP and Stop regression verified | done |
+| ASK-08 | Security review | Opus 5.5 | Whole path checked and blocking fixes approved | done |
+
+The live OpenUI Cloud evaluation is waiting for an inference key. See the [integration handoff](docs/handoffs/ASK-05.md) for the remaining release checks.
 
 ## Phase 0: Setup
 

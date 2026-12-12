@@ -18,7 +18,7 @@ None assigned to the reviewer.
 None.
 
 ## Risks
-Opus identified two recovery cases after indexing without Git. Untracked review markers must be adopted, and previously committed dismissals need fresh verification on retry.
+Opus identified two recovery cases after indexing without Git. Commit f0102ca sends untracked review markers through external adoption and verifies previously committed dismissals again on retry. Both regression tests passed. Neon approved the changes at b5e209a.
 
 ## Next step
 Track the recovery checks and CI results in the integration handoff.
