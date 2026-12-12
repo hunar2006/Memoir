@@ -89,14 +89,15 @@ export async function listProjectPage(
           writers: summary?.writers ?? [],
           lastWrite: newest?.created ?? null,
           brief: brief?.content ?? null,
-          briefFlagged: brief?.status === "flagged",
+          briefFlagged:
+            brief?.status === "flagged" && !index.uiReviewed(brief.id),
           // D-84: flagged instructions still apply; the UI marks them for the user to check.
           instructions: trustedInstructions(index, project, false).map(
             (note) => ({
               id: note.id,
               text: note.content,
               writer: note.writer,
-              flagged: note.status === "flagged",
+              flagged: note.status === "flagged" && !index.uiReviewed(note.id),
               confirmed: isUserConfirmedInstruction(note),
               bodySha256: sha256Text(note.content),
             }),

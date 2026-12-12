@@ -18,6 +18,7 @@ import {
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { scoreMemory } from "../safety/pipeline.js";
 import { isValidId, reviewDir, type MemoryFile } from "../store/index.js";
+import { reviewDigest } from "../store/reviewed.js";
 import {
   readHeldNote,
   readStoredNote,
@@ -53,6 +54,7 @@ export interface NoteSummary {
 }
 
 export interface NoteDetail extends Omit<NoteSummary, "firstLine" | "reason"> {
+  readonly reviewHash?: string;
   readonly git_branch?: string;
   readonly tags: readonly string[];
   readonly why: readonly {
@@ -98,16 +100,16 @@ function summary(memory: MemoryFile): NoteSummary {
   };
 }
 
-function indexedSummary(record: IndexedMemory): NoteSummary {
+function indexedSummary(record: IndexedMemory, reviewed: boolean): NoteSummary {
   return {
     id: record.id,
     project: record.project,
     writer: record.writer,
     created: record.created,
-    status: record.reviewed ? "active" : record.status,
-    labels: record.reviewed ? [] : record.flags,
+    status: reviewed ? "active" : record.status,
+    labels: reviewed ? [] : record.flags,
     firstLine: firstLine(record.content),
-    reason: record.reviewed ? null : rowReason(record.flags),
+    reason: reviewed ? null : rowReason(record.flags),
   };
 }
 
@@ -293,7 +295,12 @@ export async function listMemories(
           ...(query.cursor ? { cursor: query.cursor } : {}),
         });
     return {
-      items: result.items.map(indexedSummary),
+      items: result.items.map((record) =>
+        indexedSummary(
+          record,
+          record.status === "flagged" && index.uiReviewed(record.id),
+        ),
+      ),
       nextCursor: result.nextCursor,
       projects,
       writers: [...writers].sort(),
@@ -334,17 +341,28 @@ export async function memoryDetail(
   id: string,
 ): Promise<NoteDetail> {
   const note = await readStoredNote(store, id);
-  const { value } = await withIndex(store, (index) =>
-    findIndexed(index, note.memory.project, id),
-  );
+  const { value } = await withIndex(store, (index) => {
+    const record = findIndexed(index, note.memory.project, id);
+    return record
+      ? {
+          ...record,
+          reviewed: record.status === "flagged" && index.uiReviewed(id),
+        }
+      : null;
+  });
   const shown = detail(
     note,
     value?.flags ?? note.memory.flags ?? [],
     value ? modelView(value) : null,
   );
-  return value?.reviewed && value.content === note.memory.body
+  const reviewHash = reviewDigest(note.memory);
+  return value?.reviewed &&
+    value.content === note.memory.body &&
+    note.memory.reviewed_sha256 === reviewHash
     ? { ...shown, status: "active", labels: [], why: [] }
-    : shown;
+    : note.memory.status === "flagged"
+      ? { ...shown, reviewHash }
+      : shown;
 }
 
 export async function decisionHistory(
@@ -362,12 +380,13 @@ export async function decisionHistory(
         limit: 100,
       })
       .items.map(
-        ({ id, project, writer, created, content, superseded_by }) => ({
+        ({ id, project, writer, created, content, status, superseded_by }) => ({
           id,
           project,
           writer,
           created,
           content,
+          flagged: status === "flagged" && !index.uiReviewed(id),
           supersededBy: superseded_by,
         }),
       ),

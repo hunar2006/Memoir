@@ -336,7 +336,8 @@ export function checkMemoryCandidate(
       hash: candidate.hash,
       bodyHash: sha256Text(memory.body),
       extra: JSON.stringify({
-        ...(memory.reviewed_sha256 &&
+        ...(status === "flagged" &&
+        memory.reviewed_sha256 &&
         memory.reviewed_sha256 === reviewDigest(memory) &&
         scored.labels.every((label) => memory.flags?.includes(label))
           ? { reviewed: true }
@@ -692,7 +693,13 @@ export async function scanStoreForIndex(
           : Boolean(existingByPath && existing?.hash !== candidate.hash);
         let record: ScannedMemoryRecord | MemorySkip = checked.record;
         if (external) {
-          record = { ...record, writer: "external" };
+          const extra = JSON.parse(record.extra);
+          delete extra.reviewed;
+          record = {
+            ...record,
+            writer: "external",
+            extra: JSON.stringify(extra),
+          };
           if (assertWriteLock) {
             const adopted = await adoptCandidate(
               candidate,

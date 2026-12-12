@@ -10,7 +10,9 @@ import { sha256Text } from "../index/hash.js";
 import { openIndex } from "../index/index.js";
 import { reviewDigest } from "./reviewed.js";
 import { approvalsFilePath, recordApproval } from "./approvals.js";
-import { readMemoryFile, writeMemoryFile } from "./files.js";
+import { readMemoryFile, writeFileAtomic, writeMemoryFile } from "./files.js";
+import { scoreMemory } from "../safety/pipeline.js";
+import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { parseMemory } from "./format.js";
 import { isValidId } from "./id.js";
 import {
@@ -202,7 +204,7 @@ export async function markFine(
   storePath: string,
   id: string,
   expected: string,
-  options?: UserActionOptions,
+  options?: UserActionOptions & { reviewHash?: string },
 ): Promise<UserActionResult> {
   assertId(id);
   const git = gitFor(options);
@@ -215,10 +217,31 @@ export async function markFine(
         "INVALID_RECORD",
         "Only a flagged note can be marked as fine.",
       );
-    const reviewed_sha256 = reviewDigest(memory);
+    if (
+      options?.reviewHash !== undefined &&
+      options.reviewHash !== reviewDigest(memory)
+    )
+      throw new UserActionError("BODY_CHANGED", "The warning changed.");
+    const scored = scoreMemory({
+      content: memory.body,
+      tags: memory.tags,
+      profile: PACKAGE_SAFETY_CONFIG.profile,
+    });
+    if (scored.score === null)
+      throw new UserActionError(
+        "REFUSED",
+        "The note did not pass the safety check.",
+      );
+    const refreshed = {
+      ...memory,
+      flags: [...new Set([...(memory.flags ?? []), ...scored.labels])],
+    };
+    const reviewed_sha256 = reviewDigest(refreshed);
+    if (memory.reviewed_sha256 === reviewed_sha256)
+      return { id, project: memory.project, commit: null, indexStale: false };
     const before = await fs.readFile(note.filePath);
     await lock.assertHeld();
-    await writeMemoryFile(storePath, { ...memory, reviewed_sha256 });
+    await writeMemoryFile(storePath, { ...refreshed, reviewed_sha256 });
     let result;
     try {
       result = await git.commitSave(storePath, {
@@ -237,7 +260,15 @@ export async function markFine(
           "The warning was kept.",
         );
     } catch (error) {
-      await fs.writeFile(note.filePath, before);
+      if (
+        result?.status === "failed" &&
+        result.error.reason === GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE
+      )
+        throw new UserActionError(
+          "HISTORY_UNCERTAIN",
+          "Check Git history before retrying.",
+        );
+      await writeFileAtomic(note.filePath, before, { replacing: true });
       throw error;
     }
     const indexStale = await updateIndex(storePath, git, () =>

@@ -23,7 +23,6 @@ export interface IndexedMemory {
   git_commit?: string;
   confirmed_by?: string;
   confirmed_at?: string;
-  reviewed?: boolean;
 }
 
 export interface IndexMeta {

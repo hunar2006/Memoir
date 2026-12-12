@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import type { StoreGit } from "../git/index.js";
+import { GIT_FAILURE_REASONS, type StoreGit } from "../git/index.js";
 import { openIndex, rebuildIndex } from "../index/index.js";
 import { readStoredNote, UserActionError } from "../store/user-actions.js";
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
@@ -137,21 +137,33 @@ export async function runImport(options: ImportRunOptions) {
   return withWriteLock(
     store,
     async (lock) => {
-      for (const expected of options.expectedNotes ?? []) {
-        const note = await readStoredNote(store, expected.id);
-        if (
-          note.memory.project !== project ||
-          note.bodySha256 !== expected.bodySha256
-        )
-          throw new UserActionError(
-            "BODY_CHANGED",
-            "The note changed. Try again.",
-          );
-      }
-      const index = await openIndex(store, { logger: () => {} });
-      const written: string[] = [];
-      const saved: MemoryFile[] = [];
+      const index = await openIndex(store, {
+        logger: () => {},
+        git: options.git,
+        assertWriteLock: () => lock.assertHeld(),
+      });
       try {
+        for (const expected of options.expectedNotes ?? []) {
+          const note = await readStoredNote(store, expected.id);
+          const row = index.getById(expected.id);
+          if (
+            !row ||
+            row.project !== project ||
+            row.superseded_by !== undefined ||
+            (options.expectedNotes?.length === 2 &&
+              note.memory.tags.some((t) =>
+                ["brief", "instruction", "handoff"].includes(t),
+              )) ||
+            note.memory.project !== project ||
+            note.bodySha256 !== expected.bodySha256
+          )
+            throw new UserActionError(
+              "BODY_CHANGED",
+              "The note changed. Try again.",
+            );
+        }
+        const written: string[] = [];
+        const saved: MemoryFile[] = [];
         try {
           for (const p of planned) {
             if (p.tier === "refused" || p.tier === "duplicate") {
@@ -161,7 +173,14 @@ export async function runImport(options: ImportRunOptions) {
             // D-40: the user can read every project, so exact duplicates are skipped.
             const tags = [...(p.item.tags ?? [])];
             const key = `${p.body}\u0000${tags.join(",")}`;
-            if (seen.has(key) || index.findDuplicate(project, p.body, tags)) {
+            const replacing =
+              importer === "user" &&
+              options.expectedNotes?.length &&
+              p.item.supersedes?.length;
+            if (
+              seen.has(key) ||
+              (!replacing && index.findDuplicate(project, p.body, tags))
+            ) {
               counts.duplicate += 1;
               continue;
             }
@@ -194,31 +213,46 @@ export async function runImport(options: ImportRunOptions) {
         if (written.length === 0) return finish("");
 
         const tags = saved[0]!.tags;
-        const committed = await options.git.commitImport(store, {
-          ...(importer === "user" && saved.length === 1
-            ? {
-                userKind: tags.includes("instruction")
-                  ? "rule"
-                  : tags.includes("brief")
-                    ? "brief"
-                    : tags.includes("handoff")
-                      ? "handoff"
-                      : "note",
-              }
-            : {}),
-          filePaths: written,
-          importerId: importer,
-          project,
-          counts: {
-            active: counts.active,
-            flagged: counts.flagged,
-            review: counts.review,
-            refused: counts.refused,
-          },
-          beforeCommit: () => lock.assertHeld(),
-        });
+        const commit = () =>
+          options.git.commitImport(store, {
+            ...(importer === "user" && saved.length === 1
+              ? {
+                  userKind: tags.includes("instruction")
+                    ? "rule"
+                    : tags.includes("brief")
+                      ? "brief"
+                      : tags.includes("handoff")
+                        ? "handoff"
+                        : "note",
+                }
+              : {}),
+            filePaths: written,
+            importerId: importer,
+            project,
+            counts: {
+              active: counts.active,
+              flagged: counts.flagged,
+              review: counts.review,
+              refused: counts.refused,
+            },
+            beforeCommit: () => lock.assertHeld(),
+          });
+        let committed;
+        try {
+          committed = await commit();
+        } catch (error) {
+          await Promise.all(written.map((f) => fs.rm(f, { force: true })));
+          throw error;
+        }
         // SPEC 11.10: a failed import commit removes every file it wrote.
         if (committed.status === "failed") {
+          if (
+            committed.error.reason === GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE
+          )
+            throw new ImportError(
+              "HISTORY_UNCERTAIN",
+              "Check Git history before retrying.",
+            );
           await Promise.all(written.map((f) => fs.rm(f, { force: true })));
           throw new ImportError(
             "GIT_FAILED",
@@ -227,7 +261,15 @@ export async function runImport(options: ImportRunOptions) {
         }
         if (importer === "user" && saved.length === 1) {
           await lock.assertHeld();
-          await index.addMemory(project, saved[0]!.id);
+          try {
+            await index.addMemory(project, saved[0]!.id);
+          } catch {
+            index.close();
+            await rebuildIndex(store, {
+              git: options.git,
+              assertWriteLock: () => lock.assertHeld(),
+            });
+          }
         } else {
           index.close();
           await rebuildIndex(store, {

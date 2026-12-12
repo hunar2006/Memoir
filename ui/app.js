@@ -350,6 +350,8 @@
     NOT_IN_HISTORY:
       "This note is not in git history yet, so git could not restore it. Nothing was removed.",
     GIT_FAILED: "The commit failed, so nothing changed.",
+    HISTORY_UNCERTAIN:
+      "Check Git history before trying again. The change may already be saved.",
     LOCK_TIMEOUT: "Another Memoir process is writing. Try again in a moment.",
     INVALID_RECORD:
       "This file is not a valid note. Fix or remove it in a text editor.",
@@ -651,6 +653,7 @@
     const payload = note
       ? { id: note.id, bodySha256: note.bodySha256 }
       : { project };
+    if (kind === "fine") payload.reviewHash = note.reviewHash;
     const preview = h("div");
     const body = (d) => d.body.map((part) => part.text).join("");
     const editor = proposed || kind === "merge" || kind === "edit";

@@ -3179,7 +3179,9 @@ export class StoreGit {
 
     const probeState = await this.probeOrFail();
     if (probeState.state === "unavailable") {
-      return this.handleSaveUnavailable();
+      return input.markFine
+        ? { status: "unavailable" }
+        : this.handleSaveUnavailable();
     }
     if (probeState.state === "failed") {
       return { status: "failed", error: probeState.error };

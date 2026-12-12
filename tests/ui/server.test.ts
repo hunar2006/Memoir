@@ -183,6 +183,87 @@ afterEach(async () => {
 });
 
 describe("memoir ui server: every request", () => {
+  it("keeps Ask assets local and all Ask routes behind the same session", async () => {
+    for (const path of ["/ask.js", "/ask.css"]) {
+      const result = await send({ path });
+      expect(result.status).toBe(200);
+      expect(result.headers["content-security-policy"]).toBe(CSP);
+    }
+    expect((await send({ path: "/ask-prompt.txt" })).status).toBe(404);
+    for (const route of [
+      "/api/ask",
+      "/api/ask/configure",
+      "/api/ask/settings",
+      "/api/ask/visit",
+      "/api/merge",
+      "/api/fine",
+    ]) {
+      expect(
+        (await api(route, {}, { "x-memoir-session": undefined })).status,
+      ).toBe(401);
+      expect(
+        (await api(route, {}, { origin: "https://outside.invalid" })).status,
+      ).toBe(403);
+      expect((await api(route, {}, { host: "localhost" })).status).toBe(403);
+      expect((await send({ path: route })).status).toBe(405);
+    }
+  });
+
+  it("binds the visible provider to the request and streams through the guarded route", async () => {
+    server.close();
+    await server.closed;
+    const providerFetch = vi.fn(
+      async () =>
+        new Response(
+          'data: {"choices":[{"delta":{"content":"root = Screen()"}}]}\n\ndata: [DONE]\n\n',
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    );
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-ask-config-"));
+    try {
+      server = await startUiServer({
+        store,
+        askConfigPath: path.join(root, "config", "ask.json"),
+        providerFetch,
+      });
+      session = String(
+        json(
+          await api("/api/session", {
+            token: new URL(server.url).hash.slice(3),
+          }),
+        ).session,
+      );
+      const before = json(await api("/api/ask/settings"));
+      const key = generateId();
+      const settings = await api("/api/ask/configure", {
+        provider: "openui",
+        apiKey: key,
+      });
+      expect(settings.status).toBe(200);
+      expect(settings.body).not.toContain(key);
+      expect(
+        (
+          await api("/api/ask", {
+            question: "My projects",
+            revision: before.revision,
+          })
+        ).status,
+      ).toBe(409);
+      expect(providerFetch).not.toHaveBeenCalled();
+      const result = await api("/api/ask", {
+        question: "My projects",
+        revision: json(settings).revision,
+      });
+      expect(result.status).toBe(200);
+      expect(result.headers["transfer-encoding"]).toBe("chunked");
+      expect(result.headers["content-security-policy"]).toBe(CSP);
+      expect(result.body).toBe("root = Screen()");
+      expect(providerFetch).toHaveBeenCalledOnce();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("listens on 127.0.0.1 with a 256 bit one-time token in the fragment", () => {
     const url = new URL(server.url);
     expect(url.hostname).toBe("127.0.0.1");

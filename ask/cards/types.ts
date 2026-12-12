@@ -130,6 +130,7 @@ export interface ProjectContextResponse {
 }
 
 export interface DecisionItem {
+  readonly flagged: boolean;
   readonly id: string;
   readonly project: string;
   readonly writer: string;

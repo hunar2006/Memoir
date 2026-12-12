@@ -110,6 +110,8 @@ const STATUS_FOR_CODE: Readonly<Record<string, number>> = {
   ALREADY_EXISTS: 409,
   NOT_IN_HISTORY: 409,
   GIT_UNAVAILABLE: 409,
+  GIT_FAILED: 500,
+  HISTORY_UNCERTAIN: 500,
   INVALID_RECORD: 422,
   LOCK_TIMEOUT: 503,
 };
@@ -421,7 +423,7 @@ export async function startUiServer(
         store,
         required(b, "id", isValidId),
         required(b, "bodySha256", (s) => HASH.test(s)),
-        { git },
+        { git, reviewHash: required(b, "reviewHash", (s) => HASH.test(s)) },
       ),
     "/api/merge": (b) =>
       mergeNotes(

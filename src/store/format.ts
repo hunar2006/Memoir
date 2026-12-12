@@ -759,6 +759,16 @@ export function adoptMemoryFrontmatter(
 
   const pairs = indexTopLevelPairs(doc);
   const edits: { start: number; end: number; replacement: string }[] = [];
+  // A dismissal belongs to a user action. Never adopt it from an outside edit.
+  const marker = pairs.get("reviewed_sha256")?.value;
+  if (marker !== undefined) {
+    if (!isScalar(marker) || !marker.range) return null;
+    edits.push({
+      start: marker.range[0],
+      end: marker.range[1],
+      replacement: "null",
+    });
+  }
   for (const [field, replacement] of [
     ["writer", "external"],
     ["status", status],

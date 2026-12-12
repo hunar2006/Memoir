@@ -261,9 +261,12 @@ export function DecisionTimeline({ project, since }: DecisionTimelineProps) {
                           {formatTimeShort(item.created)}
                         </span>
                         <WriterBadge writer={item.writer} />
+                        {item.flagged && (
+                          <StatusBadge kind="flag" label="Flagged" />
+                        )}
                         {superseded ? (
                           <StatusBadge kind="off" label="Superseded" />
-                        ) : (
+                        ) : item.flagged ? null : (
                           <StatusBadge kind="on" label="Active" />
                         )}
                         <button
