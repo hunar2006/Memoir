@@ -300,7 +300,7 @@ export async function activity(
         ...(page.offset ? [`--skip=${page.offset}`] : []),
         "-n",
         String(count),
-        "--format=%an%x1f%aI%x1f%s",
+        "--format=%an%x1f%aI%x1f%s%x1f%(trailers:key=Memoir-Kind,valueonly,separator=%x2C)",
       ],
       { timeout: 5000, windowsHide: true, maxBuffer: 1 << 20 },
     );
@@ -308,13 +308,23 @@ export async function activity(
       .split("\n")
       .filter(Boolean)
       .map((line) => {
-        const [writer = "", when = "", what = ""] = line.split("\x1f");
+        const [writer = "", when = "", what = "", kind = ""] =
+          line.split("\x1f");
+        const type = ["note", "brief", "rule", "handoff"].includes(kind)
+          ? kind
+          : "note";
         return {
           writer,
           when,
           what: what
-            .replace(/^import\(user\): 1 memories to /u, "Added a note to ")
-            .replace(/^save\(user\): added /u, "Added "),
+            .replace(
+              /^import\(user\): 1 memories to /u,
+              "Added a " + type + " to ",
+            )
+            .replace(
+              /^(import\([^)]+\)|catchup\([^)]+\)): 1 memories /u,
+              "$1: 1 memory ",
+            ),
         };
       });
   } catch {

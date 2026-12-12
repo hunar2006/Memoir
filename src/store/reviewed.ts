@@ -16,6 +16,8 @@ export function reviewDigest(note: MemoryFile): string {
         note.git_branch,
         note.git_commit,
         note.supersedes,
+        note.confirmed_by,
+        note.confirmed_at,
       ]),
     )
     .digest("hex");

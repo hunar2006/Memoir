@@ -11,7 +11,7 @@ import { openIndex } from "../index/index.js";
 import { reviewDigest } from "./reviewed.js";
 import { approvalsFilePath, recordApproval } from "./approvals.js";
 import { readMemoryFile, writeFileAtomic, writeMemoryFile } from "./files.js";
-import { scoreMemory } from "../safety/pipeline.js";
+import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { parseMemory } from "./format.js";
 import { isValidId } from "./id.js";
@@ -199,49 +199,70 @@ async function updateIndex(
   }
 }
 
+/** Use the same evidence for the warning the user sees and the version they confirm. */
+export function reviewVersion(memory: MemoryFile): MemoryFile | null {
+  const scored = scoreMemory({
+    content: memory.body,
+    tags: memory.tags,
+    profile: PACKAGE_SAFETY_CONFIG.profile,
+  });
+  if (scored.score === null) return null;
+  const tier = classifyMemory(scored, PACKAGE_SAFETY_CONFIG.cutoffs);
+  if (memory.status !== "flagged" && tier !== "flagged") return null;
+  return {
+    ...memory,
+    status: "flagged",
+    flags: [...new Set([...(memory.flags ?? []), ...scored.labels])],
+  };
+}
+
 /** D-111. Dismiss this version in the UI without removing the scanner's evidence. */
 export async function markFine(
   storePath: string,
   id: string,
   expected: string,
-  options?: UserActionOptions & { reviewHash?: string },
+  options: UserActionOptions & { reviewHash: string },
 ): Promise<UserActionResult> {
   assertId(id);
   const git = gitFor(options);
   return withWriteLock(storePath, async (lock) => {
+    // Adopt outside changes before reading provenance or trusting an old dismissal.
+    const index = await openIndex(storePath, {
+      git,
+      assertWriteLock: () => lock.assertHeld(),
+    });
+    let indexed;
+    try {
+      indexed = index.getById(id);
+    } finally {
+      index.close();
+    }
     const note = await readStoredNote(storePath, id);
     assertSameBody(note, expected);
     const memory = note.memory;
-    if (memory.status !== "flagged")
+    const refreshed = reviewVersion(memory);
+    if (!refreshed || !indexed || indexed.status !== "flagged")
       throw new UserActionError(
         "INVALID_RECORD",
         "Only a flagged note can be marked as fine.",
       );
+    const reviewed_sha256 = reviewDigest(refreshed);
     if (
-      options?.reviewHash !== undefined &&
-      options.reviewHash !== reviewDigest(memory)
+      options.reviewHash !== reviewed_sha256 ||
+      indexed.project !== memory.project ||
+      indexed.writer !== memory.writer ||
+      indexed.content !== memory.body
     )
       throw new UserActionError("BODY_CHANGED", "The warning changed.");
-    const scored = scoreMemory({
-      content: memory.body,
-      tags: memory.tags,
-      profile: PACKAGE_SAFETY_CONFIG.profile,
-    });
-    if (scored.score === null)
-      throw new UserActionError(
-        "REFUSED",
-        "The note did not pass the safety check.",
-      );
-    const refreshed = {
-      ...memory,
-      flags: [...new Set([...(memory.flags ?? []), ...scored.labels])],
-    };
-    const reviewed_sha256 = reviewDigest(refreshed);
     if (memory.reviewed_sha256 === reviewed_sha256)
       return { id, project: memory.project, commit: null, indexStale: false };
     const before = await fs.readFile(note.filePath);
     await lock.assertHeld();
-    await writeMemoryFile(storePath, { ...refreshed, reviewed_sha256 });
+    await writeMemoryFile(
+      storePath,
+      { ...refreshed, reviewed_sha256 },
+      { replacing: true },
+    );
     let result;
     try {
       result = await git.commitSave(storePath, {
@@ -251,7 +272,7 @@ export async function markFine(
         writer: memory.writer,
         project: memory.project,
         status: "flagged",
-        flags: memory.flags,
+        flags: refreshed.flags,
         beforeCommit: () => lock.assertHeld(),
       });
       if (result.status !== "committed")

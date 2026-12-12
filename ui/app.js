@@ -653,7 +653,13 @@
     const payload = note
       ? { id: note.id, bodySha256: note.bodySha256 }
       : { project };
-    if (kind === "fine") payload.reviewHash = note.reviewHash;
+    if (kind === "fine") {
+      if (!note.reviewHash) {
+        island?.refresh();
+        return say("This warning changed. Check the note again.", "error");
+      }
+      payload.reviewHash = note.reviewHash;
+    }
     const preview = h("div");
     const body = (d) => d.body.map((part) => part.text).join("");
     const editor = proposed || kind === "merge" || kind === "edit";
@@ -674,12 +680,15 @@
             { class: "dialog-source" },
             h("bdi", null, item.writer + " · " + item.id),
             h("p", null, segments(item.body)),
+            ...(item.why ?? []).map((warning) =>
+              h("p", { class: "is-flagged" }, warning.sentence),
+            ),
           ),
         );
     }
     if (editor) {
       field.value = proposed
-        ? args.text
+        ? (args.text ?? "")
         : other
           ? [body(note), body(other)].join("\n\n")
           : (args.text ?? body(note));

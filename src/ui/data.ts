@@ -22,6 +22,7 @@ import { reviewDigest } from "../store/reviewed.js";
 import {
   readHeldNote,
   readStoredNote,
+  reviewVersion,
   type ShownNote,
 } from "../store/user-actions.js";
 import {
@@ -321,48 +322,37 @@ export async function listMemories(
     : { index: state, ...value };
 }
 
-/** The note as `index.list({ project })` would show it: same project, not hidden, not an instruction. */
-function findIndexed(
-  index: MemoryIndex,
-  project: string,
-  id: string,
-): IndexedMemory | null {
-  const row = index.getById(id);
-  return row !== null &&
-    row.project === project &&
-    row.superseded_by === undefined &&
-    !row.tags.includes("instruction")
-    ? row
-    : null;
-}
-
 export async function memoryDetail(
   store: string,
   id: string,
 ): Promise<NoteDetail> {
   const note = await readStoredNote(store, id);
   const { value } = await withIndex(store, (index) => {
-    const record = findIndexed(index, note.memory.project, id);
-    return record
+    const record = index.getById(id);
+    return record && record.project === note.memory.project
       ? {
           ...record,
           reviewed: record.status === "flagged" && index.uiReviewed(id),
         }
       : null;
   });
+  const refreshed = reviewVersion(note.memory);
   const shown = detail(
-    note,
-    value?.flags ?? note.memory.flags ?? [],
-    value ? modelView(value) : null,
+    refreshed ? { ...note, memory: refreshed } : note,
+    refreshed?.flags ?? value?.flags ?? note.memory.flags ?? [],
+    value &&
+      value.superseded_by === undefined &&
+      !value.tags.includes("instruction")
+      ? modelView(value)
+      : null,
   );
-  const reviewHash = reviewDigest(note.memory);
+  if (!refreshed) return shown;
+  const reviewHash = reviewDigest(refreshed);
   return value?.reviewed &&
     value.content === note.memory.body &&
     note.memory.reviewed_sha256 === reviewHash
     ? { ...shown, status: "active", labels: [], why: [] }
-    : note.memory.status === "flagged"
-      ? { ...shown, reviewHash }
-      : shown;
+    : { ...shown, reviewHash };
 }
 
 export async function decisionHistory(
@@ -428,9 +418,17 @@ export async function timelineView(
   options: TimelineOptions,
 ): Promise<TimelineView | null> {
   try {
-    const { state, value } = await withIndex(store, (index) =>
-      readTimeline(index, options),
-    );
+    const { state, value } = await withIndex(store, (index) => {
+      const page = readTimeline(index, options);
+      return {
+        ...page,
+        entries: page.entries.map((entry) =>
+          entry.status === "flagged" && index.uiReviewed(entry.id)
+            ? { ...entry, status: "active" as const, flags: [] }
+            : entry,
+        ),
+      };
+    });
     return value === null
       ? {
           index: state,

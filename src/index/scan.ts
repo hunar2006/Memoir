@@ -237,6 +237,7 @@ function invalidRecord(skip: SkipLogDetails): MemorySkip {
 export function checkMemoryCandidate(
   candidate: MemoryCandidate,
   safety: ScanSafety,
+  trustReview = false,
 ):
   | {
       readonly ok: true;
@@ -336,7 +337,8 @@ export function checkMemoryCandidate(
       hash: candidate.hash,
       bodyHash: sha256Text(memory.body),
       extra: JSON.stringify({
-        ...(status === "flagged" &&
+        ...(trustReview &&
+        status === "flagged" &&
         memory.reviewed_sha256 &&
         memory.reviewed_sha256 === reviewDigest(memory) &&
         scored.labels.every((label) => memory.flags?.includes(label))
@@ -673,7 +675,7 @@ export async function scanStoreForIndex(
         existing.hash === candidate.hash;
       const checked = unchanged
         ? null
-        : checkMemoryCandidate(candidate, safety);
+        : checkMemoryCandidate(candidate, safety, !!gitScan && !gitExternal);
       if (checked && !checked.ok) {
         skip(candidate.relativePath, checked.skip);
         continue;

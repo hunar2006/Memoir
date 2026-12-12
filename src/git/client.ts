@@ -3277,13 +3277,20 @@ export class StoreGit {
       });
     }
 
+    // Preserve the import subject and tier counts. Activity can read the kind
+    // without opening every note in a historical commit.
+    const importMessage = formatImportCommitMessage({
+      importerId,
+      project,
+      counts,
+    });
     const message =
       importerId === "user" &&
       expectedWrittenCount === 1 &&
       input.userKind &&
       ["note", "rule", "brief", "handoff"].includes(input.userKind)
-        ? `save(user): added a ${input.userKind} to ${project}`
-        : formatImportCommitMessage({ importerId, project, counts });
+        ? `${importMessage}\n\nMemoir-Kind: ${input.userKind}`
+        : importMessage;
     const identity = formatAuthorIdentity(importerId, { allowReserved: true });
 
     const probeState = await this.probeOrFail();

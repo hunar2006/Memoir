@@ -111,7 +111,7 @@ export function formatImportCommitMessage(input: ImportMessageInput): string {
   );
 
   return [
-    `import(${importerId}): ${writtenCount} ${writtenCount === 1 ? "memory" : "memories"} to ${project}`,
+    `import(${importerId}): ${writtenCount} memories to ${project}`,
     "",
     `active: ${counts.active}`,
     `flagged: ${counts.flagged}`,
