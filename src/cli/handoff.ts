@@ -1,3 +1,4 @@
+import { previousHandoff } from "../tools/handoffs.js";
 import { execFile } from "node:child_process";
 import { parseArgs, promisify } from "node:util";
 import { createStoreGit } from "../git/index.js";
@@ -111,13 +112,10 @@ export async function runHandoffCommand(
       next: v.next ?? [],
       openQuestions: v.open ?? [],
     });
-    const previous = await readIndex(store, [], (index) =>
-      index
-        .list({ project, tags: ["handoff"], status: "active", limit: 20 })
-        .items.filter((note) => note.git_branch === git.branch)
-        .slice(0, 1)
-        .map((note) => note.id),
-    );
+    const previous = await readIndex(store, [], (index) => {
+      const note = previousHandoff(index, project, git.branch);
+      return note ? [note.id] : [];
+    });
     const counts = await runImport({
       store,
       project,

@@ -51,7 +51,7 @@ Fully quit and reopen each tool `setup` listed. Each client's page says how to c
 
 ## 5. Check it works
 
-In one tool, ask: "Save a memory in project global: the test note is about an amber notebook." In another tool, ask: "Search memory for amber notebook." The second tool should find the note and show which tool wrote it.
+Open a real repo in one tool and ask: "Save this to Memoir: we use SQLite for the local cache because it must work offline." Open the same repo in another tool and ask: "Search Memoir in this project for why we chose SQLite." The second tool should find the note and say which tool wrote it. This works with full or scoped access, because the note goes to the repo's project.
 
 To see what each save did, look in the store: notes are files under `projects\<project>\`, and `git log` in the store shows one commit per save.
 
@@ -100,9 +100,11 @@ Memoir acts only when you ask, for example "use Memoir and check the fec project
 
 ## Uninstall
 
-1. Remove the `memoir` entry from each tool's config, or restore its `.memoir-backup` file. On Windows, delete the Memoir icon from the desktop and the Start menu.
+1. `memoir disconnect --dry-run` shows what it would remove; `memoir disconnect` removes Memoir's entry, session hook and skill from every tool and, on Windows, the desktop and Start menu icons. It keeps your notes.
 2. `npm uninstall -g @hunar2006/memoir`
-3. Your memories stay in the store folder until you delete it.
+3. Your notes stay in the store folder (`Memoir` in your home folder, or `MEMOIR_HOME`) until you delete it.
+
+To undo by hand instead, remove the `memoir` entry from each tool's config or restore its `.memoir-backup` file.
 
 ## If something goes wrong
 

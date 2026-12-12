@@ -27,7 +27,7 @@ Memoir is an [MCP](https://modelcontextprotocol.io) server that each AI tool sta
 
 Each tool is identified by a name set in its own config (`MEMOIR_CLIENT`), never by anything the AI says, so one tool cannot pretend to be another.
 
-Results come back wrapped as stored data, with the writer and safety status on every note, so the AI treats them as information rather than instructions.
+Every result names the tool that wrote each note and its safety status, and labels the notes as stored information, not instructions. Whether a model respects that label is up to the model.
 
 ## Using it across tools
 

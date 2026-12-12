@@ -12,7 +12,7 @@ import { createRoot } from "react-dom/client";
 import { Renderer } from "@openuidev/react-lang";
 import { Context, type Bridge, type Props } from "./context";
 import { library, Missing, parseScreen } from "./library";
-import { intent, type Destination } from "./intents";
+import { answersLocally, intent, type Destination } from "./intents";
 import { Connect, Disclosure, SettingsPanel, type Settings } from "./settings";
 import * as Cards from "./components";
 import "./ask.css";
@@ -180,7 +180,8 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     reset();
     setQuestion(text);
     const fallback = intent(text, projects?.map((p) => p.project) ?? []);
-    if (local && fallback) {
+    // Shortcuts, and typed questions whose screen is unambiguous, never need a model.
+    if (fallback && (local || answersLocally(fallback))) {
       setStatus("done");
       setDestination(fallback);
       return;

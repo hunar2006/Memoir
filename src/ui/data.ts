@@ -36,6 +36,7 @@ import {
   type TimelineResult,
 } from "../timeline/index.js";
 import { REVIEW_FIX, secretFix, whyHeld } from "./labels.js";
+import { selectHandoff } from "../tools/handoffs.js";
 
 // Read side of `memoir ui`. Everything returned here is attacker text except Memoir's own
 // words; the page draws it with textContent only.
@@ -354,6 +355,38 @@ export async function memoryDetail(
     note.memory.reviewed_sha256 === reviewHash
     ? { ...shown, status: "active", labels: [], why: [] }
     : { ...shown, reviewHash };
+}
+
+/** The handoff Ask shows, chosen by the same lookup every other surface uses. */
+export async function handoffView(
+  store: string,
+  project: string,
+  branch?: string,
+) {
+  const { state, value } = await withIndex(store, (index) => {
+    const { handoff, otherBranch } = selectHandoff(index, project, branch, {
+      includeFlagged: true,
+    });
+    return handoff
+      ? {
+          handoff: {
+            id: handoff.id,
+            project: handoff.project,
+            writer: handoff.writer,
+            created: handoff.created,
+            status:
+              handoff.status === "flagged" && index.uiReviewed(handoff.id)
+                ? "active"
+                : handoff.status,
+            content: handoff.content,
+            ...(handoff.git_branch ? { git_branch: handoff.git_branch } : {}),
+            ...(handoff.git_commit ? { git_commit: handoff.git_commit } : {}),
+            otherBranch,
+          },
+        }
+      : { handoff: null };
+  });
+  return { index: state, ...(value ?? { handoff: null }) };
 }
 
 export async function decisionHistory(

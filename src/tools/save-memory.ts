@@ -1,3 +1,4 @@
+import { previousHandoff } from "./handoffs.js";
 import fs from "node:fs/promises";
 import {
   GIT_FAILURE_REASONS,
@@ -66,7 +67,7 @@ function saveResult(
   const duplicate = warnings.includes("DUPLICATE");
   const summary = `${duplicate ? "Already saved" : "Saved"} memory ${id} in ${project}.`;
   return toolSuccess(
-    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}${options?.long ? " The note is over 600 characters; every later read pays for its length." : ""}`,
+    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}${options?.long ? " It is over 600 characters; a shorter note costs less to read next time, so do not save another copy." : ""}`,
     {
       id,
       project,
@@ -231,14 +232,11 @@ export async function saveMemory(
         }
         // D-87: a new handoff replaces the previous one on the same branch only.
         if (index && tags.includes("handoff") && checkDuplicates) {
-          const previous = index
-            .list({
-              project: input.project,
-              tags: ["handoff"],
-              status: "active",
-              limit: 20,
-            })
-            .items.find((note) => note.git_branch === stamp.git_branch);
+          const previous = previousHandoff(
+            index,
+            input.project,
+            stamp.git_branch,
+          );
           if (
             previous &&
             !supersedes.includes(previous.id) &&

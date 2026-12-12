@@ -14,14 +14,7 @@ import {
   useCopyState,
   WriterBadge,
 } from "./shared";
-import type {
-  HandoffCardProps,
-  IndexState,
-  MemoriesResponse,
-  NoteDetail,
-  TimelineEntry,
-  TimelineResponse,
-} from "./types";
+import type { HandoffCardProps, IndexState } from "./types";
 
 interface SelectedHandoff {
   readonly id: string;
@@ -35,44 +28,19 @@ interface SelectedHandoff {
   readonly otherBranch: boolean;
 }
 
-function selectHandoffFromEntries(
-  entries: readonly TimelineEntry[],
-  branch: string | undefined,
-): SelectedHandoff | null {
-  const handoffs = entries.filter(
-    (e) => e.kind === "handoff" || e.tags.includes("handoff"),
-  );
-  if (handoffs.length === 0) return null;
-
-  const ordered = [
-    ...handoffs.filter((n) => n.status === "active"),
-    ...handoffs.filter((n) => n.status !== "active"),
-  ];
-
-  const toSelected = (
-    entry: TimelineEntry,
-    otherBranch: boolean,
-  ): SelectedHandoff => ({
-    id: entry.id,
-    project: entry.project,
-    writer: entry.writer,
-    created: entry.created,
-    status: entry.status,
-    content: entry.content,
-    ...(entry.git_branch ? { gitBranch: entry.git_branch } : {}),
-    ...(entry.git_commit ? { gitCommit: entry.git_commit } : {}),
-    otherBranch,
-  });
-
-  if (branch) {
-    const exact = ordered.find((n) => n.git_branch === branch);
-    if (exact) return toSelected(exact, false);
-    const legacy = ordered.find((n) => !n.git_branch);
-    if (legacy) return toSelected(legacy, false);
-    return toSelected(handoffs[0]!, true);
-  }
-
-  return toSelected(ordered[0]!, false);
+interface HandoffResponse {
+  readonly index?: IndexState;
+  readonly handoff: {
+    readonly id: string;
+    readonly project: string;
+    readonly writer: string;
+    readonly created: string;
+    readonly status: string;
+    readonly content: string;
+    readonly git_branch?: string;
+    readonly git_commit?: string;
+    readonly otherBranch: boolean;
+  } | null;
 }
 
 export function HandoffCard({
@@ -109,48 +77,30 @@ export function HandoffCard({
     setLoading(true);
     setError(null);
 
-    api<TimelineResponse>("/api/timeline", { project, limit: 100 })
-      .then(async (tlRes) => {
+    // The server picks the handoff with the same lookup as get_project and memoir continue.
+    api<HandoffResponse>("/api/handoff", {
+      project,
+      ...(branch ? { branch } : {}),
+    })
+      .then((res) => {
         if (cancelled) return;
-        setIndexState(tlRes.index ?? "ready");
-        if (tlRes.index !== "ready") {
-          setHandoff(null);
-          setLoading(false);
-          return;
-        }
-        const picked = selectHandoffFromEntries(tlRes.entries ?? [], branch);
-        if (picked !== null) {
-          setHandoff(picked);
-          setLoading(false);
-          return;
-        }
-
-        // Fall back to tagged search when a project has over 100 newer non handoff notes.
-        const memRes = await api<MemoriesResponse>("/api/memories", {
-          project,
-          tag: "handoff",
-          tags: ["handoff"],
-        });
-        if (cancelled) return;
-        const first = (memRes.items ?? [])[0];
-        if (!first) {
-          setHandoff(null);
-          setLoading(false);
-          return;
-        }
-        const detail = await api<NoteDetail>("/api/memories/get", {
-          id: first.id,
-        });
-        if (cancelled) return;
-        setHandoff({
-          id: detail.id,
-          project: detail.project,
-          writer: detail.writer,
-          created: detail.created,
-          status: detail.status,
-          content: detail.body.map((p) => p.text).join(""),
-          otherBranch: false,
-        });
+        setIndexState(res.index ?? "ready");
+        const h = res.index === "ready" ? res.handoff : null;
+        setHandoff(
+          h
+            ? {
+                id: h.id,
+                project: h.project,
+                writer: h.writer,
+                created: h.created,
+                status: h.status,
+                content: h.content,
+                ...(h.git_branch ? { gitBranch: h.git_branch } : {}),
+                ...(h.git_commit ? { gitCommit: h.git_commit } : {}),
+                otherBranch: h.otherBranch,
+              }
+            : null,
+        );
         setLoading(false);
       })
       .catch((err: unknown) => {

@@ -9,6 +9,11 @@
     "types": ["react", "react-dom"],
     "noEmit": true
   },
-  "include": ["./**/*.ts", "./**/*.tsx", "../tests/ui/ask-render.test.tsx"],
+  "include": [
+    "./**/*.ts",
+    "./**/*.tsx",
+    "../tests/ui/ask-render.test.tsx",
+    "../tests/ui/ask-intents.test.tsx"
+  ],
   "exclude": []
 }

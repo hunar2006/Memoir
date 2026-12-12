@@ -41,7 +41,7 @@ memoir setup
 A tool counts as installed when its config folder exists. For each one, setup adds or updates the `memoir` server entry, pointing at this install's node and `main.js` and at your store, and leaves every other setting alone. JSON configs are merged; in Codex's `config.toml` only the `[mcp_servers.memoir]` tables are replaced. The previous file is kept as `<file>.memoir-backup`. A config it cannot parse is skipped and reported, never overwritten. Before writing configs, setup prints what each connected app may read and write. For a new store the default is full access to every project, so saving works in any repo; `--scoped` instead gives new tools read and write on the current project plus read access to `global`. If the store already exists, setup does not change `permissions.yaml`; it says so and warns about any detected tool that has no entry there.
 
 
-Setup also copies the Memoir skill, which explains to an agent how to use Memoir, to `~/.claude/skills/memoir/` when it found Claude Code and to `~/.agents/skills/memoir/` when it found Codex or Cursor. A skill file you changed is never overwritten. `--no-skill` skips this. For the Claude desktop app, add the folder setup prints in its settings. Passing `--verify` runs an isolated temp-store roundtrip (saving as one tool and searching as another) to confirm end-to-end tool sharing without touching your real store.
+Setup also copies the Memoir skill, which explains to an agent how to use Memoir, to `~/.claude/skills/memoir/` when it found Claude Code and to `~/.agents/skills/memoir/` when it found Codex or Cursor. A skill file you changed is never overwritten. `--no-skill` skips this. For the Claude desktop app, add the folder setup prints in its settings. Passing `--verify` saves as one tool and searches as another in a throwaway store, which checks Memoir itself without touching your real store. It does not show that your apps loaded their configs: for that, restart them, tell one to save a Memoir note and ask another to find it.
 
 ## disconnect
 
@@ -139,7 +139,7 @@ ChatGPT has no export of what it remembers, so ask it: "List everything you reme
 
 Memories are what happened: facts, decisions, context. Instructions are rules you want agents to follow, such as "use pnpm, not npm" or "no hyphens in drafts". `memoir instruct --project fec "Use pnpm, not npm."` adds one for a project; `--project global` adds one for every project. `memoir instruct --project fec` lists the project's instructions and the global ones, with ids; remove one with `memoir delete <id>`.
 
-An agent can add one by saving a note tagged `instruction` when you ask; it applies at once. If a safety check matched, it is marked flagged in `get_project`, `memoir context` and the Projects view of `memoir ui`, which shows who wrote it and why it was flagged. A note edited by hand outside Memoir never counts as an instruction. Instructions stay out of normal search and lists; `get_project` returns them in their own list, ahead of the notes, and `memoir context` prints them first. An agent can't be forced to obey them; that depends on each tool.
+An agent can add one by saving a note tagged `instruction` when you ask. It is shown as a suggestion from that tool, not a rule, until you promote it with "Make it a rule" in `memoir ui` (agents can't write `global` instructions). If a safety check matched, it is marked flagged in `get_project`, `memoir context` and the Projects view of `memoir ui`, which shows who wrote it and why it was flagged. A note edited by hand outside Memoir never counts as an instruction. Instructions stay out of normal search and lists; `get_project` returns them in their own list, ahead of the notes, and `memoir context` prints them first. An agent can't be forced to obey them; that depends on each tool.
 
 ## link
 
@@ -151,9 +151,9 @@ Agents in a code repo can leave out `project`: Memoir detects the repository fro
 
 `memoir import repo . --project fec` lists the rule files it found and how each section would be stored, and writes nothing; `--yes` imports them as `import-repo`, through the same checks as every save. Memoir's own export block is skipped, so exporting and importing doesn't duplicate notes.
 
-## Session hook (optional)
+## Session start
 
-Memoir never loads anything when a session starts unless you ask for it. `memoir setup --hooks` adds a SessionStart hook to Claude Code's `~/.claude/settings.json` that prints the project's brief, current-branch handoff and newest notes (at most 4,000 characters) when you open Claude Code inside a project folder. Without `--hooks`, nothing is installed.
+`memoir setup` asks whether your global rules should load when a session starts (default yes) and adds a hook for Claude Code, Cursor and Codex. The hook sends only the global rules you wrote or promoted, at most 4,000 characters. Project briefs, handoffs and notes load only when you ask, for example "continue from the last Memoir handoff". `memoir setup --no-session-start` removes the hooks.
 
 ## status
 
