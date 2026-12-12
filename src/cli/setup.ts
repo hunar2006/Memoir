@@ -866,7 +866,9 @@ export async function runSetup(
     const check = await verifyCrossToolRoundtrip(clientA, clientB);
     if (check.ok) {
       stdout.write(
-        `Verification: passed (saved as ${clientA}, read as ${clientB} in an isolated check; your store was not modified).\n`,
+        `Verification: passed (saved as ${clientA}, read as ${clientB} in an isolated check; your store was not modified).\n` +
+          // Astra 6.3: this runs Memoir's own code, so it cannot prove an app loaded its config.
+          `This checks Memoir itself, not your apps. To check them, restart them, tell one "save a Memoir note: verify test", then ask another to "search Memoir for verify test".\n`,
       );
     } else {
       stderr.write(`[memoir] Verification failed: ${check.detail}\n`);

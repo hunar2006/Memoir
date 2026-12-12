@@ -263,6 +263,7 @@ describe("memoir setup --verify", () => {
     expect(out).toContain(
       "Verification: passed (saved as cursor, read as codex in an isolated check; your store was not modified).",
     );
+    expect(out).toContain("This checks Memoir itself, not your apps.");
     expect(await snapshot(store)).toEqual(before);
   }, 60_000);
 
