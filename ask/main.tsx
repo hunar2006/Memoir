@@ -374,11 +374,22 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
               readOnly={loading}
             />
             {loading ? (
-              <button type="button" onClick={stop}>
+              <button
+                key="stop"
+                type="button"
+                onClick={(event) => {
+                  event.preventDefault();
+                  stop();
+                }}
+              >
                 Stop
               </button>
             ) : (
-              <button type="submit" disabled={!question.trim() || config}>
+              <button
+                key="ask"
+                type="submit"
+                disabled={!question.trim() || config}
+              >
                 Ask <span aria-hidden="true">↗</span>
               </button>
             )}
