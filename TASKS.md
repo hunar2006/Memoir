@@ -12,10 +12,10 @@ The Head's Application track brief is implemented together on `feat/ask`. Change
 
 | ID | Scope | Owner | Done when | Status |
 |---|---|---|---|---|
-| ASK-01 | Quality and project description | SWE | Opposite instructions are distinct and the description names both slots | in progress |
+| ASK-01 | Quality and project description | SWE | Opposite instructions are distinct and the description names both slots | in review |
 | ASK-02 | Providers and retrieval | Neon | Bounded synthetic retrieval, settings isolation and streaming tests pass | in review |
 | ASK-03 | React components | Neon | Reference screens render under the existing CSP with keyboard interaction | in review |
-| ASK-04 | Temporary demo | SWE | Three fictional projects and no use of the real store | in progress |
+| ASK-04 | Temporary demo | SWE and Orchestrator | Three fictional projects and no use of the real store | in review |
 | ASK-05 | Integration, user actions and release checks | Orchestrator | Local and cloud measurements, screenshots, safety reviews and green CI | in progress |
 
 ## Phase 0: Setup

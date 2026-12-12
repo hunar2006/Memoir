@@ -18,7 +18,7 @@ const HELP = `Usage: memoir [serve|reindex|setup|disconnect|init|import|export|a
   setup            Create the store and connect Claude, Cursor and Codex
   disconnect       Remove Memoir from your tools (keeps your notes)
   status           Show the store, memory counts, index and git
-  ui               Open the Memoir page to review notes and manage projects
+  ui               Open the Memoir page (--demo uses a temporary fictional store)
   approve <id>     Move a held note into the store (asks first)
   reject <id>      Delete a held note (asks first; git can restore it)
   delete <id>      Delete a memory (asks first; git can restore it)

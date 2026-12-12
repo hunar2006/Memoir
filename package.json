@@ -1,6 +1,6 @@
 {
   "name": "@hunar2006/memoir",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Local MCP memory server that lets a person's AI tools share one memory, safely.",
   "license": "MIT",
