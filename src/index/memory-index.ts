@@ -122,6 +122,7 @@ interface NormalizedFilter {
   readonly tags: string[] | null;
   readonly writer: string | null;
   readonly status: IndexedMemoryStatus | null;
+  readonly uiStatus?: boolean;
   readonly includeSuperseded: boolean;
   readonly includeInstructions: boolean;
   readonly branch: string | null;
@@ -322,12 +323,16 @@ function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
     writer,
     status,
     includeSuperseded: filter.includeSuperseded === true,
+    uiStatus: filter.uiStatus === true,
     includeInstructions: filter.includeInstructions === true,
     branch,
     since,
     until,
   };
 }
+
+const UI_STATUS =
+  "CASE WHEN json_extract(m.extra, '$.reviewed') = 1 THEN 'active' ELSE m.status END";
 
 function appendFilterClauses(
   filter: NormalizedFilter,
@@ -355,7 +360,7 @@ function appendFilterClauses(
   }
 
   if (filter.status !== null) {
-    clauses.push("m.status = ?");
+    clauses.push(filter.uiStatus ? UI_STATUS + " = ?" : "m.status = ?");
     params.push(filter.status);
   }
 
@@ -411,7 +416,12 @@ function parseExtra(
   raw: string | null,
 ): Pick<
   IndexedMemory,
-  "supersedes" | "git_branch" | "git_commit" | "confirmed_by" | "confirmed_at"
+  | "supersedes"
+  | "git_branch"
+  | "git_commit"
+  | "confirmed_by"
+  | "confirmed_at"
+  | "reviewed"
 > {
   let parsed: unknown;
   try {
@@ -420,8 +430,14 @@ function parseExtra(
     return {};
   }
   if (typeof parsed !== "object" || parsed === null) return {};
-  const { supersedes, git_branch, git_commit, confirmed_by, confirmed_at } =
-    parsed as Record<string, unknown>;
+  const {
+    supersedes,
+    git_branch,
+    git_commit,
+    confirmed_by,
+    confirmed_at,
+    reviewed,
+  } = parsed as Record<string, unknown>;
   return {
     ...(Array.isArray(supersedes) &&
     supersedes.length > 0 &&
@@ -432,6 +448,7 @@ function parseExtra(
     ...(typeof git_commit === "string" ? { git_commit } : {}),
     ...(typeof confirmed_by === "string" ? { confirmed_by } : {}),
     ...(typeof confirmed_at === "string" ? { confirmed_at } : {}),
+    ...(reviewed === true ? { reviewed: true } : {}),
   };
 }
 
@@ -1476,6 +1493,20 @@ export class MemoryIndex {
     } catch (error) {
       throw toIndexError(error);
     }
+  }
+
+  /** Exactly the rows visible in Memories, across all pages. */
+  uiCounts(project?: string): ProjectCounts {
+    const clauses: string[] = [];
+    const params: SQLInputValue[] = [];
+    appendFilterClauses(normalizeFilter({ project }), clauses, params);
+    const row = prepareCached(
+      this.requireDb(),
+      `SELECT COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE ${UI_STATUS} = 'flagged') AS flagged
+      FROM memories m WHERE ${clauses.join(" AND ")}`,
+    ).get(...params) as { total: number; flagged: number };
+    return { active: row.total - row.flagged, flagged: row.flagged };
   }
 
   list(options?: ListMemoriesOptions): ListMemoriesResult {

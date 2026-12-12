@@ -56,6 +56,7 @@ export interface NoteSummary {
 }
 
 export interface NoteDetail {
+  readonly git_branch?: string;
   readonly id: string;
   readonly project: string;
   readonly writer: string;

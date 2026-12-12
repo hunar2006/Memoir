@@ -53,6 +53,7 @@ export interface NoteSummary {
 }
 
 export interface NoteDetail extends Omit<NoteSummary, "firstLine" | "reason"> {
+  readonly git_branch?: string;
   readonly tags: readonly string[];
   readonly why: readonly {
     readonly label: string;
@@ -103,10 +104,10 @@ function indexedSummary(record: IndexedMemory): NoteSummary {
     project: record.project,
     writer: record.writer,
     created: record.created,
-    status: record.status,
-    labels: record.flags,
+    status: record.reviewed ? "active" : record.status,
+    labels: record.reviewed ? [] : record.flags,
     firstLine: firstLine(record.content),
-    reason: rowReason(record.flags),
+    reason: record.reviewed ? null : rowReason(record.flags),
   };
 }
 
@@ -132,6 +133,7 @@ function detail(
   const { memory } = note;
   return {
     ...summary(memory),
+    git_branch: memory.git_branch,
     labels,
     tags: memory.tags,
     why: labels.map((label) => ({ label, sentence: whyHeld(label) })),
@@ -236,6 +238,8 @@ async function withIndex<T>(
 }
 
 export interface MemoryQuery {
+  readonly tags?: string[];
+  readonly since?: string;
   readonly project?: string;
   readonly writer?: string;
   readonly status?: "active" | "flagged";
@@ -262,16 +266,16 @@ export async function listMemories(
     const projects = index.listProjects();
     const writers = new Set<string>();
     const tags = new Set<string>();
-    let total = 0;
+    const counts = index.uiCounts();
     for (const project of projects) {
       const s = index.getProjectSummary(project);
       s?.writers.forEach((w) => writers.add(w));
       s?.tags.forEach((t) => tags.add(t));
-      total += (s?.counts.active ?? 0) + (s?.counts.flagged ?? 0);
     }
-    // Totals count memories; instructions are kept apart (D-83).
-    total -= index.list({ tags: ["instruction"], limit: 500 }).items.length;
     const filter = {
+      uiStatus: true,
+      since: query.since,
+      tags: query.tags,
       ...(query.project ? { project: query.project } : {}),
       ...(query.writer ? { writer: query.writer } : {}),
       ...(query.status ? { status: query.status } : {}),
@@ -294,7 +298,7 @@ export async function listMemories(
       projects,
       writers: [...writers].sort(),
       tags: [...tags].sort(),
-      total,
+      total: counts.active + counts.flagged,
     };
   });
   return value === null
@@ -333,11 +337,42 @@ export async function memoryDetail(
   const { value } = await withIndex(store, (index) =>
     findIndexed(index, note.memory.project, id),
   );
-  return detail(
+  const shown = detail(
     note,
     value?.flags ?? note.memory.flags ?? [],
     value ? modelView(value) : null,
   );
+  return value?.reviewed && value.content === note.memory.body
+    ? { ...shown, status: "active", labels: [], why: [] }
+    : shown;
+}
+
+export async function decisionHistory(
+  store: string,
+  project: string,
+  since?: string,
+) {
+  const { value } = await withIndex(store, (index) =>
+    index
+      .list({
+        project,
+        since,
+        tags: ["decision"],
+        includeSuperseded: true,
+        limit: 100,
+      })
+      .items.map(
+        ({ id, project, writer, created, content, superseded_by }) => ({
+          id,
+          project,
+          writer,
+          created,
+          content,
+          supersededBy: superseded_by,
+        }),
+      ),
+  );
+  return { items: value ?? [] };
 }
 
 export interface QualityView {

@@ -205,7 +205,17 @@ export async function streamChatCompletion(
         body: JSON.stringify({
           model: config.model,
           stream: true,
-          messages,
+          ...(config.provider === "ollama"
+            ? {
+                temperature: 0,
+                max_tokens: 384,
+                messages: messages.map((m) =>
+                  m.role === "system"
+                    ? { ...m, content: m.content + "\n/no_think" }
+                    : m,
+                ),
+              }
+            : { messages }),
         }),
         redirect: "error",
         signal: controller.signal,

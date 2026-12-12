@@ -6,6 +6,18 @@ Status values: `todo`, `blocked` (names the OQ or task it waits on), `in progres
 Owner roles: Head, Orchestrator, Supervisor, Builder, Small (Small tasks). See AGENTS.md section 2.
 "Full suite" in Tests means ask the owner first (AGENTS.md section 8).
 
+## Ask for v0.4.0
+
+The Head's Application track brief is implemented together on `feat/ask`. Changes are reviewed together before merge.
+
+| ID | Scope | Owner | Done when | Status |
+|---|---|---|---|---|
+| ASK-01 | Quality and project description | SWE | Opposite instructions are distinct and the description names both slots | in progress |
+| ASK-02 | Providers and retrieval | Neon | Bounded synthetic retrieval, settings isolation and streaming tests pass | in review |
+| ASK-03 | React components | Neon | Reference screens render under the existing CSP with keyboard interaction | in review |
+| ASK-04 | Temporary demo | SWE | Three fictional projects and no use of the real store | in progress |
+| ASK-05 | Integration, user actions and release checks | Orchestrator | Local and cloud measurements, screenshots, safety reviews and green CI | in progress |
+
 ## Phase 0: Setup
 
 Done when: docs merged, Phase 1 blocking decisions made, toolchain runs on Windows CI.

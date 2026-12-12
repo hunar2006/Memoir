@@ -240,6 +240,8 @@ describe("ask provider retrieval, privacy, and streaming", () => {
     // User prompt contains MEMORY_NOTICE, alpha note id + escaped preview, and detected project.
     expect(userText).toContain(MEMORY_NOTICE);
     expect(userText).toContain(`id="${alphaId}"`);
+    expect(userText).not.toContain('writer="');
+    expect(userText).not.toContain('created="');
     expect(userText).toContain("&lt;/memory>");
     expect(userText).toContain("\\u{200B}");
     expect(userText).toContain("Detected project scope: my-alpha");

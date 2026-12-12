@@ -70,7 +70,11 @@ function groupByProjectAndTool(
   });
 }
 
-export function ChangesSince({ since, project }: ChangesSinceProps) {
+export function ChangesSince({
+  since,
+  project,
+  compact,
+}: ChangesSinceProps & { compact?: boolean }) {
   const { api, open, version } = useAsk();
   const [entries, setEntries] = useState<readonly TimelineEntry[] | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -219,9 +223,35 @@ export function ChangesSince({ since, project }: ChangesSinceProps) {
           body={
             project
               ? `No tools saved notes to ${project} since ${sinceText}.`
-              : `No tools saved notes since ${sinceText}.`
+              : "New saves will appear here."
           }
         />
+      ) : compact ? (
+        <div className="ask-digest">
+          {grouped.slice(0, 4).map((group) => (
+            <button
+              key={group.project}
+              onClick={() =>
+                open("ChangesSince", { since, project: group.project })
+              }
+            >
+              <strong>{group.project}</strong>
+              <span>{formatCount(group.total, "save", "saves")}</span>
+              <small>
+                {group.tools
+                  .map((tool) => tool.writer + " · " + tool.entries.length)
+                  .join("  /  ")}
+              </small>
+              <Icon name="folder" size="sm" />
+            </button>
+          ))}
+          <button
+            className="ask-link"
+            onClick={() => open("ChangesSince", { since })}
+          >
+            See all changes →
+          </button>
+        </div>
       ) : (
         <div className="ask-change-groups">
           {grouped.map((projGroup) => (

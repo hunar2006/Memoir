@@ -8,6 +8,7 @@ import {
 } from "../git/index.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import { adoptMemoryFrontmatter } from "../store/format.js";
+import { reviewDigest } from "../store/reviewed.js";
 import {
   MAX_BODY_CODE_POINTS,
   MEMORY_REJECTION_CODES,
@@ -335,6 +336,11 @@ export function checkMemoryCandidate(
       hash: candidate.hash,
       bodyHash: sha256Text(memory.body),
       extra: JSON.stringify({
+        ...(memory.reviewed_sha256 &&
+        memory.reviewed_sha256 === reviewDigest(memory) &&
+        scored.labels.every((label) => memory.flags?.includes(label))
+          ? { reviewed: true }
+          : {}),
         ...(memory.supersedes ? { supersedes: memory.supersedes } : {}),
         ...(memory.git_branch ? { git_branch: memory.git_branch } : {}),
         ...(memory.git_commit ? { git_commit: memory.git_commit } : {}),

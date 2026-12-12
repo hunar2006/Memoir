@@ -43,9 +43,11 @@ export function Projects(props: ProjectsProps = {}) {
     api<ProjectsResponse>("/api/projects", {})
       .then((res) => {
         if (cancelled) return;
-        const list = res.items ?? [];
+        const list = (res.items ?? []).filter(
+          (p) => p.project !== "global" || p.lastWrite || p.instructions.length,
+        );
         setItems(list);
-        setTotal(res.total ?? list.length);
+        setTotal(list.length);
         setLoading(false);
       })
       .catch((err: unknown) => {

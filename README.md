@@ -2,7 +2,7 @@
 
 Stop in one AI tool and keep going in another. Ask Claude Code to save a handoff, then tell Cursor to continue: Memoir gives Cursor the handoff for the same git branch, plus the project rules and brief it may read. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app share one memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Status:** 0.3.0. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
+**Try Ask** with `memoir ui --demo`. Explore three fictional projects, check a flagged note and compare two decisions. The demo uses temporary files and separate settings. [Setup](#setup) covers installation.
 
 ## What it does
 
@@ -12,7 +12,7 @@ Stop in one AI tool and keep going in another. Ask Claude Code to save a handoff
 4. **Every save is checked.** Recognized secret formats are refused. Text that looks like an attack on the AI is saved but marked flagged, so you can check it in `memoir ui`.
 5. **History when git is available.** Each save is a git commit authored by the tool that made it, so any change can be seen and undone. Git is optional: saving works without it, but then there is no history.
 
-Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider. There is no Memoir account, server or cloud copy.
+Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider. Ask uses local Ollama by default. If you choose a remote provider, submitting a question sends that question, matching note ids and previews, project names and counts to that provider. [Ask and privacy](docs/ask.md) covers setup and controls.
 
 ## How it works
 

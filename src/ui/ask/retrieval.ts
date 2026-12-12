@@ -5,7 +5,8 @@ import {
 } from "../../index/index.js";
 import {
   memoryDisplayPreview,
-  renderMemoryRecords,
+  MEMORY_NOTICE,
+  escapedDisplayLine,
 } from "../../tools/render-memory.js";
 
 export const MAX_QUESTION_CODE_POINTS = 2_000;
@@ -199,15 +200,7 @@ export function buildBoundedFtsQuery(
 }
 
 function toPreviewRecord(note: IndexedMemory) {
-  return {
-    id: note.id,
-    project: note.project,
-    writer: note.writer,
-    created: note.created,
-    status: note.status,
-    flags: note.flags,
-    content: memoryDisplayPreview(note.content),
-  };
+  return `<memory id="${note.id}">\n${escapedDisplayLine(memoryDisplayPreview(note.content))}\n</memory>`;
 }
 
 function queryIndex(index: MemoryIndex, question: string): AskRetrieval {
@@ -224,9 +217,7 @@ function queryIndex(index: MemoryIndex, question: string): AskRetrieval {
   let totalActive = 0;
   let totalFlagged = 0;
   for (const slug of listedSlugs) {
-    const summary = index.getProjectSummary(slug, [slug]);
-    const active = summary?.counts.active ?? 0;
-    const flagged = summary?.counts.flagged ?? 0;
+    const { active, flagged } = index.uiCounts(slug);
     totalActive += active;
     totalFlagged += flagged;
     projects.push({ project: slug, active, flagged });
@@ -256,7 +247,10 @@ function queryIndex(index: MemoryIndex, question: string): AskRetrieval {
     }).results;
   }
 
-  const memoryBlock = renderMemoryRecords(notes.map(toPreviewRecord));
+  const memoryBlock = [
+    `${MEMORY_NOTICE} ${notes.length} ${notes.length === 1 ? "result" : "results"}.`,
+    ...notes.map(toPreviewRecord),
+  ].join("\n");
 
   return {
     projects,
@@ -281,7 +275,7 @@ function emptyRetrieval(): AskRetrieval {
     detectedProjects: [],
     ftsQuery: "",
     noteCount: 0,
-    memoryBlock: renderMemoryRecords([]),
+    memoryBlock: `${MEMORY_NOTICE} 0 results.`,
   };
 }
 

@@ -373,6 +373,13 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
                       <button
                         type="button"
                         className="ask-btn ask-btn-sm"
+                        onClick={() => action("edit", { id: note.id })}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="ask-btn ask-btn-sm"
                         onClick={() => action("delete", { id: note.id })}
                       >
                         <Icon name="trash" size="sm" />

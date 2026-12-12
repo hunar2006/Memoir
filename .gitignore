@@ -1,6 +1,9 @@
 # Node
 node_modules/
 dist/
+ui/ask.js
+ui/ask.css
+ui/ask-prompt.txt
 build/
 coverage/
 *.tsbuildinfo

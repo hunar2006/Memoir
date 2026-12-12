@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["react", "react-dom"],
+    "noEmit": true
+  },
+  "include": ["./**/*.ts", "./**/*.tsx", "../tests/ui/ask-render.test.tsx"],
+  "exclude": []
+}

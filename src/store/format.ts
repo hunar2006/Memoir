@@ -677,7 +677,12 @@ function optionalFields(
   parsed: Record<string, unknown>,
 ): Pick<
   MemoryFile,
-  "supersedes" | "git_branch" | "git_commit" | "confirmed_by" | "confirmed_at"
+  | "supersedes"
+  | "git_branch"
+  | "git_commit"
+  | "confirmed_by"
+  | "confirmed_at"
+  | "reviewed_sha256"
 > {
   const out: Pick<
     MemoryFile,
@@ -686,7 +691,13 @@ function optionalFields(
     | "git_commit"
     | "confirmed_by"
     | "confirmed_at"
+    | "reviewed_sha256"
   > = {};
+  if (
+    typeof parsed.reviewed_sha256 === "string" &&
+    /^[a-f0-9]{64}$/u.test(parsed.reviewed_sha256)
+  )
+    out.reviewed_sha256 = parsed.reviewed_sha256;
   const ids = parsed.supersedes;
   if (
     Array.isArray(ids) &&
@@ -899,6 +910,7 @@ export function serializeMemory(memory: MemoryFile): string {
   if (extra.git_commit) doc.set("git_commit", extra.git_commit);
   if (extra.confirmed_by) doc.set("confirmed_by", extra.confirmed_by);
   if (extra.confirmed_at) doc.set("confirmed_at", extra.confirmed_at);
+  if (extra.reviewed_sha256) doc.set("reviewed_sha256", extra.reviewed_sha256);
 
   const frontmatter = normalizeLineEndings(
     doc.toString({ lineWidth: 0, flowCollectionPadding: false }),

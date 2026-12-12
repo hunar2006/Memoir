@@ -1,6 +1,8 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
+import path from "node:path";
+import { createAsk } from "./ask/index.js";
 import { readStoreStatus } from "../cli/status.js";
 import { resolveTimeArg } from "../cli/timeline.js";
 import { createStoreGit, type StoreGit } from "../git/index.js";
@@ -11,11 +13,13 @@ import {
   approveHeld,
   confirmInstruction,
   deleteMemory,
+  markFine,
   rejectHeld,
   UserActionError,
 } from "../store/user-actions.js";
 import {
   heldDetail,
+  decisionHistory,
   listHeld,
   listLeftInPlace,
   listMemories,
@@ -30,11 +34,12 @@ import {
   addNote,
   editNote,
   listProjectPage,
+  mergeNotes,
   pinNote,
   projectContextText,
 } from "./projects.js";
 
-// `memoir ui` serves three static files and a small JSON API on 127.0.0.1 only.
+// `memoir ui` serves an allowlist of assets and a session API on 127.0.0.1 only.
 // Every check below has its own test in tests/ui/server.test.ts.
 
 export const CSP =
@@ -53,6 +58,8 @@ const STATIC_FILES: Readonly<Record<string, readonly [string, string]>> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.css": ["app.css", "text/css; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
+  "/ask.css": ["ask.css", "text/css; charset=utf-8"],
   // Atkinson Hyperlegible Next and Mono, OFL 1.1 (licenses in ui/fonts).
   "/fonts/atkinson-next.woff2": ["fonts/atkinson-next.woff2", "font/woff2"],
   "/fonts/atkinson-mono.woff2": ["fonts/atkinson-mono.woff2", "font/woff2"],
@@ -64,6 +71,9 @@ const MAX_BODY_BYTES = 64 * 1024;
 const HASH = /^[0-9a-f]{64}$/u;
 
 export interface UiServerOptions {
+  readonly askConfigPath?: string;
+  readonly demo?: boolean;
+  readonly providerFetch?: typeof fetch;
   readonly store: string;
   readonly idleMs?: number;
   readonly git?: StoreGit;
@@ -90,6 +100,11 @@ class HttpError extends Error {
 
 const STATUS_FOR_CODE: Readonly<Record<string, number>> = {
   INVALID_INPUT: 400,
+  REFUSED: 422,
+  CHANGED: 409,
+  TOO_LONG: 422,
+  PROVIDER_UNAVAILABLE: 503,
+  SETTINGS_CHANGED: 409,
   NOT_FOUND: 404,
   BODY_CHANGED: 409,
   ALREADY_EXISTS: 409,
@@ -185,6 +200,39 @@ function page(
   return { limit: limit ?? defaultLimit, offset: offset ?? 0 };
 }
 
+function sinceArg(body: Record<string, unknown>) {
+  const stamp = field(body, "since", (s) => s.length <= 40);
+  if (!stamp) return undefined;
+  try {
+    const iso = resolveTimeArg(stamp, Date.now());
+    if (/^\d{4}-\d{2}-\d{2}/u.test(iso) && Number.isFinite(Date.parse(iso)))
+      return iso;
+  } catch {
+    /* Invalid dates and relative intervals. */
+  }
+  throw new HttpError(400, "INVALID_INPUT");
+}
+
+/** The port changes between launches. Keep a visit timestamp with the disposable index. */
+async function visit(store: string) {
+  const dir = path.join(store, ".index");
+  const file = path.join(dir, "ui-visit");
+  const fallback = { since: "7d", returning: false };
+  try {
+    if (!(await fs.lstat(dir)).isDirectory()) return fallback;
+    const prior = await fs.lstat(file).catch(() => null);
+    if (prior && !prior.isFile()) return fallback;
+    const now = new Date();
+    if (prior) await fs.utimes(file, now, now);
+    else await fs.writeFile(file, "", { flag: "wx" });
+    if (prior && prior.mtime < now)
+      return { since: prior.mtime.toISOString(), returning: true };
+  } catch {
+    /* A read only store still has a useful home. */
+  }
+  return fallback;
+}
+
 export async function startUiServer(
   options: UiServerOptions,
 ): Promise<UiServer> {
@@ -194,6 +242,16 @@ export async function startUiServer(
   const files = new Map<string, Buffer>();
   for (const [, [name]] of Object.entries(STATIC_FILES))
     files.set(name, await fs.readFile(new URL(name, staticDir)));
+  const ask = createAsk({
+    store,
+    configPath: options.askConfigPath,
+    fetch: options.providerFetch,
+    libraryPrompt: await fs.readFile(
+      new URL("ask-prompt.txt", staticDir),
+      "utf8",
+    ),
+  });
+  let lastVisit: ReturnType<typeof visit> | undefined;
 
   let urlToken: string | null = newSecret();
   let session: string | null = null;
@@ -202,7 +260,15 @@ export async function startUiServer(
 
   type Body = Record<string, unknown>;
   const routes: Readonly<Record<string, (body: Body) => Promise<unknown>>> = {
-    "/api/overview": async () => readStoreStatus(store, git),
+    "/api/overview": async () => ({
+      ...(await readStoreStatus(store, git, true)),
+      demo: options.demo === true,
+    }),
+    "/api/ask/visit": () => (lastVisit ??= visit(store)),
+    "/api/ask/settings": () => ask.settings(),
+    "/api/ask/configure": (body) => ask.configure(body),
+    "/api/decisions": (b) =>
+      decisionHistory(store, required(b, "project", isValidSlug), sinceArg(b)),
     // Left in place scans every note, so Review asks for it only on request.
     "/api/held": async (b) => {
       const p = page(b, 50);
@@ -231,7 +297,19 @@ export async function startUiServer(
         "status",
         (v) => v === "active" || v === "flagged",
       );
+      if (
+        b.tags !== undefined &&
+        (!Array.isArray(b.tags) ||
+          b.tags.length > 10 ||
+          !b.tags.every(
+            (t) =>
+              typeof t === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/u.test(t),
+          ))
+      )
+        throw new HttpError(400, "INVALID_INPUT");
       return listMemories(store, {
+        tags: b.tags as string[] | undefined,
+        since: sinceArg(b),
         project: field(b, "project", isValidSlug),
         writer: field(b, "writer", isValidWriter),
         status: status as "active" | "flagged" | undefined,
@@ -271,7 +349,8 @@ export async function startUiServer(
           assertWriteLock: () => lock.assertHeld(),
         });
       }),
-    "/api/tools": () => toolsInfo(store),
+    "/api/tools": () =>
+      options.demo ? toolsInfo(store, store, {}) : toolsInfo(store),
     // Quality and Timeline only read the index; neither takes the write lock.
     "/api/quality": (b) => qualityView(store, field(b, "project", isValidSlug)),
     "/api/timeline": async (b) => {
@@ -337,6 +416,23 @@ export async function startUiServer(
         required(b, "bodySha256", (v) => HASH.test(v)),
         required(b, "text", (v) => v.length <= 8000),
       ),
+    "/api/fine": (b) =>
+      markFine(
+        store,
+        required(b, "id", isValidId),
+        required(b, "bodySha256", (s) => HASH.test(s)),
+        { git },
+      ),
+    "/api/merge": (b) =>
+      mergeNotes(
+        store,
+        git,
+        required(b, "id", isValidId),
+        required(b, "bodySha256", (s) => HASH.test(s)),
+        required(b, "otherId", isValidId),
+        required(b, "otherSha256", (s) => HASH.test(s)),
+        required(b, "text", (s) => s.length <= 8000),
+      ),
     "/api/pin": (b) =>
       pinNote(
         store,
@@ -393,6 +489,8 @@ export async function startUiServer(
       throw new HttpError(401, "NO_SESSION");
     // Only the page's own authenticated calls count as use; any website can reach 127.0.0.1.
     touch();
+    if (pathname === "/api/ask")
+      return ask.stream((await readJson(req)) as Body, res);
     const route = routes[pathname];
     if (route === undefined) throw new HttpError(404, "NOT_FOUND");
     const body = (await readJson(req)) as Body;
@@ -425,11 +523,13 @@ export async function startUiServer(
       }
       if (error instanceof HttpError)
         return send(res, error.status, { error: { code: error.code } });
+      const candidate = (error as { code?: unknown })?.code;
       const code =
-        error instanceof UserActionError
-          ? error.code
-          : (error as { code?: unknown }).code === "LOCK_TIMEOUT"
-            ? "LOCK_TIMEOUT"
+        typeof candidate === "string" &&
+        Object.hasOwn(STATUS_FOR_CODE, candidate)
+          ? candidate
+          : error instanceof UserActionError
+            ? error.code
             : "INTERNAL";
       // Library messages name ids and folders only, never memory text.
       const message =

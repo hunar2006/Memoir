@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 0.4.0 candidate
+
+- Ask opens with recent changes, pending review and your project briefs. Pick a shortcut or ask for a decision history, handoff or duplicate comparison.
+- Try `memoir ui --demo` with three fictional projects in a temporary store.
+- Ask uses local Ollama by default. You can opt into another provider in Settings. A question then sends matching previews and project information to that provider.
+- Mark a flagged version as fine without changing what tools see. Compare two similar notes and confirm a merge to keep both originals in history.
+- Review and Memories count current notes consistently. Activity describes new user saves. The project tool description names the brief and handoff.
+
 ## 0.3.0 (2026-12-09)
 
 Highlights: pick up work in another tool with `memoir continue` and `memoir handoff`, much better search, `memoir doctor` and `memoir timeline`, safe `memoir disconnect`, a narrower session start that loads only your global rules, and much smaller project reads. Upgrading rebuilds the index once on first start.

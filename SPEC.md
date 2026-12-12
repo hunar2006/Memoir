@@ -294,7 +294,7 @@ Exactly one of `query` or `ids` is required; otherwise the call returns `INVALID
 
 ### 7.3 get_project
 
-Description: "Returns the notes stored under one project in the user's local memory store, newest first, with counts of notes by status."
+Description: "Returns a project’s brief, branch handoff, instructions, recent notes and counts by status."
 
 Input:
 

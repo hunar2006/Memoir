@@ -172,6 +172,7 @@ export type GitReconciliationResult =
 export type SaveMemoryStatus = "active" | "flagged";
 
 export interface SaveCommitInput {
+  readonly markFine?: boolean;
   readonly filePath: string;
   readonly writer: string;
   readonly id: string;
@@ -198,6 +199,7 @@ export interface ImportCounts {
 }
 
 export interface ImportCommitInput {
+  readonly userKind?: "note" | "rule" | "brief" | "handoff";
   readonly filePaths: readonly string[];
   readonly importerId: ImporterId;
   readonly project: string;

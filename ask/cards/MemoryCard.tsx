@@ -411,6 +411,14 @@ export function MemoryCard({ id }: MemoryCardProps) {
                 {formatCount(note.bytes, "byte", "bytes")}
               </dd>
             </div>
+            {note.git_branch && (
+              <div className="ask-prov-row">
+                <dt>Branch</dt>
+                <dd>
+                  <bdi>{note.git_branch}</bdi>
+                </dd>
+              </div>
+            )}
             {note.tags.length > 0 ? (
               <div className="ask-prov-row">
                 <dt>Tags</dt>

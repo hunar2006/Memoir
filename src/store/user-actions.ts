@@ -7,7 +7,8 @@ import {
   type StoreGit,
 } from "../git/index.js";
 import { sha256Text } from "../index/hash.js";
-import { rebuildIndex } from "../index/index.js";
+import { openIndex } from "../index/index.js";
+import { reviewDigest } from "./reviewed.js";
 import { approvalsFilePath, recordApproval } from "./approvals.js";
 import { readMemoryFile, writeMemoryFile } from "./files.js";
 import { parseMemory } from "./format.js";
@@ -187,12 +188,63 @@ async function updateIndex(
   assertWriteLock: () => Promise<void>,
 ): Promise<boolean> {
   try {
-    await rebuildIndex(storePath, { git, assertWriteLock });
+    const index = await openIndex(storePath, { git, assertWriteLock });
+    index.close();
     return false;
   } catch {
     // The commit already happened; a stale index is fixed by `memoir reindex`.
     return true;
   }
+}
+
+/** D-111. Dismiss this version in the UI without removing the scanner's evidence. */
+export async function markFine(
+  storePath: string,
+  id: string,
+  expected: string,
+  options?: UserActionOptions,
+): Promise<UserActionResult> {
+  assertId(id);
+  const git = gitFor(options);
+  return withWriteLock(storePath, async (lock) => {
+    const note = await readStoredNote(storePath, id);
+    assertSameBody(note, expected);
+    const memory = note.memory;
+    if (memory.status !== "flagged")
+      throw new UserActionError(
+        "INVALID_RECORD",
+        "Only a flagged note can be marked as fine.",
+      );
+    const reviewed_sha256 = reviewDigest(memory);
+    const before = await fs.readFile(note.filePath);
+    await lock.assertHeld();
+    await writeMemoryFile(storePath, { ...memory, reviewed_sha256 });
+    let result;
+    try {
+      result = await git.commitSave(storePath, {
+        markFine: true,
+        filePath: note.filePath,
+        id,
+        writer: memory.writer,
+        project: memory.project,
+        status: "flagged",
+        flags: memory.flags,
+        beforeCommit: () => lock.assertHeld(),
+      });
+      if (result.status !== "committed")
+        throw new UserActionError(
+          result.status === "unavailable" ? "GIT_UNAVAILABLE" : "GIT_FAILED",
+          "The warning was kept.",
+        );
+    } catch (error) {
+      await fs.writeFile(note.filePath, before);
+      throw error;
+    }
+    const indexStale = await updateIndex(storePath, git, () =>
+      lock.assertHeld(),
+    );
+    return { id, project: memory.project, commit: result.commit, indexStale };
+  });
 }
 
 /** Moves a held note into its project as flagged and records the approval (D-42). */

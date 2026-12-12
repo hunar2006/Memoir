@@ -30,7 +30,9 @@ export function Stat({ label, refName }: StatProps) {
     async function load(): Promise<number | null> {
       if (refName === "projects") {
         const res = await api<ProjectsResponse>("/api/projects", {});
-        return res.total ?? (res.items ?? []).length;
+        return (res.items ?? []).filter(
+          (p) => p.project !== "global" || p.lastWrite || p.instructions.length,
+        ).length;
       }
       if (refName === "tools") {
         const res = await api<ToolsResponse>("/api/tools", {});
