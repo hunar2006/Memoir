@@ -602,6 +602,17 @@ export async function selectCatchupEntries(
       continue;
     }
 
+    // A dismissal always has a Git commit. An untracked marker cannot be a
+    // legitimate offline save. Let normal adoption discard it as external.
+    let text: string;
+    try {
+      text = UTF8_STRICT_DECODER.decode(candidate.rawBytes);
+    } catch {
+      continue;
+    }
+    const parsed = parseMemory(text);
+    if (!parsed.ok || parsed.memory.reviewed_sha256) continue;
+
     entries.push({ filePath: relPath, writer: row.writer });
   }
 

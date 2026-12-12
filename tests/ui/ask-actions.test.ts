@@ -69,9 +69,12 @@ it("binds Mark as fine to the version and keeps scanner evidence across reindex"
     reviewHash,
   });
   expect(action.commit).toBeTruthy();
+  await rebuildIndex(store);
+  expect((await memoryDetail(store, id)).status).toBe("flagged");
   expect(
     (await markFine(store, id, current.bodySha256, { reviewHash })).commit,
   ).toBeNull();
+  expect((await memoryDetail(store, id)).status).toBe("active");
   expect((await activity(store))[0]).toMatchObject({
     writer: "user",
     what: expect.stringContaining("as fine"),
@@ -153,6 +156,16 @@ it("discards forged review markers when adopting an external note", async () => 
       (item) => item.id,
     ),
   ).toEqual([note.id]);
+  await withWriteLock(store, async (lock) => {
+    const db = await openIndex(store, {
+      git,
+      assertWriteLock: () => lock.assertHeld(),
+    });
+    db.close();
+  });
+  expect(
+    (await readStoredNote(store, note.id)).memory.reviewed_sha256,
+  ).toBeUndefined();
   for (let i = 0; i < 2; i++) {
     await withWriteLock(store, (lock) =>
       rebuildIndex(store, { git, assertWriteLock: () => lock.assertHeld() }),

@@ -7,7 +7,7 @@ import {
   type StoreGit,
 } from "../git/index.js";
 import { sha256Text } from "../index/hash.js";
-import { openIndex } from "../index/index.js";
+import { openIndex, rebuildIndex } from "../index/index.js";
 import { reviewDigest } from "./reviewed.js";
 import { approvalsFilePath, recordApproval } from "./approvals.js";
 import { readMemoryFile, writeFileAtomic, writeMemoryFile } from "./files.js";
@@ -231,9 +231,10 @@ export async function markFine(
       git,
       assertWriteLock: () => lock.assertHeld(),
     });
-    let indexed;
+    let indexed, alreadyReviewed;
     try {
       indexed = index.getById(id);
+      alreadyReviewed = index.uiReviewed(id);
     } finally {
       index.close();
     }
@@ -254,8 +255,27 @@ export async function markFine(
       indexed.content !== memory.body
     )
       throw new UserActionError("BODY_CHANGED", "The warning changed.");
-    if (memory.reviewed_sha256 === reviewed_sha256)
+    if (memory.reviewed_sha256 === reviewed_sha256) {
+      // An offline rebuild cannot authenticate a dismissal. Retry a full,
+      // Git backed reconciliation only for this rare recovery path.
+      if (!alreadyReviewed) {
+        await rebuildIndex(storePath, {
+          git,
+          assertWriteLock: () => lock.assertHeld(),
+        });
+        const recovery = await openIndex(storePath, { mode: "readonly" });
+        try {
+          if (!recovery.uiReviewed(id))
+            throw new UserActionError(
+              "GIT_UNAVAILABLE",
+              "Git could not verify the earlier review.",
+            );
+        } finally {
+          recovery.close();
+        }
+      }
       return { id, project: memory.project, commit: null, indexStale: false };
+    }
     const before = await fs.readFile(note.filePath);
     await lock.assertHeld();
     await writeMemoryFile(

@@ -349,6 +349,7 @@ export async function memoryDetail(
   if (!refreshed) return shown;
   const reviewHash = reviewDigest(refreshed);
   return value?.reviewed &&
+    value.writer === note.memory.writer &&
     value.content === note.memory.body &&
     note.memory.reviewed_sha256 === reviewHash
     ? { ...shown, status: "active", labels: [], why: [] }
