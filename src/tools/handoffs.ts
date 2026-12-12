@@ -1,4 +1,5 @@
 import type { IndexedMemory, MemoryIndex } from "../index/index.js";
+import { isTrusted } from "./trusted.js";
 
 export interface HandoffSelection {
   readonly handoff?: IndexedMemory;
@@ -6,34 +7,64 @@ export interface HandoffSelection {
   readonly otherBranch: boolean;
 }
 
-/** The active handoff for a branch, with legacy and other-branch fallbacks for explicit reads. */
+/**
+ * The one handoff lookup used by get_project, memoir context, memoir continue, Ask and
+ * replacement on save, so a task resumes the same way however it is asked for.
+ *
+ * Order: an active handoff on this branch; then, with `includeFlagged`, a flagged one on this
+ * branch; then a legacy handoff with no branch; then the newest handoff on another branch.
+ * `exactBranchOnly` stops after the branch match. Notes edited outside Memoir never count.
+ */
 export function selectHandoff(
   index: MemoryIndex,
   project: string,
   branch: string | undefined,
-  { exactBranchOnly = false } = {},
+  { exactBranchOnly = false, includeFlagged = false } = {},
 ): HandoffSelection {
   if (exactBranchOnly && branch === undefined) return { otherBranch: false };
   const filter = {
     project,
     tags: ["handoff"],
-    status: "active" as const,
-    limit: 20,
+    limit: 50,
+    ...(includeFlagged ? {} : { status: "active" as const }),
   };
-  const first = index.list(filter);
-  let page = first;
-  for (;;) {
-    const exact = page.items.find((note) => note.git_branch === branch);
-    if (exact) return { handoff: exact, otherBranch: false };
-    // Look past the first page so the current branch's handoff wins over a fallback.
-    if (branch === undefined || page.nextCursor === null) break;
-    page = index.list({ ...filter, cursor: page.nextCursor });
+  let flaggedExact: IndexedMemory | undefined;
+  let legacy: IndexedMemory | undefined;
+  let newest: IndexedMemory | undefined;
+  // shortcut: reads every handoff in the project when no active one matches; fine while a project holds hundreds, not tens of thousands.
+  for (let cursor: string | undefined; ;) {
+    const page = index.list({ ...filter, cursor });
+    for (const note of page.items) {
+      if (!isTrusted(note)) continue;
+      newest ??= note;
+      if (note.git_branch === branch) {
+        if (note.status === "active")
+          return { handoff: note, otherBranch: false };
+        flaggedExact ??= note;
+      } else if (note.git_branch === undefined) legacy ??= note;
+    }
+    if (page.nextCursor === null) break;
+    cursor = page.nextCursor;
   }
+  if (flaggedExact) return { handoff: flaggedExact, otherBranch: false };
   if (exactBranchOnly) return { otherBranch: false };
-  const handoffs = first.items;
-  const legacy = handoffs.find((note) => note.git_branch === undefined);
   if (legacy) return { handoff: legacy, otherBranch: false };
-  return handoffs.length > 0
-    ? { handoff: handoffs[0], otherBranch: true }
+  return newest
+    ? { handoff: newest, otherBranch: true }
     : { otherBranch: false };
+}
+
+/** The active handoff a new one on `branch` replaces (D-87): same branch only, never a fallback. */
+export function previousHandoff(
+  index: MemoryIndex,
+  project: string,
+  branch: string | undefined,
+): IndexedMemory | undefined {
+  const { handoff, otherBranch } = selectHandoff(index, project, branch);
+  return handoff &&
+    !otherBranch &&
+    handoff.git_branch === branch &&
+    handoff.status === "active"
+    ? handoff
+    : undefined;
 }

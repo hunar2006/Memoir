@@ -1,3 +1,4 @@
+import { previousHandoff } from "./handoffs.js";
 import fs from "node:fs/promises";
 import {
   GIT_FAILURE_REASONS,
@@ -231,14 +232,11 @@ export async function saveMemory(
         }
         // D-87: a new handoff replaces the previous one on the same branch only.
         if (index && tags.includes("handoff") && checkDuplicates) {
-          const previous = index
-            .list({
-              project: input.project,
-              tags: ["handoff"],
-              status: "active",
-              limit: 20,
-            })
-            .items.find((note) => note.git_branch === stamp.git_branch);
+          const previous = previousHandoff(
+            index,
+            input.project,
+            stamp.git_branch,
+          );
           if (
             previous &&
             !supersedes.includes(previous.id) &&
