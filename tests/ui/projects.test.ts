@@ -67,7 +67,8 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
 
     let rows = await listProjectRows(store);
     expect(rows).toEqual([
-      expect.objectContaining({ project: "fec", active: 2, brief: null }),
+      // A superseded original is history, not a second visible memory.
+      expect.objectContaining({ project: "fec", active: 1, brief: null }),
       expect.objectContaining({ project: "global", active: 0 }),
     ]);
     let text = await projectContextText(store, "fec");
@@ -133,7 +134,9 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
       body: "Run the tests before committing.",
     });
     const shown = await readStoredNote(store, id);
-    const result = await confirmInstruction(store, id, shown.bodySha256, { git });
+    const result = await confirmInstruction(store, id, shown.bodySha256, {
+      git,
+    });
     expect(result.commit).not.toBeNull();
     const confirmed = await readStoredNote(store, id);
     expect(confirmed.memory).toMatchObject({
@@ -142,7 +145,9 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
     });
     expect(confirmed.memory.confirmed_at).toBeTruthy();
     const rows = await listProjectRows(store);
-    expect(rows.find((row) => row.project === "fec")?.instructions[0]).toMatchObject({
+    expect(
+      rows.find((row) => row.project === "fec")?.instructions[0],
+    ).toMatchObject({
       writer: "codex",
       confirmed: true,
     });

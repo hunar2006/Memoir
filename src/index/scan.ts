@@ -8,6 +8,7 @@ import {
 } from "../git/index.js";
 import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
 import { adoptMemoryFrontmatter } from "../store/format.js";
+import { reviewDigest } from "../store/reviewed.js";
 import {
   MAX_BODY_CODE_POINTS,
   MEMORY_REJECTION_CODES,
@@ -236,6 +237,7 @@ function invalidRecord(skip: SkipLogDetails): MemorySkip {
 export function checkMemoryCandidate(
   candidate: MemoryCandidate,
   safety: ScanSafety,
+  trustReview = false,
 ):
   | {
       readonly ok: true;
@@ -335,6 +337,13 @@ export function checkMemoryCandidate(
       hash: candidate.hash,
       bodyHash: sha256Text(memory.body),
       extra: JSON.stringify({
+        ...(trustReview &&
+        status === "flagged" &&
+        memory.reviewed_sha256 &&
+        memory.reviewed_sha256 === reviewDigest(memory) &&
+        scored.labels.every((label) => memory.flags?.includes(label))
+          ? { reviewed: true }
+          : {}),
         ...(memory.supersedes ? { supersedes: memory.supersedes } : {}),
         ...(memory.git_branch ? { git_branch: memory.git_branch } : {}),
         ...(memory.git_commit ? { git_commit: memory.git_commit } : {}),
@@ -593,6 +602,17 @@ export async function selectCatchupEntries(
       continue;
     }
 
+    // A dismissal always has a Git commit. An untracked marker cannot be a
+    // legitimate offline save. Let normal adoption discard it as external.
+    let text: string;
+    try {
+      text = UTF8_STRICT_DECODER.decode(candidate.rawBytes);
+    } catch {
+      continue;
+    }
+    const parsed = parseMemory(text);
+    if (!parsed.ok || parsed.memory.reviewed_sha256) continue;
+
     entries.push({ filePath: relPath, writer: row.writer });
   }
 
@@ -666,7 +686,7 @@ export async function scanStoreForIndex(
         existing.hash === candidate.hash;
       const checked = unchanged
         ? null
-        : checkMemoryCandidate(candidate, safety);
+        : checkMemoryCandidate(candidate, safety, !!gitScan && !gitExternal);
       if (checked && !checked.ok) {
         skip(candidate.relativePath, checked.skip);
         continue;
@@ -686,7 +706,13 @@ export async function scanStoreForIndex(
           : Boolean(existingByPath && existing?.hash !== candidate.hash);
         let record: ScannedMemoryRecord | MemorySkip = checked.record;
         if (external) {
-          record = { ...record, writer: "external" };
+          const extra = JSON.parse(record.extra);
+          delete extra.reviewed;
+          record = {
+            ...record,
+            writer: "external",
+            extra: JSON.stringify(extra),
+          };
           if (assertWriteLock) {
             const adopted = await adoptCandidate(
               candidate,

@@ -110,6 +110,38 @@ const meaningful = (text: string): Set<string> =>
     ),
   );
 
+const DIRECTIVE_POLARITY =
+  /\b(?:(no longer|turn off|do not|dont|never|avoid|stop|disable)|(turn on|always|prefer|enable|use))\b/u;
+
+function directiveFrame(
+  content: string,
+): { readonly sign: 1 | -1; readonly frame: string } | null {
+  const normalized = content
+    .toLowerCase()
+    .replace(/\bdon['’]t\b/gu, "dont")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/\s+/gu, " ");
+  const match = DIRECTIVE_POLARITY.exec(normalized);
+  if (!match) return null;
+  const frame = normalized
+    .replace(DIRECTIVE_POLARITY, "<polarity>")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return { sign: match[1] ? -1 : 1, frame };
+}
+
+function equivalentOppositeDirectives(a: string, b: string): boolean {
+  const left = directiveFrame(a);
+  const right = directiveFrame(b);
+  return (
+    left !== null &&
+    right !== null &&
+    left.sign !== right.sign &&
+    left.frame === right.frame
+  );
+}
+
 function isNewer(a: IndexedMemory, b: IndexedMemory): boolean {
   return a.created === b.created ? a.id > b.id : a.created > b.created;
 }
@@ -163,7 +195,11 @@ export function findDuplicates(
     }
     for (const [j, count] of shared) {
       const sim = count / (set.size + sets[j]!.size - count);
-      if (sim >= threshold) edges.push([i, j, sim]);
+      if (
+        sim >= threshold &&
+        !equivalentOppositeDirectives(kept[i]!.content, kept[j]!.content)
+      )
+        edges.push([i, j, sim]);
     }
   });
   for (const [i, j] of edges) parent[find(i)] = find(j);
@@ -295,7 +331,11 @@ export function findContradictions(
         if (!reason) continue;
         const shared = [...tokens[i]!].filter((t) => tokens[j]!.has(t));
         const subjectTokens = new Set([name, ...shared]);
-        if (subjectTokens.size < 2) continue;
+        if (
+          subjectTokens.size < 2 &&
+          !equivalentOppositeDirectives(notes[i]!.content, notes[j]!.content)
+        )
+          continue;
         const older = notes[i]!;
         const newer = notes[j]!;
         const pair = `${older.id}|${newer.id}`;

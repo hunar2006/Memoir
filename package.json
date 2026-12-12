@@ -1,6 +1,6 @@
 {
   "name": "@hunar2006/memoir",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Local MCP memory server that lets a person's AI tools share one memory, safely.",
   "license": "MIT",
@@ -27,6 +27,9 @@
     "!dist/**/*.tsbuildinfo",
     "!dist/eval",
     "ui",
+    "ui/ask.js",
+    "ui/ask.css",
+    "ui/ask-prompt.txt",
     "skill",
     "README.md",
     "CHANGELOG.md",
@@ -39,23 +42,32 @@
   },
   "packageManager": "pnpm@11.7.0",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "build:ask": "node scripts/build-ask.mjs",
+    "typecheck": "node scripts/build.mjs --check",
     "lint": "eslint .",
     "format": "prettier --write .",
+    "pretest": "node scripts/build-ask.mjs",
     "test": "vitest run",
     "check:rules": "node scripts/check-agent-rules.mjs",
     "prepack": "pnpm build"
   },
   "devDependencies": {
+    "@openuidev/react-lang": "1.3.0",
     "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "@types/yauzl": "3.4.0",
+    "esbuild": "0.28.2",
     "eslint": "10.16.0",
     "gpt-tokenizer": "4.1.2",
     "prettier": "3.10.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

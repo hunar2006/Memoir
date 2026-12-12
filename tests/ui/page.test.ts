@@ -361,7 +361,7 @@ describe("memoir ui page: decisions", () => {
     const page = openPage();
     await until(() => byClass(page, "facts")?.textContent);
     all(page)
-      .find((e) => e.tagName === "BUTTON" && hasClass(e, "tab"))!
+      .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
       .click();
     // Review no longer scans every note on open; the user asks for the scan.
     (await until(() => button(page, "Scan for skipped files"))).click();
@@ -382,7 +382,7 @@ describe("memoir ui page: Memories and Tools", () => {
     await until(() => pageText(page).includes("No memories yet"));
     expect(pageText(page)).toContain("memoir setup");
     all(page)
-      .find((e) => hasClass(e, "tab"))!
+      .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
       .click();
     await until(() =>
       pageText(page).includes(

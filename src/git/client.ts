@@ -3163,19 +3163,25 @@ export class StoreGit {
     input: SaveCommitInput,
   ): Promise<GitCommitResult> {
     const resolvedStore = await assertStoreDirectoryExists(storePath);
-    const message = formatSaveCommitMessage({
-      writer: input.writer,
-      id: input.id,
-      project: input.project,
-      status: input.status,
-      flags: input.flags,
-    });
-    const identity = formatAuthorIdentity(input.writer);
+    const message = input.markFine
+      ? `review(user): marked ${assertValidMemoryId(input.id)} in ${assertValidProject(input.project)} as fine`
+      : formatSaveCommitMessage({
+          writer: input.writer,
+          id: input.id,
+          project: input.project,
+          status: input.status,
+          flags: input.flags,
+        });
+    const identity = input.markFine
+      ? formatAuthorIdentity("user", { allowReserved: true })
+      : formatAuthorIdentity(input.writer);
     const inspected = await inspectStoreFilePath(resolvedStore, input.filePath);
 
     const probeState = await this.probeOrFail();
     if (probeState.state === "unavailable") {
-      return this.handleSaveUnavailable();
+      return input.markFine
+        ? { status: "unavailable" }
+        : this.handleSaveUnavailable();
     }
     if (probeState.state === "failed") {
       return { status: "failed", error: probeState.error };
@@ -3271,7 +3277,20 @@ export class StoreGit {
       });
     }
 
-    const message = formatImportCommitMessage({ importerId, project, counts });
+    // Preserve the import subject and tier counts. Activity can read the kind
+    // without opening every note in a historical commit.
+    const importMessage = formatImportCommitMessage({
+      importerId,
+      project,
+      counts,
+    });
+    const message =
+      importerId === "user" &&
+      expectedWrittenCount === 1 &&
+      input.userKind &&
+      ["note", "rule", "brief", "handoff"].includes(input.userKind)
+        ? `${importMessage}\n\nMemoir-Kind: ${input.userKind}`
+        : importMessage;
     const identity = formatAuthorIdentity(importerId, { allowReserved: true });
 
     const probeState = await this.probeOrFail();

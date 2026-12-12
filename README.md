@@ -2,7 +2,7 @@
 
 Stop in one AI tool and keep going in another. Ask Claude Code to save a handoff, then tell Cursor to continue: Memoir gives Cursor the handoff for the same git branch, plus the project rules and brief it may read. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app share one memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Status:** 0.3.0. Two commands install it and connect every AI tool on your machine; see [Setup](#setup).
+**Try Ask** with `memoir ui --demo`. Explore three fictional projects, check a flagged note and compare two decisions. The demo uses temporary files and separate settings. [Setup](#setup) covers installation.
 
 ## What it does
 
@@ -12,7 +12,7 @@ Stop in one AI tool and keep going in another. Ask Claude Code to save a handoff
 4. **Every save is checked.** Recognized secret formats are refused. Text that looks like an attack on the AI is saved but marked flagged, so you can check it in `memoir ui`.
 5. **History when git is available.** Each save is a git commit authored by the tool that made it, so any change can be seen and undone. Git is optional: saving works without it, but then there is no history.
 
-Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider. There is no Memoir account, server or cloud copy.
+Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider. Ask uses local Ollama by default. If you choose a remote provider, submitting a question sends that question, matching note ids and previews, project names and counts to that provider. [Ask and privacy](docs/ask.md) covers setup and controls.
 
 ## How it works
 
@@ -138,7 +138,7 @@ memoir setup
 memoir ui
 ```
 
-Opens a page on your own machine where you can browse, search, edit and delete memories, manage each project's brief, notes and instructions, inspect the rare notes held from before D-84 or edited outside Memoir, see the history of changes, and see which tools have access. Nothing is sent anywhere; the page talks only to `127.0.0.1` and stops after 15 minutes without use. [docs/cli.md](docs/cli.md#ui) explains how it is locked down.
+Ask opens with recent changes, reviews and project briefs. Pick a shortcut or ask a question. You can also browse and edit memories, manage instructions, inspect held notes, see the history of changes and check tool access. The page talks only to the local server on `127.0.0.1`. The server sends submitted questions to [your chosen provider](docs/ask.md) and stops after 15 minutes without use. [The CLI guide](docs/cli.md#ui) explains the session checks.
 
 Two read only commands help keep it tidy: `memoir timeline` lists what was saved, newest first, by project, branch, tool or date, and `memoir doctor` points out near duplicates, possible contradictions, notes that mention files no longer in the repo, and old handoffs. Neither changes anything.
 
@@ -151,5 +151,7 @@ Importing your own ChatGPT data export (the safe ZIP reader is built; which part
 [docs/cli.md](docs/cli.md) (commands), [docs/performance.md](docs/performance.md) (benchmark), [SPEC.md](SPEC.md) (how it works), [DECISIONS.md](DECISIONS.md) (why), [TASKS.md](TASKS.md) (build plan), [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) (how it is built).
 
 ## License
+
+The Ask browser bundle includes React, Scheduler, Zod and OpenUI. See [the bundled notices](ui/LICENSE-ask.txt).
 
 MIT, see [LICENSE](LICENSE). The detector files ported from [Palizade](https://github.com/hunar2006/palizade) keep their Apache 2.0 license; see `src/safety/vendor/palizade/`. `memoir ui` bundles the Atkinson Hyperlegible Next and Mono fonts by the Braille Institute under the SIL Open Font License 1.1; see `ui/fonts/`. Its icons come from [Lucide](https://lucide.dev) under the ISC license; see `ui/LICENSE-lucide.txt`.

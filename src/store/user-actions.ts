@@ -7,9 +7,12 @@ import {
   type StoreGit,
 } from "../git/index.js";
 import { sha256Text } from "../index/hash.js";
-import { rebuildIndex } from "../index/index.js";
+import { openIndex, rebuildIndex } from "../index/index.js";
+import { reviewDigest } from "./reviewed.js";
 import { approvalsFilePath, recordApproval } from "./approvals.js";
-import { readMemoryFile, writeMemoryFile } from "./files.js";
+import { readMemoryFile, writeFileAtomic, writeMemoryFile } from "./files.js";
+import { classifyMemory, scoreMemory } from "../safety/pipeline.js";
+import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { parseMemory } from "./format.js";
 import { isValidId } from "./id.js";
 import {
@@ -187,12 +190,133 @@ async function updateIndex(
   assertWriteLock: () => Promise<void>,
 ): Promise<boolean> {
   try {
-    await rebuildIndex(storePath, { git, assertWriteLock });
+    const index = await openIndex(storePath, { git, assertWriteLock });
+    index.close();
     return false;
   } catch {
     // The commit already happened; a stale index is fixed by `memoir reindex`.
     return true;
   }
+}
+
+/** Use the same evidence for the warning the user sees and the version they confirm. */
+export function reviewVersion(memory: MemoryFile): MemoryFile | null {
+  const scored = scoreMemory({
+    content: memory.body,
+    tags: memory.tags,
+    profile: PACKAGE_SAFETY_CONFIG.profile,
+  });
+  if (scored.score === null) return null;
+  const tier = classifyMemory(scored, PACKAGE_SAFETY_CONFIG.cutoffs);
+  if (memory.status !== "flagged" && tier !== "flagged") return null;
+  return {
+    ...memory,
+    status: "flagged",
+    flags: [...new Set([...(memory.flags ?? []), ...scored.labels])],
+  };
+}
+
+/** D-111. Dismiss this version in the UI without removing the scanner's evidence. */
+export async function markFine(
+  storePath: string,
+  id: string,
+  expected: string,
+  options: UserActionOptions & { reviewHash: string },
+): Promise<UserActionResult> {
+  assertId(id);
+  const git = gitFor(options);
+  return withWriteLock(storePath, async (lock) => {
+    // Adopt outside changes before reading provenance or trusting an old dismissal.
+    const index = await openIndex(storePath, {
+      git,
+      assertWriteLock: () => lock.assertHeld(),
+    });
+    let indexed, alreadyReviewed;
+    try {
+      indexed = index.getById(id);
+      alreadyReviewed = index.uiReviewed(id);
+    } finally {
+      index.close();
+    }
+    const note = await readStoredNote(storePath, id);
+    assertSameBody(note, expected);
+    const memory = note.memory;
+    const refreshed = reviewVersion(memory);
+    if (!refreshed || !indexed || indexed.status !== "flagged")
+      throw new UserActionError(
+        "INVALID_RECORD",
+        "Only a flagged note can be marked as fine.",
+      );
+    const reviewed_sha256 = reviewDigest(refreshed);
+    if (
+      options.reviewHash !== reviewed_sha256 ||
+      indexed.project !== memory.project ||
+      indexed.writer !== memory.writer ||
+      indexed.content !== memory.body
+    )
+      throw new UserActionError("BODY_CHANGED", "The warning changed.");
+    if (memory.reviewed_sha256 === reviewed_sha256) {
+      // An offline rebuild cannot authenticate a dismissal. Retry a full,
+      // Git backed reconciliation only for this rare recovery path.
+      if (!alreadyReviewed) {
+        await rebuildIndex(storePath, {
+          git,
+          assertWriteLock: () => lock.assertHeld(),
+        });
+        const recovery = await openIndex(storePath, { mode: "readonly" });
+        try {
+          if (!recovery.uiReviewed(id))
+            throw new UserActionError(
+              "GIT_UNAVAILABLE",
+              "Git could not verify the earlier review.",
+            );
+        } finally {
+          recovery.close();
+        }
+      }
+      return { id, project: memory.project, commit: null, indexStale: false };
+    }
+    const before = await fs.readFile(note.filePath);
+    await lock.assertHeld();
+    await writeMemoryFile(
+      storePath,
+      { ...refreshed, reviewed_sha256 },
+      { replacing: true },
+    );
+    let result;
+    try {
+      result = await git.commitSave(storePath, {
+        markFine: true,
+        filePath: note.filePath,
+        id,
+        writer: memory.writer,
+        project: memory.project,
+        status: "flagged",
+        flags: refreshed.flags,
+        beforeCommit: () => lock.assertHeld(),
+      });
+      if (result.status !== "committed")
+        throw new UserActionError(
+          result.status === "unavailable" ? "GIT_UNAVAILABLE" : "GIT_FAILED",
+          "The warning was kept.",
+        );
+    } catch (error) {
+      if (
+        result?.status === "failed" &&
+        result.error.reason === GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE
+      )
+        throw new UserActionError(
+          "HISTORY_UNCERTAIN",
+          "Check Git history before retrying.",
+        );
+      await writeFileAtomic(note.filePath, before, { replacing: true });
+      throw error;
+    }
+    const indexStale = await updateIndex(storePath, git, () =>
+      lock.assertHeld(),
+    );
+    return { id, project: memory.project, commit: result.commit, indexStale };
+  });
 }
 
 /** Moves a held note into its project as flagged and records the approval (D-42). */

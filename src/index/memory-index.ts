@@ -122,6 +122,7 @@ interface NormalizedFilter {
   readonly tags: string[] | null;
   readonly writer: string | null;
   readonly status: IndexedMemoryStatus | null;
+  readonly uiStatus?: boolean;
   readonly includeSuperseded: boolean;
   readonly includeInstructions: boolean;
   readonly branch: string | null;
@@ -322,12 +323,16 @@ function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
     writer,
     status,
     includeSuperseded: filter.includeSuperseded === true,
+    uiStatus: filter.uiStatus === true,
     includeInstructions: filter.includeInstructions === true,
     branch,
     since,
     until,
   };
 }
+
+const UI_STATUS =
+  "CASE WHEN json_extract(m.extra, '$.reviewed') = 1 THEN 'active' ELSE m.status END";
 
 function appendFilterClauses(
   filter: NormalizedFilter,
@@ -355,7 +360,7 @@ function appendFilterClauses(
   }
 
   if (filter.status !== null) {
-    clauses.push("m.status = ?");
+    clauses.push(filter.uiStatus ? UI_STATUS + " = ?" : "m.status = ?");
     params.push(filter.status);
   }
 
@@ -1478,6 +1483,37 @@ export class MemoryIndex {
     }
   }
 
+  // Keep UI state out of IndexedMemory. The MCP output schemas are closed.
+  uiReviewed(id: string): boolean {
+    try {
+      const row = prepareCached(
+        this.requireDb(),
+        "SELECT json_extract(extra,'$.reviewed') AS reviewed FROM memories WHERE id=? AND status='flagged'",
+      ).get(id);
+      return row?.reviewed === 1;
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
+  /** Exactly the rows visible in Memories, across all pages. */
+  uiCounts(project?: string): ProjectCounts {
+    try {
+      const clauses: string[] = [];
+      const params: SQLInputValue[] = [];
+      appendFilterClauses(normalizeFilter({ project }), clauses, params);
+      const row = prepareCached(
+        this.requireDb(),
+        `SELECT COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE ${UI_STATUS} = 'flagged') AS flagged
+      FROM memories m WHERE ${clauses.join(" AND ")}`,
+      ).get(...params) as { total: number; flagged: number };
+      return { active: row.total - row.flagged, flagged: row.flagged };
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
   list(options?: ListMemoriesOptions): ListMemoriesResult {
     const db = this.requireDb();
     if (
@@ -1491,18 +1527,20 @@ export class MemoryIndex {
 
     const limit = validateLimit(options?.limit, DEFAULT_LIST_LIMIT);
     const filter = normalizeFilter(options);
-    const scopeKey = buildCursorScopeKey({
-      kind: "list",
-      project: filter.project,
-      projects: filter.scopeProjects,
-      tags: filter.tags,
-      writer: filter.writer,
-      status: filter.status,
-      branch: filter.branch,
-      since: filter.since,
-      until: filter.until,
-      includeInstructions: filter.includeInstructions,
-    });
+    const scopeKey =
+      (filter.uiStatus && filter.status ? "ui:" : "") +
+      buildCursorScopeKey({
+        kind: "list",
+        project: filter.project,
+        projects: filter.scopeProjects,
+        tags: filter.tags,
+        writer: filter.writer,
+        status: filter.status,
+        branch: filter.branch,
+        since: filter.since,
+        until: filter.until,
+        includeInstructions: filter.includeInstructions,
+      });
 
     const decodedCursor =
       options?.cursor !== undefined

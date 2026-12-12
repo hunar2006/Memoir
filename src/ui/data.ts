@@ -18,9 +18,11 @@ import {
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { scoreMemory } from "../safety/pipeline.js";
 import { isValidId, reviewDir, type MemoryFile } from "../store/index.js";
+import { reviewDigest } from "../store/reviewed.js";
 import {
   readHeldNote,
   readStoredNote,
+  reviewVersion,
   type ShownNote,
 } from "../store/user-actions.js";
 import {
@@ -53,6 +55,8 @@ export interface NoteSummary {
 }
 
 export interface NoteDetail extends Omit<NoteSummary, "firstLine" | "reason"> {
+  readonly reviewHash?: string;
+  readonly git_branch?: string;
   readonly tags: readonly string[];
   readonly why: readonly {
     readonly label: string;
@@ -97,16 +101,16 @@ function summary(memory: MemoryFile): NoteSummary {
   };
 }
 
-function indexedSummary(record: IndexedMemory): NoteSummary {
+function indexedSummary(record: IndexedMemory, reviewed: boolean): NoteSummary {
   return {
     id: record.id,
     project: record.project,
     writer: record.writer,
     created: record.created,
-    status: record.status,
-    labels: record.flags,
+    status: reviewed ? "active" : record.status,
+    labels: reviewed ? [] : record.flags,
     firstLine: firstLine(record.content),
-    reason: rowReason(record.flags),
+    reason: reviewed ? null : rowReason(record.flags),
   };
 }
 
@@ -132,6 +136,7 @@ function detail(
   const { memory } = note;
   return {
     ...summary(memory),
+    git_branch: memory.git_branch,
     labels,
     tags: memory.tags,
     why: labels.map((label) => ({ label, sentence: whyHeld(label) })),
@@ -236,6 +241,8 @@ async function withIndex<T>(
 }
 
 export interface MemoryQuery {
+  readonly tags?: string[];
+  readonly since?: string;
   readonly project?: string;
   readonly writer?: string;
   readonly status?: "active" | "flagged";
@@ -262,16 +269,16 @@ export async function listMemories(
     const projects = index.listProjects();
     const writers = new Set<string>();
     const tags = new Set<string>();
-    let total = 0;
+    const counts = index.uiCounts();
     for (const project of projects) {
       const s = index.getProjectSummary(project);
       s?.writers.forEach((w) => writers.add(w));
       s?.tags.forEach((t) => tags.add(t));
-      total += (s?.counts.active ?? 0) + (s?.counts.flagged ?? 0);
     }
-    // Totals count memories; instructions are kept apart (D-83).
-    total -= index.list({ tags: ["instruction"], limit: 500 }).items.length;
     const filter = {
+      uiStatus: true,
+      since: query.since,
+      tags: query.tags,
       ...(query.project ? { project: query.project } : {}),
       ...(query.writer ? { writer: query.writer } : {}),
       ...(query.status ? { status: query.status } : {}),
@@ -289,12 +296,17 @@ export async function listMemories(
           ...(query.cursor ? { cursor: query.cursor } : {}),
         });
     return {
-      items: result.items.map(indexedSummary),
+      items: result.items.map((record) =>
+        indexedSummary(
+          record,
+          record.status === "flagged" && index.uiReviewed(record.id),
+        ),
+      ),
       nextCursor: result.nextCursor,
       projects,
       writers: [...writers].sort(),
       tags: [...tags].sort(),
-      total,
+      total: counts.active + counts.flagged,
     };
   });
   return value === null
@@ -310,34 +322,67 @@ export async function listMemories(
     : { index: state, ...value };
 }
 
-/** The note as `index.list({ project })` would show it: same project, not hidden, not an instruction. */
-function findIndexed(
-  index: MemoryIndex,
-  project: string,
-  id: string,
-): IndexedMemory | null {
-  const row = index.getById(id);
-  return row !== null &&
-    row.project === project &&
-    row.superseded_by === undefined &&
-    !row.tags.includes("instruction")
-    ? row
-    : null;
-}
-
 export async function memoryDetail(
   store: string,
   id: string,
 ): Promise<NoteDetail> {
   const note = await readStoredNote(store, id);
+  const { value } = await withIndex(store, (index) => {
+    const record = index.getById(id);
+    return record && record.project === note.memory.project
+      ? {
+          ...record,
+          reviewed: record.status === "flagged" && index.uiReviewed(id),
+        }
+      : null;
+  });
+  const refreshed = reviewVersion(note.memory);
+  const shown = detail(
+    refreshed ? { ...note, memory: refreshed } : note,
+    refreshed?.flags ?? value?.flags ?? note.memory.flags ?? [],
+    value &&
+      value.superseded_by === undefined &&
+      !value.tags.includes("instruction")
+      ? modelView(value)
+      : null,
+  );
+  if (!refreshed) return shown;
+  const reviewHash = reviewDigest(refreshed);
+  return value?.reviewed &&
+    value.writer === note.memory.writer &&
+    value.content === note.memory.body &&
+    note.memory.reviewed_sha256 === reviewHash
+    ? { ...shown, status: "active", labels: [], why: [] }
+    : { ...shown, reviewHash };
+}
+
+export async function decisionHistory(
+  store: string,
+  project: string,
+  since?: string,
+) {
   const { value } = await withIndex(store, (index) =>
-    findIndexed(index, note.memory.project, id),
+    index
+      .list({
+        project,
+        since,
+        tags: ["decision"],
+        includeSuperseded: true,
+        limit: 100,
+      })
+      .items.map(
+        ({ id, project, writer, created, content, status, superseded_by }) => ({
+          id,
+          project,
+          writer,
+          created,
+          content,
+          flagged: status === "flagged" && !index.uiReviewed(id),
+          supersededBy: superseded_by,
+        }),
+      ),
   );
-  return detail(
-    note,
-    value?.flags ?? note.memory.flags ?? [],
-    value ? modelView(value) : null,
-  );
+  return { items: value ?? [] };
 }
 
 export interface QualityView {
@@ -374,9 +419,17 @@ export async function timelineView(
   options: TimelineOptions,
 ): Promise<TimelineView | null> {
   try {
-    const { state, value } = await withIndex(store, (index) =>
-      readTimeline(index, options),
-    );
+    const { state, value } = await withIndex(store, (index) => {
+      const page = readTimeline(index, options);
+      return {
+        ...page,
+        entries: page.entries.map((entry) =>
+          entry.status === "flagged" && index.uiReviewed(entry.id)
+            ? { ...entry, status: "active" as const, flags: [] }
+            : entry,
+        ),
+      };
+    });
     return value === null
       ? {
           index: state,

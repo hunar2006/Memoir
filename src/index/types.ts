@@ -60,6 +60,8 @@ export interface IndexSyncStats {
 }
 
 export interface MemoryFilter {
+  /** UI only. Acknowledged warnings remain flagged for every MCP read. */
+  uiStatus?: boolean;
   project?: string;
   projects?: readonly string[];
   tags?: readonly string[];

@@ -85,6 +85,8 @@ export interface MemoryFrontmatter {
   /** D-85: user confirmation for an instruction written by a tool. */
   confirmed_by?: string;
   confirmed_at?: string;
+  /** A user dismissed the warning on this version. Never changes scanner tiers. */
+  reviewed_sha256?: string;
 }
 
 export interface MemoryFile extends MemoryFrontmatter {

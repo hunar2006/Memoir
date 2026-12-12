@@ -144,6 +144,17 @@ const AGREEING_PAIRS: [string, string][] = [
 
 const pairKey = (a: string, b: string) => [a, b].sort().join("|");
 
+const qualityNote = (id: string, content: string, at = NOW): IndexedMemory => ({
+  id,
+  project: "quality-test",
+  tags: [],
+  writer: "codex",
+  created: iso(at),
+  status: "active",
+  flags: [],
+  content,
+});
+
 beforeAll(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-quality-"));
   store = path.join(root, "store");
@@ -318,6 +329,49 @@ describe("memory quality analyzer", { timeout: 30_000 }, () => {
       expect(c.previewA.length).toBeGreaterThan(0);
       expect(c.previewB.length).toBeGreaterThan(0);
     }
+  });
+
+  it("treats otherwise equivalent always/never directives as contradictions, not duplicates", () => {
+    const always = qualityNote(
+      "N0000000000000000000000001",
+      "Always run the linter before committing frontend changes to the web app.",
+      NOW - 60_000,
+    );
+    const never = qualityNote(
+      "N0000000000000000000000002",
+      "Never run the linter before committing frontend changes to the web app.",
+    );
+
+    expect(findContradictions([always, never])).toHaveLength(1);
+    expect(findDuplicates([always, never])).toEqual([]);
+
+    const repeated = qualityNote(
+      "N0000000000000000000000006",
+      always.content,
+      NOW - 30_000,
+    );
+    expect(findDuplicates([always, repeated])).toHaveLength(1);
+  });
+
+  it("detects brief always/never phrases without joining different contexts", () => {
+    const always = qualityNote(
+      "N0000000000000000000000003",
+      "Always use pnpm.",
+      NOW - 60_000,
+    );
+    const never = qualityNote("N0000000000000000000000004", "Never use pnpm.");
+    const otherContext = qualityNote(
+      "N0000000000000000000000005",
+      "Never use pnpm in production builds.",
+    );
+
+    expect(findContradictions([always, never])).toEqual([
+      expect.objectContaining({
+        reason: "One note says to use pnpm, the other says not to.",
+        subject: "pnpm",
+      }),
+    ]);
+    expect(findContradictions([always, otherContext])).toEqual([]);
   });
 
   it("flags only notes whose referenced repo files are gone, and never follows traversal", () => {

@@ -83,29 +83,21 @@ export async function listProjectPage(
         const summary = index.getProjectSummary(project, [project]);
         const newest = index.list({ project, limit: 1 }).items[0];
         const brief = trustedBrief(index, project);
-        // Summary counts include instructions; this view counts memories only (D-83).
-        const rules = index.list({
-          project,
-          tags: ["instruction"],
-          limit: 500,
-        }).items;
-        const ruleCount = (status: string) =>
-          rules.filter((r) => r.status === status).length;
         return {
           project,
-          active: (summary?.counts.active ?? 0) - ruleCount("active"),
-          flagged: (summary?.counts.flagged ?? 0) - ruleCount("flagged"),
+          ...index.uiCounts(project),
           writers: summary?.writers ?? [],
           lastWrite: newest?.created ?? null,
           brief: brief?.content ?? null,
-          briefFlagged: brief?.status === "flagged",
+          briefFlagged:
+            brief?.status === "flagged" && !index.uiReviewed(brief.id),
           // D-84: flagged instructions still apply; the UI marks them for the user to check.
           instructions: trustedInstructions(index, project, false).map(
             (note) => ({
               id: note.id,
               text: note.content,
               writer: note.writer,
-              flagged: note.status === "flagged",
+              flagged: note.status === "flagged" && !index.uiReviewed(note.id),
               confirmed: isUserConfirmedInstruction(note),
               bodySha256: sha256Text(note.content),
             }),
@@ -144,8 +136,10 @@ async function write(
   git: StoreGit,
   project: string,
   item: { text: string; tags?: string[]; supersedes?: string[] },
+  expectedNotes?: readonly { id: string; bodySha256: string }[],
 ): Promise<{ outcome: Outcome }> {
   const counts = await runImport({
+    expectedNotes,
     store,
     project,
     importer: "user",
@@ -197,11 +191,57 @@ export async function editNote(
   text: string,
 ) {
   const old = await current(store, id, bodySha256);
-  return write(store, git, old.project, {
-    text,
-    tags: old.tags,
-    supersedes: [id],
-  });
+  return write(
+    store,
+    git,
+    old.project,
+    {
+      text,
+      tags: old.tags,
+      supersedes: [id],
+    },
+    [{ id, bodySha256 }],
+  );
+}
+
+/** A merge writes one new note. Neither source file is changed. */
+export async function mergeNotes(
+  store: string,
+  git: StoreGit,
+  id: string,
+  bodySha256: string,
+  otherId: string,
+  otherSha256: string,
+  text: string,
+) {
+  const a = await current(store, id, bodySha256);
+  const b = await current(store, otherId, otherSha256);
+  const protectedNote = (tags: string[]) =>
+    tags.some((t) => ["instruction", "handoff", "brief"].includes(t));
+  if (
+    id === otherId ||
+    a.project !== b.project ||
+    protectedNote(a.tags) ||
+    protectedNote(b.tags)
+  )
+    throw new UserActionError(
+      "INVALID_INPUT",
+      "Choose two ordinary notes in the same project.",
+    );
+  return write(
+    store,
+    git,
+    a.project,
+    {
+      text,
+      tags: [...new Set([...a.tags, ...b.tags])].slice(0, 10),
+      supersedes: [id, otherId],
+    },
+    [
+      { id, bodySha256 },
+      { id: otherId, bodySha256: otherSha256 },
+    ],
+  );
 }
 
 /** Pin makes a note the brief: a `user` copy tagged brief replacing the note and old briefs. */
@@ -223,11 +263,17 @@ export async function pinNote(
     (index) =>
       index.list({ project: old.project, tags: ["brief"], limit: 4 }).items,
   );
-  return write(store, git, old.project, {
-    text: old.body,
-    tags: [...new Set([...old.tags, "brief"])],
-    supersedes: [...new Set([id, ...briefs.map((b) => b.id)])],
-  });
+  return write(
+    store,
+    git,
+    old.project,
+    {
+      text: old.body,
+      tags: [...new Set([...old.tags, "brief"])],
+      supersedes: [...new Set([id, ...briefs.map((b) => b.id)])],
+    },
+    [{ id, bodySha256 }],
+  );
 }
 
 export interface ActivityRow {
@@ -254,7 +300,7 @@ export async function activity(
         ...(page.offset ? [`--skip=${page.offset}`] : []),
         "-n",
         String(count),
-        "--format=%an%x1f%aI%x1f%s",
+        "--format=%an%x1f%aI%x1f%s%x1f%(trailers:key=Memoir-Kind,valueonly,separator=%x2C)",
       ],
       { timeout: 5000, windowsHide: true, maxBuffer: 1 << 20 },
     );
@@ -262,8 +308,24 @@ export async function activity(
       .split("\n")
       .filter(Boolean)
       .map((line) => {
-        const [writer = "", when = "", what = ""] = line.split("\x1f");
-        return { writer, when, what };
+        const [writer = "", when = "", what = "", kind = ""] =
+          line.split("\x1f");
+        const type = ["note", "brief", "rule", "handoff"].includes(kind)
+          ? kind
+          : "note";
+        return {
+          writer,
+          when,
+          what: what
+            .replace(
+              /^import\(user\): 1 memories to /u,
+              "Added a " + type + " to ",
+            )
+            .replace(
+              /^(import\([^)]+\)|catchup\([^)]+\)): 1 memories /u,
+              "$1: 1 memory ",
+            ),
+        };
       });
   } catch {
     return [];

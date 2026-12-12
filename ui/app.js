@@ -307,7 +307,7 @@
     }
   }
 
-  async function call(path, body) {
+  async function call(path, body, signal) {
     let response;
     try {
       response = await fetch(path, {
@@ -320,11 +320,15 @@
         credentials: "omit",
         cache: "no-store",
         redirect: "error",
+        signal,
       });
     } catch {
+      if (signal?.aborted) throw new ApiError("CANCELLED");
+      if (path === "/api/ask") throw new ApiError("PROVIDER_UNAVAILABLE");
       stop("Memoir has stopped, so this page can't reach it.");
       throw new ApiError("OFFLINE");
     }
+    if (path === "/api/ask" && response.ok) return response;
     const data = await response.json().catch(() => null);
     if (response.ok) return data;
     const code = data?.error?.code ?? `HTTP_${response.status}`;
@@ -333,6 +337,9 @@
   }
 
   const ERRORS = {
+    REFUSED: "Check the length and remove any secrets before saving.",
+    TOO_LONG: "Shorten the note before pinning it.",
+    CHANGED: "The note changed. Open it again.",
     BODY_CHANGED:
       "This note changed since you opened it, so nothing was done. Look at it again.",
     NOT_FOUND: "That note is no longer there. The list was refreshed.",
@@ -343,6 +350,8 @@
     NOT_IN_HISTORY:
       "This note is not in git history yet, so git could not restore it. Nothing was removed.",
     GIT_FAILED: "The commit failed, so nothing changed.",
+    HISTORY_UNCERTAIN:
+      "Check Git history before trying again. The change may already be saved.",
     LOCK_TIMEOUT: "Another Memoir process is writing. Try again in a moment.",
     INVALID_RECORD:
       "This file is not a valid note. Fix or remove it in a text editor.",
@@ -363,6 +372,12 @@
   const notice = h("div", { class: "notice", hidden: true });
   const badge = h("span", { class: "badge", hidden: true });
   const tabs = {
+    ask: h(
+      "button",
+      { type: "button", class: "tab", onclick: () => show("ask") },
+      icon("search"),
+      "Ask",
+    ),
     review: h(
       "button",
       { type: "button", class: "tab", onclick: () => show("review") },
@@ -411,6 +426,7 @@
   const main = h("main", { class: "main", tabindex: "-1" });
   const dialog = buildDialog();
   let view = null;
+  let island = null;
 
   function announce(text) {
     live.textContent = "";
@@ -439,6 +455,8 @@
   function stop(reason) {
     if (closed) return;
     closed = true;
+    island?.unmount();
+    island = null;
     dialog.close();
     for (const tab of Object.values(tabs)) tab.disabled = true;
     fill(
@@ -484,7 +502,7 @@
         "div",
         null,
         h("dt", null, icon("folder"), "Store"),
-        h("dd", { class: "path" }, o.store),
+        h("dd", { class: "path" }, o.demo ? "Temporary demo" : o.store),
       ),
       h(
         "div",
@@ -512,6 +530,8 @@
 
   async function show(name) {
     if (closed) return;
+    island?.unmount();
+    island = null;
     view = name;
     for (const [key, tab] of Object.entries(tabs)) {
       if (key === name) tab.setAttribute("aria-current", "page");
@@ -519,7 +539,19 @@
     }
     clearNotice();
     try {
-      if (name === "review") await loadReview();
+      if (name === "ask") {
+        const root = h("div", { class: "ask" });
+        fill(main, notice, root);
+        island = globalThis.MemoirAsk.mount(root, {
+          api: call,
+          demo: lastOverview.demo === true,
+          stream: (body, signal) => call("/api/ask", body, signal),
+          action: (kind, args) =>
+            void askAction(kind, args).catch((error) =>
+              say(errorText(error), "error"),
+            ),
+        });
+      } else if (name === "review") await loadReview();
       else if (name === "memories") await loadMemories(false);
       else if (name === "projects") await loadProjects();
       else if (name === "timeline") await loadTimeline(false);
@@ -536,6 +568,7 @@
   function buildDialog() {
     const title = h("h2", { id: "dialog-title" });
     const text = h("p", { id: "dialog-text" });
+    const preview = h("div", { class: "dialog-preview" });
     const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
     const confirm = h("button", { type: "button", class: "btn primary" });
     const node = h(
@@ -547,6 +580,7 @@
       },
       title,
       text,
+      preview,
       h("div", { class: "dialog-actions" }, cancel, confirm),
     );
     let pending = null;
@@ -568,10 +602,11 @@
     return {
       node,
       close,
-      ask(heading, message, action, run) {
+      ask(heading, message, action, run, content = null) {
         if (node.open || busy || closed) return;
         title.textContent = heading;
         text.textContent = message;
+        fill(preview, content);
         confirm.textContent = action;
         pending = run;
         returnFocus = document.activeElement;
@@ -583,6 +618,133 @@
   }
 
   // ---------- shared pieces ----------
+
+  // Only these handlers can request a write. Resolve the target afresh and
+  // show that exact version in the same modal used by the other tabs.
+  async function askAction(kind, args) {
+    const labels = {
+      approve: "Approve",
+      reject: "Reject",
+      edit: "Save edit",
+      delete: "Delete",
+      confirm: "Make it a rule",
+      fine: "Mark as fine",
+      merge: "Merge",
+      add: "Save note",
+      instruct: "Save rule",
+      pin: "Pin as brief",
+    };
+    if (!Object.hasOwn(labels, kind) || closed || busy) return;
+    const origin = view;
+    const route = kind === "confirm" ? "confirm-instruction" : kind;
+    const proposed = kind === "add" || kind === "instruct";
+    const held = kind === "approve" || kind === "reject";
+    const note = proposed
+      ? null
+      : await call(held ? "/api/held/get" : "/api/memories/get", {
+          id: args.id,
+        });
+    const other =
+      kind === "merge"
+        ? await call("/api/memories/get", { id: args.otherId })
+        : null;
+    if (origin !== view || closed) return;
+    const project = note?.project ?? args.project;
+    const payload = note
+      ? { id: note.id, bodySha256: note.bodySha256 }
+      : { project };
+    if (kind === "fine") {
+      if (!note.reviewHash) {
+        island?.refresh();
+        return say("This warning changed. Check the note again.", "error");
+      }
+      payload.reviewHash = note.reviewHash;
+    }
+    const preview = h("div");
+    const body = (d) => d.body.map((part) => part.text).join("");
+    const editor = proposed || kind === "merge" || kind === "edit";
+    const field = h("textarea", {
+      "aria-label": "Text to save",
+      rows: 6,
+      maxlength: kind === "instruct" ? 1500 : 8000,
+    });
+    if (other) {
+      payload.otherId = other.id;
+      payload.otherSha256 = other.bodySha256;
+    }
+    for (const item of [note, other]) {
+      if (item)
+        preview.append(
+          h(
+            "div",
+            { class: "dialog-source" },
+            h("bdi", null, item.writer + " · " + item.id),
+            h("p", null, segments(item.body)),
+            ...(item.why ?? []).map((warning) =>
+              h("p", { class: "is-flagged" }, warning.sentence),
+            ),
+          ),
+        );
+    }
+    if (editor) {
+      field.value = proposed
+        ? (args.text ?? "")
+        : other
+          ? [body(note), body(other)].join("\n\n")
+          : (args.text ?? body(note));
+      preview.append(
+        h(
+          "label",
+          null,
+          kind === "merge" ? "Replace both notes with" : "Text to save",
+          field,
+        ),
+      );
+    }
+    const info = {
+      approve: "This makes the note searchable with a warning.",
+      reject: "This removes the held note. Git keeps its history.",
+      delete: "This removes the note. Git keeps its history.",
+      fine: "Hide this warning here. Tools still see the original safety labels.",
+      pin: "This replaces the current project brief.",
+      confirm: "This instruction becomes a rule for your tools.",
+      instruct: "This becomes a rule for your tools.",
+      merge: "A new note replaces both originals in search.",
+    };
+    dialog.ask(
+      labels[kind] + " in " + project + "?",
+      info[kind] ?? "Check the text before saving.",
+      labels[kind],
+      async () => {
+        if (busy || closed || origin !== view) return;
+        if (editor) payload.text = field.value.trim();
+        if (editor && !payload.text)
+          return say("Enter some text to save.", "error");
+        busy = true;
+        try {
+          const result = await call("/api/" + route, payload);
+          await refreshOverview().catch(() => {});
+          if (view === "ask") island?.refresh();
+          if (view === "memories") {
+            memories.detail = null;
+            memories.selectedId = null;
+            await loadMemories(false);
+          }
+          say(
+            result.indexStale
+              ? "Saved. Rebuild the index in Memories."
+              : (OUTCOMES[result.outcome] ?? "Done."),
+            "done",
+          );
+        } catch (error) {
+          if (!closed) say(errorText(error), "error");
+        } finally {
+          busy = false;
+        }
+      },
+      preview,
+    );
+  }
 
   /**
    * A list with one focus stop: j, k and the arrows move, Enter or a click opens, and
@@ -659,7 +821,7 @@
   function who(writer) {
     return h(
       "span",
-      { class: "who" },
+      { class: writer === "user" ? "who who-user" : "who" },
       icon(WRITER_ICONS[writer] ?? "plug"),
       h("bdi", null, writer),
     );
@@ -1363,6 +1525,20 @@
               icon("pencil"),
               "Edit",
             ),
+            flagged
+              ? h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "btn",
+                    onclick: () =>
+                      void askAction("fine", d).catch((error) =>
+                        say(errorText(error), "error"),
+                      ),
+                  },
+                  "Mark as fine",
+                )
+              : null,
             h(
               "button",
               { type: "button", class: "btn", onclick: () => askPin(d) },
@@ -2466,8 +2642,14 @@
     );
     try {
       const overview = await refreshOverview();
-      await show(overview.held > 0 ? "review" : "memories");
-      main.classList.add("arrived");
+      await show(
+        globalThis.MemoirAsk
+          ? "ask"
+          : overview.held > 0
+            ? "review"
+            : "memories",
+      );
+      if (view !== "ask") main.classList.add("arrived");
     } catch (error) {
       if (!closed) say(errorText(error), "error");
     }

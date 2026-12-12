@@ -38,6 +38,7 @@ const hasNoteFiles = (dir: string): Promise<boolean> =>
 export async function readStoreStatus(
   store: string,
   git: StoreGit = createStoreGit(),
+  visibleOnly = false,
 ): Promise<StoreStatus> {
   const held = await fs
     .readdir(reviewDir(store))
@@ -57,11 +58,13 @@ export async function readStoreStatus(
       try {
         active = 0;
         flagged = 0;
-        for (const project of db.listProjects()) {
-          const summary = db.getProjectSummary(project);
-          active += summary?.counts.active ?? 0;
-          flagged += summary?.counts.flagged ?? 0;
-        }
+        if (visibleOnly) ({ active, flagged } = db.uiCounts());
+        else
+          for (const project of db.listProjects()) {
+            const summary = db.getProjectSummary(project);
+            active += summary?.counts.active ?? 0;
+            flagged += summary?.counts.flagged ?? 0;
+          }
         index = "ready";
       } finally {
         db.close();
@@ -114,7 +117,9 @@ export function formatStoreStatus(status: StoreStatus): string {
   return `${lines.join("\n")}\n`;
 }
 
-async function sessionStartHookState(homeDir = os.homedir()): Promise<string[]> {
+async function sessionStartHookState(
+  homeDir = os.homedir(),
+): Promise<string[]> {
   const files: [string, string][] = [
     ["claude-code", path.join(homeDir, ".claude", "settings.json")],
     ["cursor", path.join(homeDir, ".cursor", "hooks.json")],

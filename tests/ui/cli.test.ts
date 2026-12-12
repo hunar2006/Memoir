@@ -42,7 +42,7 @@ describe("memoir ui", () => {
       ),
     ).toBe(1);
     expect(err.join("")).toBe(
-      "[memoir] INVALID_INPUT: usage: memoir ui [--no-open]\n",
+      "[memoir] INVALID_INPUT: usage: memoir ui [--demo] [--no-open]\n",
     );
   });
 

@@ -1,0 +1,1486 @@
+/* Memoir Ask screen components.
+   Scoped under .ask using Memoir design tokens (DESIGN.md, ui/app.css):
+   Atkinson Hyperlegible Next and Mono, ink on paper with one cobalt accent,
+   weight extremes (200, 400, 800), 8px rhythm, and sunken note frames so stored
+   memory text stays unmistakably distinct from page chrome. */
+
+.ask {
+  box-sizing: border-box;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.ask *,
+.ask *::before,
+.ask *::after {
+  box-sizing: border-box;
+}
+
+.ask :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ask .ask-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ask.ask-card,
+.ask .ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+/* ---------- headers and typography ---------- */
+
+.ask .ask-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.ask .ask-head-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.ask .ask-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.ask .ask-detail-title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 200;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.ask .ask-count {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ask .ask-refreshing {
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.ask .ask-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ask .ask-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ask .ask-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.ask .ask-stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ask .ask-muted {
+  color: var(--muted);
+}
+
+.ask .ask-small {
+  font-size: 13px;
+}
+
+.ask .ask-accent-text {
+  color: var(--accent);
+}
+
+.ask .ask-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.ask .ask-mono {
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.ask .ask-caption {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ask .ask-notice {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--accent);
+  background: var(--hover);
+  border-radius: 2px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.ask .ask-notice code {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.ask .ask-id {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ask .ask-path {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ask .ask-when {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ask .ask-proj {
+  unicode-bidi: isolate;
+}
+
+/* ---------- icons, writers, statuses ---------- */
+
+.ask .ask-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ask .ask-icon-sm {
+  width: 14px;
+  height: 14px;
+}
+
+.ask .ask-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--text);
+}
+
+.ask .ask-who bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+
+.ask .ask-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.ask .ask-status .ask-icon {
+  stroke-width: 2;
+}
+
+.ask .ask-st-on {
+  color: var(--text);
+}
+
+.ask .ask-st-off {
+  color: var(--muted);
+}
+
+.ask .ask-st-warn,
+.ask .ask-st-held {
+  color: var(--accent);
+  font-weight: 800;
+}
+
+.ask .ask-st-flag {
+  color: var(--text);
+  font-weight: 800;
+}
+
+/* ---------- controls and buttons ---------- */
+
+.ask .ask-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ask .ask-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  font-weight: 800;
+  min-height: 32px;
+  padding: 4px 14px;
+  border: 1px solid var(--text);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ask .ask-btn:hover {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.ask .ask-btn-sm {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 13px;
+  font-weight: 400;
+  border-color: var(--line-strong);
+}
+
+.ask .ask-btn-sm:hover {
+  border-color: var(--text);
+}
+
+.ask .ask-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 800;
+}
+
+.ask .ask-btn-primary:hover {
+  background: color-mix(in oklab, var(--accent) 85%, var(--text));
+  border-color: color-mix(in oklab, var(--accent) 85%, var(--text));
+  color: var(--accent-text);
+}
+
+.ask .ask-btn[aria-pressed="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+.ask .ask-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ask .ask-btn:disabled:hover {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.ask .ask-btn-primary:disabled:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.ask .ask-btn-more {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.ask .ask-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ask .ask-link-btn:hover {
+  color: var(--text);
+}
+
+.ask .ask-pill,
+.ask .ask-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  max-width: 100%;
+}
+
+.ask .ask-pill-quiet {
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.ask .ask-pill-btn {
+  cursor: pointer;
+}
+
+.ask .ask-pill-btn:hover {
+  background: var(--hover);
+  border-color: var(--text);
+}
+
+.ask .ask-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ask .ask-tag-btn {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ask .ask-tag-btn:hover {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+.ask .ask-kind {
+  font-size: 12px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--text);
+}
+
+/* ---------- note frame (only filled surface for stored text) ---------- */
+
+.ask .ask-note-body {
+  margin: 0;
+  padding: 16px 20px;
+  border-radius: 4px;
+  background: var(--sunken);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  unicode-bidi: plaintext;
+}
+
+.ask .ask-note-compact {
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.ask .ask-hidden-chip {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 0 4px;
+  margin: 0 1px;
+  border-radius: 2px;
+  color: var(--accent);
+  outline: 1px dashed currentColor;
+  unicode-bidi: isolate;
+}
+
+.ask .ask-struck {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+/* ---------- lists and rows ---------- */
+
+.ask .ask-list {
+  list-style: none;
+  margin: 0 -12px;
+  padding: 0;
+}
+
+.ask .ask-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ask .ask-row:hover {
+  background: var(--hover);
+}
+
+.ask .ask-row-compact {
+  padding: 8px 12px;
+}
+
+.ask .ask-row-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  unicode-bidi: isolate;
+}
+
+.ask .ask-row-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ask .ask-row-meta .ask-who {
+  color: var(--muted);
+}
+
+.ask .ask-row-reason {
+  font-size: 13px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- filter chips ---------- */
+
+.ask .ask-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.ask .ask-chip-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.ask .ask-chip-name {
+  color: var(--muted);
+}
+
+/* ---------- boundaries: loading, empty, error, not found ---------- */
+
+.ask .ask-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 8px 0;
+  max-width: 560px;
+}
+
+.ask .ask-skeleton-compact {
+  gap: 8px;
+}
+
+.ask .ask-skel-title,
+.ask .ask-skel-line {
+  display: block;
+  border-radius: 2px;
+  background: var(--sunken);
+  animation: ask-pulse 1.4s ease-in-out infinite alternate;
+}
+
+.ask .ask-skel-title {
+  height: 24px;
+  width: 42%;
+}
+
+.ask .ask-skel-line {
+  height: 12px;
+  width: 68%;
+}
+
+.ask .ask-skel-wide {
+  width: 92%;
+}
+
+@keyframes ask-pulse {
+  to {
+    opacity: 0.4;
+  }
+}
+
+.ask .ask-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  max-width: 520px;
+}
+
+.ask .ask-empty-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 200;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.ask .ask-empty-body {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ask .ask-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--accent);
+  background: var(--hover);
+  border-radius: 2px;
+}
+
+.ask .ask-error-text {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+  flex: 1 1 220px;
+}
+
+/* ---------- Projects grid ---------- */
+
+.ask .ask-project-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+}
+
+.ask .ask-project-cell {
+  min-width: 0;
+  display: flex;
+}
+
+.ask .ask-project-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ask .ask-project-tile:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+.ask .ask-project-tile-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ask .ask-project-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask .ask-project-notes {
+  flex: none;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ask .ask-project-brief {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.ask .ask-project-tile-meta {
+  margin-top: auto;
+  padding-top: 4px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ask .ask-project-tile-meta .ask-who {
+  color: var(--muted);
+}
+
+/* ---------- ProjectOverview ---------- */
+
+.ask .ask-facts-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.ask .ask-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ask .ask-fact-wide {
+  flex: 1 1 180px;
+}
+
+.ask .ask-fact dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ask .ask-fact dd {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.ask .ask-writer-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.ask .ask-handoff-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  border-radius: 4px;
+  background: var(--sunken);
+}
+
+.ask .ask-preview-text {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ask .ask-rule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ask .ask-rule-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line-strong);
+}
+
+.ask .ask-rule-text {
+  overflow-wrap: anywhere;
+}
+
+.ask .ask-suggestions-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.ask .ask-nav-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- MemoryCard ---------- */
+
+.ask .ask-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 260px);
+  gap: 24px 40px;
+  align-items: start;
+}
+
+.ask .ask-detail-main {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.ask .ask-detail-side {
+  min-width: 0;
+}
+
+.ask .ask-provenance {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+
+.ask .ask-prov-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ask .ask-prov-row dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ask .ask-prov-row dd {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.ask .ask-why {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ask .ask-why .ask-section-title {
+  color: var(--accent);
+}
+
+.ask.ask-is-flagged .ask-why .ask-section-title,
+.ask .ask-is-flagged .ask-why .ask-section-title {
+  color: var(--text);
+}
+
+.ask .ask-why-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ask .ask-why-list li {
+  padding-left: 14px;
+  border-left: 2px solid var(--line-strong);
+  font-size: 14px;
+}
+
+/* ---------- editors and proposals ---------- */
+
+.ask .ask-input {
+  font: inherit;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.ask .ask-input:hover {
+  border-color: var(--text);
+}
+
+.ask .ask-textarea {
+  display: block;
+  min-height: 84px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.ask .ask-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.ask .ask-char-count {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ask .ask-char-over {
+  color: var(--accent);
+  font-weight: 800;
+}
+
+.ask .ask-proposal-rule {
+  border-left: 2px solid var(--accent);
+  padding-left: 16px;
+}
+
+/* ---------- DecisionTimeline ---------- */
+
+.ask .ask-timeline-days {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.ask .ask-timeline-day {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ask .ask-day-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.ask .ask-decision-rail {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 20px;
+  border-left: 2px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ask .ask-decision-node {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ask .ask-decision-node::before {
+  content: "";
+  position: absolute;
+  left: -26px;
+  top: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 2px solid var(--bg);
+}
+
+.ask .ask-decision-superseded::before {
+  background: var(--bg);
+  border: 2px solid var(--line-strong);
+}
+
+.ask .ask-decision-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ask .ask-decision-open {
+  margin-left: auto;
+}
+
+.ask .ask-replacement {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--accent);
+  background: var(--hover);
+  border-radius: 2px;
+  font-size: 13px;
+}
+
+.ask .ask-replacement-label {
+  font-weight: 800;
+  color: var(--text);
+}
+
+.ask .ask-replacement-preview {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 420px;
+}
+
+/* ---------- ChangesSince ---------- */
+
+.ask .ask-change-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.ask .ask-change-project {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.ask .ask-change-project:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.ask .ask-change-project-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ask .ask-project-heading-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ask .ask-project-heading-btn:hover {
+  color: var(--accent);
+}
+
+.ask .ask-change-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-left: 16px;
+  border-left: 2px solid var(--line);
+}
+
+.ask .ask-change-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ask .ask-change-tool-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+/* ---------- ReviewQueue ---------- */
+
+.ask .ask-review-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.ask .ask-review-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ask .ask-review-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.ask .ask-review-held {
+  border-left: 3px solid var(--accent);
+}
+
+.ask .ask-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.ask .ask-review-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 800;
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.ask .ask-review-open:hover {
+  color: var(--accent);
+}
+
+.ask .ask-review-reason {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- InstructionList ---------- */
+
+.ask .ask-instruction-split {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.ask .ask-rule-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ask .ask-rule-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.ask .ask-rule-suggestion {
+  border-style: dashed;
+}
+
+.ask .ask-rule-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.ask .ask-rule-body-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- DuplicatePairs ---------- */
+
+.ask .ask-pair-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ask .ask-pair-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.ask .ask-pair-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.ask .ask-pair-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.ask .ask-pair-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.ask .ask-pair-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 2px solid var(--line);
+}
+
+.ask .ask-pair-keep {
+  border-top-color: var(--accent);
+}
+
+.ask .ask-pair-col-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.ask .ask-pair-role {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.ask .ask-pair-inspect {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+/* ---------- HandoffCard ---------- */
+
+.ask .ask-handoff-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 4px;
+  background: var(--sunken);
+  unicode-bidi: plaintext;
+}
+
+.ask .ask-handoff-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ask .ask-handoff-goal {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ask .ask-handoff-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.ask .ask-handoff-list li {
+  overflow-wrap: anywhere;
+}
+
+.ask .ask-handoff-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+/* ---------- ToolStatus ---------- */
+
+.ask .ask-setup-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: 4px;
+  background: var(--sunken);
+}
+
+.ask .ask-cmd {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text);
+  user-select: all;
+}
+
+.ask .ask-table-wrap {
+  overflow-x: auto;
+}
+
+.ask .ask-table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+
+.ask .ask-table th,
+.ask .ask-table td {
+  text-align: left;
+  padding: 12px 24px 12px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.ask .ask-table thead th {
+  padding-top: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.ask .ask-table tbody th {
+  font-weight: 800;
+}
+
+.ask .ask-tool-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.ask .ask-tool-label {
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ask .ask-path-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ask .ask-path-box {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 4px;
+  background: var(--sunken);
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* ---------- Stat ---------- */
+
+.ask.ask-stat-wrap,
+.ask .ask-stat-wrap {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.ask .ask-stat {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  margin: -8px -12px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ask .ask-stat:hover {
+  background: var(--hover);
+}
+
+.ask .ask-stat-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ask .ask-stat-value {
+  font-size: 32px;
+  font-weight: 200;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.ask .ask-stat-muted {
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.ask .ask-stat-accent .ask-stat-value {
+  color: var(--accent);
+}
+
+.ask .ask-stat-skel {
+  display: block;
+  width: 56px;
+  height: 32px;
+  border-radius: 2px;
+  background: var(--sunken);
+  animation: ask-pulse 1.4s ease-in-out infinite alternate;
+}
+
+/* ---------- responsive breakpoints ---------- */
+
+@media (max-width: 820px) {
+  .ask .ask-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ask .ask-provenance {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+  }
+}
+
+@media (max-width: 720px) {
+  .ask .ask-pair-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ask .ask-detail-title {
+    font-size: 24px;
+  }
+
+  .ask .ask-project-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ask .ask-decision-open {
+    margin-left: 0;
+  }
+
+  .ask .ask-replacement-preview {
+    max-width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask .ask-skel-title,
+  .ask .ask-skel-line,
+  .ask .ask-stat-skel {
+    animation: none;
+  }
+}

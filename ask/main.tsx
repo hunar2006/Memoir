@@ -1,0 +1,492 @@
+import {
+  Component,
+  createElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
+import { createRoot } from "react-dom/client";
+import { Renderer } from "@openuidev/react-lang";
+import { Context, type Bridge, type Props } from "./context";
+import { library, Missing, parseScreen } from "./library";
+import { intent, type Destination } from "./intents";
+import { Connect, Disclosure, SettingsPanel, type Settings } from "./settings";
+import * as Cards from "./components";
+import "./ask.css";
+
+class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? <Missing /> : this.props.children;
+  }
+}
+
+type Project = { project: string; lastWrite: string | null };
+type Visit = { since: string; returning: boolean };
+const choices = [
+  "What changed this week?",
+  "What needs review?",
+  "Find duplicate notes",
+  "Show my tools",
+];
+function Chips({ items, run }: { items: string[]; run: (q: string) => void }) {
+  return (
+    <div className="ask-chips">
+      {items.map((q, i) => (
+        <button key={i} onClick={() => run(q)}>
+          {q}
+        </button>
+      ))}
+    </div>
+  );
+}
+function App({ bridge, version }: { bridge: Bridge; version: number }) {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [config, setConfig] = useState(false);
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [visit, setVisit] = useState<Visit | null>(null);
+  const [question, setQuestion] = useState("");
+  const [destination, setDestination] = useState<Destination | null>(null);
+  const [response, setResponse] = useState("");
+  const [status, setStatus] = useState<
+    | "home"
+    | "loading"
+    | "done"
+    | "offline"
+    | "error"
+    | "changed"
+    | "invalid"
+    | "stopped"
+  >("home");
+  const [sequence, setSequence] = useState(0);
+  const request = useRef<AbortController | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLDivElement>(null);
+
+  // Share reads within one screen. New screens and confirmed actions invalidate
+  // the map. Settings and mutations are deliberately never memoized.
+  const api = useMemo(() => {
+    const cache = new Map<string, Promise<unknown>>();
+    return function read<T>(path: string, body?: Props): Promise<T> {
+      if (
+        ![
+          "/api/projects",
+          "/api/overview",
+          "/api/held",
+          "/api/memories",
+          "/api/tools",
+          "/api/timeline",
+          "/api/memories/get",
+        ].includes(path)
+      )
+        return bridge.api<T>(path, body);
+      const key = path + JSON.stringify(body ?? {});
+      if (!cache.has(key))
+        cache.set(
+          key,
+          bridge.api(path, body).catch((e) => {
+            cache.delete(key);
+            throw e;
+          }),
+        );
+      return cache.get(key) as Promise<T>;
+    };
+  }, [bridge, version, sequence]);
+  useEffect(() => {
+    let alive = true;
+    void bridge
+      .api<Settings>("/api/ask/settings")
+      .then((s) => {
+        if (alive) setSettings(s);
+      })
+      .catch(() => {
+        if (alive) setConfig(true);
+      });
+    void bridge
+      .api<Visit>("/api/ask/visit")
+      .then((v) => {
+        if (alive) setVisit(v);
+      })
+      .catch(() => setVisit({ since: "7d", returning: false }));
+    return () => {
+      alive = false;
+      request.current?.abort();
+    };
+  }, [bridge]);
+  useEffect(() => {
+    let alive = true;
+    void api<{ items: Project[] }>("/api/projects")
+      .then((data) => {
+        if (alive)
+          setProjects(
+            data.items.filter((p) => p.project !== "global" || p.lastWrite),
+          );
+      })
+      .catch(() => {
+        if (alive) setProjects([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api]);
+
+  function reset() {
+    request.current?.abort();
+    request.current = null;
+    setSequence((n) => n + 1);
+    setDestination(null);
+    setResponse("");
+    setConfig(false);
+    area.current?.scrollTo(0, 0);
+  }
+  function home() {
+    reset();
+    setStatus("home");
+    setQuestion("");
+    input.current?.focus();
+  }
+  function stop() {
+    request.current?.abort();
+    request.current = null;
+    setStatus("stopped");
+    input.current?.focus();
+  }
+  function open(name: string, props: Props) {
+    reset();
+    setQuestion("");
+    setDestination({
+      name,
+      props,
+      title: typeof props.project === "string" ? props.project : "Your memory",
+    });
+    setStatus("done");
+  }
+  async function ask(q: string, local = false) {
+    if (config) return;
+    const text = q.trim();
+    if (!text || text.length > 500) return;
+    reset();
+    setQuestion(text);
+    const fallback = intent(text, projects?.map((p) => p.project) ?? []);
+    if (local && fallback) {
+      setStatus("done");
+      setDestination(fallback);
+      return;
+    }
+    if (!settings) {
+      setStatus("offline");
+      setDestination(fallback);
+      return;
+    }
+    setStatus("loading");
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    let source = "";
+    const started = performance.now();
+    let painted = false;
+    try {
+      const result = await bridge.stream(
+        { question: text, revision: settings.revision },
+        signal,
+      );
+      if (!result.body) throw new Error();
+      const reader = result.body
+        .pipeThrough(new TextDecoderStream())
+        .getReader();
+      while (!signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done || signal.aborted) break;
+        source += value;
+        if (source.length > 12000) {
+          await reader.cancel();
+          if (signal.aborted) return;
+          setResponse("");
+          setStatus("invalid");
+          return;
+        }
+        if (!/[)\n]/u.test(value)) continue;
+        const part = parseScreen(source, true);
+        if (!part) continue;
+        setResponse(part.text);
+        if (!painted) {
+          painted = true;
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              if (!signal.aborted)
+                performance.measure("memoir.ask.firstPaint", {
+                  start: started,
+                });
+            }),
+          );
+        }
+      }
+      if (signal.aborted) return;
+      const parsed = parseScreen(source);
+      setResponse(parsed?.text ?? "");
+      setStatus(parsed ? "done" : "invalid");
+    } catch (error) {
+      if (signal.aborted) return;
+      setResponse("");
+      setDestination(fallback);
+      if ((error as { code?: string }).code === "SETTINGS_CHANGED") {
+        setStatus("changed");
+        setSettings(null);
+        void bridge
+          .api<Settings>("/api/ask/settings")
+          .then(setSettings)
+          .catch(() => setConfig(true));
+      } else setStatus(settings.provider === "ollama" ? "offline" : "error");
+    }
+  }
+  const renderCard = (name: string, props: Props) => {
+    if (name === "Summary")
+      return <p className="ask-summary">{String(props.text)}</p>;
+    if (name === "FollowUps")
+      return config ? null : (
+        <Chips items={props.questions as string[]} run={(q) => void ask(q)} />
+      );
+    if (!Object.hasOwn(Cards, name)) return <Missing />;
+    return createElement(
+      Cards[name as keyof typeof Cards] as ComponentType<Props>,
+      props,
+    );
+  };
+  const loading = status === "loading";
+  const atHome = status === "home";
+  const suggestions = projects?.length
+    ? [
+        choices[0],
+        choices[1],
+        "Decisions in " + projects[0].project,
+        choices[2],
+      ]
+    : choices;
+  return (
+    <Context.Provider
+      value={{ ...bridge, api, version, open, follow: ask, renderCard }}
+    >
+      <div
+        className="ask-workspace"
+        ref={area}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && config) {
+            event.preventDefault();
+            setConfig(false);
+            input.current?.focus();
+            return;
+          }
+          if (
+            event.altKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.target instanceof HTMLInputElement ||
+            event.target instanceof HTMLTextAreaElement ||
+            event.target instanceof HTMLSelectElement
+          )
+            return;
+          if (event.key === "/") {
+            event.preventDefault();
+            input.current?.focus();
+          }
+          if (event.key === "j" || event.key === "k") {
+            const buttons = [
+              ...event.currentTarget.querySelectorAll<HTMLElement>(
+                ".ask-results button:enabled,.ask-results summary",
+              ),
+            ].filter((b) => b.getClientRects().length);
+            const i = buttons.indexOf(document.activeElement as HTMLElement);
+            buttons[
+              Math.min(
+                buttons.length - 1,
+                Math.max(0, i + (event.key === "j" ? 1 : -1)),
+              )
+            ]?.focus();
+          }
+        }}
+      >
+        <header className="ask-intro">
+          <div className="ask-heading">
+            {atHome ? (
+              <h1>Ask your memory</h1>
+            ) : (
+              <button type="button" className="ask-link" onClick={home}>
+                ← Back to home
+              </button>
+            )}
+            {bridge.demo && <span className="ask-demo">Fictional demo</span>}
+            <button
+              type="button"
+              className="ask-settings-button"
+              aria-expanded={config}
+              disabled={loading}
+              onClick={() => setConfig((v) => !v)}
+            >
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden="true"
+              >
+                <path d="M3 7h5m4 0h9M3 17h10m4 0h4" />
+                <circle cx="10" cy="7" r="2.5" />
+                <circle cx="15" cy="17" r="2.5" />
+              </svg>
+              Settings
+            </button>
+          </div>
+          {config && (
+            <SettingsPanel
+              current={settings}
+              save={(s) => {
+                setSettings(s);
+                home();
+              }}
+              close={() => setConfig(false)}
+            />
+          )}
+          <form
+            className="ask-search"
+            aria-busy={loading}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!loading) void ask(question);
+            }}
+          >
+            <input
+              ref={input}
+              type="text"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              autoComplete="off"
+              maxLength={500}
+              aria-label="Ask your memory"
+              placeholder="Where did I leave off?"
+              readOnly={loading}
+            />
+            {loading ? (
+              <button
+                key="stop"
+                type="button"
+                onClick={(event) => {
+                  event.preventDefault();
+                  stop();
+                }}
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                key="ask"
+                type="submit"
+                disabled={!question.trim() || config}
+              >
+                Ask <span aria-hidden="true">↗</span>
+              </button>
+            )}
+          </form>
+          {settings && !config && <Disclosure {...settings} />}
+          {atHome && !config && (
+            <Chips items={suggestions} run={(q) => void ask(q, true)} />
+          )}
+        </header>
+        <div className="ask-results" key={sequence}>
+          <Boundary>
+            {atHome && visit && (
+              <div className="ask-home">
+                <section className="ask-recent">
+                  <h2>
+                    {visit.returning ? "Since your last visit" : "This week"}
+                  </h2>
+                  <Cards.ChangesSince since={visit.since} compact />
+                </section>
+                <section className="ask-checks">
+                  <h2>Needs your attention</h2>
+                  <Cards.ReviewQueue />
+                </section>
+                <section className="ask-collection">
+                  <h2>Your projects</h2>
+                  <Cards.Projects />
+                </section>
+              </div>
+            )}
+            {loading && (
+              <div className="ask-progress" role="status" hidden={!!response}>
+                Looking through your memory…
+              </div>
+            )}
+            {response && (
+              <Renderer
+                response={response}
+                library={library}
+                isStreaming={loading}
+              />
+            )}
+            {status === "stopped" && (
+              <p role="status" className="ask-stopped">
+                Stopped. You can edit your question and try again.
+              </p>
+            )}
+            {(status === "error" || status === "changed") && (
+              <div role="alert" className="ask-connect ask-provider-alert">
+                <div>
+                  <h2>
+                    {status === "changed"
+                      ? "Provider changed"
+                      : "Could not reach your provider"}
+                  </h2>
+                  <p>
+                    {destination
+                      ? "Showing a local result."
+                      : "Check your settings before asking again."}
+                  </p>
+                </div>
+                <button className="btn" onClick={() => setConfig(true)}>
+                  Open settings
+                </button>
+              </div>
+            )}
+            {destination && (
+              <section className="ask-screen">
+                <h1>{destination.title}</h1>
+                {renderCard(destination.name, destination.props)}
+              </section>
+            )}
+            {status === "invalid" && <Missing />}
+            {status === "offline" && (
+              <Connect
+                model={settings?.model}
+                settings={() => {
+                  setConfig(true);
+                  area.current?.scrollTo(0, 0);
+                }}
+              />
+            )}
+          </Boundary>
+        </div>
+      </div>
+    </Context.Provider>
+  );
+}
+
+Object.assign(globalThis, {
+  MemoirAsk: {
+    mount(element: HTMLElement, bridge: Bridge) {
+      const root = createRoot(element);
+      let version = 0;
+      const render = () =>
+        root.render(<App bridge={bridge} version={++version} />);
+      render();
+      return { refresh: render, unmount: () => root.unmount() };
+    },
+  },
+});
