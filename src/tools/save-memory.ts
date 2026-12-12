@@ -66,7 +66,7 @@ function saveResult(
   const duplicate = warnings.includes("DUPLICATE");
   const summary = `${duplicate ? "Already saved" : "Saved"} memory ${id} in ${project}.`;
   return toolSuccess(
-    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}${options?.long ? " The note is over 600 characters; every later read pays for its length." : ""}`,
+    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}${options?.long ? " It is over 600 characters; a shorter note costs less to read next time, so do not save another copy." : ""}`,
     {
       id,
       project,

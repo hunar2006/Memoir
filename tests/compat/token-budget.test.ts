@@ -25,7 +25,7 @@ import { materializeV023Store, type MaterializedStore } from "./helpers.js";
 const RECORDED = {
   "tools-list": 2346,
   "server-instructions": 107,
-  skill: 630,
+  skill: 692,
   "get-project-alpha.text": 556,
   "get-project-alpha.structured": 898,
   "search-walrus.text": 123,

@@ -401,7 +401,9 @@ describe("memoir ui page: Memories and Tools", () => {
     all(page)
       .find((e) => hasClass(e, "tab") && e.textContent === "Tools")!
       .click();
-    await until(() => pageText(page).includes("Open permissions.yaml"));
+    await until(() =>
+      pageText(page).includes("Show permissions file location"),
+    );
     expect(pageText(page)).not.toMatch(/null|undefined/u);
   });
 
@@ -421,7 +423,13 @@ describe("memoir ui page: Memories and Tools", () => {
     const page = openPage();
     await until(() => byClass(page, "facts")?.textContent);
     button(page, "Timeline")!.click();
-    await until(() => pageText(page).includes("2026-12-03"));
+    // Timeline groups by the local calendar day, like every other view.
+    const day = new Date("2026-12-03T10:00:00Z").toLocaleDateString(undefined, {
+      dateStyle: "medium",
+    });
+    // Memories shows the same date, so wait for a Timeline only marker first.
+    await until(() => pageText(page).includes("(feat/vents)"));
+    expect(pageText(page)).toContain(day);
     expect(pageText(page)).toContain(hostile);
     expect(pageText(page)).toContain("(feat/vents)");
     expect(all(page).some((e) => e.tagName === "IMG")).toBe(false);
@@ -457,7 +465,9 @@ describe("memoir ui page: Memories and Tools", () => {
     search.value = "zebra";
     search.dispatch("input");
     await until(() =>
-      pageText(page).includes("No memories match these filters."),
+      pageText(page).includes(
+        "Try fewer words, another project, or clear the filters.",
+      ),
     );
     search.value = "vents";
     search.dispatch("input");
@@ -491,10 +501,10 @@ describe("memoir ui page: Memories and Tools", () => {
     button(page, "Tools")!.click();
     await until(() => pageText(page).includes("does not parse"));
     expect(pageText(page)).toMatch(/line \d+/u);
-    expect(pageText(page)).toContain("Config on this machine");
+    expect(pageText(page)).toContain("Set up on this computer");
     const box = all(page).find((e) => hasClass(e, "path-box"))!;
     expect(box.hidden).toBe(true);
-    button(page, "Open permissions.yaml")!.click();
+    button(page, "Show permissions file location")!.click();
     expect(box.hidden).toBe(false);
     expect(box.textContent).toContain(path.join(store, "permissions.yaml"));
     expect(box.textContent).toContain("Changes apply on the next tool call.");

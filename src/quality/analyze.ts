@@ -22,7 +22,7 @@ const DEFAULT_MAX_NOTES = 2_000;
 const PAGE = 500;
 const PREVIEW = 120;
 const DAY_MS = 24 * 60 * 60 * 1000;
-// ponytail: shingles shared by more notes than this are skipped as boilerplate,
+// shortcut: shingles shared by more notes than this are skipped as boilerplate,
 // keeping the bucket scan near O(N); raise it if real duplicates get missed.
 const MAX_BUCKET = 50;
 
@@ -238,7 +238,7 @@ export function findDuplicates(
 
 // ---------------------------------------------------------------------------
 // Contradictions: opposite directives or different values for the same key.
-// ponytail: regex heuristics, not language understanding; "X on"/"X off" phrasing
+// shortcut: regex heuristics, not language understanding; "X on"/"X off" phrasing
 // and paraphrased negation are missed. Extend the patterns as real misses show up.
 // ---------------------------------------------------------------------------
 
@@ -251,7 +251,7 @@ const CATEGORIES: Record<string, readonly string[]> = {
   "test runner": ["jest", "vitest", "mocha", "ava"],
 };
 
-// ponytail: only the newest notes per claim key are paired, bounding the scan at
+// shortcut: only the newest notes per claim key are paired, bounding the scan at
 // ~1,800 pairs per key; widen if an older contradiction matters more than speed.
 const MAX_PER_KEY = 60;
 
