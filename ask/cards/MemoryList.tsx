@@ -1,0 +1,262 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAsk } from "../context";
+import {
+  EmptyBlock,
+  ErrorBlock,
+  errorMessage,
+  formatCount,
+  formatDateTime,
+  formatSinceLabel,
+  plainReason,
+  SegmentsText,
+  SkeletonBlock,
+  StatusBadge,
+  WriterBadge,
+} from "./shared";
+import type {
+  IndexState,
+  MemoriesResponse,
+  MemoryListProps,
+  NoteSummary,
+} from "./types";
+
+export function MemoryList({
+  query,
+  project,
+  tags,
+  writer,
+  status,
+  since,
+  limit,
+}: MemoryListProps) {
+  const { api, open, version } = useAsk();
+  const tagsKey = tags && tags.length > 0 ? tags.join("\u0000") : "";
+  const normalizedTags = useMemo(
+    () => (tagsKey ? tagsKey.split("\u0000").filter(Boolean) : []),
+    [tagsKey],
+  );
+
+  const [items, setItems] = useState<readonly NoteSummary[] | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [indexState, setIndexState] = useState<IndexState>("ready");
+  const [total, setTotal] = useState<number>(0);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState<number>(0);
+
+  const retry = useCallback(() => setRetryTick((n) => n + 1), []);
+
+  const buildRequest = useCallback(
+    (cursor?: string): Record<string, unknown> => {
+      const body: Record<string, unknown> = {};
+      if (query && query.trim() !== "") body.query = query.trim();
+      if (project) body.project = project;
+      if (normalizedTags.length > 0) body.tags = normalizedTags;
+      if (writer) body.writer = writer;
+      if (status) body.status = status;
+      if (since) body.since = since;
+      if (limit !== undefined && limit > 0) body.limit = limit;
+      if (cursor) body.cursor = cursor;
+      return body;
+    },
+    [query, project, normalizedTags, writer, status, since, limit],
+  );
+
+  const filterKey = `${query ?? ""}|${project ?? ""}|${tagsKey}|${writer ?? ""}|${status ?? ""}|${since ?? ""}|${limit ?? ""}`;
+
+  useEffect(() => {
+    setItems(null);
+    setNextCursor(null);
+  }, [filterKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    api<MemoriesResponse>("/api/memories", buildRequest())
+      .then((res) => {
+        if (cancelled) return;
+        const incoming = res.items ?? [];
+        const capped =
+          limit !== undefined && limit > 0
+            ? incoming.slice(0, limit)
+            : incoming;
+        setItems(capped);
+        setNextCursor(
+          limit !== undefined && limit > 0 && incoming.length > limit
+            ? null
+            : (res.nextCursor ?? null),
+        );
+        setIndexState(res.index ?? "ready");
+        setTotal(res.total ?? capped.length);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(errorMessage(err));
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, buildRequest, limit, version, retryTick]);
+
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const res = await api<MemoriesResponse>(
+        "/api/memories",
+        buildRequest(nextCursor),
+      );
+      setItems((prev) => [...(prev ?? []), ...(res.items ?? [])]);
+      setNextCursor(res.nextCursor ?? null);
+    } catch (err: unknown) {
+      setError(errorMessage(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [api, buildRequest, loadingMore, nextCursor]);
+
+  const activeFilters = useMemo(() => {
+    const chips: { name: string; value: string }[] = [];
+    if (query && query.trim() !== "")
+      chips.push({ name: "Search", value: query.trim() });
+    if (project) chips.push({ name: "Project", value: project });
+    if (normalizedTags.length > 0)
+      chips.push({ name: "Tags", value: normalizedTags.join(", ") });
+    if (writer) chips.push({ name: "Writer", value: writer });
+    if (status)
+      chips.push({
+        name: "Status",
+        value: status === "flagged" ? "Flagged" : "Active",
+      });
+    if (since) chips.push({ name: "Since", value: formatSinceLabel(since) });
+    return chips;
+  }, [query, project, normalizedTags, writer, status, since]);
+
+  const isFiltered = activeFilters.length > 0;
+
+  if (loading && items === null) {
+    return (
+      <section className="ask ask-card ask-memory-list" aria-label="Memories">
+        <SkeletonBlock rows={5} />
+      </section>
+    );
+  }
+
+  if (error !== null && items === null) {
+    return (
+      <section className="ask ask-card ask-memory-list" aria-label="Memories">
+        <ErrorBlock message={error} onRetry={retry} />
+      </section>
+    );
+  }
+
+  const list = items ?? [];
+  const countLabel = isFiltered
+    ? formatCount(list.length, "match", "matches")
+    : list.length === total
+      ? formatCount(total, "memory", "memories")
+      : `${list.length.toLocaleString()} of ${formatCount(total, "memory", "memories")}`;
+
+  return (
+    <section className="ask ask-card ask-memory-list" aria-label="Memories">
+      <header className="ask-head">
+        <div className="ask-head-main">
+          <h2 className="ask-title">Memories</h2>
+          {indexState === "ready" ? (
+            <span className="ask-count">{countLabel}</span>
+          ) : null}
+        </div>
+        {loading ? (
+          <span className="ask-refreshing" role="status">
+            Refreshing
+          </span>
+        ) : null}
+      </header>
+
+      {activeFilters.length > 0 ? (
+        <ul className="ask-filter-chips" aria-label="Active filters">
+          {activeFilters.map((chip) => (
+            <li key={`${chip.name}:${chip.value}`} className="ask-chip-item">
+              <span className="ask-chip-name">{chip.name}:</span>{" "}
+              <bdi>{chip.value}</bdi>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {error !== null ? <ErrorBlock message={error} onRetry={retry} /> : null}
+
+      {indexState !== "ready" ? (
+        <EmptyBlock
+          title={
+            indexState === "missing"
+              ? "The search index is missing"
+              : "The search index needs a rebuild"
+          }
+          body="Run memoir reindex so Memoir can list and search your notes."
+        />
+      ) : list.length === 0 ? (
+        <EmptyBlock
+          title={isFiltered ? "No matching memories" : "No memories yet"}
+          body={
+            isFiltered
+              ? "No stored notes match these filters."
+              : "Connect your tools with memoir setup to start saving notes."
+          }
+        />
+      ) : (
+        <>
+          <ul className="ask-list" aria-label="Memory results">
+            {list.map((note) => (
+              <li key={note.id}>
+                <button
+                  type="button"
+                  className="ask-row"
+                  onClick={() => open("MemoryCard", { id: note.id })}
+                >
+                  <bdi className="ask-row-line">
+                    <SegmentsText parts={note.firstLine} />
+                  </bdi>
+                  <span className="ask-row-meta">
+                    <WriterBadge writer={note.writer} />
+                    <bdi className="ask-proj">{note.project}</bdi>
+                    <span className="ask-when">
+                      {formatDateTime(note.created)}
+                    </span>
+                    {note.status === "flagged" ? (
+                      <StatusBadge kind="flag" label="Flagged" />
+                    ) : null}
+                  </span>
+                  {note.reason ? (
+                    <span className="ask-row-reason">
+                      {plainReason(note.reason)}
+                      {note.labels.length > 1
+                        ? ` (+${note.labels.length - 1} more)`
+                        : ""}
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          {nextCursor !== null ? (
+            <button
+              type="button"
+              className="ask-btn ask-btn-more"
+              disabled={loadingMore}
+              onClick={() => void loadMore()}
+            >
+              {loadingMore ? "Loading" : "Show more"}
+            </button>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
