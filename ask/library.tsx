@@ -201,7 +201,9 @@ const quoted = /"(?:[^"\\]|\\.)*"/gu;
 // Keep the accepted language a bounded tree. No tool calls, state, cycles,
 // repeated references or executable expressions can reach the renderer.
 function bounded(source: string) {
-  if (source.length > 12000) return false;
+  // The Renderer unwraps OpenUI message sections before it parses Lang, even
+  // inside quoted text. Only accept a single raw program.
+  if (source.length > 12000 || source.includes("]]>")) return false;
   const tokens = source.replace(quoted, '""');
   if (
     /[^a-zA-Z0-9_"=(),\s[\]]/u.test(tokens) ||

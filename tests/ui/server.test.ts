@@ -188,6 +188,12 @@ describe("memoir ui server: every request", () => {
       const result = await send({ path });
       expect(result.status).toBe(200);
       expect(result.headers["content-security-policy"]).toBe(CSP);
+      if (path === "/ask.js") {
+        // Only app.js owns the local, authenticated transport.
+        expect(result.body).not.toMatch(
+          /\bfetch\s*\(|\bsendBeacon\b|\bXMLHttpRequest\b/,
+        );
+      }
     }
     expect((await send({ path: "/ask-prompt.txt" })).status).toBe(404);
     for (const route of [

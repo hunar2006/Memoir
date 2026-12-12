@@ -142,6 +142,16 @@ export function SettingsPanel({
         )}
       </div>
       <Disclosure provider={provider} baseUrl={baseUrl} />
+      {provider !== "ollama" && (
+        <details>
+          <summary>What gets shared?</summary>
+          <p>
+            Up to 20 project names with counts and 12 note previews with ids. If
+            a named project has no matching notes, Ask includes recent notes
+            from it.
+          </p>
+        </details>
+      )}
       {provider === "ollama" && (
         <p>Ollama runs on this computer. No key needed.</p>
       )}

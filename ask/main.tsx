@@ -155,6 +155,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     setStatus("done");
   }
   async function ask(q: string, local = false) {
+    if (config) return;
     const text = q.trim();
     if (!text || text.length > 500) return;
     reset();
@@ -235,7 +236,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     if (name === "Summary")
       return <p className="ask-summary">{String(props.text)}</p>;
     if (name === "FollowUps")
-      return (
+      return config ? null : (
         <Chips items={props.questions as string[]} run={(q) => void ask(q)} />
       );
     if (!Object.hasOwn(Cards, name)) return <Missing />;
@@ -363,7 +364,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
             )}
           </form>
           {settings && !config && <Disclosure {...settings} />}
-          {atHome && (
+          {atHome && !config && (
             <Chips items={suggestions} run={(q) => void ask(q, true)} />
           )}
         </header>

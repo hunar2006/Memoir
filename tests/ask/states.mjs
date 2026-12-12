@@ -9,8 +9,8 @@ import { startUiServer } from "../../dist/ui/server.js";
 import { rebuildIndex } from "../../dist/index/index.js";
 
 const mode = process.argv[2];
-if (!["empty", "demo", "offline", "error", "stream"].includes(mode))
-  throw new Error("Choose empty, demo, offline, error or stream");
+if (!["empty", "demo", "offline", "error", "stream", "settings"].includes(mode))
+  throw new Error("Choose empty, demo, offline, error, settings or stream");
 
 async function createEmpty() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-ask-empty-"));
@@ -33,7 +33,8 @@ async function createEmpty() {
 }
 
 async function providerFetch() {
-  if (mode !== "stream") return new Response(null, { status: 503 });
+  if (mode !== "stream" && mode !== "settings")
+    return new Response(null, { status: 503 });
   const encoder = new TextEncoder();
   let timeout;
   return new Response(
@@ -48,13 +49,16 @@ async function providerFetch() {
         send(
           'root = Screen("Lantern decisions", [first,more])\nfirst = DecisionTimeline("lantern")\n',
         );
-        timeout = setTimeout(() => {
-          send(
-            'more = FollowUps(["Show the handoff for Lantern","What needs review?"])',
-          );
-          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-          controller.close();
-        }, 18000);
+        timeout = setTimeout(
+          () => {
+            send(
+              'more = FollowUps(["Show the handoff for Lantern","What needs review?"])',
+            );
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+          mode === "settings" ? 0 : 18000,
+        );
       },
       cancel() {
         clearTimeout(timeout);
@@ -66,7 +70,7 @@ async function providerFetch() {
 const demo = mode === "empty" ? await createEmpty() : await createDemo();
 try {
   const { store, configPath } = demo;
-  if (mode === "error")
+  if (mode === "error" || mode === "settings")
     await createAsk({ store, configPath, libraryPrompt: "" }).configure({
       provider: "openui",
     });

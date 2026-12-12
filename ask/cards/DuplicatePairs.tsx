@@ -245,8 +245,7 @@ export function DuplicatePairs({ project }: DuplicatePairsProps) {
       </header>
 
       <p className="ask-caption">
-        Suggestions only. Merging keeps one note and supersedes the other in
-        history.
+        Merge lets you edit a new note. Both originals stay in history.
       </p>
 
       {error !== null ? <ErrorBlock message={error} onRetry={retry} /> : null}
@@ -316,7 +315,7 @@ export function DuplicatePairs({ project }: DuplicatePairsProps) {
                       onClick={() => toggleSwap(pair.key)}
                     >
                       <Icon name="swap" size="sm" />
-                      <span>Swap keep</span>
+                      <span>Swap order</span>
                     </button>
                     <button
                       type="button"
@@ -355,7 +354,7 @@ export function DuplicatePairs({ project }: DuplicatePairsProps) {
                   <div className="ask-pair-col ask-pair-keep">
                     <div className="ask-pair-col-head">
                       <span className="ask-pair-role ask-accent-text">
-                        Keep
+                        First note
                       </span>
                       <span className="ask-id">{shortId(leftId)}</span>
                       <button
@@ -388,7 +387,7 @@ export function DuplicatePairs({ project }: DuplicatePairsProps) {
                   <div className="ask-pair-col ask-pair-drop">
                     <div className="ask-pair-col-head">
                       <span className="ask-pair-role ask-muted">
-                        Will be superseded
+                        Second note
                       </span>
                       <span className="ask-id">{shortId(rightId)}</span>
                       <button
