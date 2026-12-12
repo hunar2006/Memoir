@@ -20,6 +20,7 @@ import {
 import {
   heldDetail,
   decisionHistory,
+  handoffView,
   listHeld,
   listLeftInPlace,
   listMemories,
@@ -269,6 +270,12 @@ export async function startUiServer(
     "/api/ask/visit": () => (lastVisit ??= visit(store)),
     "/api/ask/settings": () => ask.settings(),
     "/api/ask/configure": (body) => ask.configure(body),
+    "/api/handoff": (b) =>
+      handoffView(
+        store,
+        required(b, "project", isValidSlug),
+        field(b, "branch", (v) => v.length > 0 && v.length <= 255),
+      ),
     "/api/decisions": (b) =>
       decisionHistory(store, required(b, "project", isValidSlug), sinceArg(b)),
     // Left in place scans every note, so Review asks for it only on request.

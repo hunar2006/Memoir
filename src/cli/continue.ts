@@ -1,8 +1,9 @@
+import { selectHandoff } from "../tools/handoffs.js";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { parseArgs, promisify } from "node:util";
-import type { IndexedMemory, MemoryIndex } from "../index/index.js";
+import type { IndexedMemory } from "../index/index.js";
 import {
   detectProject,
   isValidSlug,
@@ -169,30 +170,6 @@ const entry = (note: IndexedMemory): BriefingEntry => ({
   ...(note.git_commit ? { git_commit: note.git_commit } : {}),
 });
 
-/**
- * The handoff for a branch, like selectHandoff, but flagged ones are candidates too
- * (after active ones) so the briefing can show them with a warning instead of hiding them.
- */
-function pickHandoff(
-  index: MemoryIndex,
-  project: string,
-  branch: string | undefined,
-) {
-  const all = index
-    .list({ project, tags: ["handoff"], limit: 40 })
-    .items.filter(isTrusted);
-  const ordered = [
-    ...all.filter((n) => n.status === "active"),
-    ...all.filter((n) => n.status !== "active"),
-  ];
-  const exact = ordered.find((n) => n.git_branch === branch);
-  if (exact) return { note: exact, otherBranch: false };
-  const legacy = ordered.find((n) => n.git_branch === undefined);
-  if (legacy) return { note: legacy, otherBranch: false };
-  // Newest first, whatever the status, for the other-branch fallback.
-  return all[0] ? { note: all[0], otherBranch: true } : undefined;
-}
-
 /** Everything a tool needs to pick up the work: rules, brief, handoff, drift and decisions. */
 export async function buildContinueBriefing(
   options: ContinueOptions,
@@ -222,7 +199,12 @@ export async function buildContinueBriefing(
       (n) => n.status === "active",
     );
     const briefNote = trustedBrief(index, project);
-    const picked = pickHandoff(index, project, branch);
+    const selected = selectHandoff(index, project, branch, {
+      includeFlagged: true,
+    });
+    const picked = selected.handoff
+      ? { note: selected.handoff, otherBranch: selected.otherBranch }
+      : undefined;
     const decisions = index
       .list({ project, tags: ["decision"], status: "active", limit: 50 })
       .items.filter(
