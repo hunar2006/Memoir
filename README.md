@@ -2,7 +2,7 @@
 
 Stop in one AI tool and keep going in another. Ask Claude Code to save a handoff, then tell Cursor to continue: Memoir gives Cursor the handoff for the same git branch, plus the project rules and brief it may read. Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app share one memory on your own machine. For ordinary ChatGPT, claude.ai and other web chats, which run online, `memoir context` gives you the text to paste ([other apps and workarounds](docs/setup/other-apps.md)). Every save is checked before it is stored, and every memory shows which tool wrote it.
 
-**Try Ask** with `memoir ui --demo`. Explore three fictional projects, check a flagged note and compare two decisions. The demo uses temporary files and separate settings. [Setup](#setup) covers installation.
+**Try Ask** with `memoir ui --demo`. Explore three fictional projects, check a flagged note and compare two decisions. The demo uses temporary files and separate settings. Ask arrives in 0.4.0, which is not released yet: the install command in [Setup](#setup) gets the latest release, which has everything else on this page. To try Ask now, clone the repo, run `pnpm install` and `pnpm build`, then `node dist/cli/main.js ui --demo`.
 
 ## What it does
 
@@ -128,7 +128,7 @@ npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memo
 memoir setup
 ```
 
-`memoir setup` creates your store (a `Memoir` folder in your home directory, or `MEMOIR_HOME`), finds Claude Desktop, Claude Code, Cursor and Codex (the ChatGPT desktop app shares Codex's config), and adds Memoir to each one's config, backing up the old file first. Restart those tools and they share one memory. Run `memoir setup --dry-run` first to see what it would change, and `memoir setup --verify` after to check that one tool can save a note and another can read it (in a throwaway store; yours is not touched). To update, run the same two commands again. `memoir disconnect` removes Memoir from every tool and keeps your notes. `memoir status` shows what is in your store, and `memoir --help` lists every command.
+`memoir setup` creates your store (a `Memoir` folder in your home directory, or `MEMOIR_HOME`), finds Claude Desktop, Claude Code, Cursor and Codex (the ChatGPT desktop app shares Codex's config), and adds Memoir to each one's config, backing up the old file first. Restart those tools and they share one memory. Run `memoir setup --dry-run` first to see what it would change, and `memoir setup --verify` after to check that Memoir itself saves and reads correctly (in a throwaway store; yours is not touched). The real check is your apps: restart them, tell one to save a Memoir note, and ask another to find it. To update, run the same two commands again. `memoir disconnect` removes Memoir from every tool and keeps your notes. `memoir status` shows what is in your store, and `memoir --help` lists every command.
 
 [docs/setup](docs/setup/README.md) has the details: other tools, controlling access, uninstalling.
 
