@@ -167,6 +167,12 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     });
     setStatus("done");
   }
+  // The project written to most recently, not the shared global scope.
+  const recentProject = projects
+    ?.filter((p) => p.project !== "global" && p.lastWrite)
+    .sort((a, b) =>
+      (b.lastWrite ?? "").localeCompare(a.lastWrite ?? ""),
+    )[0]?.project;
   async function ask(q: string, local = false) {
     if (config) return;
     const text = q.trim();
@@ -403,6 +409,13 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
           <Boundary>
             {atHome && visit && (
               <div className="ask-home">
+                {/* Astra 6.3: the day starts with where you left off, before anything else. */}
+                {recentProject && (
+                  <section className="ask-continue">
+                    <h2>Continue {recentProject}</h2>
+                    <Cards.HandoffCard project={recentProject} hideWhenEmpty />
+                  </section>
+                )}
                 <section className="ask-recent">
                   <h2>
                     {visit.returning ? "Since your last visit" : "This week"}

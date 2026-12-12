@@ -260,6 +260,8 @@ export interface DuplicatePairsProps {
 export interface HandoffCardProps {
   project: string;
   branch?: string;
+  /** Home screen: render nothing when the project has no handoff. */
+  hideWhenEmpty?: boolean;
 }
 
 export type ToolStatusProps = Record<string, never>;

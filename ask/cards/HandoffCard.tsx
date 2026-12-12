@@ -75,7 +75,11 @@ function selectHandoffFromEntries(
   return toSelected(ordered[0]!, false);
 }
 
-export function HandoffCard({ project, branch }: HandoffCardProps) {
+export function HandoffCard({
+  project,
+  branch,
+  hideWhenEmpty = false,
+}: HandoffCardProps) {
   const { api, open, version } = useAsk();
   const [handoff, setHandoff] = useState<SelectedHandoff | null | undefined>(
     undefined,
@@ -199,6 +203,9 @@ export function HandoffCard({ project, branch }: HandoffCardProps) {
       </section>
     );
   }
+
+  if (hideWhenEmpty && !loading && indexState === "ready" && handoff === null)
+    return null;
 
   return (
     <article
