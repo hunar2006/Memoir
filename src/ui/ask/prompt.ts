@@ -27,7 +27,7 @@ export function buildUserPrompt(
   question: string,
   retrieval: AskRetrieval,
 ): string {
-  const lines: string[] = [`Question: ${question}`, ""];
+  const lines: string[] = [];
 
   if (retrieval.totalProjects === 0) {
     lines.push("Projects: none indexed.");
@@ -49,7 +49,13 @@ export function buildUserPrompt(
     );
   }
 
-  lines.push("", retrieval.memoryBlock);
+  lines.push(
+    "",
+    retrieval.memoryBlock,
+    "",
+    `Question: ${question}`,
+    "Answer in OpenUI Lang only. Begin with root = Screen(",
+  );
   return lines.join("\n");
 }
 

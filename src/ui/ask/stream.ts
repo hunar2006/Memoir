@@ -208,9 +208,12 @@ export async function streamChatCompletion(
           ...(config.provider === "ollama"
             ? {
                 temperature: 0,
-                max_tokens: 384,
+                max_tokens: 640,
+                ...(config.model.startsWith("qwen3:")
+                  ? { reasoning_effort: "none" }
+                  : {}),
                 messages: messages.map((m) =>
-                  m.role === "system"
+                  m.role === "user" && config.model.startsWith("qwen3:")
                     ? { ...m, content: m.content + "\n/no_think" }
                     : m,
                 ),

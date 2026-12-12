@@ -192,6 +192,8 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
         source += value;
         if (source.length > 12000) {
           await reader.cancel();
+          if (signal.aborted) return;
+          setResponse("");
           setStatus("invalid");
           return;
         }
@@ -386,7 +388,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
               </div>
             )}
             {loading && (
-              <div className="ask-progress" role="status">
+              <div className="ask-progress" role="status" hidden={!!response}>
                 Looking through your memory…
               </div>
             )}
