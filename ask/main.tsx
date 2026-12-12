@@ -55,7 +55,14 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
   const [destination, setDestination] = useState<Destination | null>(null);
   const [response, setResponse] = useState("");
   const [status, setStatus] = useState<
-    "home" | "loading" | "done" | "offline" | "error" | "changed" | "invalid"
+    | "home"
+    | "loading"
+    | "done"
+    | "offline"
+    | "error"
+    | "changed"
+    | "invalid"
+    | "stopped"
   >("home");
   const [sequence, setSequence] = useState(0);
   const request = useRef<AbortController | null>(null);
@@ -142,6 +149,12 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     reset();
     setStatus("home");
     setQuestion("");
+    input.current?.focus();
+  }
+  function stop() {
+    request.current?.abort();
+    request.current = null;
+    setStatus("stopped");
     input.current?.focus();
   }
   function open(name: string, props: Props) {
@@ -263,6 +276,12 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
         className="ask-workspace"
         ref={area}
         onKeyDown={(event) => {
+          if (event.key === "Escape" && config) {
+            event.preventDefault();
+            setConfig(false);
+            input.current?.focus();
+            return;
+          }
           if (
             event.altKey ||
             event.metaKey ||
@@ -337,6 +356,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
           )}
           <form
             className="ask-search"
+            aria-busy={loading}
             onSubmit={(e) => {
               e.preventDefault();
               if (!loading) void ask(question);
@@ -354,7 +374,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
               readOnly={loading}
             />
             {loading ? (
-              <button type="button" onClick={home}>
+              <button type="button" onClick={stop}>
                 Stop
               </button>
             ) : (
@@ -400,6 +420,30 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                 isStreaming={loading}
               />
             )}
+            {status === "stopped" && (
+              <p role="status" className="ask-stopped">
+                Stopped. You can edit your question and try again.
+              </p>
+            )}
+            {(status === "error" || status === "changed") && (
+              <div role="alert" className="ask-connect ask-provider-alert">
+                <div>
+                  <h2>
+                    {status === "changed"
+                      ? "Provider changed"
+                      : "Could not reach your provider"}
+                  </h2>
+                  <p>
+                    {destination
+                      ? "Showing a local result."
+                      : "Check your settings before asking again."}
+                  </p>
+                </div>
+                <button className="btn" onClick={() => setConfig(true)}>
+                  Open settings
+                </button>
+              </div>
+            )}
             {destination && (
               <section className="ask-screen">
                 <h1>{destination.title}</h1>
@@ -415,19 +459,6 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                   area.current?.scrollTo(0, 0);
                 }}
               />
-            )}
-            {(status === "error" || status === "changed") && (
-              <div role="alert" className="ask-connect">
-                <h2>
-                  {status === "changed"
-                    ? "Provider changed"
-                    : "Could not reach your provider"}
-                </h2>
-                <p>Check your settings before asking again.</p>
-                <button className="btn" onClick={() => setConfig(true)}>
-                  Open settings
-                </button>
-              </div>
             )}
           </Boundary>
         </div>

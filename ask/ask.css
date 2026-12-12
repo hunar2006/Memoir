@@ -58,6 +58,21 @@
   gap: 6px;
   padding: 6px 0;
 }
+.ask-settings-button:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.ask-provider-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ask-stopped {
+  color: var(--muted);
+  margin-block: 16px;
+}
 .ask-link,
 .ask-settings-button:hover,
 .ask-digest button:hover strong {
@@ -110,6 +125,24 @@
 .ask-search button:disabled {
   cursor: default;
   opacity: 0.78;
+}
+.ask-search[aria-busy="true"] button::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ask-search[aria-busy="true"] button::before {
+    animation: ask-turn 1s linear infinite;
+  }
+}
+@keyframes ask-turn {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .ask-chips {
   gap: 8px;
@@ -168,7 +201,9 @@
   display: flex;
   flex-direction: column;
   align-items: start;
-  gap: 12px;
+  padding: 18px;
+  gap: 20px;
+  border-inline-start: 3px solid var(--accent);
 }
 .ask-home .ask-review-open .ask-row-line {
   font-size: 16px;
@@ -180,11 +215,6 @@
 .ask-home .ask-review .ask-review-body {
   flex: none;
   width: 100%;
-}
-.ask-home .ask-review .ask-review-item {
-  padding: 18px;
-  gap: 20px;
-  border-inline-start: 3px solid var(--accent);
 }
 .ask-digest button:not(.ask-link) {
   padding: 9px 0;
@@ -332,6 +362,7 @@
 .tabs {
   max-width: 100%;
   overflow-x: auto;
+  scrollbar-width: thin;
 }
 .tabs .tab {
   flex-shrink: 0;
@@ -349,6 +380,18 @@
 .ask-home .ask-review .ask-review-item .ask-actions {
   flex-wrap: wrap;
 }
+@media (max-width: 1360px) {
+  .topbar {
+    column-gap: 20px;
+  }
+  .tabs {
+    gap: 4px;
+  }
+  .tabs .tab {
+    padding-inline: 6px;
+    gap: 6px;
+  }
+}
 @media (max-width: 880px) {
   .ask-home {
     grid-template-columns: minmax(0, 1fr);
@@ -364,6 +407,27 @@
   }
 }
 @media (max-width: 720px) {
+  .topbar {
+    row-gap: 0;
+    padding-top: 8px;
+  }
+  .topbar .tabs {
+    order: 3;
+    min-width: 100%;
+    scrollbar-width: none;
+  }
+  .tabs .tab {
+    min-height: 44px;
+  }
+  .topbar:has(+ .main > .ask) .facts {
+    gap: 4px 12px;
+  }
+  .ask-digest small {
+    grid-column: 2 / -1;
+  }
+  .ask-digest span {
+    grid-row: 1;
+  }
   .ask-workspace {
     overflow: visible;
     padding-top: 16px;
