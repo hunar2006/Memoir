@@ -1,0 +1,25 @@
+import { expect, it } from "vitest";
+import { answersLocally, intent } from "../../ask/intents";
+import questionSet from "../ask/questions.json";
+
+const questions = questionSet as [string, string, string?][];
+const projects = ["lantern", "orchard", "paperboat"];
+
+it("only answers a typed question locally when the screen is right", () => {
+  let local = 0;
+  for (const [question, expected, project] of questions) {
+    const destination = intent(question, projects);
+    if (!answersLocally(destination)) continue;
+    local += 1;
+    expect(destination!.name, question).toBe(expected);
+    if (project) expect(destination!.props.project, question).toBe(project);
+  }
+  // A useful share of questions skips the model entirely.
+  expect(local).toBeGreaterThanOrEqual(10);
+});
+
+it("reads 'where did I leave off' as the handoff", () => {
+  expect(intent("Where did I leave off on Lantern?", projects)?.name).toBe(
+    "HandoffCard",
+  );
+});

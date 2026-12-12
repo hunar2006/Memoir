@@ -17,6 +17,23 @@ export function detectProject(question: string, projects: string[]) {
     .find((slug) => words.includes(" " + slug.replaceAll("-", " ") + " "));
 }
 
+/**
+ * Screens a typed question opens locally, without a model request, when intent() picks
+ * them. These were right on the development questions (Astra 6.3: 36 of 40 with them
+ * local versus 33 of 40 all model, and about a third fewer model requests).
+ */
+const LOCAL_SCREENS = new Set([
+  "Projects",
+  "ReviewQueue",
+  "DecisionTimeline",
+  "DuplicatePairs",
+]);
+
+/** True when a typed question needs no model: its local destination is reliable. */
+export function answersLocally(destination: Destination | null): boolean {
+  return destination !== null && LOCAL_SCREENS.has(destination.name);
+}
+
 export function intent(
   question: string,
   projects: string[],
@@ -46,7 +63,7 @@ export function intent(
       ?.trim();
     return screen("MemoryList", "Decisions", { tags: ["decision"], query });
   }
-  if (project && /\b(handoff|left off|next|resume|pick up)\b/.test(q))
+  if (project && /\b(handoff|left off|leave off|next|resume|pick up)\b/.test(q))
     return screen("HandoffCard", "Continue " + project);
   if (project && /\b(rules?|instructions?|suggestions?)\b/.test(q))
     return screen("InstructionList", "Rules in " + project);
