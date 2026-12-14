@@ -10,6 +10,7 @@ Memoir runs on your PC. An app can use it only if the app also runs on your PC a
 |---|---|---|
 | Claude Desktop, Claude Code, Cursor, Codex | Yes | `memoir setup` |
 | Antigravity (app, IDE and CLI) | Yes | `memoir setup` (they share `~/.gemini/config/mcp_config.json`) |
+| Apps that run other agents for you, such as T3 Code | Yes | Nothing extra. They start Claude Code, Codex, Cursor or Antigravity, which read their own configs, so `memoir setup` already covers them. Restart the app after setup. |
 | ChatGPT desktop app, Codex threads | Yes | `memoir setup` (it shares Codex's config) |
 | Other coding tools with local MCP support (for example VS Code, Windsurf, Gemini CLI) | Yes | [Add it by hand](#add-another-tool-by-hand) |
 | Normal ChatGPT chats (web, desktop or phone) | No, they run online | [Paste your context](#paste-your-context) |
