@@ -2,6 +2,7 @@
  * Golden snapshots for the memoir ui HTTP API against a materialized v0.2.3
  * store. Regenerate goldens with COMPAT_UPDATE_GOLDEN=1.
  */
+import "./fixed-clock.mjs";
 import http from "node:http";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";

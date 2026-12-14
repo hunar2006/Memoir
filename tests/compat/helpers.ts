@@ -497,6 +497,8 @@ export interface CliOptions {
   readonly timeoutMs?: number;
 }
 
+const FIXED_CLOCK = new URL("./fixed-clock.mjs", import.meta.url).href;
+
 /** Runs `node dist/cli/main.js <args>` with an isolated HOME/MEMOIR_HOME. */
 export async function runCli(
   args: readonly string[],
@@ -532,6 +534,8 @@ export async function runCli(
       "--experimental-strip-types",
       "--import",
       REGISTER_LOADER,
+      "--import",
+      FIXED_CLOCK,
       CLI_SOURCE_ENTRY,
       ...args,
     ],
