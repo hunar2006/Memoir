@@ -467,6 +467,7 @@
 }
 
 .ask-confirm {
+  border-radius: 10px;
   border: 1px solid var(--line);
   padding: 16px;
   margin-block: 12px;
