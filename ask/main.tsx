@@ -15,6 +15,7 @@ import { library, Missing, parseScreen } from "./library";
 import { answersLocally, intent, type Destination } from "./intents";
 import { Connect, Disclosure, SettingsPanel, type Settings } from "./settings";
 import * as Cards from "./components";
+import { Icon, type IconName } from "./cards/icons";
 import "./ask.css";
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -35,11 +36,22 @@ const choices = [
   "Find duplicate notes",
   "Show my tools",
 ];
+const chipIcon = (q: string): IconName =>
+  q.startsWith("What changed")
+    ? "clock"
+    : q.startsWith("What needs")
+      ? "inbox"
+      : q.startsWith("Decisions")
+        ? "branch"
+        : q.startsWith("Find duplicate")
+          ? "copy"
+          : "plug";
 function Chips({ items, run }: { items: string[]; run: (q: string) => void }) {
   return (
     <div className="ask-chips">
       {items.map((q, i) => (
         <button key={i} onClick={() => run(q)}>
+          <Icon name={chipIcon(q)} size="sm" />
           {q}
         </button>
       ))}

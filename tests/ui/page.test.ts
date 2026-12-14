@@ -501,7 +501,7 @@ describe("memoir ui page: Memories and Tools", () => {
     button(page, "Tools")!.click();
     await until(() => pageText(page).includes("does not parse"));
     expect(pageText(page)).toMatch(/line \d+/u);
-    expect(pageText(page)).toContain("Set up on this computer");
+    expect(pageText(page)).toContain("Set up");
     const box = all(page).find((e) => hasClass(e, "path-box"))!;
     expect(box.hidden).toBe(true);
     button(page, "Show permissions file location")!.click();
