@@ -54,6 +54,8 @@ export interface AskOptions {
 export interface AskHandler {
   settings(): Promise<PublicSettings>;
   configure(body: Record<string, unknown>): Promise<PublicSettings>;
+  /** Exactly what `stream` would send about this question and the user's notes, without sending it. */
+  preview(body: Record<string, unknown>): Promise<{ text: string }>;
   stream(
     body: Record<string, unknown>,
     res: http.ServerResponse,

@@ -1,6 +1,6 @@
 import type http from "node:http";
 import { countCodePoints } from "../../store/index.js";
-import { buildAskMessages } from "./prompt.js";
+import { buildAskMessages, buildUserPrompt } from "./prompt.js";
 import { MAX_QUESTION_CODE_POINTS, retrieveAskContext } from "./retrieval.js";
 import {
   defaultAskConfigPath,
@@ -106,6 +106,13 @@ export function createAsk(options: AskOptions): AskHandler {
       });
       writeQueue = task.catch(() => {});
       return task;
+    },
+
+    async preview(body: Record<string, unknown>): Promise<{ text: string }> {
+      const { question } = parseStreamBody(body);
+      // Same retrieval and prompt builder as stream, so the preview cannot drift from what is sent.
+      const retrieval = await retrieveAskContext(store, question);
+      return { text: buildUserPrompt(question, retrieval) };
     },
 
     async stream(
