@@ -270,6 +270,7 @@ export async function startUiServer(
     "/api/ask/visit": () => (lastVisit ??= visit(store)),
     "/api/ask/settings": () => ask.settings(),
     "/api/ask/configure": (body) => ask.configure(body),
+    "/api/ask/preview": (body) => ask.preview(body),
     "/api/handoff": (b) =>
       handoffView(
         store,

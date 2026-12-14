@@ -1,3 +1,4 @@
+import "./zod-config";
 import {
   Component,
   createElement,
@@ -13,7 +14,13 @@ import { Renderer } from "@openuidev/react-lang";
 import { Context, type Bridge, type Props } from "./context";
 import { library, Missing, parseScreen } from "./library";
 import { answersLocally, intent, type Destination } from "./intents";
-import { Connect, Disclosure, SettingsPanel, type Settings } from "./settings";
+import {
+  Connect,
+  Disclosure,
+  names,
+  SettingsPanel,
+  type Settings,
+} from "./settings";
 import * as Cards from "./components";
 import "./ask.css";
 
@@ -63,7 +70,13 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     | "changed"
     | "invalid"
     | "stopped"
+    | "confirm"
   >("home");
+  // What a remote question would send, shown before it is sent (Astra 6.3).
+  const [pending, setPending] = useState<{ q: string; text: string } | null>(
+    null,
+  );
+  const [trusted, setTrusted] = useState(false);
   const [sequence, setSequence] = useState(0);
   const request = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -173,7 +186,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     .sort((a, b) =>
       (b.lastWrite ?? "").localeCompare(a.lastWrite ?? ""),
     )[0]?.project;
-  async function ask(q: string, local = false) {
+  async function ask(q: string, local = false, confirmed = false) {
     if (config) return;
     const text = q.trim();
     if (!text || text.length > 500) return;
@@ -191,6 +204,20 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
       setDestination(fallback);
       return;
     }
+    if (settings.provider !== "ollama" && !confirmed && !trusted) {
+      try {
+        const { text: sent } = await bridge.api<{ text: string }>(
+          "/api/ask/preview",
+          { question: text, revision: settings.revision },
+        );
+        setPending({ q: text, text: sent });
+        setStatus("confirm");
+      } catch {
+        setStatus("error");
+      }
+      return;
+    }
+    setPending(null);
     setStatus("loading");
     const controller = new AbortController();
     request.current = controller;
@@ -444,6 +471,48 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                 library={library}
                 isStreaming={loading}
               />
+            )}
+            {status === "confirm" && pending && settings && (
+              <section
+                className="ask-confirm"
+                aria-label="Review before sending"
+              >
+                <h2>
+                  Send this to{" "}
+                  <bdi>
+                    {settings.provider === "custom"
+                      ? settings.baseUrl
+                      : names[settings.provider]}
+                  </bdi>
+                  ?
+                </h2>
+                <p>
+                  This is everything about your question and your notes that
+                  leaves this computer, plus Memoir&apos;s fixed instructions
+                  for drawing the answer.
+                </p>
+                <pre>{pending.text}</pre>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={trusted}
+                    onChange={(e) => setTrusted(e.target.checked)}
+                  />{" "}
+                  Don&apos;t ask again until I close Memoir
+                </label>
+                <div className="ask-confirm-actions">
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => void ask(pending.q, false, true)}
+                  >
+                    Send
+                  </button>
+                  <button type="button" className="btn" onClick={home}>
+                    Cancel
+                  </button>
+                </div>
+              </section>
             )}
             {status === "stopped" && (
               <p role="status" className="ask-stopped">

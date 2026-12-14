@@ -1223,6 +1223,54 @@
     );
   }
 
+  /**
+   * Flagged notes are saved and visible to tools; held notes are not. Review is the one
+   * place that answers "does anything need me?", so it shows both (Astra 6.3).
+   */
+  function flaggedSection() {
+    const n = lastOverview?.flagged ?? 0;
+    if (n === 0) return null;
+    return h(
+      "section",
+      { class: "left", "aria-labelledby": "flagged-title" },
+      h(
+        "h2",
+        { id: "flagged-title" },
+        count(n, "flagged note", "flagged notes"),
+      ),
+      h(
+        "p",
+        { class: "muted" },
+        "Saved and visible to your tools, with a warning. Check whether each belongs.",
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn",
+          onclick: () => {
+            statusFilter.value = "flagged";
+            void show("memories");
+          },
+        },
+        "Show flagged notes",
+      ),
+    );
+  }
+
+  /** Housekeeping that rarely matters; open on its own when it found something. */
+  function maintenance(content) {
+    const box = h(
+      "details",
+      { class: "maintenance" },
+      h("summary", null, "Maintenance"),
+      content,
+    );
+    // Set directly: h() treats any prop starting with "on" as an event listener.
+    box.open = review.left !== null;
+    return box;
+  }
+
   /** A quiet count of what the store holds, so an empty queue still says something. */
   function storeSummary() {
     const o = lastOverview;
@@ -1279,33 +1327,38 @@
             [["r"], "Reject…"],
           )
         : null,
-      review.left === null
-        ? scanButton()
-        : review.left.length === 0
-          ? h(
-              "p",
-              { class: "muted" },
-              "No skipped files: Memoir loaded every file in your projects.",
-            )
-          : h(
-              "section",
-              { class: "left", "aria-labelledby": "left-title" },
-              h("h2", { id: "left-title" }, "Left in place"),
-              h(
+      flaggedSection(),
+      maintenance(
+        review.left === null
+          ? scanButton()
+          : review.left.length === 0
+            ? h(
                 "p",
                 { class: "muted" },
-                "Files in your projects that Memoir did not load. No tool can recall them until you fix them.",
+                "No skipped files: Memoir loaded every file in your projects.",
+              )
+            : h(
+                "section",
+                { class: "left", "aria-labelledby": "left-title" },
+                h("h2", { id: "left-title" }, "Left in place"),
+                h(
+                  "p",
+                  { class: "muted" },
+                  "Files in your projects that Memoir did not load. No tool can recall them until you fix them.",
+                ),
+                h("ul", { class: "left-list" }, review.left.map(leftItem)),
               ),
-              h("ul", { class: "left-list" }, review.left.map(leftItem)),
-            ),
+      ),
       storeSummary(),
     ];
     const detailPane =
       review.items.length === 0
-        ? emptyState(
-            "Nothing to review",
-            "Nothing is waiting for review. Notes land here when Memoir's checks hold them back.",
-          )
+        ? (lastOverview?.flagged ?? 0) > 0
+          ? emptyState(
+              "No held notes",
+              `${count(lastOverview.flagged, "flagged note is", "flagged notes are")} saved and visible to your tools. Check them from the list.`,
+            )
+          : emptyState("Nothing to review", "No flagged or held notes.")
         : review.detail
           ? heldDetailView(review.detail)
           : emptyState("Pick a note");

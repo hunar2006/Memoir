@@ -37,7 +37,8 @@ const gitattributes = read(".gitattributes");
 const safetyConfig = read("src/safety/config.ts");
 const serverSource = read("src/server/instructions.ts");
 const skill = read("skill/memoir/SKILL.md");
-const readme = read("README.md");
+// The quote of what every tool is told on connect lives in docs/how-it-works.md.
+const readme = read("docs/how-it-works.md");
 const agents = read("AGENTS.md");
 
 const tracked = trackedFiles().filter((file) => !file.startsWith("evals/"));
