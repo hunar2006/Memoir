@@ -32,7 +32,7 @@
 }
 .ask-heading h1,
 .ask-screen h1 {
-  font-size: clamp(30px, 3vw, 42px);
+  font-size: clamp(26px, 2.4vw, 32px);
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: -0.032em;
@@ -150,6 +150,9 @@
   margin-top: 16px;
 }
 .ask-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 14px;
   border-radius: 24px;
   border: 1px solid var(--line);
@@ -368,7 +371,6 @@
   flex-shrink: 0;
 }
 .topbar:has(+ .main > .ask) .facts {
-  margin-block: 4px;
   gap: 12px;
 }
 .topbar:has(+ .main > .ask) .path {
@@ -465,6 +467,7 @@
 }
 
 .ask-confirm {
+  border-radius: 10px;
   border: 1px solid var(--line);
   padding: 16px;
   margin-block: 12px;
@@ -482,4 +485,7 @@
   display: flex;
   gap: 8px;
   margin-top: 12px;
+}
+.ask-chips button .icon {
+  color: var(--accent);
 }

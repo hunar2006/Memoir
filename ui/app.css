@@ -1226,3 +1226,137 @@ kbd {
   font-size: 13px;
   margin: 12px 0 4px;
 }
+
+/* ---------- sidebar shell, after T3 Code: a quiet left rail with icon rows, compact
+   content, soft rounded controls. Dark is the main mode; light follows the same shape. */
+
+.tab .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.tab[aria-current="page"] .icon {
+  color: var(--accent);
+}
+
+.st-on {
+  color: var(--accent);
+}
+
+.facts div {
+  align-items: center;
+  cursor: default;
+}
+
+.facts dt .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.btn {
+  border-color: var(--line-strong);
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.btn:hover {
+  background: var(--hover);
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.btn.primary:hover {
+  color: var(--accent-text);
+}
+
+.input {
+  border-radius: 8px;
+}
+
+.pane-title {
+  font-size: 30px;
+}
+
+.page-title {
+  margin: 24px 0 16px;
+}
+
+@media (min-width: 721px) {
+  body {
+    flex-direction: row;
+  }
+
+  .topbar {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 16px;
+    flex: none;
+    width: 216px;
+    height: 100vh;
+    position: sticky;
+    top: 0;
+    padding: 16px 12px;
+    background: var(--sunken);
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+  }
+
+  .brand {
+    padding: 4px 10px 8px;
+  }
+
+  .tabs {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    text-align: left;
+    font-size: 14px;
+  }
+
+  .tab:hover {
+    background: var(--hover);
+  }
+
+  .tab[aria-current="page"] {
+    background: var(--hover);
+    font-weight: 600;
+  }
+
+  .tab .badge {
+    margin-left: auto;
+  }
+
+  .facts {
+    margin: auto 0 0;
+    padding: 8px 10px 0;
+    border-top: 1px solid var(--line);
+    gap: 16px;
+  }
+
+  .main {
+    max-width: none;
+    padding: 0 40px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e0e10;
+    --sunken: #141417;
+    --hover: #1d1d22;
+    --line: #232328;
+    --line-strong: #34343b;
+    --accent: #a5b4fc;
+    --accent-text: #0e0e10;
+  }
+}
