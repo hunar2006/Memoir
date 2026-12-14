@@ -1226,3 +1226,12 @@ kbd {
   font-size: 13px;
   margin: 12px 0 4px;
 }
+
+.row-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.q-note {
+  padding: 4px 0;
+}

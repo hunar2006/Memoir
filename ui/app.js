@@ -2266,7 +2266,7 @@
         e.status === "flagged" ? status("flag", "Flagged") : null,
       ),
       h("bdi", { class: "row-line" }, e.summary),
-      toggle,
+      h("div", { class: "row-actions" }, toggle, openNoteButton(e.id)),
       body,
     );
   }
@@ -2334,7 +2334,24 @@
   const qProject = h("select", { class: "input", "aria-label": "Project" });
   qProject.addEventListener("change", () => void show("quality"));
 
-  function qualityNote(report, id, text) {
+  /** Jumps to the full note in Memories, where it can be edited or deleted. */
+  function openNoteButton(id) {
+    return h(
+      "button",
+      {
+        type: "button",
+        class: "btn small",
+        onclick: async () => {
+          await show("memories");
+          await openMemory({ id });
+        },
+      },
+      "Open note",
+    );
+  }
+
+  // The sentence, writer and date say which note this is; the id is for tools, not people.
+  function qualityNote(report, id, text, keep = false) {
     const meta = report.notes[id];
     return h(
       "li",
@@ -2342,11 +2359,12 @@
       h(
         "span",
         { class: "row-meta" },
-        h("span", { class: "id" }, id),
         meta ? who(meta.writer) : null,
         meta ? h("span", { class: "when" }, when(meta.created)) : null,
+        keep ? h("span", { class: "chip" }, "Suggested keep") : null,
       ),
       h("bdi", { class: "row-line" }, text),
+      openNoteButton(id),
     );
   }
 
@@ -2369,12 +2387,14 @@
         h(
           "p",
           { class: "muted small" },
-          `${Math.round(d.similarity * 100)}% similar. Suggested keep: ${d.suggestedKeepId}`,
+          `${Math.round(d.similarity * 100)}% similar`,
         ),
         h(
           "ul",
           null,
-          d.ids.map((id) => qualityNote(r, id, d.previews[id] ?? "")),
+          d.ids.map((id) =>
+            qualityNote(r, id, d.previews[id] ?? "", id === d.suggestedKeepId),
+          ),
         ),
       ),
     );

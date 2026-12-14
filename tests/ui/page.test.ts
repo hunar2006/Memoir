@@ -439,6 +439,31 @@ describe("memoir ui page: Memories and Tools", () => {
     expect(pageText(page)).not.toMatch(/null|undefined/u);
   });
 
+  it("opens a Timeline entry's full note in Memories", async () => {
+    const id = generateId();
+    await writeMemoryFile(store, {
+      id,
+      project: "garden",
+      tags: [],
+      writer: "cursor",
+      created: "2026-12-03T10:00:00Z",
+      status: "active",
+      body: "Decision: the greenhouse vents open at 24 degrees.",
+    });
+    await rebuildIndex(store, { logger: () => {} });
+    const page = openPage();
+    await until(() => byClass(page, "facts")?.textContent);
+    button(page, "Timeline")!.click();
+    (await until(() => button(page, "Open note"))).click();
+    // The Memories detail pane names the note's id.
+    await until(() => pageText(page).includes(id));
+    expect(
+      all(page)
+        .find((e) => hasClass(e, "tab") && e.textContent === "Memories")
+        ?.getAttribute("aria-current"),
+    ).toBe("page");
+  });
+
   it("lists, searches and deletes a memory through the dialog", async () => {
     const id = generateId();
     await writeMemoryFile(store, {
