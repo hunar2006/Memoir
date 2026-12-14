@@ -1,6 +1,6 @@
 # Memoir
 
-Stop in one AI tool and keep going in another. Memoir is one memory, kept as plain files on your computer, that Claude Desktop, Claude Code, Cursor, Codex and Codex threads in the ChatGPT desktop app all share. Every save is checked before it is stored, and every note shows which tool wrote it.
+Stop in one AI tool and keep going in another. Memoir is one memory, kept as plain files on your computer, that Claude Desktop, Claude Code, Cursor, Codex, Antigravity and Codex threads in the ChatGPT desktop app all share. Every save is checked before it is stored, and every note shows which tool wrote it.
 
 ## Install
 
