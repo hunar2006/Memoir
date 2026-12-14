@@ -1,3 +1,4 @@
+import "./zod-config";
 import {
   Component,
   createElement,
