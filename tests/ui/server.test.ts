@@ -616,3 +616,29 @@ describe("memoir ui server: writes go through the library under the lock", () =>
     expect(lines.join("\n")).not.toContain("bodySha256");
   });
 });
+
+describe("Connect apps", () => {
+  it("runs setup against this store and writes the found app's config", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-home-"));
+    await fs.mkdir(path.join(home, ".cursor"));
+    // os.homedir() reads HOME on Linux and macOS, USERPROFILE on Windows.
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    try {
+      const reply = await api("/api/connect");
+      expect(reply.status).toBe(200);
+      const body = json(reply) as { ok: boolean; lines: string[] };
+      expect(body.lines.join("\n")).toContain("Cursor: added");
+      const config = JSON.parse(
+        await fs.readFile(path.join(home, ".cursor", "mcp.json"), "utf8"),
+      ) as { mcpServers: { memoir: { env: Record<string, string> } } };
+      expect(config.mcpServers.memoir.env).toEqual({
+        MEMOIR_CLIENT: "cursor",
+        MEMOIR_HOME: store,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+});
