@@ -1360,3 +1360,12 @@ kbd {
     --accent-text: #0e0e10;
   }
 }
+
+.row-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.q-note {
+  padding: 4px 0;
+}
