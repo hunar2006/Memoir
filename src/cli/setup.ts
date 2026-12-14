@@ -100,6 +100,14 @@ export function clientTargets(
       configFile: path.join(codexDir, "config.toml"),
       format: "toml",
     },
+    {
+      id: "antigravity",
+      // The Antigravity app, IDE and CLI share this one file.
+      name: "Antigravity",
+      marker: path.join(homeDir, ".gemini", "config"),
+      configFile: path.join(homeDir, ".gemini", "config", "mcp_config.json"),
+      format: "json",
+    },
   ];
 }
 

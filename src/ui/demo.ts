@@ -30,7 +30,13 @@ export interface DemoStore {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const CLIENTS = ["claude-code", "claude-desktop", "codex", "cursor"];
+const CLIENTS = [
+  "antigravity",
+  "claude-code",
+  "claude-desktop",
+  "codex",
+  "cursor",
+];
 
 interface SeedExtra {
   readonly tags?: readonly string[];

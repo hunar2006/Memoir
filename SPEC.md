@@ -8,7 +8,7 @@ Marker used below: **OPEN QUESTION (OQ-n)** means the detail is not decided. Do 
 
 A local MCP server over stdio that lets a person's AI tools share one memory, safely.
 
-1. Clients in v1: Claude Desktop, Claude Code, Cursor, Codex. ChatGPT is read only on most plans and is not a v1 target.
+1. Clients in v1: Claude Desktop, Claude Code, Cursor, Codex, plus Antigravity from 0.4.0 (D-114). ChatGPT is read only on most plans and is not a v1 target.
 2. Memories are plain markdown files in a folder the user owns. A SQLite full text index is rebuilt from those files.
 3. Every save becomes a git commit naming the tool that wrote it (phase 4).
 4. Four tools: `save_memory`, `search_memory`, `get_project`, `list_memories`.

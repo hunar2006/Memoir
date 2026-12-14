@@ -21,6 +21,8 @@ const NO_LAUNCH = { command: "", args: [] };
 
 /** Remove only `mcpServers.memoir` from a JSON config. */
 function stripJson(current: string): string | null | "unchanged" {
+  // Antigravity ships its config file empty: nothing of ours to remove.
+  if (current.trim() === "") return "unchanged";
   let config: unknown;
   try {
     config = JSON.parse(current);

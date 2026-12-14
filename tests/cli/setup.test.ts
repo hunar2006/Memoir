@@ -57,6 +57,25 @@ describe("memoir setup", () => {
     await expect(fs.stat(store)).rejects.toThrow();
   });
 
+  it("connects Antigravity through its shared config, even when that file is empty", async () => {
+    const dir = path.join(home, ".gemini", "config");
+    await fs.mkdir(dir, { recursive: true });
+    // Antigravity ships this file empty until a server is added.
+    await fs.writeFile(path.join(dir, "mcp_config.json"), "");
+
+    expect(await run()).toBe(0);
+
+    const config = await readJson(path.join(dir, "mcp_config.json"));
+    expect(config.mcpServers.memoir).toEqual({
+      command: launch.command,
+      args: launch.args,
+      env: { MEMOIR_CLIENT: "antigravity", MEMOIR_HOME: store },
+    });
+    expect(
+      await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
+    ).toContain("antigravity:");
+  });
+
   it("creates the store for the detected tools and writes each config", async () => {
     await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
     await fs.mkdir(path.join(home, ".codex"), { recursive: true });
@@ -253,7 +272,9 @@ describe("memoir setup", () => {
     expect(out).toContain("Session hook: off");
 
     expect(await run(["--hooks"])).toBe(0);
-    expect(out).toContain(`Session hook (claude-code): updated (${settingsFile})`);
+    expect(out).toContain(
+      `Session hook (claude-code): updated (${settingsFile})`,
+    );
     const settings = JSON.parse(await fs.readFile(settingsFile, "utf8")) as {
       model: string;
       hooks: { SessionStart: { hooks: { command: string }[] }[] };

@@ -182,7 +182,7 @@ describe("memoir ui demo seed", { timeout: 60_000 }, () => {
       path.join(demo.store, "permissions.yaml"),
     );
     expect(tools.error).toBeNull();
-    expect(tools.rows).toHaveLength(4);
+    expect(tools.rows).toHaveLength(5);
     for (const row of tools.rows) {
       expect(row).toMatchObject({
         listed: true,
