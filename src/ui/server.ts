@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { createAsk } from "./ask/index.js";
+import { runSetup } from "../cli/setup.js";
 import { readStoreStatus } from "../cli/status.js";
 import { resolveTimeArg } from "../cli/timeline.js";
 import { createStoreGit, type StoreGit } from "../git/index.js";
@@ -361,6 +362,19 @@ export async function startUiServer(
       }),
     "/api/tools": () =>
       options.demo ? toolsInfo(store, store, {}) : toolsInfo(store),
+    // The Connect apps button: the same steps as `memoir setup`, aimed at this store.
+    "/api/connect": async () => {
+      if (options.demo) throw new HttpError(400, "DEMO");
+      let text = "";
+      const sink = { write: (chunk: string) => ((text += chunk), true) };
+      // --hooks answers setup's terminal question with its default, so the request never waits on stdin.
+      const code = await runSetup(["--hooks"], {
+        env: { ...process.env, MEMOIR_HOME: store },
+        stdout: sink,
+        stderr: sink,
+      });
+      return { ok: code === 0, lines: text.split(/\r?\n/u).filter(Boolean) };
+    },
     // Quality and Timeline only read the index; neither takes the write lock.
     "/api/quality": (b) => qualityView(store, field(b, "project", isValidSlug)),
     "/api/timeline": async (b) => {

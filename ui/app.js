@@ -2566,6 +2566,7 @@
     );
   }
 
+  let lastConnect = null;
   async function loadTools() {
     const t = await call("/api/tools");
     if (view !== "tools") return;
@@ -2629,10 +2630,53 @@
         ),
       ),
     );
+    const demo = lastOverview?.demo === true;
+    const connect = h(
+      "button",
+      {
+        type: "button",
+        class: "btn primary",
+        disabled: demo ? "" : null,
+        title: demo
+          ? "Not available in the demo"
+          : "Add Memoir to every supported app found on this computer",
+        onclick: async () => {
+          connect.disabled = true;
+          try {
+            lastConnect = await call("/api/connect");
+            await loadTools();
+            say(
+              lastConnect.ok
+                ? "Connected. Restart the apps named below."
+                : "Some apps could not be connected. Details below.",
+              lastConnect.ok ? "done" : "error",
+            );
+          } catch (error) {
+            say(errorText(error), "error");
+            connect.disabled = false;
+          }
+        },
+      },
+      icon("plug"),
+      "Connect apps",
+    );
+    const connectOut = lastConnect
+      ? h(
+          "pre",
+          { class: "path-text", tabindex: "0" },
+          lastConnect.lines.join("\n"),
+        )
+      : null;
     fill(
       main,
       notice,
-      h("h1", { class: "pane-title page-title" }, "Tools"),
+      h(
+        "div",
+        { class: "page-head" },
+        h("h1", { class: "pane-title page-title" }, "Tools"),
+        connect,
+      ),
+      connectOut,
 
       toolsError(t.error),
       h(
