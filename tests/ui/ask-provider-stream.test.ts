@@ -294,6 +294,21 @@ describe("ask provider retrieval, privacy, and streaming", () => {
     expect(res.status).toBe(200);
     expect(capturedBody).toContain(id);
     expect(capturedBody).toContain("Greenhouse vents open at 24C.");
+
+    // The preview shows exactly the user message the provider received.
+    const { text } = await ask.preview({
+      question: "Summarize garden",
+      revision,
+    });
+    const sent = (
+      JSON.parse(capturedBody) as {
+        messages: { role: string; content: string }[];
+      }
+    ).messages.find((m) => m.role === "user")?.content;
+    // The stream may add a model control line (such as /no_think) after it; nothing else differs.
+    expect(sent?.startsWith(text)).toBe(true);
+    expect(sent!.slice(text.length).trim()).toMatch(/^(\/no_think)?$/u);
+    expect(text).toContain("Greenhouse vents open at 24C.");
   });
 
   it("streams SSE chunks incrementally as they arrive and cancels upstream on client abort", async () => {

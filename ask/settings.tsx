@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAsk } from "./context";
 
-const names = {
+export const names = {
   ollama: "Ollama",
   openui: "OpenUI Cloud",
   openrouter: "OpenRouter",
@@ -91,7 +91,9 @@ export function SettingsPanel({
           >
             {Object.entries(names).map(([id, name]) => (
               <option value={id} key={id}>
-                {name}
+                {id === "ollama"
+                  ? name + " (on this computer)"
+                  : name + " (experimental)"}
               </option>
             ))}
           </select>
@@ -154,6 +156,13 @@ export function SettingsPanel({
       )}
       {provider === "ollama" && (
         <p>Ollama runs on this computer. No key needed.</p>
+      )}
+      {provider !== "ollama" && (
+        <p>
+          Remote providers are experimental. Before each question, Memoir shows
+          exactly what will be sent. Your key is kept in Memoir&apos;s settings
+          file in your user folder on this computer, without extra encryption.
+        </p>
       )}
       {demo && <p>Demo settings disappear when you close Memoir.</p>}
       {error && (
