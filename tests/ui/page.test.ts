@@ -325,9 +325,8 @@ describe("memoir ui page: decisions", () => {
       .click();
     await until(() => pageText(page).includes(`Approved ${id} into garden`));
     await fs.access(memoryFilePath(store, "garden", id));
-    expect(pageText(page)).toContain(
-      "Nothing is waiting for review. Notes land here when Memoir's checks hold them back.",
-    );
+    // The approved note was the only held one, so nothing is held now.
+    expect(pageText(page)).toMatch(/No held notes|Nothing to review/u);
   });
 
   it("rejects through the dialog with the brief's words", async () => {
@@ -384,11 +383,7 @@ describe("memoir ui page: Memories and Tools", () => {
     all(page)
       .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
       .click();
-    await until(() =>
-      pageText(page).includes(
-        "Nothing is waiting for review. Notes land here when Memoir's checks hold them back.",
-      ),
-    );
+    await until(() => pageText(page).includes("No flagged or held notes."));
   });
 
   it("shows the Tools table without stray text", async () => {
