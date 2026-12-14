@@ -11,6 +11,12 @@
 - Review and Memories count current notes consistently. Activity describes new user saves. The project tool description names the brief and handoff.
 - Memories distinguishes your notes from tool saves. Quality catches opposing instructions such as "Always use a checklist" and "Never use a checklist".
 - Single note saves update the relevant index entry. Ordinary UI writes no longer require a full index rebuild.
+- A new look: navigation moves to a left sidebar of icons, statuses show as icons with the words in tooltips, and dark mode gets a calmer palette.
+- Review shows how many notes are flagged, with a button to list them, and keeps the skipped file scan under Maintenance.
+- Quality names notes by their sentence, writer and date instead of ids. Timeline and Quality entries open the full note in Memories.
+- Ask continues your most recent project from its home screen, and answers questions such as "where did I leave off" from your notes without calling a model.
+- Fixed a console error from Ask's schema checks under the page's script policy.
+- The README is shorter, with install first; [the docs index](docs/README.md) splits using Memoir from working on it.
 
 See [Ask and privacy](docs/ask.md), [the screen measurements](docs/ask-results/README.md) and [the five minute Windows check](docs/ask-windows-checklist.md).
 
