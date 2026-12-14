@@ -360,8 +360,8 @@ export function checkInstructionCopies({ serverSource, skill, readme }) {
     violations.push(
       violation(
         "instructions-readme-mismatch",
-        "The README instructions quote must equal SERVER_INSTRUCTIONS exactly.",
-        "README.md",
+        "The instructions quote in docs/how-it-works.md must equal SERVER_INSTRUCTIONS exactly.",
+        "docs/how-it-works.md",
       ),
     );
   }
