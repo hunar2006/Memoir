@@ -278,6 +278,16 @@
     );
   }
 
+  /** Icon alone on screen; the word stays for screen readers and as a tooltip. */
+  function quietStatus(kind, word) {
+    return h(
+      "span",
+      { class: `status st-${kind}`, title: word },
+      icon(STATUS_ICONS[kind]),
+      h("span", { class: "visually-hidden" }, word),
+    );
+  }
+
   function count(n, one, many) {
     return `${n.toLocaleString()} ${n === 1 ? one : many}`;
   }
@@ -505,6 +515,15 @@
 
   let lastOverview = null;
 
+  function fact(name, label, value, shown) {
+    return h(
+      "div",
+      { title: `${label}: ${value}` },
+      h("dt", null, icon(name), h("span", { class: "visually-hidden" }, label)),
+      h("dd", null, shown ?? h("span", { class: "visually-hidden" }, value)),
+    );
+  }
+
   async function refreshOverview() {
     const o = await call("/api/overview");
     lastOverview = o;
@@ -512,24 +531,10 @@
     const [gitKind, gitWord] = GIT_WORDS[o.git] ?? ["warn", o.git];
     fill(
       facts,
-      h(
-        "div",
-        null,
-        h("dt", null, icon("folder"), "Store"),
-        h("dd", { class: "path" }, o.demo ? "Temporary demo" : o.store),
-      ),
-      h(
-        "div",
-        null,
-        h("dt", null, icon("database"), "Index"),
-        h("dd", null, status(indexKind, indexWord)),
-      ),
-      h(
-        "div",
-        null,
-        h("dt", null, icon("git"), "Git"),
-        h("dd", null, status(gitKind, gitWord)),
-      ),
+      // Icons only; each fact's full wording is its tooltip and screen reader text.
+      fact("folder", "Store", o.demo ? "Temporary demo" : o.store, null),
+      fact("database", "Index", indexWord, quietStatus(indexKind, indexWord)),
+      fact("git", "Git", gitWord, quietStatus(gitKind, gitWord)),
     );
     badge.textContent = String(o.held);
     badge.hidden = o.held === 0;
@@ -1238,11 +1243,7 @@
         { id: "flagged-title" },
         count(n, "flagged note", "flagged notes"),
       ),
-      h(
-        "p",
-        { class: "muted" },
-        "Saved and visible to your tools, with a warning. Check whether each belongs.",
-      ),
+      h("p", { class: "muted" }, "Saved and visible to tools, with a warning."),
       h(
         "button",
         {
@@ -1332,11 +1333,7 @@
         review.left === null
           ? scanButton()
           : review.left.length === 0
-            ? h(
-                "p",
-                { class: "muted" },
-                "No skipped files: Memoir loaded every file in your projects.",
-              )
+            ? h("p", { class: "muted" }, "No skipped files.")
             : h(
                 "section",
                 { class: "left", "aria-labelledby": "left-title" },
@@ -1344,7 +1341,7 @@
                 h(
                   "p",
                   { class: "muted" },
-                  "Files in your projects that Memoir did not load. No tool can recall them until you fix them.",
+                  "Not loaded, so no tool can recall them.",
                 ),
                 h("ul", { class: "left-list" }, review.left.map(leftItem)),
               ),
@@ -2194,11 +2191,7 @@
       main,
       notice,
       h("h1", { class: "pane-title page-title" }, "Activity"),
-      h(
-        "p",
-        { class: "muted" },
-        "Every save, approval and deletion, newest first, from the store's git history.",
-      ),
+      h("p", { class: "muted" }, "From the store's git history."),
       activityLog.items.length === 0
         ? emptyState(
             "No history yet",
@@ -2364,11 +2357,6 @@
       main,
       notice,
       h("h1", { class: "pane-title page-title" }, "Timeline"),
-      h(
-        "p",
-        { class: "muted" },
-        "What each tool recorded and decided, newest first.",
-      ),
       tlFilters,
       timeline.index !== "ready"
         ? emptyState(
@@ -2521,7 +2509,7 @@
       h(
         "p",
         { class: "notice notice-info" },
-        "Suggestions only — Memoir never deletes or rewrites notes automatically.",
+        "Suggestions only. Nothing changes until you do it.",
       ),
       h("div", { class: "filters" }, qProject),
       data.index !== "ready"
@@ -2538,7 +2526,7 @@
   // ---------- Tools ----------
 
   function yesNo(value) {
-    return value ? status("on", "Yes") : status("off", "No");
+    return value ? quietStatus("on", "Yes") : quietStatus("off", "No");
   }
 
   function toolsError(e) {
@@ -2640,23 +2628,21 @@
               "tr",
               null,
               [
-                "Tool",
-                "Set up on this computer",
-                "Allowed to read",
-                "Allowed to write",
-                "Projects",
-              ].map((label) => h("th", { scope: "col" }, label)),
+                ["Tool", null],
+                ["Set up", "Set up on this computer"],
+                ["Read", "Allowed to read"],
+                ["Write", "Allowed to write"],
+                ["Projects", null],
+              ].map(([label, full]) =>
+                h("th", { scope: "col", title: full }, label),
+              ),
             ),
           ),
           h("tbody", null, rows),
         ),
       ),
       lastOverview?.demo
-        ? h(
-            "p",
-            { class: "muted" },
-            "These are example permissions for the demo, not the apps installed on your computer.",
-          )
+        ? h("p", { class: "muted" }, "Example permissions for the demo.")
         : null,
       h("div", { class: "tools-actions" }, open),
       pathBox,
