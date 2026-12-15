@@ -428,7 +428,7 @@ export function openGitJournal(storePath: string): GitJournal {
       const oldTreeOid = preBatchTree.get(relPath);
       // Only update `.git/index` if the path was untracked in the index or
       // matched pre-batch HEAD. If the user manually staged a different edit
-      // for this path, leave their staged entry intact (Fable Consultation #3).
+      // for this path, leave their staged entry intact.
       if (idxEntry === undefined || idxEntry.oid === oldTreeOid) {
         infoLines.push(`100644 blob ${blobOid}\t${relPath}\0`);
       }

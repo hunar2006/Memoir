@@ -103,7 +103,7 @@ export async function getProject(
   if (!result) throw new ToolError("NOT_FOUND");
   const { nextCursor, ...project } = result.page;
   const { brief, instructions, handoff } = result;
-  // Fable's priority order: rules, handoff, brief, suggestions, then recent notes and a footer.
+  // Priority order: rules, handoff, brief, suggestions, then recent notes and a footer.
   const split = splitInstructions(instructions);
   const handoffText = handoff.handoff
     ? handoff.otherBranch

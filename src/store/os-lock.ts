@@ -40,7 +40,7 @@ interface LockConnection {
   idleTimer: NodeJS.Timeout | undefined;
 }
 
-// Module-private per-store lock connections (D-92 / Fable Consultation #3):
+// Module-private per-store lock connections (D-92):
 // never exported, opened once, DELETE journal mode, timeout=0 so DatabaseSync
 // never blocks the Node event loop.
 const connections = new Map<string, LockConnection>();

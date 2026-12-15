@@ -42,7 +42,7 @@ export interface FastStdioOptions {
   ) => Promise<unknown> | unknown;
   /**
    * Optional factory invoked lazily on the first unknown method to engage the
-   * full @modelcontextprotocol/sdk Server one-way (D-91 / Fable Consultation #3).
+   * full @modelcontextprotocol/sdk Server one-way (D-91).
    */
   readonly createSdkServer?: () => Promise<{
     connect(transport: unknown): Promise<void>;

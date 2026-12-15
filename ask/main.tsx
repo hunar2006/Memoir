@@ -84,7 +84,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     | "stopped"
     | "confirm"
   >("home");
-  // What a remote question would send, shown before it is sent (Astra 6.3).
+  // What a remote question would send, shown before it is sent.
   const [pending, setPending] = useState<{ q: string; text: string } | null>(
     null,
   );
@@ -449,7 +449,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
           <Boundary>
             {atHome && visit && (
               <div className="ask-home">
-                {/* Astra 6.3: the day starts with where you left off, before anything else. */}
+                {/* The day starts with where you left off, before anything else. */}
                 {recentProject && (
                   <section className="ask-continue">
                     <h2>Continue {recentProject}</h2>

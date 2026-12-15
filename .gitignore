@@ -38,3 +38,9 @@ desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# Planning and agent notes stay on the owner's computer, never in the public repo.
+/TASKS.md
+/docs/briefs/
+/docs/handoffs/*
+!/docs/handoffs/README.md

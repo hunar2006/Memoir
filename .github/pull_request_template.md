@@ -1,8 +1,6 @@
 ## Task
 
 Task id: <!-- for example P1-02 -->
-Brief: <!-- docs/briefs/<TASK-ID>.md -->
-Handoff: <!-- docs/handoffs/<TASK-ID>.md -->
 
 ## Files touched
 

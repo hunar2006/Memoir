@@ -1,6 +1,6 @@
 # Handoff notes
 
-Every task ends with a handoff note (AGENTS.md rule 9), committed in the task's PR as `docs/handoffs/<TASK-ID>.md`. If a task takes more than one session, add `<TASK-ID>-2.md` and so on.
+Every task ends with a handoff note (AGENTS.md rule 9), saved as `docs/handoffs/<TASK-ID>.md`. This folder is gitignored apart from this file, so notes stay on your computer and never go public. If a task takes more than one session, add `<TASK-ID>-2.md` and so on.
 
 Keep it short. Facts only; no restating the brief.
 
