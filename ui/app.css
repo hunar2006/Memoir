@@ -1421,3 +1421,13 @@ kbd {
     filter: invert(1);
   }
 }
+
+/* Cards sit inside the pane; the old hanging rows needed negative margins. */
+.list-pane {
+  margin-left: 0;
+  padding-left: 0;
+}
+
+.list {
+  margin: 0;
+}
