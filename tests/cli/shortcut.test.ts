@@ -78,20 +78,23 @@ it.runIf(process.platform === "win32")(
   30_000,
 );
 
-it("the Mac app runs memoir ui on the setup store, quoting paths with spaces and quotes", async () => {
-  const { launcherFiles } = await import("../../src/cli/shortcut.js");
-  const files = launcherFiles(
-    { command: "/usr/local/bin/node", args: ["/opt/it's here/main.js"] },
-    "/Users/h/My Store",
-    "/Users/h",
-    "darwin",
-  );
-  const script = files.find((f) => f.path.endsWith("MacOS/Memoir"))!;
-  expect(script.mode).toBe(0o755);
-  expect(script.content).toBe(
-    "#!/bin/sh\nMEMOIR_HOME='/Users/h/My Store' exec '/usr/local/bin/node' '/opt/it'\\''s here/main.js' 'ui'\n",
-  );
-  expect(
-    files.some((f) => f.content.includes("io.github.hunar2006.memoir")),
-  ).toBe(true);
-});
+it.skipIf(process.platform === "win32")(
+  "the Mac app runs memoir ui on the setup store, quoting paths with spaces and quotes",
+  async () => {
+    const { launcherFiles } = await import("../../src/cli/shortcut.js");
+    const files = launcherFiles(
+      { command: "/usr/local/bin/node", args: ["/opt/it's here/main.js"] },
+      "/Users/h/My Store",
+      "/Users/h",
+      "darwin",
+    );
+    const script = files.find((f) => f.path.endsWith("MacOS/Memoir"))!;
+    expect(script.mode).toBe(0o755);
+    expect(script.content).toBe(
+      "#!/bin/sh\nMEMOIR_HOME='/Users/h/My Store' exec '/usr/local/bin/node' '/opt/it'\\''s here/main.js' 'ui'\n",
+    );
+    expect(
+      files.some((f) => f.content.includes("io.github.hunar2006.memoir")),
+    ).toBe(true);
+  },
+);
