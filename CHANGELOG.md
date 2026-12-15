@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 (2026-12-15)
 
 - Saves refuse more secret formats: GitHub fine grained tokens, GitLab, npm, Hugging Face, SendGrid, and database URLs with a real password. Anthropic keys are labelled `secret:anthropic`.
 - Setup remembers your answer about session start rules, so a later run, the installer or Connect apps no longer turns them back on.
