@@ -35,10 +35,22 @@ jobs:
         run: |
           version="$(node -p "require('./package.json').version")"
           test "v${version}" = "${TAG}" || { echo "tag ${TAG} does not match version ${version}"; exit 1; }
+      - name: Lock the versions users install
+        # npm ignores pnpm-lock.yaml, so without this every user install would
+        # resolve the MCP SDK's caret ranges again. The release ships this exact set.
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm shrinkwrap
       - name: Build the package
         run: |
           pnpm pack --pack-destination out
           cp out/*.tgz memoir.tgz
+          tar -tzf memoir.tgz | grep -qx package/npm-shrinkwrap.json
+      - name: Install the package the way users do
+        run: |
+          dir="$(mktemp -d)"
+          npm install -g --prefix "$dir" ./memoir.tgz --no-audit --no-fund
+          HOME="$dir/home" MEMOIR_HOME="$dir/home/store" "$dir/bin/memoir" --version
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
