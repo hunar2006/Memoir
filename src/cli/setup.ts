@@ -180,22 +180,59 @@ const MEMOIR_TABLE_RE = new RegExp(
   `^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${MEMOIR_KEY}\\s*(?:\\..*)?\\]\\s*(?:#.*)?$`,
   "u",
 );
-// TOML inline tables are one line, so an inline memoir entry is one line too.
-const MEMOIR_INLINE_RE = new RegExp(`^\\s*${MEMOIR_KEY}\\s*=`, "u");
+// An inline (`memoir = { ... }`) or dotted (`memoir.command = ...`) key under
+// [mcp_servers], or a dotted `mcp_servers.memoir...` key before any table.
+const MEMOIR_INLINE_RE = new RegExp(`^\\s*${MEMOIR_KEY}\\s*[.=]`, "u");
+const ROOT_MEMOIR_RE = new RegExp(
+  `^\\s*mcp_servers\\s*\\.\\s*${MEMOIR_KEY}\\s*[.=]`,
+  "u",
+);
 const SERVERS_TABLE_RE = /^\s*\[\s*mcp_servers\s*\]\s*(?:#.*)?$/u;
 const ANY_TABLE_RE = /^\s*\[/u;
 
-/** A Codex config's lines without Memoir's tables or inline entry. */
+/** Open minus closed brackets on a TOML line, outside strings and comments. */
+function bracketDepth(line: string): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (quote !== null) {
+      if (quote === '"' && ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "#") break;
+    else if (ch === "[" || ch === "{") depth += 1;
+    else if (ch === "]" || ch === "}") depth -= 1;
+  }
+  return depth;
+}
+
+/** A Codex config's lines without Memoir's tables, inline entry or dotted keys. */
 export function stripMemoirToml(current: string): string[] {
   const kept: string[] = [];
   let inMemoir = false;
   let inServers = false;
+  let inRoot = true;
+  let skipDepth = 0;
   for (const line of current.split(/\r?\n/u)) {
+    // The rest of a multi line array or table that belongs to a dropped key.
+    if (skipDepth > 0) {
+      skipDepth += bracketDepth(line);
+      continue;
+    }
     if (ANY_TABLE_RE.test(line)) {
+      inRoot = false;
       inMemoir = MEMOIR_TABLE_RE.test(line);
       inServers = SERVERS_TABLE_RE.test(line);
     }
-    if (inMemoir || (inServers && MEMOIR_INLINE_RE.test(line))) continue;
+    if (inMemoir) continue;
+    if (
+      (inServers && MEMOIR_INLINE_RE.test(line)) ||
+      (inRoot && ROOT_MEMOIR_RE.test(line))
+    ) {
+      skipDepth = Math.max(0, bracketDepth(line));
+      continue;
+    }
     kept.push(line);
   }
   return kept;
