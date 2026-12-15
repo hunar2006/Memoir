@@ -932,6 +932,45 @@ describe(
       expect(status).toContain(`?? ${siblingRel}`);
     });
 
+    it("clears an index.lock left by a killed process once it is stale, but not a fresh one", async () => {
+      const store = await makeTempDir("memoir-git-stale-lock-");
+      const git = createStoreGit();
+      await git.ensureRepo(store);
+      const indexLockPath = path.join(store, ".git", "index.lock");
+
+      // A crash mid commit leaves the lock and an uncommitted note behind.
+      const orphanId = generateId();
+      const orphanRel = `projects/crash/${orphanId}.md`;
+      await writeNoteFile(store, orphanRel, "Saved before the crash.\n");
+      await fs.writeFile(indexLockPath, "", "utf8");
+
+      const save = async (body: string) => {
+        const id = generateId();
+        return withWriteLock(store, async () =>
+          git.commitSave(store, {
+            filePath: await writeNoteFile(store, `projects/crash/${id}.md`, body),
+            writer: "claude-code",
+            id,
+            project: "crash",
+            status: "active",
+          }),
+        );
+      };
+
+      // A fresh lock may belong to a running git, so it is respected.
+      expect((await save("While locked.\n")).status).toBe("failed");
+      await expect(fs.access(indexLockPath)).resolves.toBeUndefined();
+
+      const old = new Date(Date.now() - 2 * 60_000);
+      await fs.utimes(indexLockPath, old, old);
+      const res = await save("After the crash.\n");
+      expect(res.status).toBe("committed");
+      await expect(fs.access(indexLockPath)).rejects.toThrow();
+
+      // Later saves keep working.
+      expect((await save("And again.\n")).status).toBe("committed");
+    });
+
     it("proves synthetic caller rollback under write lock for failed save and failed import without library deleting files", async () => {
       const store = await makeTempDir("memoir-git-rollback-");
       const git = createStoreGit();
