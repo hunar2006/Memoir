@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
-import { clientTargets } from "../cli/setup.js";
+import path from "node:path";
+import { clientTargets, memoirEntryEnv } from "../cli/setup.js";
 import {
   indexFilePath,
   isIndexError,
@@ -18,6 +19,7 @@ import {
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { scoreMemory } from "../safety/pipeline.js";
 import { isValidId, reviewDir, type MemoryFile } from "../store/index.js";
+import { resolveStorePath } from "../store/paths.js";
 import { reviewDigest } from "../store/reviewed.js";
 import {
   readHeldNote,
@@ -502,6 +504,14 @@ export interface ToolsInfo {
   readonly rows: ToolRow[];
 }
 
+function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
+  const norm = (p: string) => {
+    const resolved = path.resolve(p).replace(/[\\/]+$/u, "");
+    return platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  return norm(a) === norm(b);
+}
+
 export async function toolsInfo(
   store: string,
   home: string = os.homedir(),
@@ -534,10 +544,21 @@ export async function toolsInfo(
     rows.push({
       id,
       name: target?.name ?? id,
-      // Set up means setup wrote Memoir's entry, not just that the app's config exists.
+      // Set up means the app's config holds Memoir's entry for this app id and this
+      // store (D-115), not just that the file exists or mentions MEMOIR_CLIENT.
       configFound: target
         ? await fs.readFile(target.configFile, "utf8").then(
-            (text) => text.includes("MEMOIR_CLIENT"),
+            (text) => {
+              const entry = memoirEntryEnv(text, target.format);
+              return (
+                entry?.client === id &&
+                samePath(
+                  entry.home ?? resolveStorePath({}, home),
+                  store,
+                  platform,
+                )
+              );
+            },
             () => false,
           )
         : false,

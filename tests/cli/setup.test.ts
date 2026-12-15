@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runSetup } from "../../src/cli/setup.js";
+import { memoirEntryEnv, runSetup } from "../../src/cli/setup.js";
 import { SERVER_INSTRUCTIONS } from "../../src/server/instructions.js";
 
 let root: string;
@@ -400,5 +400,31 @@ describe("memoir setup", () => {
     expect(
       await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
     ).toContain("clients: {}");
+  });
+});
+
+describe("memoirEntryEnv", () => {
+  it("reads Memoir's entry from JSON and TOML configs only", () => {
+    expect(
+      memoirEntryEnv(
+        '\uFEFF{"mcpServers":{"memoir":{"env":{"MEMOIR_CLIENT":"cursor","MEMOIR_HOME":"C:\\\\M"}}}}',
+        "json",
+      ),
+    ).toEqual({ client: "cursor", home: "C:\\M" });
+    expect(
+      memoirEntryEnv('{"notes":"MEMOIR_CLIENT = cursor"}', "json"),
+    ).toBeNull();
+    expect(
+      memoirEntryEnv(
+        `[mcp_servers.other]\nenv = { MEMOIR_CLIENT = "x" }\n\n[mcp_servers.memoir]\ncommand = 'node'\nenv = { MEMOIR_CLIENT = "codex", MEMOIR_HOME = 'C:\\Users\\a b\\Memoir' }\n`,
+        "toml",
+      ),
+    ).toEqual({ client: "codex", home: "C:\\Users\\a b\\Memoir" });
+    expect(
+      memoirEntryEnv(
+        '[mcp_servers.other]\nenv = { MEMOIR_CLIENT = "codex" }\n',
+        "toml",
+      ),
+    ).toBeNull();
   });
 });
