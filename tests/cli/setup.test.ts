@@ -108,7 +108,7 @@ describe("memoir setup", () => {
     expect(codex).toContain("[mcp_servers.memoir]");
     expect(codex).toContain(`MEMOIR_HOME = '${store}'`);
     expect(out).toContain(
-      "Restart Claude Desktop, Cursor, and Codex (and the ChatGPT app)",
+      "Restart Claude Desktop, Grok Build, and Codex (and the ChatGPT app)",
     );
     expect(out).toContain("In the ChatGPT app, Memoir works in Codex threads");
     expect(out).toContain(
@@ -182,7 +182,7 @@ describe("memoir setup", () => {
     expect(await fs.readFile(path.join(dir, "mcp.json"), "utf8")).toBe(
       "{ not json",
     );
-    expect(out).toContain("Cursor: skipped");
+    expect(out).toContain("Grok Build: skipped");
   });
 
   it("fills in an empty JSON config", async () => {
@@ -202,7 +202,7 @@ describe("memoir setup", () => {
     expect(await run(["--dry-run"])).toBe(0);
 
     expect(out).toContain("Would create the store");
-    expect(out).toContain("Cursor: would add");
+    expect(out).toContain("Grok Build: would add");
     await expect(fs.stat(store)).rejects.toThrow();
     await expect(
       fs.stat(path.join(home, ".cursor", "mcp.json")),
@@ -303,10 +303,10 @@ describe("memoir setup", () => {
     expect(perms).toContain("write_projects: [current]");
     expect(out).toContain("Access each connected app will get:");
     expect(out).toContain(
-      "Cursor (cursor): read current, global; write current",
+      "Grok Build (cursor): read current, global; write current",
     );
     expect(out.indexOf("Access each connected app")).toBeLessThan(
-      out.indexOf("Cursor: added"),
+      out.indexOf("Grok Build: added"),
     );
   });
 
@@ -323,7 +323,7 @@ describe("memoir setup", () => {
     );
     expect(perms).toContain("projects: [global]");
     expect(perms).not.toContain("write_projects");
-    expect(out).toContain("Cursor (cursor): read global; write nothing");
+    expect(out).toContain("Grok Build (cursor): read global; write nothing");
     expect(out).toContain(
       "new tools can read global but get no project write access",
     );
@@ -342,7 +342,7 @@ describe("memoir setup", () => {
     expect(perms).toContain('projects: ["*"]');
     expect(perms).not.toContain("write_projects");
     expect(out).toContain(
-      "Cursor (cursor): read all projects; write all projects",
+      "Grok Build (cursor): read all projects; write all projects",
     );
     expect(out).toContain("memoir setup --scoped");
   });
@@ -371,7 +371,7 @@ describe("memoir setup", () => {
     expect(out).toContain(
       "Permissions: existing permissions.yaml left unchanged",
     );
-    expect(out).toContain("Cursor (cursor): read alpha, global; write alpha");
+    expect(out).toContain("Grok Build (cursor): read alpha, global; write alpha");
     expect(
       await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
     ).toBe(original);
@@ -396,7 +396,7 @@ describe("memoir setup", () => {
 
     expect(await run()).toBe(0);
 
-    expect(err).toContain("Found but not allowed yet: Cursor");
+    expect(err).toContain("Found but not allowed yet: Grok Build");
     expect(
       await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
     ).toContain("clients: {}");

@@ -205,23 +205,45 @@ function Command({ text }: { text: string }) {
 export function Connect({
   model,
   settings,
+  retry,
 }: {
   model?: string;
   settings: () => void;
+  retry?: () => void;
 }) {
   const name = model && /^[\w][\w.:/-]*$/u.test(model) ? model : "qwen3:8b";
   return (
     <section className="ask-connect">
-      <h2>Ask more with Ollama</h2>
+      <h2>Connect a model on this computer</h2>
       <p>
-        Open Ollama on this computer. In a terminal, get the model and start it.
-        Then ask again.
+        No model answered. Ask runs a model on your own computer, so nothing
+        leaves it.
       </p>
-      <Command text={"ollama pull " + name} />
-      <Command text={"ollama run " + name} />
-      <button type="button" className="ask-link" onClick={settings}>
-        Choose another provider
-      </button>
+      <ol className="ask-steps">
+        <li>
+          <strong>Install Ollama</strong> from ollama.com/download, then open
+          it. Skip this if you already have it.
+        </li>
+        <li>
+          <strong>Get the model</strong> in a terminal (a few GB, one time):
+          <Command text={"ollama pull " + name} />
+        </li>
+        <li>
+          <strong>Ask again</strong> while Ollama is open.
+          {retry && (
+            <button type="button" className="btn primary" onClick={retry}>
+              Try again
+            </button>
+          )}
+        </li>
+      </ol>
+      <p className="muted">
+        Use LM Studio instead? Pick Custom endpoint in settings with
+        http://127.0.0.1:1234/v1.{" "}
+        <button type="button" className="ask-link" onClick={settings}>
+          Open settings
+        </button>
+      </p>
     </section>
   );
 }

@@ -837,12 +837,28 @@
     "import-chatgpt": "download",
   };
 
+  // Each connected app shows its own logo and current name; the writer id stays as stored.
+  const APPS = {
+    "claude-desktop": ["Claude Desktop", "claude"],
+    "claude-code": ["Claude Code", "claude"],
+    cursor: ["Grok Build", "grok-build"],
+    codex: ["Codex", "codex"],
+    antigravity: ["Antigravity", "antigravity"],
+  };
+
+  function appMark(writer) {
+    const app = APPS[writer];
+    return app
+      ? h("img", { class: "app-logo", src: `/apps/${app[1]}.png`, alt: "" })
+      : icon(WRITER_ICONS[writer] ?? "plug");
+  }
+
   function who(writer) {
     return h(
       "span",
-      { class: writer === "user" ? "who who-user" : "who" },
-      icon(WRITER_ICONS[writer] ?? "plug"),
-      h("bdi", null, writer),
+      { class: writer === "user" ? "who who-user" : "who", title: writer },
+      appMark(writer),
+      h("bdi", null, APPS[writer]?.[0] ?? writer),
     );
   }
 
@@ -1288,7 +1304,7 @@
             h(
               "span",
               { class: "who" },
-              icon(WRITER_ICONS[row.id] ?? "plug"),
+              appMark(row.id),
               h("bdi", null, row.name),
             ),
             allowButton(row, () => loadReview(false)),
@@ -2678,12 +2694,7 @@
         h(
           "th",
           { scope: "row" },
-          h(
-            "span",
-            { class: "who" },
-            icon(WRITER_ICONS[r.id] ?? "plug"),
-            h("bdi", null, r.name),
-          ),
+          h("span", { class: "who" }, appMark(r.id), h("bdi", null, r.name)),
           r.listed || t.error
             ? null
             : h("span", { class: "muted small" }, " (defaults)"),

@@ -1,4 +1,4 @@
-# Cursor
+# Grok Build (formerly Cursor)
 
 `memoir setup` adds Memoir here for you ([Setup](README.md)). Use this page to check it loaded, or to add it by hand.
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Notes show each app's own logo and name. Cursor is shown as Grok Build, its new name; its id stays `cursor`.
+- Memories lists notes as rounded cards; headings use one weight; empty panes center their hint.
+- When no model answers, Ask shows numbered steps to install Ollama and get the model, with Try again.
+- `memoir setup --verify` no longer stops to ask about session start rules.
+
 ## 0.4.0 (2026-12-15)
 
 - Ask opens with recent changes, pending review and your project briefs. Pick a shortcut or ask for a decision history, handoff or duplicate comparison.

@@ -175,11 +175,28 @@ export function PlainTextWithHidden({ text }: { text: string }) {
   return <SegmentsText parts={parts} />;
 }
 
+// Each connected app shows its own logo and current name; the writer id stays as stored.
+const APPS: Readonly<Record<string, readonly [string, string]>> = {
+  "claude-desktop": ["Claude Desktop", "claude"],
+  "claude-code": ["Claude Code", "claude"],
+  cursor: ["Grok Build", "grok-build"],
+  codex: ["Codex", "codex"],
+  antigravity: ["Antigravity", "antigravity"],
+};
+
+/** The app's current name for a writer id, or the id itself. */
+export const appName = (writer: string): string => APPS[writer]?.[0] ?? writer;
+
 export function WriterBadge({ writer }: { writer: string }) {
+  const app = APPS[writer];
   return (
-    <span className="ask-who">
-      <Icon name={writerIconName(writer)} size="sm" />
-      <bdi>{writer}</bdi>
+    <span className="ask-who" title={writer}>
+      {app ? (
+        <img className="app-logo" src={`/apps/${app[1]}.png`} alt="" />
+      ) : (
+        <Icon name={writerIconName(writer)} size="sm" />
+      )}
+      <bdi>{app?.[0] ?? writer}</bdi>
     </span>
   );
 }

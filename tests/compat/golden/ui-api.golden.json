@@ -683,7 +683,7 @@
         },
         {
           "id": "cursor",
-          "name": "Cursor",
+          "name": "Grok Build",
           "configFound": false,
           "listed": true,
           "read": true,
