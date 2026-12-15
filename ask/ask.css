@@ -510,3 +510,9 @@
 .ask-steps li > .btn {
   margin-left: 8px;
 }
+
+@media (prefers-color-scheme: dark) {
+  .app-logo.mono {
+    filter: invert(1);
+  }
+}

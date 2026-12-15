@@ -10,4 +10,4 @@ node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a
 command -v npm >/dev/null 2>&1 || { echo "npm was not found. Install Node with npm from https://nodejs.org, then run this again." >&2; exit 1; }
 
 npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memoir.tgz
-memoir setup --hooks
+memoir setup

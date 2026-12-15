@@ -72,7 +72,7 @@ const STATIC_FILES: Readonly<Record<string, readonly [string, string]>> = {
   "/fonts/atkinson-mono.woff2": ["fonts/atkinson-mono.woff2", "font/woff2"],
   "/favicon.svg": ["favicon.svg", "image/svg+xml"],
   "/apps/claude.png": ["apps/claude.png", "image/png"],
-  "/apps/codex.png": ["apps/codex.png", "image/png"],
+  "/apps/chatgpt.png": ["apps/chatgpt.png", "image/png"],
   "/apps/grok-build.png": ["apps/grok-build.png", "image/png"],
   "/apps/antigravity.png": ["apps/antigravity.png", "image/png"],
 };
@@ -396,8 +396,9 @@ export async function startUiServer(
       if (options.demo) throw new HttpError(400, "DEMO");
       let text = "";
       const sink = { write: (chunk: string) => ((text += chunk), true) };
-      // --hooks answers setup's terminal question with its default, so the request never waits on stdin.
-      const code = await runSetup(["--hooks"], {
+      // Nobody can answer a terminal question from a click; setup keeps the saved or default answer.
+      const code = await runSetup([], {
+        interactive: false,
         env: { ...process.env, MEMOIR_HOME: store },
         stdout: sink,
         stderr: sink,

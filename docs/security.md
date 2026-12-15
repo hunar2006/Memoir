@@ -26,7 +26,7 @@ Known limits:
 
 1. Reworded or paraphrased attacks, lookalike characters, attacks split across lines, and most languages other than English are not detected.
 2. Any program running as you can write files into the store, start Memoir with any tool name, or run `memoir add` and `memoir instruct`, which save as you (writer `user`). **Keep the store outside every folder a coding agent works in.**
-3. Secret detection covers recognized key formats; custom, split or obfuscated secrets can slip through. Some common formats are not recognized yet, including GitHub fine grained tokens (`github_pat_`), npm tokens, Hugging Face and GitLab tokens, SendGrid keys, and database URLs with a password in them. In the held out measurement above, 1 of 28 secret cases was missed (a 3.6% miss rate).
+3. Secret detection covers recognized key formats; custom, split or obfuscated secrets can slip through. Since 0.4.1 Memoir also recognizes GitHub fine grained, GitLab, npm, Hugging Face and SendGrid tokens and database URLs with a real password; the held out number below predates that and has not been remeasured. In the held out measurement above, 1 of 28 secret cases was missed (a 3.6% miss rate).
 
 ## Deleting notes and git history
 

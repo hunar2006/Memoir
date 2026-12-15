@@ -1415,3 +1415,9 @@ kbd {
   margin: 14vh auto 0;
   text-align: center;
 }
+
+@media (prefers-color-scheme: dark) {
+  .app-logo.mono {
+    filter: invert(1);
+  }
+}

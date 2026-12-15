@@ -842,14 +842,21 @@
     "claude-desktop": ["Claude Desktop", "claude"],
     "claude-code": ["Claude Code", "claude"],
     cursor: ["Grok Build", "grok-build"],
-    codex: ["Codex", "codex"],
+    codex: ["Codex", "chatgpt"],
     antigravity: ["Antigravity", "antigravity"],
   };
+
+  // Black logos; dark mode inverts them so they stay visible.
+  const MONO_LOGOS = new Set(["grok-build", "chatgpt"]);
 
   function appMark(writer) {
     const app = APPS[writer];
     return app
-      ? h("img", { class: "app-logo", src: `/apps/${app[1]}.png`, alt: "" })
+      ? h("img", {
+          class: MONO_LOGOS.has(app[1]) ? "app-logo mono" : "app-logo",
+          src: `/apps/${app[1]}.png`,
+          alt: "",
+        })
       : icon(WRITER_ICONS[writer] ?? "plug");
   }
 

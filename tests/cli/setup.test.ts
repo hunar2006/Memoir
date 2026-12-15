@@ -245,7 +245,7 @@ describe("memoir setup", () => {
         "",
         "[mcp_servers]",
         'memoir.command = "old2"',
-        'memoir.args = [',
+        "memoir.args = [",
         '  "old3",',
         "]",
         '"memoir".env.MEMOIR_CLIENT = "old4"',
@@ -363,6 +363,10 @@ describe("memoir setup", () => {
     expect(await run(["--no-session-start"])).toBe(0);
     expect(out).toContain("Session hook: off");
 
+    // The "no" is remembered: a plain rerun (a script, Connect apps) keeps hooks off.
+    expect(await run()).toBe(0);
+    expect(out).toContain("Session hook: off");
+
     expect(await run(["--hooks"])).toBe(0);
     expect(out).toContain(
       `Session hook (claude-code): updated (${settingsFile})`,
@@ -463,7 +467,9 @@ describe("memoir setup", () => {
     expect(out).toContain(
       "Permissions: existing permissions.yaml left unchanged",
     );
-    expect(out).toContain("Grok Build (cursor): read alpha, global; write alpha");
+    expect(out).toContain(
+      "Grok Build (cursor): read alpha, global; write alpha",
+    );
     expect(
       await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
     ).toBe(original);

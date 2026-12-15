@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { defaultAskConfigPath } from "../ui/ask/settings.js";
 import readline from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
@@ -31,8 +32,52 @@ import {
   runInit,
 } from "./init.js";
 
+/** Where setup remembers the session start answer: beside Ask's settings, per user. */
+export function setupChoicePath(
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+  platform: NodeJS.Platform,
+): string {
+  return path.join(
+    path.dirname(defaultAskConfigPath(env, homeDir, platform)),
+    "setup.json",
+  );
+}
+
+async function readSessionStartChoice(
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+  platform: NodeJS.Platform,
+): Promise<boolean | undefined> {
+  try {
+    const raw = JSON.parse(
+      await fs.readFile(setupChoicePath(env, homeDir, platform), "utf8"),
+    ) as { sessionStart?: unknown };
+    return typeof raw.sessionStart === "boolean" ? raw.sessionStart : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function saveSessionStartChoice(
+  value: boolean,
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+  platform: NodeJS.Platform,
+): Promise<void> {
+  const file = setupChoicePath(env, homeDir, platform);
+  try {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await writeFileAtomic(file, `${JSON.stringify({ sessionStart: value })}\n`);
+  } catch {
+    // Remembering is a convenience; setup still works without it.
+  }
+}
+
 export interface SetupOptions extends InitOptions {
   readonly cwd?: string;
+  /** False when nobody can answer a question (the UI's Connect apps button). */
+  readonly interactive?: boolean;
   readonly platform?: NodeJS.Platform;
   readonly launch?: LaunchCommand;
   readonly runScript?: ScriptRunner;
@@ -724,12 +769,22 @@ export async function runSetup(
     dryRun = values["dry-run"] ?? false;
     verify = (values.verify ?? false) && !dryRun;
     skill = !(values["no-skill"] ?? false);
-    hooks = !(values["no-session-start"] ?? false);
+    // The user's earlier answer wins over the default, so a later run (a script,
+    // Connect apps, the installer) never turns session start rules back on.
+    const saved = await readSessionStartChoice(env, homeDir, platform);
+    const explicit =
+      values["no-session-start"] === true
+        ? false
+        : values.hooks === true
+          ? true
+          : undefined;
+    hooks = explicit ?? saved ?? true;
     if (
-      hooks &&
-      values.hooks !== true &&
+      explicit === undefined &&
+      saved === undefined &&
       // A check should not stop to ask; it keeps the default (yes).
       !verify &&
+      options?.interactive !== false &&
       process.stdin.isTTY === true &&
       process.stdout.isTTY === true
     ) {
@@ -742,9 +797,13 @@ export async function runSetup(
           "Load your global rules at session start? [Y/n] ",
         );
         hooks = !/^n(?:o)?$/iu.test(answer.trim());
+        if (!dryRun)
+          await saveSessionStartChoice(hooks, env, homeDir, platform);
       } finally {
         prompt.close();
       }
+    } else if (explicit !== undefined && !dryRun) {
+      await saveSessionStartChoice(explicit, env, homeDir, platform);
     }
     scoped = values.scoped ?? false;
   } catch (error) {

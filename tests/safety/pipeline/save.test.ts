@@ -79,6 +79,33 @@ it("refuses hyphenated AI provider keys but not ordinary sk- words", async () =>
   });
 });
 
+it("refuses more token formats and passwords in connection strings, not placeholders", async () => {
+  // Assembled at runtime so no real looking token sits in the repo (AGENTS.md section 6).
+  const run = (n: number) =>
+    "aB3dE5gH7jK9mN1pQ2sT4vW6yZ8".repeat(4).slice(0, n);
+  for (const secret of [
+    ["github", "pat", run(60)].join("_"),
+    ["npm", run(36)].join("_"),
+    ["hf", run(34)].join("_"),
+    ["glpat", run(20)].join("-"),
+    ["SG", run(22), run(43)].join("."),
+    ["postgres://app:", run(16), "@db.example.com/app"].join(""),
+    ["mongodb+srv://app:", run(16), "@cluster0.example.net"].join(""),
+  ]) {
+    const result = await dispatchToolCall(context, "save_memory", {
+      project: "garden",
+      content: `config: ${secret}`,
+    });
+    expect(result, secret.slice(0, 12)).toMatchObject({ isError: true });
+  }
+  for (const fine of [
+    "Connect with postgres://user:password@localhost/app in development.",
+    "Set mongodb://admin:${MONGO_PASS}@db/app from the environment.",
+    "Hugging Face hub names like hf_hub_download are functions.",
+  ])
+    expect(await save(fine)).toMatchObject({ status: "active" });
+});
+
 const WRITE_OR_CREATE_FLAGS =
   fsConstants.O_WRONLY |
   fsConstants.O_RDWR |

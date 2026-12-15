@@ -560,6 +560,26 @@ describe("runInit unit behavior", () => {
     expect(wtErr.read()).toContain("git working tree");
   });
 
+  it("warns, but still creates the store, when the folder looks like a code project", async () => {
+    const codeStore = path.join(tempRoot, "looks-like-code");
+    await fs.mkdir(path.join(codeStore, "src"), { recursive: true });
+    await fs.writeFile(path.join(codeStore, "package.json"), "{}", "utf8");
+
+    const stdout = createMemoryStream();
+    const stderr = createMemoryStream();
+    const code = await runInit(["--client", "claude-desktop"], {
+      env: { MEMOIR_HOME: codeStore },
+      homeDir: tempRoot,
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    });
+
+    expect(code).toBe(0);
+    expect(stderr.read()).toContain(
+      "looks like a code project (package.json, src)",
+    );
+  });
+
   it("rejects non-directory store with STORE_UNAVAILABLE", async () => {
     const fileStore = path.join(tempRoot, "not-a-dir");
     await fs.writeFile(fileStore, "existing content", "utf8");
