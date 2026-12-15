@@ -210,7 +210,8 @@ describe("memoir setup", () => {
     const toml = await fs.readFile(path.join(dir, "config.toml"), "utf8");
     expect(toml).toContain('model = "x"');
     expect(toml).toContain('[mcp_servers.other]\ncommand = "y"');
-    expect(toml).not.toContain("old");
+    // "old" alone also matches macOS temp paths (/var/folders/...).
+    expect(toml).not.toContain('"old"');
     expect(toml).not.toContain("[mcp_servers.memoir.env]");
     expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
   });

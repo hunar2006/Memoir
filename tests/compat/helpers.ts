@@ -631,5 +631,16 @@ export function pathReplacements(
     const forward = needle.split(path.sep).join("/");
     if (forward !== needle) replacements.push([forward, replacement]);
   }
-  return replacements;
+  // macOS temp folders live under /var, a link to /private/var, and Memoir prints
+  // the resolved path. Replace the longer real path first.
+  const real: Replacement[] = [];
+  for (const [needle, replacement] of replacements) {
+    try {
+      const resolved = fsSync.realpathSync(needle);
+      if (resolved !== needle) real.push([resolved, replacement]);
+    } catch {
+      // Not a path on disk.
+    }
+  }
+  return [...real, ...replacements];
 }
