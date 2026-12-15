@@ -1,6 +1,6 @@
 # Memoir
 
-Stop in one AI tool and keep going in another. Memoir is one memory, kept as plain files on your computer, that Claude Desktop, Claude Code, Cursor, Codex, Antigravity and Codex threads in the ChatGPT desktop app all share. Every save is checked before it is stored, and every note shows which tool wrote it.
+Stop in one AI tool and keep going in another. Memoir is one memory, kept as plain files on your computer, that Claude Desktop, Claude Code, Grok Build (formerly Cursor), Codex, Antigravity and Codex threads in the ChatGPT desktop app all share. Every save is checked before it is stored, and every note shows which tool wrote it.
 
 ## Install
 
@@ -25,17 +25,17 @@ Installed a new app later? Open `memoir ui`, go to Tools and click Connect apps,
 
 ## Try it with two apps
 
-Say you are fixing a bug in Claude Code and want to finish in Cursor.
+Say you are fixing a bug in Claude Code and want to finish in Grok Build.
 
 In Claude Code:
 
 > Leave a Memoir handoff: the retry fix works locally, next step is the webhook test.
 
-Memoir saves the handoff for your current git branch. Then open the same repo in Cursor and say:
+Memoir saves the handoff for your current git branch. Then open the same repo in Grok Build and say:
 
 > Continue from the last Memoir handoff.
 
-Cursor reads the handoff for that branch, plus the project's rules and brief, and picks up from there. Parallel branches keep separate handoffs, so two tools working at once never overwrite each other.
+Grok Build reads the handoff for that branch, plus the project's rules and brief, and picks up from there. Parallel branches keep separate handoffs, so two tools working at once never overwrite each other.
 
 You can do the same from a terminal:
 
@@ -44,7 +44,7 @@ memoir handoff "Retry fix works locally" --next "Write the webhook test" --from-
 memoir continue
 ```
 
-Memoir never saves on its own and agents read it when you ask, in plain words: "check Memoir for how we deploy", "save this to Memoir". The one exception: in Claude Code, Cursor and Codex a new session starts with your global rules, and nothing else (`memoir setup --no-session-start` turns that off).
+Memoir never saves on its own and agents read it when you ask, in plain words: "check Memoir for how we deploy", "save this to Memoir". The one exception: in Claude Code, Grok Build and Codex a new session starts with your global rules, and nothing else (`memoir setup --no-session-start` turns that off).
 
 ## Rules and notes
 

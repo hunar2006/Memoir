@@ -27,15 +27,15 @@ memoir setup
 The dry run shows what would change, including what each connected app may read and write. Then `setup`:
 
 1. Creates the store, a `Memoir` folder in your home directory, with a `permissions.yaml` that lets every tool it found read and write every project, and prints that access first. Use `memoir setup --scoped` to limit new tools to the current project plus reading `global`, or edit `permissions.yaml` later. Set `MEMOIR_HOME` first to put it elsewhere.
-2. Finds Claude Desktop, Claude Code, Cursor and Codex by their config folders. The ChatGPT desktop app shares Codex's config, so its Codex threads are covered too.
+2. Finds Claude Desktop, Claude Code, Grok Build (formerly Cursor) and Codex by their config folders. The ChatGPT desktop app shares Codex's config, so its Codex threads are covered too.
 3. Adds Memoir to each one's config, keeping your other settings, and saves the previous file as `<file>.memoir-backup`.
 4. On Windows, adds a Memoir icon to the Start menu and desktop. Click it to open Memoir's page in your browser, no PowerShell needed.
 
-**Keep the store outside every folder an AI coding tool works in**, such as a repo you open in Claude Code, Cursor or Codex. A tool that can edit files there can bypass Memoir's checks by writing memory files directly.
+**Keep the store outside every folder an AI coding tool works in**, such as a repo you open in Claude Code, Grok Build or Codex. A tool that can edit files there can bypass Memoir's checks by writing memory files directly.
 
 ## Session-start rules
 
-Setup asks whether your global rules should load when a session starts and defaults to yes. Use `memoir setup --no-session-start` to turn this off; run setup again to turn it back on. Claude Code, Cursor and Codex support the needed hook. The Claude desktop app does not, so nothing is installed for it. The loaded block holds only global rules you wrote or promoted. Project briefs, handoffs, tool written suggestions, ordinary notes and flagged content never load on their own; a tool reads them when you ask, for example "continue from the last handoff".
+Setup asks whether your global rules should load when a session starts and defaults to yes. Use `memoir setup --no-session-start` to turn this off; run setup again to turn it back on. Claude Code, Grok Build and Codex support the needed hook. The Claude desktop app does not, so nothing is installed for it. The loaded block holds only global rules you wrote or promoted. Project briefs, handoffs, tool written suggestions, ordinary notes and flagged content never load on their own; a tool reads them when you ask, for example "continue from the last handoff".
 
 ## 4. Restart
 
@@ -45,7 +45,7 @@ Fully quit and reopen each tool `setup` listed. Each client's page says how to c
 |---|---|
 | Claude Desktop | [claude-desktop.md](claude-desktop.md) |
 | Claude Code | [claude-code.md](claude-code.md) |
-| Cursor | [cursor.md](cursor.md) |
+| Grok Build | [cursor.md](cursor.md) |
 | Codex and the ChatGPT desktop app | [codex.md](codex.md) |
 | Anything else, or a tool that does not see Memoir | [other-apps.md](other-apps.md) |
 
@@ -90,7 +90,7 @@ memoir import claude --file .\claude-memory.txt --project global --dry-run
 
 ## Telling your AI when to use memory
 
-Memoir acts only when you ask, for example "use Memoir and check the fec project". `memoir setup` installs a Memoir skill that explains this to Claude Code, Codex and Cursor; for the Claude desktop app, add the skill folder setup prints.
+Memoir acts only when you ask, for example "use Memoir and check the fec project". `memoir setup` installs a Memoir skill that explains this to Claude Code, Codex and Grok Build; for the Claude desktop app, add the skill folder setup prints.
 
 ## Other ways
 

@@ -71,6 +71,10 @@ const STATIC_FILES: Readonly<Record<string, readonly [string, string]>> = {
   "/fonts/atkinson-next.woff2": ["fonts/atkinson-next.woff2", "font/woff2"],
   "/fonts/atkinson-mono.woff2": ["fonts/atkinson-mono.woff2", "font/woff2"],
   "/favicon.svg": ["favicon.svg", "image/svg+xml"],
+  "/apps/claude.png": ["apps/claude.png", "image/png"],
+  "/apps/codex.png": ["apps/codex.png", "image/png"],
+  "/apps/grok-build.png": ["apps/grok-build.png", "image/png"],
+  "/apps/antigravity.png": ["apps/antigravity.png", "image/png"],
 };
 
 export const IDLE_MS = 15 * 60 * 1000;

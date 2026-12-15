@@ -12,6 +12,7 @@ import {
   SkeletonBlock,
   StatusBadge,
   WriterBadge,
+  appName,
 } from "./shared";
 import type {
   ChangesSinceProps,
@@ -239,7 +240,10 @@ export function ChangesSince({
               <span>{formatCount(group.total, "save", "saves")}</span>
               <small>
                 {group.tools
-                  .map((tool) => tool.writer + " · " + tool.entries.length)
+                  .map(
+                    (tool) =>
+                      appName(tool.writer) + " · " + tool.entries.length,
+                  )
                   .join("  /  ")}
               </small>
               <Icon name="folder" size="sm" />

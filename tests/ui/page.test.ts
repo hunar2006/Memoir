@@ -192,9 +192,11 @@ describe("memoir ui page: hostile note", () => {
 
     // Nothing from the note became markup: no element a note could have asked for.
     const created = new Set(page.doc.created);
+    // The only images are the page's own app logos, from a fixed list of files.
+    for (const img of all(page).filter((e) => e.tagName === "IMG"))
+      expect(img.getAttribute("src")).toMatch(/^\/apps\/[a-z-]+\.png$/u);
     for (const tag of [
       "SCRIPT",
-      "IMG",
       "SVG",
       "A",
       "IFRAME",
@@ -219,9 +221,11 @@ describe("memoir ui page: hostile note", () => {
         "http://www.w3.org/2000/svg ellipse",
       ]).toContain(made);
     expect(elements(box).some((e) => e.tagName === "SVG")).toBe(false);
+    // src only on the page's own logo images (checked above); nothing else loads anything.
     for (const e of all(page))
       for (const name of e.attributeNames())
-        expect(["href", "src", "srcdoc", "style"]).not.toContain(name);
+        if (!(e.tagName === "IMG" && name === "src"))
+          expect(["href", "src", "srcdoc", "style"]).not.toContain(name);
 
     // The whole body is there, hidden code points shown as chips, never raw.
     expect(box.tagName).toBe("PRE");
@@ -427,7 +431,13 @@ describe("memoir ui page: Memories and Tools", () => {
     expect(pageText(page)).toContain(day);
     expect(pageText(page)).toContain(hostile);
     expect(pageText(page)).toContain("(feat/vents)");
-    expect(all(page).some((e) => e.tagName === "IMG")).toBe(false);
+    expect(
+      all(page).every(
+        (e) =>
+          e.tagName !== "IMG" ||
+          /^\/apps\/[a-z-]+\.png$/u.test(e.getAttribute("src") ?? ""),
+      ),
+    ).toBe(true);
     button(page, "Quality")!.click();
     await until(() => pageText(page).includes("Suggestions only"));
     expect(pageText(page)).toContain("No quality issues found");

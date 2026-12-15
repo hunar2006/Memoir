@@ -87,7 +87,7 @@ export function clientTargets(
     },
     {
       id: "cursor",
-      name: "Cursor",
+      name: "Grok Build",
       marker: path.join(homeDir, ".cursor"),
       configFile: path.join(homeDir, ".cursor", "mcp.json"),
       format: "json",

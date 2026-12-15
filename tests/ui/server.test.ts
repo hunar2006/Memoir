@@ -628,7 +628,7 @@ describe("Connect apps", () => {
       const reply = await api("/api/connect");
       expect(reply.status).toBe(200);
       const body = json(reply) as { ok: boolean; lines: string[] };
-      expect(body.lines.join("\n")).toContain("Cursor: added");
+      expect(body.lines.join("\n")).toContain("Grok Build: added");
       const config = JSON.parse(
         await fs.readFile(path.join(home, ".cursor", "mcp.json"), "utf8"),
       ) as { mcpServers: { memoir: { env: Record<string, string> } } };

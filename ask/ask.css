@@ -12,7 +12,7 @@
 }
 .ask-intro,
 .ask-results {
-  max-width: 1120px;
+  max-width: 1280px;
   margin-inline: auto;
   min-width: 0;
 }
@@ -33,7 +33,7 @@
 .ask-heading h1,
 .ask-screen h1 {
   font-size: clamp(26px, 2.4vw, 32px);
-  font-weight: 800;
+  font-weight: 650;
   line-height: 1.15;
   letter-spacing: -0.032em;
   overflow-wrap: anywhere;
@@ -302,7 +302,7 @@
   gap: 4px;
   flex: 1;
   min-width: min(100%, 220px);
-  font-weight: 800;
+  font-weight: 650;
 }
 .ask-fields input,
 .ask-fields select,
@@ -360,7 +360,7 @@
 }
 .who.who-user {
   color: var(--accent);
-  font-weight: 800;
+  font-weight: 650;
 }
 .tabs {
   max-width: 100%;
@@ -488,4 +488,25 @@
 }
 .ask-chips button .icon {
   color: var(--accent);
+}
+
+/* One type family for note text: notes are prose, not code. */
+.ask-note-body {
+  font: 400 15px/1.55 var(--sans, inherit);
+}
+
+.app-logo {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  flex: none;
+}
+.ask-steps {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+  padding-left: 20px;
+}
+.ask-steps li > .btn {
+  margin-left: 8px;
 }

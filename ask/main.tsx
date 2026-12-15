@@ -560,6 +560,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
             {status === "offline" && (
               <Connect
                 model={settings?.model}
+                retry={() => void ask(question)}
                 settings={() => {
                   setConfig(true);
                   area.current?.scrollTo(0, 0);

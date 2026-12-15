@@ -187,7 +187,7 @@ describe("memoir disconnect", () => {
 
     expect(await read(config)).toBe("{ not json");
     expect(await exists(`${config}.memoir-backup`)).toBe(false);
-    expect(out).toContain("Cursor: skipped");
+    expect(out).toContain("Grok Build: skipped");
   });
 
   it("removes inline Memoir entries from a Codex config", async () => {
