@@ -65,3 +65,94 @@ export const runPowerShell: ScriptRunner = async (script) => {
     { windowsHide: true, timeout: 30_000 },
   );
 };
+
+/** POSIX shell single quoted string. */
+const sh = (value: string): string => `'${value.replace(/'/gu, `'\\''`)}'`;
+
+/** The script every non Windows launcher runs: the store is pinned like on Windows. */
+function launcherScript(launch: LaunchCommand, storePath: string): string {
+  const run = [launch.command, ...launch.args, "ui"].map(sh).join(" ");
+  return `#!/bin/sh\nMEMOIR_HOME=${sh(storePath)} exec ${run}\n`;
+}
+
+/** Files that make a clickable Memoir app on macOS (~/Applications) or Linux (app menu). */
+export function launcherFiles(
+  launch: LaunchCommand,
+  storePath: string,
+  homeDir: string,
+  platform: NodeJS.Platform,
+): { path: string; content: string; mode: number }[] {
+  const script = launcherScript(launch, storePath);
+  if (platform === "darwin") {
+    const app = path.join(homeDir, "Applications", "Memoir.app", "Contents");
+    return [
+      {
+        path: path.join(app, "Info.plist"),
+        mode: 0o644,
+        content: [
+          '<?xml version="1.0" encoding="UTF-8"?>',
+          '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+          '<plist version="1.0"><dict>',
+          "<key>CFBundleName</key><string>Memoir</string>",
+          "<key>CFBundleExecutable</key><string>Memoir</string>",
+          "<key>CFBundleIdentifier</key><string>io.github.hunar2006.memoir</string>",
+          "<key>CFBundlePackageType</key><string>APPL</string>",
+          "<key>LSUIElement</key><true/>",
+          "</dict></plist>",
+          "",
+        ].join("\n"),
+      },
+      { path: path.join(app, "MacOS", "Memoir"), mode: 0o755, content: script },
+    ];
+  }
+  if (platform === "linux") {
+    const share = path.join(homeDir, ".local", "share");
+    const scriptPath = path.join(share, "memoir", "memoir-ui.sh");
+    // Desktop entry quoting: double quotes, with " ` $ and \ escaped.
+    const quoted = `"${scriptPath.replace(/["`$\\]/gu, (c) => `\\${c}`)}"`;
+    return [
+      { path: scriptPath, mode: 0o755, content: script },
+      {
+        path: path.join(share, "applications", "memoir.desktop"),
+        mode: 0o644,
+        content: [
+          "[Desktop Entry]",
+          "Type=Application",
+          "Name=Memoir",
+          "Comment=Open Memoir",
+          `Exec=${quoted}`,
+          `Icon=${fileURLToPath(new URL("../../ui/favicon.svg", import.meta.url))}`,
+          "Terminal=false",
+          "Categories=Utility;",
+          "",
+        ].join("\n"),
+      },
+    ];
+  }
+  return [];
+}
+
+/**
+ * What `memoir disconnect` removes, each with a file and text that prove setup
+ * made it, so an unrelated app that happens to be called Memoir is never deleted.
+ */
+export function launcherRemovals(
+  homeDir: string,
+  platform: NodeJS.Platform,
+): { path: string; proof: string; mark: string }[] {
+  if (platform === "darwin") {
+    const app = path.join(homeDir, "Applications", "Memoir.app");
+    const proof = path.join(app, "Contents", "Info.plist");
+    return [{ path: app, proof, mark: "io.github.hunar2006.memoir" }];
+  }
+  if (platform === "linux") {
+    const share = path.join(homeDir, ".local", "share");
+    const entry = path.join(share, "applications", "memoir.desktop");
+    const script = path.join(share, "memoir", "memoir-ui.sh");
+    return [
+      { path: entry, proof: entry, mark: "memoir-ui.sh" },
+      { path: script, proof: script, mark: "MEMOIR_HOME=" },
+    ];
+  }
+  return [];
+}

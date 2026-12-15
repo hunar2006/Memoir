@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { resolveStorePath, writeFileAtomic } from "../store/index.js";
+import { launcherRemovals } from "./shortcut.js";
 import {
   clientTargets,
   parseJsonSettings,
@@ -247,6 +248,26 @@ export async function runDisconnect(
       );
     }
   }
+
+  if (!values["keep-shortcuts"])
+    for (const { path: target, proof, mark } of launcherRemovals(
+      homeDir,
+      platform,
+    )) {
+      const ours = await fs.readFile(proof, "utf8").then(
+        (text) => text.includes(mark),
+        () => false,
+      );
+      if (!ours) continue;
+      report(
+        "Memoir icon",
+        target,
+        await attempt(async () => {
+          if (!dryRun) await fs.rm(target, { recursive: true, force: true });
+          return { outcome: "removed" };
+        }),
+      );
+    }
 
   if (!dryRun)
     stdout.write("Restart your AI tools so they stop starting Memoir.\n");

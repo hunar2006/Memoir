@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- On macOS, setup adds Memoir.app to your Applications folder; on Linux, a Memoir entry in the app menu. Both open `memoir ui`, and `memoir disconnect` removes them (only if setup made them).
+- The Linux and macOS installer explains how to fix an EACCES error from npm and finds `memoir` even when npm's folder is not on PATH yet.
+- Tests now run on macOS too.
+
 ## 0.4.2 (2026-12-15)
 
 - Releases ship an `npm-shrinkwrap.json`, so every install gets the same dependency versions the release was checked with, and the release job installs the package the way users do before attaching it.
