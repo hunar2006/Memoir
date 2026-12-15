@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Removed the unwired background daemon, fast stdio server, git journal and OS lock (about 4,000 lines nothing ran). They are kept on the `archive/daemon-wiring` branch until wiring starts.
 - Setup and every other rewrite keep a file's permissions, so a private config such as `~/.claude.json` stays private (it was left readable by all accounts).
 - A broken percent escape elsewhere in a note no longer switches off the check for a percent encoded token.
 - Branch names are limited to printable ASCII and escaped before Memoir prints them, so a branch name cannot pose as Memoir's own words.
