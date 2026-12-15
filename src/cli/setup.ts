@@ -127,19 +127,6 @@ export async function readOptional(file: string): Promise<string | null> {
   }
 }
 
-function serverEntry(
-  target: ClientTarget,
-  launch: LaunchCommand,
-  storePath: string,
-): Record<string, unknown> {
-  return {
-    ...(target.id === "claude-code" ? { type: "stdio" } : {}),
-    command: launch.command,
-    args: [...launch.args],
-    env: { MEMOIR_CLIENT: target.id, MEMOIR_HOME: storePath },
-  };
-}
-
 /**
  * Parses an app's JSON settings. Windows editors often save a UTF-8 BOM, which
  * JSON.parse rejects, and some apps ship the file empty; both are fine here.
@@ -161,6 +148,19 @@ function holdsMemoirEntry(text: string, format: "json" | "toml"): boolean {
   } catch {
     return false;
   }
+}
+
+function serverEntry(
+  target: ClientTarget,
+  launch: LaunchCommand,
+  storePath: string,
+): Record<string, unknown> {
+  return {
+    ...(target.id === "claude-code" ? { type: "stdio" } : {}),
+    command: launch.command,
+    args: [...launch.args],
+    env: { MEMOIR_CLIENT: target.id, MEMOIR_HOME: storePath },
+  };
 }
 
 /** Returns the new file text, or null when `current` can't be merged safely. */

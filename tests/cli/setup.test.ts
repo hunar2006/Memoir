@@ -143,43 +143,6 @@ describe("memoir setup", () => {
     expect(await readJson(`${file}.memoir-backup`)).toEqual(original);
   });
 
-  it("replaces only Memoir's tables in a Codex config", async () => {
-    const dir = path.join(home, ".codex");
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(
-      path.join(dir, "config.toml"),
-      'model = "x"\n\n[mcp_servers.memoir]\ncommand = "old"\n\n[mcp_servers.memoir.env]\nA = "1"\n\n[mcp_servers.other]\ncommand = "y"\n',
-    );
-
-    expect(await run()).toBe(0);
-
-    const toml = await fs.readFile(path.join(dir, "config.toml"), "utf8");
-    expect(toml).toContain('model = "x"');
-    expect(toml).toContain('[mcp_servers.other]\ncommand = "y"');
-    expect(toml).not.toContain("old");
-    expect(toml).not.toContain("[mcp_servers.memoir.env]");
-    expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
-  });
-
-  it("drops inline and quoted memoir entries in a Codex config", async () => {
-    const dir = path.join(home, ".codex");
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(
-      path.join(dir, "config.toml"),
-      '[mcp_servers]\nmemoir = { command = "old1" }\nother = { command = "y" }\n\n[mcp_servers."memoir".env]\nA = "old2"\n',
-    );
-
-    expect(await run()).toBe(0);
-
-    const toml = await fs.readFile(path.join(dir, "config.toml"), "utf8");
-    expect(toml).toContain('other = { command = "y" }');
-    expect(toml).not.toContain("old1");
-    expect(toml).not.toContain("old2");
-    expect(toml).not.toContain("memoir = {");
-    expect(toml).not.toContain('"memoir"');
-    expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
-  });
-
   it("reads JSON configs and settings saved with a BOM or left empty", async () => {
     await fs.mkdir(path.join(home, ".cursor"));
     await fs.writeFile(
@@ -232,6 +195,43 @@ describe("memoir setup", () => {
     }
 
     expect(await readJson(`${file}.memoir-backup`)).toEqual(original);
+  });
+
+  it("replaces only Memoir's tables in a Codex config", async () => {
+    const dir = path.join(home, ".codex");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, "config.toml"),
+      'model = "x"\n\n[mcp_servers.memoir]\ncommand = "old"\n\n[mcp_servers.memoir.env]\nA = "1"\n\n[mcp_servers.other]\ncommand = "y"\n',
+    );
+
+    expect(await run()).toBe(0);
+
+    const toml = await fs.readFile(path.join(dir, "config.toml"), "utf8");
+    expect(toml).toContain('model = "x"');
+    expect(toml).toContain('[mcp_servers.other]\ncommand = "y"');
+    expect(toml).not.toContain("old");
+    expect(toml).not.toContain("[mcp_servers.memoir.env]");
+    expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
+  });
+
+  it("drops inline and quoted memoir entries in a Codex config", async () => {
+    const dir = path.join(home, ".codex");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, "config.toml"),
+      '[mcp_servers]\nmemoir = { command = "old1" }\nother = { command = "y" }\n\n[mcp_servers."memoir".env]\nA = "old2"\n',
+    );
+
+    expect(await run()).toBe(0);
+
+    const toml = await fs.readFile(path.join(dir, "config.toml"), "utf8");
+    expect(toml).toContain('other = { command = "y" }');
+    expect(toml).not.toContain("old1");
+    expect(toml).not.toContain("old2");
+    expect(toml).not.toContain("memoir = {");
+    expect(toml).not.toContain('"memoir"');
+    expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
   });
 
   it("leaves an unreadable JSON config untouched and reports it", async () => {
