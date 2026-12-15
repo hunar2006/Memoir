@@ -621,6 +621,8 @@ export async function runSetup(
     if (
       hooks &&
       values.hooks !== true &&
+      // A check should not stop to ask; it keeps the default (yes).
+      !verify &&
       process.stdin.isTTY === true &&
       process.stdout.isTTY === true
     ) {
