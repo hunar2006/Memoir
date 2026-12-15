@@ -38,9 +38,13 @@ jobs:
       - name: Lock the versions users install
         # npm ignores pnpm-lock.yaml, so without this every user install would
         # resolve the MCP SDK's caret ranges again. The release ships this exact set.
+        # In a clean folder: npm also reads pnpm's node_modules, and a dev
+        # dependency there (gpt-tokenizer) carries a pnpm catalog: version npm rejects.
         run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm shrinkwrap
+          lockdir="$(mktemp -d)"
+          cp package.json "$lockdir/"
+          (cd "$lockdir" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund && npm shrinkwrap)
+          cp "$lockdir/npm-shrinkwrap.json" .
       - name: Build the package
         run: |
           pnpm pack --pack-destination out
