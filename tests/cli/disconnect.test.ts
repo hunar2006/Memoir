@@ -319,3 +319,33 @@ describe("scripts/build-sea.mjs --check", () => {
     expect(await exists(path.join(root, "build"))).toBe(false);
   });
 });
+
+describe("Mac and Linux launchers", () => {
+  // Launchers exist only on macOS and Linux, where paths use forward slashes.
+  it.skipIf(process.platform === "win32")(
+    "setup adds a Linux app menu entry that disconnect removes",
+    async () => {
+      await fs.mkdir(file(".cursor"), { recursive: true });
+      expect(await setup()).toBe(0);
+      const entry = file(".local", "share", "applications", "memoir.desktop");
+      const script = file(".local", "share", "memoir", "memoir-ui.sh");
+      expect(await read(entry)).toContain(`Exec="${script}"`);
+      expect(await read(script)).toContain("MEMOIR_HOME=");
+      expect(await read(script)).toContain(" 'ui'");
+      if (process.platform !== "win32")
+        expect((await fs.stat(script)).mode & 0o111).not.toBe(0);
+
+      expect(await disconnect()).toBe(0);
+      expect(await exists(entry)).toBe(false);
+      expect(await exists(script)).toBe(false);
+    },
+  );
+
+  it("disconnect leaves an unrelated app that is also called Memoir", async () => {
+    const plist = file("Applications", "Memoir.app", "Contents", "Info.plist");
+    await fs.mkdir(path.dirname(plist), { recursive: true });
+    await fs.writeFile(plist, "<plist>someone else's Memoir</plist>");
+    expect(await disconnect([], "darwin")).toBe(0);
+    expect(await exists(plist)).toBe(true);
+  });
+});

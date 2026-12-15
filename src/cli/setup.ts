@@ -20,6 +20,7 @@ import {
 } from "../store/index.js";
 import {
   runPowerShell,
+  launcherFiles,
   shortcutPaths,
   shortcutScript,
   type ScriptRunner,
@@ -1021,6 +1022,26 @@ export async function runSetup(
             ),
           () => stdout.write("Memoir icon: skipped, run memoir ui instead\n"),
         );
+    }
+  }
+  const launchers = launcherFiles(launch, storePath, homeDir, platform);
+  if (launchers.length > 0) {
+    const where =
+      platform === "darwin" ? "Applications (Memoir.app)" : "your app menu";
+    if (dryRun) stdout.write(`Memoir icon: would add to ${where}\n`);
+    else {
+      try {
+        for (const file of launchers) {
+          await fs.mkdir(path.dirname(file.path), { recursive: true });
+          await fs.writeFile(file.path, file.content, { mode: file.mode });
+          await fs.chmod(file.path, file.mode);
+        }
+        stdout.write(
+          `Memoir icon: added to ${where}. Click it to open Memoir.\n`,
+        );
+      } catch {
+        stdout.write("Memoir icon: skipped, run memoir ui instead\n");
+      }
     }
   }
   if (restart.length > 0 && !dryRun) {

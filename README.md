@@ -19,7 +19,7 @@ npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memo
 memoir setup
 ```
 
-`memoir setup` creates your store (a `Memoir` folder in your home directory), finds the apps above and adds Memoir to each one's config, backing up the old file first. Run `memoir setup --dry-run` first to see what it would change. Then restart those apps.
+`memoir setup` creates your store (a `Memoir` folder in your home directory), finds the apps above and adds Memoir to each one's config, backing up the old file first. Run `memoir setup --dry-run` first to see what it would change. It also adds a Memoir icon: in the Start menu on Windows, in Applications on macOS, and in the app menu on Linux. Then restart those apps.
 
 Installed a new app later? Open `memoir ui`, go to Tools and click Connect apps, or run `memoir setup` again. To update, rerun the installer. `memoir disconnect` removes Memoir from every app and keeps your notes. [docs/setup](docs/setup/README.md) covers other tools, access control and uninstalling.
 
