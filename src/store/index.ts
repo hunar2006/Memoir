@@ -78,6 +78,7 @@ export {
   projectIdentity,
   readLinks,
   readProjectIdentities,
+  samePath,
   serverCandidates,
   writeLink,
   type Detection,

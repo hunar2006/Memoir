@@ -16,17 +16,13 @@ import {
   readLinks,
   readProjectIdentities,
   resolveStorePath,
+  samePath,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { displayHiddenCodePoints } from "../tools/render-memory.js";
 
 const USAGE =
   "usage: memoir doctor [--project <slug> | --all] [--repo <dir>] [--json]";
-
-const samePath = (a: string, b: string) =>
-  process.platform === "win32"
-    ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
-    : path.resolve(a) === path.resolve(b);
 
 /**
  * The project for `cwd` without writing anything: a `memoir link`, a recorded
