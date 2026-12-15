@@ -99,6 +99,27 @@ function toOpenStagingError(error: unknown): StoreFileError {
   return toWriteError(error);
 }
 
+// On Windows, replacing a file fails with EPERM or EBUSY while another process
+// (an app reading its config, antivirus, an indexer) has it open; it clears in ms.
+const RENAME_RETRY_DELAYS_MS: readonly number[] = [
+  20, 40, 60, 80, 120, 160, 200, 250,
+];
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (error) {
+      const code = extractOsCode(error);
+      const delay = RENAME_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || (code !== "EPERM" && code !== "EBUSY"))
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 export async function writeFileAtomic(
   targetPath: string,
   content: string | Buffer,
@@ -154,7 +175,7 @@ export async function writeFileAtomic(
     }
 
     try {
-      await fs.rename(tmpPath, targetPath);
+      await renameWithRetry(tmpPath, targetPath);
     } catch (error) {
       throw toWriteError(error);
     }

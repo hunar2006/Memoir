@@ -763,3 +763,48 @@ describe("atomic memory file writes and reads", () => {
     expect(await exists(targetPath)).toBe(false);
   });
 });
+
+describe("writeFileAtomic on Windows", () => {
+  it("retries the rename while another process holds the target open", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-rename-"));
+    try {
+      const target = path.join(dir, "permissions.yaml");
+      await fs.writeFile(target, "old\n");
+      const busy = (code: string) =>
+        Object.assign(new Error(`${code}: operation not permitted, rename`), {
+          code,
+        });
+      const rename = vi
+        .spyOn(fs, "rename")
+        .mockRejectedValueOnce(busy("EPERM"))
+        .mockRejectedValueOnce(busy("EBUSY"));
+
+      await writeFileAtomic(target, "new\n", { replacing: true });
+
+      expect(rename).toHaveBeenCalledTimes(3);
+      expect(await fs.readFile(target, "utf8")).toBe("new\n");
+      expect(await fs.readdir(dir)).toEqual(["permissions.yaml"]);
+    } finally {
+      vi.restoreAllMocks();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not retry other rename errors", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-rename-"));
+    try {
+      const rename = vi
+        .spyOn(fs, "rename")
+        .mockRejectedValueOnce(
+          Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }),
+        );
+      await expect(
+        writeFileAtomic(path.join(dir, "a.txt"), "x"),
+      ).rejects.toBeInstanceOf(StoreFileError);
+      expect(rename).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
