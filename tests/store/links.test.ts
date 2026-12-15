@@ -76,6 +76,31 @@ describe("project detection (D-74)", () => {
     expect(await fromFolder(one)).toMatchObject({ ok: true, project: "api" });
   });
 
+  it("never copies a token from a clone URL into the store", async () => {
+    const folder = path.join(root, "tok", "api");
+    await fs.mkdir(folder, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main", folder]);
+    const token = ["ghp", "FAKE0123456789abcdefFAKE0123456789ab"].join("_");
+    execFileSync("git", [
+      "-C",
+      folder,
+      "remote",
+      "add",
+      "origin",
+      `https://hunar:${token}@github.com/acme/api.git`,
+    ]);
+    expect(await fromFolder(folder)).toMatchObject({
+      ok: true,
+      project: "api",
+    });
+    const saved = await fs.readFile(
+      path.join(store, "project-identities.yaml"),
+      "utf8",
+    );
+    expect(saved).not.toContain(token);
+    expect(saved).toContain("remote:https://github.com/acme/api.git");
+  });
+
   it("keeps a repo's project when git can't answer, and when its remote changes", async () => {
     const api = path.join(root, "one", "api");
     await fs.mkdir(api, { recursive: true });

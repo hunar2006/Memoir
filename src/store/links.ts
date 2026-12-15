@@ -111,6 +111,26 @@ async function firstRemoteUrl(root: string): Promise<RemoteLookup> {
   }
 }
 
+/**
+ * A remote URL without its user and password, so a token in a clone URL
+ * (https://user:ghp_...@github.com/...) is never copied into the store.
+ * scp style remotes (git@host:path) are not URLs and are left as they are.
+ */
+export function withoutUserinfo(remote: string): string {
+  try {
+    const url = new URL(remote);
+    if (url.username === "" && url.password === "") return remote;
+    url.username = "";
+    url.password = "";
+    return url.toString();
+  } catch {
+    return remote;
+  }
+}
+
+const safeKey = (k: string) =>
+  k.startsWith("remote:") ? `remote:${withoutUserinfo(k.slice(7))}` : k;
+
 /** D-86: a git remote identity when the repo has one, plus its root path. */
 export async function projectIdentity(root: string): Promise<Identity> {
   const canonical = await fs.realpath(root).catch(() => root);
@@ -118,7 +138,7 @@ export async function projectIdentity(root: string): Promise<Identity> {
   const remote = await firstRemoteUrl(root);
   if (remote.ok && remote.url !== null)
     return {
-      keys: [`remote:${remote.url}`, pathKey],
+      keys: [`remote:${withoutUserinfo(remote.url)}`, pathKey],
       how: "git remote identity",
     };
   return { keys: [pathKey], how: "folder path identity" };
@@ -135,7 +155,8 @@ async function writeProjectIdentities(
   await writeSlugMap(
     identitiesFilePath(store),
     "identities",
-    identities,
+    // Also scrubs keys written by versions before 0.4.2.
+    new Map([...identities].map(([k, slug]) => [safeKey(k), slug])),
     "# Written by Memoir. Maps a stable project identity to a Memoir project.",
   );
 }

@@ -534,6 +534,14 @@ describe("wrapped and encoded secrets (D-65)", () => {
     ).toBe(true);
   });
 
+  it("refuses an encoded token even when another escape in the note is broken", () => {
+    const encoded = github.replace("_", "%5F");
+    expect(
+      refused(`deploy token ${encoded} (copied from 100%E2 of logs)`),
+    ).toBe(true);
+    expect(refused(`deploy token ${encoded} %FF`)).toBe(true);
+  });
+
   it("refuses a token written as hex", () => {
     expect(refused(`backup: ${Buffer.from(github).toString("hex")}`)).toBe(
       true,

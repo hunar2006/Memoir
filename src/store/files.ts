@@ -99,7 +99,7 @@ function toOpenStagingError(error: unknown): StoreFileError {
   return toWriteError(error);
 }
 
-// On Windows, replacing a file fails with EPERM or EBUSY while another process
+// On Windows, replacing a file fails with EPERM, EBUSY or EACCES while another process
 // (an app reading its config, antivirus, an indexer) has it open; it clears in ms.
 const RENAME_RETRY_DELAYS_MS: readonly number[] = [
   20, 40, 60, 80, 120, 160, 200, 250,
@@ -113,7 +113,10 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
     } catch (error) {
       const code = extractOsCode(error);
       const delay = RENAME_RETRY_DELAYS_MS[attempt];
-      if (delay === undefined || (code !== "EPERM" && code !== "EBUSY"))
+      if (
+        delay === undefined ||
+        (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")
+      )
         throw error;
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
@@ -126,6 +129,12 @@ export async function writeFileAtomic(
   options?: WriteAtomicOptions,
 ): Promise<void> {
   let tmpPath = tempFilePath(targetPath);
+  // Keep the target's permissions: app configs such as ~/.claude.json are 0600
+  // and hold tokens, and a rename would otherwise give them the default 0644.
+  const targetMode = await fs
+    .stat(targetPath)
+    .then((s) => s.mode & 0o777)
+    .catch(() => null);
 
   if (!options?.replacing) {
     try {
@@ -140,7 +149,12 @@ export async function writeFileAtomic(
     let handle: fs.FileHandle;
     try {
       handle = await fs.open(tmpPath, "wx").catch((error: unknown) => {
-        if (!options?.replacing || extractOsCode(error) !== "EEXIST")
+        // A stage left by a crash must not block an existing file forever; a new
+        // note still refuses, since its stage may belong to another writer.
+        if (
+          extractOsCode(error) !== "EEXIST" ||
+          (!options?.replacing && targetMode === null)
+        )
           throw error;
         // Leave an abandoned stage alone and create a fresh sibling exclusively.
         tmpPath = `${tmpPath}.${randomUUID()}.tmp`;
@@ -153,6 +167,8 @@ export async function writeFileAtomic(
 
     let writeError: StoreFileError | null = null;
     try {
+      if (targetMode !== null && process.platform !== "win32")
+        await handle.chmod(targetMode);
       await handle.writeFile(content, "utf8");
       await handle.sync();
     } catch (error) {

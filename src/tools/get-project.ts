@@ -107,7 +107,7 @@ export async function getProject(
   const split = splitInstructions(instructions);
   const handoffText = handoff.handoff
     ? handoff.otherBranch
-      ? `No handoff for the current branch; the latest handoff is from branch ${handoff.handoff.git_branch ?? "unknown"} (${handoff.handoff.writer}):\n  ${escapedDisplayLine(handoff.handoff.content)}`
+      ? `No handoff for the current branch; the latest handoff is from branch ${escapedDisplayLine(handoff.handoff.git_branch ?? "unknown")} (${handoff.handoff.writer}):\n  ${escapedDisplayLine(handoff.handoff.content)}`
       : `Current branch handoff (${handoff.handoff.writer}):\n  ${escapedDisplayLine(handoff.handoff.content)}`
     : "";
   const briefText = brief
