@@ -1,6 +1,5 @@
 import fs from "node:fs/promises";
 import os from "node:os";
-import path from "node:path";
 import { clientTargets, memoirEntryEnv } from "../cli/setup.js";
 import {
   indexFilePath,
@@ -19,6 +18,7 @@ import {
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { scoreMemory } from "../safety/pipeline.js";
 import { isValidId, reviewDir, type MemoryFile } from "../store/index.js";
+import { samePath } from "../store/links.js";
 import { resolveStorePath } from "../store/paths.js";
 import { reviewDigest } from "../store/reviewed.js";
 import {
@@ -502,14 +502,6 @@ export interface ToolsInfo {
     readonly column?: number;
   } | null;
   readonly rows: ToolRow[];
-}
-
-function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
-  const norm = (p: string) => {
-    const resolved = path.resolve(p).replace(/[\\/]+$/u, "");
-    return platform === "win32" ? resolved.toLowerCase() : resolved;
-  };
-  return norm(a) === norm(b);
 }
 
 export async function toolsInfo(

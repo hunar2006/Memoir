@@ -9,6 +9,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { getOsCode, sameFileIdentity } from "../../index/scan.js";
+import { pathKey } from "../../store/links.js";
 import {
   ASK_PROVIDERS,
   AskError,
@@ -330,13 +331,7 @@ export function defaultAskConfigPath(
   return path.join(base, "memoir", "ask.json");
 }
 
-function normalizeForCompare(
-  target: string,
-  platform: NodeJS.Platform = process.platform,
-): string {
-  const resolved = path.resolve(target);
-  return platform === "win32" ? resolved.toLowerCase() : resolved;
-}
+const normalizeForCompare = pathKey;
 
 function isSameOrInside(
   candidate: string,

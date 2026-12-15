@@ -13,11 +13,16 @@ export const linksFilePath = (store: string) =>
 export const identitiesFilePath = (store: string) =>
   path.join(store, IDENTITIES_FILE_NAME);
 
-// Windows paths are case-insensitive, so links match regardless of case there.
-const key = (folder: string, platform = process.platform) => {
+/** A folder as a comparable key: Windows paths are case-insensitive, so lower case there. */
+export const pathKey = (folder: string, platform = process.platform) => {
   const resolved = path.resolve(folder);
   return platform === "win32" ? resolved.toLowerCase() : resolved;
 };
+const key = pathKey;
+
+/** Whether two paths name the same folder, by the same rule as links. */
+export const samePath = (a: string, b: string, platform = process.platform) =>
+  pathKey(a, platform) === pathKey(b, platform);
 
 async function readSlugMap(
   file: string,
@@ -193,9 +198,6 @@ async function projectForIdentity(
   }
   return slug;
 }
-
-const samePath = (a: string, b: string) =>
-  key(path.resolve(a)) === key(path.resolve(b));
 
 /**
  * The main checkout for a real linked worktree, or null. Anything else with a
