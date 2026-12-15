@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { resolveStorePath, writeFileAtomic } from "../store/index.js";
 import {
   clientTargets,
+  parseJsonSettings,
   installHook,
   installNativeHook,
   readOptional,
@@ -22,10 +23,10 @@ const NO_LAUNCH = { command: "", args: [] };
 /** Remove only `mcpServers.memoir` from a JSON config. */
 function stripJson(current: string): string | null | "unchanged" {
   // Antigravity ships its config file empty: nothing of ours to remove.
-  if (current.trim() === "") return "unchanged";
+  if (current.replace(/^\uFEFF/u, "").trim() === "") return "unchanged";
   let config: unknown;
   try {
-    config = JSON.parse(current);
+    config = parseJsonSettings(current);
   } catch {
     return null;
   }
@@ -179,7 +180,12 @@ export async function runDisconnect(
       const file =
         client === "claude-code"
           ? path.join(homeDir, ".claude", "settings.json")
-          : path.join(homeDir, `.${client}`, "hooks.json");
+          : client === "codex"
+            ? path.join(
+                env.CODEX_HOME ?? path.join(homeDir, ".codex"),
+                "hooks.json",
+              )
+            : path.join(homeDir, `.${client}`, "hooks.json");
       // A missing settings file has no Memoir hook to remove; an unreadable one is skipped.
       let hookRaw: string | null;
       try {

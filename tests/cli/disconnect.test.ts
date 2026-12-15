@@ -16,7 +16,12 @@ const launch = {
   command: "/opt/node/bin/node",
   args: ["/opt/memoir/dist/cli/main.js"],
 };
-const env = () => ({ MEMOIR_HOME: store, APPDATA: path.join(home, "AppData") });
+let extraEnv: Record<string, string> = {};
+const env = () => ({
+  MEMOIR_HOME: store,
+  APPDATA: path.join(home, "AppData"),
+  ...extraEnv,
+});
 const io = () => {
   out = "";
   err = "";
@@ -91,12 +96,30 @@ beforeEach(async () => {
   home = path.join(root, "home");
   store = path.join(root, "store");
   await fs.mkdir(home, { recursive: true });
+  extraEnv = {};
 });
 afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
 describe("memoir disconnect", () => {
+  it("removes the Codex session hook from CODEX_HOME", async () => {
+    const codexHome = path.join(root, "codex-home");
+    await fs.mkdir(codexHome);
+    extraEnv = { CODEX_HOME: codexHome };
+    expect(await setup(["--hooks"])).toBe(0);
+    expect(await read(path.join(codexHome, "hooks.json"))).toContain("--hook");
+
+    expect(await disconnect()).toBe(0);
+
+    expect(await read(path.join(codexHome, "hooks.json"))).not.toContain(
+      "--hook",
+    );
+    expect(await read(path.join(codexHome, "config.toml"))).not.toContain(
+      "memoir",
+    );
+  });
+
   it("removes only Memoir from configs, skills and hooks, and leaves the store byte for byte", async () => {
     await installEverything();
     const before = await snapshot(store);
