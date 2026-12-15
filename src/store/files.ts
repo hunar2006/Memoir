@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { parseMemory, serializeMemory } from "./format.js";
+import { renameWithRetry } from "./fs-retry.js";
 import { memoryFilePath, reviewFilePath, tempFilePath } from "./paths.js";
 import {
   STORE_FILE_ERROR_CODES,
@@ -97,30 +98,6 @@ function toOpenStagingError(error: unknown): StoreFileError {
     });
   }
   return toWriteError(error);
-}
-
-// On Windows, replacing a file fails with EPERM, EBUSY or EACCES while another process
-// (an app reading its config, antivirus, an indexer) has it open; it clears in ms.
-const RENAME_RETRY_DELAYS_MS: readonly number[] = [
-  20, 40, 60, 80, 120, 160, 200, 250,
-];
-
-async function renameWithRetry(from: string, to: string): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await fs.rename(from, to);
-      return;
-    } catch (error) {
-      const code = extractOsCode(error);
-      const delay = RENAME_RETRY_DELAYS_MS[attempt];
-      if (
-        delay === undefined ||
-        (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")
-      )
-        throw error;
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
-  }
 }
 
 export async function writeFileAtomic(
