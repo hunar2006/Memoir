@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### 0.4.0 candidate
+## 0.4.0 (2026-12-15)
 
 - Ask opens with recent changes, pending review and your project briefs. Pick a shortcut or ask for a decision history, handoff or duplicate comparison.
 - Try `memoir ui --demo` with three fictional projects in a temporary store.

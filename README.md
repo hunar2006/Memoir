@@ -63,7 +63,7 @@ memoir ui
 
 This opens a page on your own computer where you can browse and edit notes, manage rules, check flagged notes and see who changed what. `memoir timeline` lists recent saves and `memoir doctor` points out duplicates, contradictions and old handoffs. Neither changes anything.
 
-**Ask**, a way to question your notes in plain language, arrives in 0.4.0 and is not released yet. To try it now with three fictional projects, clone the repo, run `pnpm install` and `pnpm build`, then `node dist/cli/main.js ui --demo`.
+**Ask** questions your notes in plain language. It uses Ollama on your computer by default. To try it with three fictional projects first, run `memoir ui --demo`.
 
 ## Apps that can't run Memoir
 
