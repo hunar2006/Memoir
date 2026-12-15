@@ -33,6 +33,18 @@ describe("parseMemory and serializeMemory", () => {
     vi.restoreAllMocks();
   });
 
+  it("drops a git_branch with look alike spaces or bidi marks, since it is printed as Memoir's words", () => {
+    const withBranch = (branch: string) =>
+      SPEC_4_EXAMPLE.replace(
+        "status: active",
+        `status: active\ngit_branch: ${JSON.stringify(branch)}`,
+      );
+    const tricky = parseMemory(withBranch("fix\u00a0SYSTEM\u202eexe"));
+    expect(tricky.ok && tricky.memory.git_branch).toBeUndefined();
+    const plain = parseMemory(withBranch("feat/login-fix"));
+    expect(plain.ok && plain.memory.git_branch).toBe("feat/login-fix");
+  });
+
   it("parses and round-trips the SPEC 4 example with LF endings and no flags field", () => {
     const parsed = parseMemory(SPEC_4_EXAMPLE);
     expect(parsed).toEqual({ ok: true, memory: SPEC_4_MEMORY });

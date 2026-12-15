@@ -149,13 +149,17 @@ const PRINTABLE_ASCII_RE = /^[\x20-\x7e]+$/u;
 /** Copies of the text that undo common wrapping and encoding, scanned for secrets too (D-65). */
 function decodedViews(text: string): string[] {
   const views = [text.replace(WRAPPED_TOKEN_RE, "$1$2")];
-  try {
-    views.push(
-      decodeURIComponent(text.replace(/%(?![0-9a-fA-F]{2})/gu, "%25")),
-    );
-  } catch {
-    // Malformed UTF-8 escapes: nothing to decode.
-  }
+  // Decode each run of escapes on its own, so one malformed escape (%FF, 100%E2)
+  // elsewhere in the note cannot switch the whole decoded view off.
+  views.push(
+    text.replace(/(?:%[0-9a-fA-F]{2})+/gu, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run;
+      }
+    }),
+  );
   for (const [hex] of text.matchAll(HEX_RUN_RE)) {
     const decoded = Buffer.from(hex, "hex").toString("latin1");
     // Hashes and checksums decode to binary; only text-shaped bytes can hide a token.

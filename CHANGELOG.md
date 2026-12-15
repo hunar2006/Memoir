@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Setup and every other rewrite keep a file's permissions, so a private config such as `~/.claude.json` stays private (it was left readable by all accounts).
+- A broken percent escape elsewhere in a note no longer switches off the check for a percent encoded token.
+- Branch names are limited to printable ASCII and escaped before Memoir prints them, so a branch name cannot pose as Memoir's own words.
+- Tokens in a git remote URL are no longer copied into `project-identities.yaml`; old entries are cleaned on the next write.
+- A `.tmp` file left by a crash no longer blocks later writes to an existing file, and Windows saves also retry on EACCES.
+
 ## 0.4.1 (2026-12-15)
 
 - Saves refuse more secret formats: GitHub fine grained tokens, GitLab, npm, Hugging Face, SendGrid, and database URLs with a real password. Anthropic keys are labelled `secret:anthropic`.

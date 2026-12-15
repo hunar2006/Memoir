@@ -727,8 +727,8 @@ describe("atomic memory file writes and reads", () => {
     expect(await exists(tmpPath)).toBe(false);
     expect(await exists(targetPath)).toBe(false);
 
-    // 8. rename EACCES + cleanup fs.rm EPERM -> primary STORE_NOT_WRITABLE (EACCES) surfaces without leaking path or dest
-    vi.spyOn(fs, "rename").mockRejectedValueOnce(
+    // 8. rename EACCES (every retry) + cleanup fs.rm EPERM -> primary STORE_NOT_WRITABLE (EACCES) surfaces without leaking path or dest
+    vi.spyOn(fs, "rename").mockRejectedValue(
       makeRawFsError(
         "EACCES",
         `EACCES: permission denied, rename '${tmpPath}' -> '${targetPath}'`,
@@ -806,5 +806,28 @@ describe("writeFileAtomic on Windows", () => {
       vi.restoreAllMocks();
       await fs.rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("writeFileAtomic keeps what was there", () => {
+  it.skipIf(process.platform === "win32")(
+    "keeps a private config private",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-mode-"));
+      const file = path.join(dir, "config.json");
+      await fs.writeFile(file, "{}", { mode: 0o600 });
+      await fs.chmod(file, 0o600);
+      await writeFileAtomic(file, '{"a":1}');
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    },
+  );
+
+  it("replaces an existing file even when a crash left its .tmp stage behind", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-stage-"));
+    const file = path.join(dir, "config.json");
+    await fs.writeFile(file, "{}");
+    await fs.writeFile(tempFilePath(file), "left by a crash");
+    await writeFileAtomic(file, '{"a":1}');
+    expect(await fs.readFile(file, "utf8")).toBe('{"a":1}');
   });
 });

@@ -175,7 +175,7 @@ export function formatContext(
   if (handoff)
     text += handoffOtherBranch
       ? `
-No handoff for the current branch; the latest handoff is from branch ${handoff.git_branch ?? "unknown"} (${handoff.writer}, ${age(handoff.created, now)}):
+No handoff for the current branch; the latest handoff is from branch ${flat(handoff.git_branch ?? "unknown")} (${handoff.writer}, ${age(handoff.created, now)}):
   ${flat(handoff.content)}
 `
       : `
