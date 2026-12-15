@@ -9,7 +9,7 @@ npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memo
 ## Each release
 
 1. In a PR: bump `version` in `package.json` and add a section to [CHANGELOG.md](../CHANGELOG.md). Merge it.
-2. On GitHub, go to Releases > Draft a new release. Create the tag `v<version>` on `main`, paste the changelog section as the notes, and publish.
+2. Push the tag `v<version>` on the merged commit (`git tag v<version> <commit>` then `git push origin v<version>`). The workflow creates the release, with the `## <version>` changelog section as its notes. Or, on GitHub, go to Releases > Draft a new release, create the tag on `main`, paste the changelog section and publish.
 3. The [release workflow](../.github/workflows/release.yml) runs typecheck, lint and the full suite, checks the tag matches `package.json`, builds the package, and attaches it to the release as `memoir.tgz` (plus a versioned copy). The `latest` link above then serves it.
 4. Check: in an empty folder, run the install command above and `memoir setup --dry-run`.
 

@@ -1,11 +1,14 @@
 name: Release
 
-# When a GitHub release is published, run every check, build the package and
-# attach it to the release as memoir.tgz. Users install from
+# When a GitHub release is published, or a v* tag is pushed, run every check,
+# build the package and attach it to the release as memoir.tgz (a pushed tag
+# creates the release from its CHANGELOG section). Users install from
 # releases/latest/download/memoir.tgz (D-67). Nothing is published to npm.
 on:
   release:
     types: [published]
+  push:
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -31,7 +34,7 @@ jobs:
       - run: pnpm test
       - name: Tag matches package.json version
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
           version="$(node -p "require('./package.json').version")"
           test "v${version}" = "${TAG}" || { echo "tag ${TAG} does not match version ${version}"; exit 1; }
@@ -39,8 +42,18 @@ jobs:
         run: |
           pnpm pack --pack-destination out
           cp out/*.tgz memoir.tgz
+      - name: Create the release for a pushed tag
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && exit 0
+          awk -v h="## ${TAG#v} " 'index($0, h) == 1 {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section for ${TAG#v}"; exit 1; }
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.md --latest
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: gh release upload "$TAG" memoir.tgz out/*.tgz --clobber --repo "$GITHUB_REPOSITORY"
