@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.2 (2026-12-15)
 
 - Releases ship an `npm-shrinkwrap.json`, so every install gets the same dependency versions the release was checked with, and the release job installs the package the way users do before attaching it.
 - Removed the unwired background daemon, fast stdio server, git journal and OS lock (about 4,000 lines nothing ran). They are kept on the `archive/daemon-wiring` branch until wiring starts.
