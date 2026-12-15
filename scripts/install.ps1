@@ -15,6 +15,5 @@ if (-not $npm) { throw "npm was not found. Reinstall Node from https://nodejs.or
 if ($LASTEXITCODE -ne 0) { throw "npm install failed." }
 
 $memoir = Join-Path (& $npm.Source prefix -g).Trim() "memoir.cmd"
-if (-not (Test-Path -LiteralPath $memoir)) { throw "Memoir installed, but $memoir is missing. Open a new terminal and run: memoir setup --hooks" }
-# --hooks keeps setup from stopping to ask; it is the same as answering yes.
-& $memoir setup --hooks
+if (-not (Test-Path -LiteralPath $memoir)) { throw "Memoir installed, but $memoir is missing. Open a new terminal and run: memoir setup" }
+& $memoir setup

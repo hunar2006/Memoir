@@ -29,6 +29,23 @@ function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
+const PROJECT_MARKERS = [
+  "package.json",
+  "pyproject.toml",
+  "Cargo.toml",
+  "go.mod",
+  "pom.xml",
+  "src",
+];
+
+/** Common project files at the top of a folder, so setup can warn before using it. */
+async function projectMarkers(folder: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const name of PROJECT_MARKERS)
+    if ((await pathExists(path.join(folder, name))) === true) found.push(name);
+  return found;
+}
+
 export const GITIGNORE_CONTENT = ".index/\n.write.lock\n";
 export const GITATTRIBUTES_CONTENT = "* text=auto eol=lf\n";
 
@@ -285,6 +302,15 @@ export async function runInit(
       `[memoir] STORE_UNAVAILABLE: ${storePath} is already a git repository with other files in it. Point MEMOIR_HOME at an empty folder.\n`,
     );
     return 1;
+  }
+
+  const code = await projectMarkers(storePath);
+  if (code.length > 0) {
+    // Not refused: an existing folder can be a fine store. Say so, since notes and
+    // code side by side is usually a mistaken MEMOIR_HOME.
+    stderr.write(
+      `[memoir] Note: ${storePath} looks like a code project (${code.join(", ")}). Memoir will keep notes there anyway. If that is not what you meant, point MEMOIR_HOME at an empty folder.\n`,
+    );
   }
 
   try {

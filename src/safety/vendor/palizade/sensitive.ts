@@ -63,13 +63,20 @@ const SECRET_RULES: MatchRule[] = [
       /\baws[_-]?secret[_-]?access[_-]?key\s*[:=]\s*["']?([A-Za-z0-9/+=]{40})["']?/giu,
   },
   {
+    label: "secret:anthropic",
+    family: "openai",
+    kind: "secret",
+    score: 0.9,
+    regex: /\bsk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{20,}\b/gu,
+  },
+  {
     label: "secret:openai",
     family: "openai",
     kind: "secret",
     score: 0.9,
-    // Plain sk- keys, plus the hyphenated Anthropic (sk-ant-api03-) and OpenAI project, service and admin forms.
+    // Plain sk- keys, plus OpenAI project, service and admin forms.
     regex:
-      /\bsk-(?:[A-Za-z0-9]{20,}|(?:ant-(?:api|admin)\d{2}|proj|svcacct|admin)-[A-Za-z0-9_-]{20,})\b/gu,
+      /\bsk-(?:[A-Za-z0-9]{20,}|(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,})\b/gu,
   },
   {
     label: "secret:github",
@@ -77,6 +84,55 @@ const SECRET_RULES: MatchRule[] = [
     kind: "secret",
     score: 0.9,
     regex: /\bgh[pousr]_[A-Za-z0-9_]{30,}\b/gu,
+  },
+  {
+    label: "secret:github",
+    family: "github",
+    kind: "secret",
+    score: 0.9,
+    // Fine grained personal access tokens.
+    regex: /\bgithub_pat_[A-Za-z0-9_]{40,}\b/gu,
+  },
+  {
+    label: "secret:gitlab",
+    family: "github",
+    kind: "secret",
+    score: 0.9,
+    regex: /\bglpat-[A-Za-z0-9_-]{20,}\b/gu,
+  },
+  {
+    label: "secret:npm",
+    family: "generic",
+    kind: "secret",
+    score: 0.9,
+    regex: /\bnpm_[A-Za-z0-9]{36}\b/gu,
+  },
+  {
+    label: "secret:huggingface",
+    family: "generic",
+    kind: "secret",
+    score: 0.9,
+    regex: /\bhf_[A-Za-z0-9]{30,}\b/gu,
+  },
+  {
+    label: "secret:sendgrid",
+    family: "generic",
+    kind: "secret",
+    score: 0.9,
+    regex: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}\b/gu,
+  },
+  {
+    label: "secret:connection-string",
+    family: "generic",
+    kind: "secret",
+    score: 0.9,
+    regex:
+      /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?):\/\/[^\s:/@]+:([^\s@/]+)@[^\s/]+/giu,
+    // Docs placeholders such as user:password@ or user:${PASS}@ are not secrets.
+    validate: (match) =>
+      !/^(?:pass(?:word)?|secret|changeme|\*+|x+|<[^>]*>|\$\{?[A-Za-z_]+\}?|%[A-Za-z_]+%)$/iu.test(
+        match[1] ?? "",
+      ),
   },
   {
     label: "secret:slack",

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Saves refuse more secret formats: GitHub fine grained tokens, GitLab, npm, Hugging Face, SendGrid, and database URLs with a real password. Anthropic keys are labelled `secret:anthropic`.
+- Setup remembers your answer about session start rules, so a later run, the installer or Connect apps no longer turns them back on.
+- Setup warns when the store folder looks like a code project.
+- App logos have no background; Codex notes show the ChatGPT logo; black logos turn white in dark mode.
 - Notes show each app's own logo and name. Cursor is shown as Grok Build, its new name; its id stays `cursor`.
 - Memories lists notes as rounded cards; headings use one weight; empty panes center their hint.
 - When no model answers, Ask shows numbered steps to install Ollama and get the model, with Try again.

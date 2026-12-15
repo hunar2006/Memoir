@@ -180,7 +180,7 @@ const APPS: Readonly<Record<string, readonly [string, string]>> = {
   "claude-desktop": ["Claude Desktop", "claude"],
   "claude-code": ["Claude Code", "claude"],
   cursor: ["Grok Build", "grok-build"],
-  codex: ["Codex", "codex"],
+  codex: ["Codex", "chatgpt"],
   antigravity: ["Antigravity", "antigravity"],
 };
 
@@ -192,7 +192,15 @@ export function WriterBadge({ writer }: { writer: string }) {
   return (
     <span className="ask-who" title={writer}>
       {app ? (
-        <img className="app-logo" src={`/apps/${app[1]}.png`} alt="" />
+        <img
+          className={
+            app[1] === "grok-build" || app[1] === "chatgpt"
+              ? "app-logo mono"
+              : "app-logo"
+          }
+          src={`/apps/${app[1]}.png`}
+          alt=""
+        />
       ) : (
         <Icon name={writerIconName(writer)} size="sm" />
       )}
