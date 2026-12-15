@@ -368,6 +368,32 @@ const FS_RETRY_DELAYS_MS: readonly number[] = [
   20, 40, 60, 80, 120, 160, 200, 250,
 ];
 
+/**
+ * A Memoir process killed mid commit leaves .git/index.lock behind, and git
+ * never removes it, so every later save would fail. Callers hold the store
+ * write lock, so a lock this old belongs to no live Memoir transaction.
+ */
+export const STALE_INDEX_LOCK_MS = 60_000;
+
+async function openIndexLock(
+  indexLockPath: string,
+): Promise<Awaited<ReturnType<typeof fs.open>>> {
+  try {
+    return await fs.open(indexLockPath, "wx");
+  } catch (error) {
+    if (extractOsCode(error) !== "EEXIST") throw error;
+    let ageMs: number;
+    try {
+      ageMs = Date.now() - (await fs.stat(indexLockPath)).mtimeMs;
+    } catch {
+      throw error;
+    }
+    if (ageMs < STALE_INDEX_LOCK_MS) throw error;
+    if (!(await removeFileWithRetry(indexLockPath))) throw error;
+    return await fs.open(indexLockPath, "wx");
+  }
+}
+
 async function renameWithRetry(
   fromPath: string,
   toPath: string,
@@ -2351,7 +2377,7 @@ export class StoreGit {
     // 1. Acquire .git/index.lock exclusively FIRST and hold it for the whole transaction.
     let lockHandle: Awaited<ReturnType<typeof fs.open>>;
     try {
-      lockHandle = await fs.open(indexLockPath, "wx");
+      lockHandle = await openIndexLock(indexLockPath);
     } catch (error) {
       return commitFailed(
         GIT_FAILURE_REASONS.INDEX_LOCKED,
