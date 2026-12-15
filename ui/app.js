@@ -1037,6 +1037,7 @@
     review.detail = review.selectedId
       ? await call("/api/held/get", { id: review.selectedId }).catch(() => null)
       : null;
+    review.tools = await call("/api/tools").catch(() => null);
     if (view === "review") drawReview();
   }
 
@@ -1232,6 +1233,71 @@
    * Flagged notes are saved and visible to tools; held notes are not. Review is the one
    * place that answers "does anything need me?", so it shows both (Astra 6.3).
    */
+  /** Apps setup found that permissions.yaml does not list: they stay blocked until allowed here. */
+  function waitingApps(t) {
+    if (!t || t.error || lastOverview?.demo) return [];
+    return t.rows.filter((r) => r.configFound && !r.listed);
+  }
+
+  function allowButton(row, after) {
+    const button = h(
+      "button",
+      {
+        type: "button",
+        class: "btn primary small",
+        title: `Let ${row.name} read and write all projects`,
+        onclick: async () => {
+          button.disabled = true;
+          try {
+            await call("/api/allow-tool", { id: row.id });
+            await after();
+            say(`${row.name} can use Memoir now.`, "done");
+          } catch (error) {
+            say(errorText(error), "error");
+            button.disabled = false;
+          }
+        },
+      },
+      icon("check"),
+      "Allow",
+    );
+    return button;
+  }
+
+  function newAppsSection() {
+    const waiting = waitingApps(review.tools);
+    if (waiting.length === 0) return null;
+    return h(
+      "section",
+      { class: "left", "aria-labelledby": "new-apps-title" },
+      h(
+        "h2",
+        { id: "new-apps-title" },
+        waiting.length === 1
+          ? "New app found"
+          : `${waiting.length} new apps found`,
+      ),
+      h("p", { class: "muted" }, "Blocked until you allow it."),
+      h(
+        "ul",
+        { class: "left-list" },
+        waiting.map((row) =>
+          h(
+            "li",
+            { class: "row-actions" },
+            h(
+              "span",
+              { class: "who" },
+              icon(WRITER_ICONS[row.id] ?? "plug"),
+              h("bdi", null, row.name),
+            ),
+            allowButton(row, () => loadReview(false)),
+          ),
+        ),
+      ),
+    );
+  }
+
   function flaggedSection() {
     const n = lastOverview?.flagged ?? 0;
     if (n === 0) return null;
@@ -1328,6 +1394,7 @@
             [["r"], "Reject…"],
           )
         : null,
+      newAppsSection(),
       flaggedSection(),
       maintenance(
         review.left === null
@@ -1350,12 +1417,17 @@
     ];
     const detailPane =
       review.items.length === 0
-        ? (lastOverview?.flagged ?? 0) > 0
+        ? waitingApps(review.tools).length > 0
           ? emptyState(
               "No held notes",
-              `${count(lastOverview.flagged, "flagged note is", "flagged notes are")} saved and visible to your tools. Check them from the list.`,
+              "A new app is waiting for you to allow it.",
             )
-          : emptyState("Nothing to review", "No flagged or held notes.")
+          : (lastOverview?.flagged ?? 0) > 0
+            ? emptyState(
+                "No held notes",
+                `${count(lastOverview.flagged, "flagged note is", "flagged notes are")} saved and visible to your tools. Check them from the list.`,
+              )
+            : emptyState("Nothing to review", "No flagged or held notes.")
         : review.detail
           ? heldDetailView(review.detail)
           : emptyState("Pick a note");
@@ -2616,7 +2688,13 @@
             ? null
             : h("span", { class: "muted small" }, " (defaults)"),
         ),
-        h("td", null, yesNo(r.configFound)),
+        h(
+          "td",
+          null,
+          waitingApps(t).includes(r)
+            ? allowButton(r, loadTools)
+            : yesNo(r.configFound),
+        ),
         h("td", null, yesNo(r.read)),
         h("td", null, yesNo(r.write)),
         h(

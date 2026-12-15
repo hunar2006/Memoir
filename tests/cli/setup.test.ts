@@ -396,7 +396,7 @@ describe("memoir setup", () => {
 
     expect(await run()).toBe(0);
 
-    expect(err).toContain("denied until you add them: cursor");
+    expect(err).toContain("Found but not allowed yet: Cursor");
     expect(
       await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
     ).toContain("clients: {}");

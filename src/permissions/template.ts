@@ -1,4 +1,4 @@
-import { Document, Scalar, YAMLMap, YAMLSeq } from "yaml";
+import { Document, Scalar, YAMLMap, YAMLSeq, isMap, parseDocument } from "yaml";
 import { WRITER_PATTERN, normalizeLineEndings } from "../store/index.js";
 import { PERMISSIONS_VERSION, RESERVED_CLIENT_IDS } from "./types.js";
 
@@ -130,11 +130,37 @@ export function serializePermissionsTemplate(
         ),
       );
     } else {
-      clientsMap.set(clientId, createPermissionEntryNode(true, false, false, ["global"]));
+      clientsMap.set(
+        clientId,
+        createPermissionEntryNode(true, false, false, ["global"]),
+      );
     }
   }
   doc.set("clients", clientsMap);
 
+  const rendered = normalizeLineEndings(
+    doc.toString({ lineWidth: 0, flowCollectionPadding: false }),
+  );
+  return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
+}
+
+/**
+ * Adds one client with full access to an existing permissions.yaml, keeping the
+ * rest of the file (comments included). Returns null when the file has no
+ * `clients` map to add to, so a hand edited file is never rewritten blindly.
+ */
+export function addClientWithFullAccess(
+  raw: string,
+  clientId: string,
+): string | null {
+  const checked = validateClientId(clientId);
+  if (!checked.ok) throw new Error(checked.reason);
+  const doc = parseDocument(raw);
+  if (doc.errors.length > 0) return null;
+  const clients = doc.get("clients");
+  if (!isMap(clients)) return null;
+  if (clients.has(clientId)) return normalizeLineEndings(raw);
+  clients.set(clientId, createPermissionEntryNode(true, true, true));
   const rendered = normalizeLineEndings(
     doc.toString({ lineWidth: 0, flowCollectionPadding: false }),
   );

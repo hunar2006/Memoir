@@ -709,7 +709,7 @@ export async function runSetup(
     stdout.write("Permissions: existing permissions.yaml left unchanged\n");
     if (missing.length > 0) {
       stderr.write(
-        `[memoir] Not in permissions.yaml, so denied until you add them: ${missing.map((t) => t.id).join(", ")}\n`,
+        `[memoir] Found but not allowed yet: ${missing.map((t) => t.name).join(", ")}. Run memoir ui and click Allow in Review, or add them to permissions.yaml.\n`,
       );
     }
   }
