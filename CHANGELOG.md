@@ -1,13 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.4.2 (2026-12-15)
 
 - On macOS, setup adds Memoir.app to your Applications folder; on Linux, a Memoir entry in the app menu. Both open `memoir ui`, and `memoir disconnect` removes them (only if setup made them).
 - The Linux and macOS installer explains how to fix an EACCES error from npm and finds `memoir` even when npm's folder is not on PATH yet.
 - Tests now run on macOS too.
-
-## 0.4.2 (2026-12-15)
-
 - Releases ship an `npm-shrinkwrap.json`, so every install gets the same dependency versions the release was checked with, and the release job installs the package the way users do before attaching it.
 - Removed the unwired background daemon, fast stdio server, git journal and OS lock (about 4,000 lines nothing ran). They are kept on the `archive/daemon-wiring` branch until wiring starts.
 - Setup and every other rewrite keep a file's permissions, so a private config such as `~/.claude.json` stays private (it was left readable by all accounts).
