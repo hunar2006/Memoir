@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Releases ship an `npm-shrinkwrap.json`, so every install gets the same dependency versions the release was checked with, and the release job installs the package the way users do before attaching it.
 - Setup and every other rewrite keep a file's permissions, so a private config such as `~/.claude.json` stays private (it was left readable by all accounts).
 - A broken percent escape elsewhere in a note no longer switches off the check for a percent encoded token.
 - Branch names are limited to printable ASCII and escaped before Memoir prints them, so a branch name cannot pose as Memoir's own words.

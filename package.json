@@ -33,6 +33,7 @@
     "skill",
     "README.md",
     "CHANGELOG.md",
+    "npm-shrinkwrap.json",
     "LICENSE",
     "src/safety/vendor/palizade/LICENSE",
     "src/safety/vendor/palizade/NOTICE"
