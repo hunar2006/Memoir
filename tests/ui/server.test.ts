@@ -644,6 +644,60 @@ describe("Connect apps", () => {
 });
 
 describe("Allow a new app", () => {
+  it("refuses an app whose config only mentions MEMOIR_CLIENT or points at another store", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-home-"));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    try {
+      await fs.writeFile(
+        path.join(store, "permissions.yaml"),
+        "version: 1\ndefaults: { read: false, write: false, projects: [] }\nclients: {}\n",
+      );
+      // Claude Code's config names MEMOIR_CLIENT in some other server's text.
+      await fs.writeFile(
+        path.join(home, ".claude.json"),
+        JSON.stringify({
+          projects: { "/x": { notes: "set MEMOIR_CLIENT before running" } },
+        }),
+      );
+      // Cursor's entry belongs to a different store.
+      await fs.mkdir(path.join(home, ".cursor"));
+      await fs.writeFile(
+        path.join(home, ".cursor", "mcp.json"),
+        JSON.stringify({
+          mcpServers: {
+            memoir: {
+              env: {
+                MEMOIR_CLIENT: "cursor",
+                MEMOIR_HOME: path.join(home, "other-store"),
+              },
+            },
+          },
+        }),
+      );
+      // Antigravity's entry claims another app's id.
+      await fs.mkdir(path.join(home, ".gemini", "config"), { recursive: true });
+      await fs.writeFile(
+        path.join(home, ".gemini", "config", "mcp_config.json"),
+        JSON.stringify({
+          mcpServers: {
+            memoir: { env: { MEMOIR_CLIENT: "cursor", MEMOIR_HOME: store } },
+          },
+        }),
+      );
+
+      for (const id of ["claude-code", "cursor", "antigravity"]) {
+        expect((await api("/api/allow-tool", { id })).status).toBe(400);
+      }
+      expect(
+        await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
+      ).toContain("clients: {}");
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+
   it("adds only an app that setup connected and permissions.yaml does not list", async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-home-"));
     vi.stubEnv("HOME", home);
@@ -658,7 +712,9 @@ describe("Allow a new app", () => {
       await fs.writeFile(
         path.join(home, ".cursor", "mcp.json"),
         JSON.stringify({
-          mcpServers: { memoir: { env: { MEMOIR_CLIENT: "cursor" } } },
+          mcpServers: {
+            memoir: { env: { MEMOIR_CLIENT: "cursor", MEMOIR_HOME: store } },
+          },
         }),
       );
 

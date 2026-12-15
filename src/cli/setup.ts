@@ -140,6 +140,52 @@ function serverEntry(
   };
 }
 
+/** MEMOIR_CLIENT and MEMOIR_HOME of Memoir's entry in an app config, or null without one. */
+export function memoirEntryEnv(
+  text: string,
+  format: "json" | "toml",
+): { readonly client?: string; readonly home?: string } | null {
+  const pick = (client: unknown, home: unknown) =>
+    typeof client === "string"
+      ? { client, ...(typeof home === "string" ? { home } : {}) }
+      : null;
+  if (format === "json") {
+    try {
+      const env = (
+        JSON.parse(text.replace(/^\uFEFF/u, "")) as {
+          mcpServers?: { memoir?: { env?: Record<string, unknown> } };
+        }
+      )?.mcpServers?.memoir?.env;
+      return env ? pick(env.MEMOIR_CLIENT, env.MEMOIR_HOME) : null;
+    } catch {
+      return null;
+    }
+  }
+  // Memoir's lines are the ones stripMemoirToml drops; kept lines are a subsequence.
+  const kept = stripMemoirToml(text);
+  const memoir: string[] = [];
+  let k = 0;
+  for (const line of text.split(/\r?\n/u)) {
+    if (k < kept.length && kept[k] === line) k += 1;
+    else memoir.push(line);
+  }
+  const value = (key: string): string | undefined => {
+    const m = new RegExp(
+      `\\b${key}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*"|'[^']*')`,
+      "u",
+    ).exec(memoir.join("\n"));
+    if (!m) return undefined;
+    try {
+      return m[1]!.startsWith('"')
+        ? (JSON.parse(m[1]!) as string)
+        : m[1]!.slice(1, -1);
+    } catch {
+      return undefined;
+    }
+  };
+  return pick(value("MEMOIR_CLIENT"), value("MEMOIR_HOME"));
+}
+
 /** Returns the new file text, or null when `current` can't be merged safely. */
 function mergeJson(
   current: string | null,
