@@ -140,18 +140,39 @@ function serverEntry(
   };
 }
 
+/**
+ * Parses an app's JSON settings. Windows editors often save a UTF-8 BOM, which
+ * JSON.parse rejects, and some apps ship the file empty; both are fine here.
+ */
+export function parseJsonSettings(text: string | null): unknown {
+  const body = (text ?? "").replace(/^\uFEFF/u, "");
+  return body.trim() === "" ? {} : (JSON.parse(body) as unknown);
+}
+
+function holdsMemoirEntry(text: string, format: "json" | "toml"): boolean {
+  if (format === "toml")
+    return stripMemoirToml(text).length !== text.split(/\r?\n/u).length;
+  try {
+    const servers = (parseJsonSettings(text) as { mcpServers?: unknown })
+      ?.mcpServers;
+    return (
+      typeof servers === "object" && servers !== null && "memoir" in servers
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Returns the new file text, or null when `current` can't be merged safely. */
 function mergeJson(
   current: string | null,
   entry: Record<string, unknown>,
 ): string | null {
-  let config: unknown = {};
-  if (current !== null && current.trim() !== "") {
-    try {
-      config = JSON.parse(current);
-    } catch {
-      return null;
-    }
+  let config: unknown;
+  try {
+    config = parseJsonSettings(current);
+  } catch {
+    return null;
   }
   if (typeof config !== "object" || config === null || Array.isArray(config)) {
     return null;
@@ -240,17 +261,20 @@ async function configure(
     const same =
       target.format === "toml"
         ? current.replace(/\r\n/gu, "\n") === next
-        : current.trim() !== "" &&
-          isDeepStrictEqual(JSON.parse(current), JSON.parse(next));
+        : current.replace(/^\uFEFF/u, "").trim() !== "" &&
+          isDeepStrictEqual(parseJsonSettings(current), JSON.parse(next));
     if (same) return { outcome: "unchanged" };
   }
   if (!dryRun) {
     await fs.mkdir(path.dirname(target.configFile), { recursive: true });
-    if (current !== null) {
-      await fs.copyFile(
-        target.configFile,
-        `${target.configFile}.memoir-backup`,
-      );
+    const backup = `${target.configFile}.memoir-backup`;
+    // The backup is the file as it was before Memoir (docs/setup: restore it to
+    // undo), so a rerun that only updates Memoir's own entry keeps it.
+    if (
+      current !== null &&
+      (!(await exists(backup)) || !holdsMemoirEntry(current, target.format))
+    ) {
+      await fs.copyFile(target.configFile, backup);
     }
     await writeFileAtomic(target.configFile, next);
   }
@@ -348,7 +372,7 @@ export async function installNativeHook(
   const current = await readOptional(file);
   let config: Record<string, unknown>;
   try {
-    const parsed: unknown = JSON.parse(current ?? "{}");
+    const parsed: unknown = parseJsonSettings(current);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
       throw new Error();
     config = parsed as Record<string, unknown>;
@@ -417,7 +441,7 @@ export async function installHook(
   const current = await readOptional(file);
   let settings: Record<string, unknown>;
   try {
-    const parsed: unknown = JSON.parse(current ?? "{}");
+    const parsed: unknown = parseJsonSettings(current);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
       throw new Error();
     settings = parsed as Record<string, unknown>;
@@ -773,7 +797,7 @@ export async function runSetup(
           ? path.join(homeDir, ".claude", "settings.json")
           : target.id === "cursor"
             ? path.join(homeDir, ".cursor", "hooks.json")
-            : path.join(homeDir, ".codex", "hooks.json");
+            : path.join(path.dirname(target.configFile), "hooks.json");
       const hook = await (
         target.id === "claude-code"
           ? installHook(homeDir, launch, storePath, dryRun)
@@ -821,7 +845,7 @@ export async function runSetup(
           ? path.join(homeDir, ".claude", "settings.json")
           : target.id === "cursor"
             ? path.join(homeDir, ".cursor", "hooks.json")
-            : path.join(homeDir, ".codex", "hooks.json");
+            : path.join(path.dirname(target.configFile), "hooks.json");
       const hook = await (
         target.id === "claude-code"
           ? installHook(homeDir, launch, storePath, dryRun, true)

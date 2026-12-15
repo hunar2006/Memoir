@@ -16,11 +16,19 @@ const launch = {
   args: ["/opt/memoir/dist/cli/main.js"],
 };
 
-const run = (args: string[] = [], cwd = current) => {
+const run = (
+  args: string[] = [],
+  cwd = current,
+  extraEnv: Record<string, string> = {},
+) => {
   out = "";
   err = "";
   return runSetup(args, {
-    env: { MEMOIR_HOME: store, APPDATA: path.join(home, "AppData") },
+    env: {
+      MEMOIR_HOME: store,
+      APPDATA: path.join(home, "AppData"),
+      ...extraEnv,
+    },
     homeDir: home,
     cwd,
     platform: "linux",
@@ -170,6 +178,60 @@ describe("memoir setup", () => {
     expect(toml).not.toContain("memoir = {");
     expect(toml).not.toContain('"memoir"');
     expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
+  });
+
+  it("reads JSON configs and settings saved with a BOM or left empty", async () => {
+    await fs.mkdir(path.join(home, ".cursor"));
+    await fs.writeFile(
+      path.join(home, ".cursor", "mcp.json"),
+      '\uFEFF{ "mcpServers": { "other": { "command": "y" } } }',
+    );
+    await fs.mkdir(path.join(home, ".claude"));
+    await fs.writeFile(path.join(home, ".claude", "settings.json"), "");
+
+    expect(await run(["--hooks"])).toBe(0);
+
+    const cursor = await readJson(path.join(home, ".cursor", "mcp.json"));
+    expect(cursor.mcpServers.other).toEqual({ command: "y" });
+    expect(cursor.mcpServers.memoir!.env.MEMOIR_CLIENT).toBe("cursor");
+    const settings = JSON.parse(
+      await fs.readFile(path.join(home, ".claude", "settings.json"), "utf8"),
+    ) as { hooks: { SessionStart: unknown[] } };
+    expect(settings.hooks.SessionStart).toHaveLength(1);
+    expect(err).not.toContain("skipped");
+  });
+
+  it("puts the Codex session hook next to the config under CODEX_HOME", async () => {
+    const codexHome = path.join(root, "codex-home");
+    await fs.mkdir(codexHome);
+
+    expect(await run(["--hooks"], current, { CODEX_HOME: codexHome })).toBe(0);
+
+    await expect(
+      fs.readFile(path.join(codexHome, "config.toml"), "utf8"),
+    ).resolves.toContain("[mcp_servers.memoir]");
+    await expect(
+      fs.readFile(path.join(codexHome, "hooks.json"), "utf8"),
+    ).resolves.toContain("SessionStart");
+    await expect(fs.stat(path.join(home, ".codex"))).rejects.toThrow();
+  });
+
+  it("keeps the backup of the config from before Memoir across reruns", async () => {
+    const dir = path.join(home, ".cursor");
+    await fs.mkdir(dir);
+    const file = path.join(dir, "mcp.json");
+    const original = { mcpServers: { other: { command: "y" } } };
+    await fs.writeFile(file, JSON.stringify(original));
+
+    expect(await run()).toBe(0);
+    launch.args = ["/opt/memoir-next/dist/cli/main.js"];
+    try {
+      expect(await run()).toBe(0);
+    } finally {
+      launch.args = ["/opt/memoir/dist/cli/main.js"];
+    }
+
+    expect(await readJson(`${file}.memoir-backup`)).toEqual(original);
   });
 
   it("leaves an unreadable JSON config untouched and reports it", async () => {
