@@ -642,3 +642,44 @@ describe("Connect apps", () => {
     }
   });
 });
+
+describe("Allow a new app", () => {
+  it("adds only an app that setup connected and permissions.yaml does not list", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-home-"));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    try {
+      await fs.writeFile(
+        path.join(store, "permissions.yaml"),
+        'version: 1\ndefaults: { read: false, write: false, projects: [] }\nclients:\n  codex: { read: true, write: true, projects: ["*"] }\n',
+      );
+      // Cursor has Memoir's entry (setup ran); Claude Desktop is not set up at all.
+      await fs.mkdir(path.join(home, ".cursor"));
+      await fs.writeFile(
+        path.join(home, ".cursor", "mcp.json"),
+        JSON.stringify({
+          mcpServers: { memoir: { env: { MEMOIR_CLIENT: "cursor" } } },
+        }),
+      );
+
+      expect(
+        (await api("/api/allow-tool", { id: "claude-desktop" })).status,
+      ).toBe(400);
+      expect((await api("/api/allow-tool", { id: "codex" })).status).toBe(400);
+
+      const reply = await api("/api/allow-tool", { id: "cursor" });
+      expect(reply.status).toBe(200);
+      const text = await fs.readFile(
+        path.join(store, "permissions.yaml"),
+        "utf8",
+      );
+      expect(text).toContain("cursor:");
+      expect(text).toContain("codex:");
+      // A second click has nothing left to allow.
+      expect((await api("/api/allow-tool", { id: "cursor" })).status).toBe(400);
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+});

@@ -534,9 +534,10 @@ export async function toolsInfo(
     rows.push({
       id,
       name: target?.name ?? id,
+      // Set up means setup wrote Memoir's entry, not just that the app's config exists.
       configFound: target
-        ? await fs.stat(target.configFile).then(
-            () => true,
+        ? await fs.readFile(target.configFile, "utf8").then(
+            (text) => text.includes("MEMOIR_CLIENT"),
             () => false,
           )
         : false,

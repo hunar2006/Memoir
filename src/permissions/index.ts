@@ -6,6 +6,7 @@ export {
 export { parsePermissions } from "./parse.js";
 export {
   PERMISSIONS_TEMPLATE_COMMENT,
+  addClientWithFullAccess,
   serializePermissionsTemplate,
   validateAndDeduplicateClientIds,
   validateClientId,

@@ -8,7 +8,12 @@ import { readStoreStatus } from "../cli/status.js";
 import { resolveTimeArg } from "../cli/timeline.js";
 import { createStoreGit, type StoreGit } from "../git/index.js";
 import { rebuildIndex } from "../index/index.js";
+import {
+  addClientWithFullAccess,
+  permissionsFilePath,
+} from "../permissions/index.js";
 import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
+import { writeFileAtomic } from "../store/files.js";
 import { withWriteLock } from "../store/lock.js";
 import {
   approveHeld,
@@ -362,6 +367,26 @@ export async function startUiServer(
       }),
     "/api/tools": () =>
       options.demo ? toolsInfo(store, store, {}) : toolsInfo(store),
+    // Allow, in Review or Tools: only for an app setup found that permissions.yaml
+    // does not list yet, so the page can never grant an app the user has not installed.
+    "/api/allow-tool": async (b) => {
+      if (options.demo) throw new HttpError(400, "DEMO");
+      const id = required(b, "id", (v) => /^[a-z0-9-]{1,40}$/u.test(v));
+      const info = await toolsInfo(store);
+      const row = info.rows.find((r) => r.id === id);
+      if (info.error || !row || !row.configFound || row.listed)
+        throw new HttpError(400, "INVALID_INPUT");
+      return withWriteLock(store, async () => {
+        const file = permissionsFilePath(store);
+        const next = addClientWithFullAccess(
+          await fs.readFile(file, "utf8"),
+          id,
+        );
+        if (next === null) throw new HttpError(409, "PERMISSIONS_UNREADABLE");
+        await writeFileAtomic(file, next, { replacing: true });
+        return { allowed: id };
+      });
+    },
     // The Connect apps button: the same steps as `memoir setup`, aimed at this store.
     "/api/connect": async () => {
       if (options.demo) throw new HttpError(400, "DEMO");
