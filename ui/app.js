@@ -1231,7 +1231,7 @@
 
   /**
    * Flagged notes are saved and visible to tools; held notes are not. Review is the one
-   * place that answers "does anything need me?", so it shows both (Astra 6.3).
+   * place that answers "does anything need me?", so it shows both.
    */
   /** Apps setup found that permissions.yaml does not list: they stay blocked until allowed here. */
   function waitingApps(t) {

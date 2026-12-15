@@ -69,7 +69,7 @@ function sendJsonLine(socket: net.Socket, payload: unknown): void {
 }
 
 /**
- * Shared per-store Memoir background daemon (D-91 / Fable Consultation #3).
+ * Shared per-store Memoir background daemon (D-91).
  *
  * Security invariants:
  * - Holds `<store>/.lock/daemon.sqlite` for its lifetime (OS singleton guard).

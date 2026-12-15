@@ -15,5 +15,5 @@
 - [DECISIONS.md](../DECISIONS.md): why things are the way they are.
 - [AGENTS.md](../AGENTS.md): rules for AI agents working in the repo.
 - [Releasing](releasing.md), [performance benchmark](performance.md), [channel test](channel-test.md), [evaluation set](evals/README.md).
-- Plans: [TASKS.md](../TASKS.md), [roadmap](roadmap-100x.md), [tray app design](design-tray-app.md), [task briefs](briefs/), [handoff notes](handoffs/README.md).
+- [Handoff note template](handoffs/README.md). Task lists, briefs and handoff notes stay on the owner's computer and are not published.
 - Testing Ask on Windows: [checklist](ask-windows-checklist.md).

@@ -116,7 +116,7 @@ it("keeps every model facing surface within its token budget", async () => {
       `${name} grew past its budget`,
     ).toBeLessThanOrEqual(Math.ceil(recorded * GROWTH));
 
-  // A compact busy startup stays near 2,000 tokens per channel (Astra, Fable).
+  // A compact busy startup stays near 2,000 tokens per channel.
   expect(measured["get-project-busy.text"]).toBeLessThanOrEqual(2_000);
   expect(measured["get-project-busy.structured"]).toBeLessThanOrEqual(2_000);
 

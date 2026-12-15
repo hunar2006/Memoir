@@ -19,7 +19,7 @@ export function detectProject(question: string, projects: string[]) {
 
 /**
  * Screens a typed question opens locally, without a model request, when intent() picks
- * them. These were right on the development questions (Astra 6.3: 36 of 40 with them
+ * them. These were right on the development questions (36 of 40 with them
  * local versus 33 of 40 all model, and about a third fewer model requests).
  */
 const LOCAL_SCREENS = new Set([
