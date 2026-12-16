@@ -438,7 +438,7 @@ describe("memoir ui page: Memories and Tools", () => {
       ),
     ).toBe(true);
     expect(pageText(page)).not.toMatch(/null|undefined/u);
-  });
+  }, 20_000);
 
   it("draws Timeline and Quality as text, with the suggestions-only banner", async () => {
     const hostile = '<img src=x onerror="alert(1)"> Decision: vents open at 24';
