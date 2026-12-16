@@ -1421,34 +1421,16 @@
   }
 
   function newAppsSection() {
-    const waiting = waitingApps(review.tools);
-    if (waiting.length === 0) return null;
-    return h(
-      "section",
-      { class: "left", "aria-labelledby": "new-apps-title" },
-      h(
-        "h2",
-        { id: "new-apps-title" },
-        waiting.length === 1
-          ? "New app found"
-          : `${waiting.length} new apps found`,
-      ),
-      h("p", { class: "muted" }, "Blocked until you allow it."),
-      h(
-        "ul",
-        { class: "left-list" },
-        waiting.map((row) =>
-          h(
-            "li",
-            { class: "row-actions" },
-            h(
-              "span",
-              { class: "who" },
-              appMark(row.id),
-              h("bdi", null, row.name),
-            ),
-            allowButton(row, () => loadReview(false)),
-          ),
+    return reviewSection(
+      "new-apps-title",
+      "New apps",
+      "Found on this computer. Blocked until you allow them.",
+      waitingApps(review.tools).map((row) =>
+        reviewItem(
+          h("span", { class: "who" }, appMark(row.id), h("bdi", null, row.name)),
+          null,
+          null,
+          [allowButton(row, () => loadReview(false))],
         ),
       ),
     );
