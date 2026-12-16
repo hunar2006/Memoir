@@ -552,7 +552,10 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
             )}
             {destination && (
               <section className="ask-screen">
-                <h1>{destination.title}</h1>
+                {/* The project card already shows its name as its title. */}
+                {destination.name !== "ProjectOverview" && (
+                  <h1>{destination.title}</h1>
+                )}
                 {renderCard(destination.name, destination.props)}
               </section>
             )}

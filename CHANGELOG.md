@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The project page shows its name once, separates Brief, Latest handoff, Instructions and Recent memories with clear dividers, and shows notes in the normal text font instead of code type. Thin and extra bold headings now share one weight.
+
 ## 0.4.2 (2026-12-15)
 
 - On macOS, setup adds Memoir.app to your Applications folder; on Linux, a Memoir entry in the app menu. Both open `memoir ui`, and `memoir disconnect` removes them (only if setup made them).
