@@ -97,7 +97,11 @@ function openPage(url = server.url): Page {
       replaceState: (_state: unknown, _title: string, next: string) => {
         location.hash = new URL(next, "http://x").hash;
       },
+      pushState: (_state: unknown, _title: string, next: string) => {
+        location.hash = new URL(next, "http://x").hash;
+      },
     },
+    addEventListener: () => {},
     sessionStorage: {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
@@ -509,6 +513,8 @@ describe("memoir ui page: Memories and Tools", () => {
     row.click();
     expect(body.hidden).toBe(false);
     expect(body.textContent).toContain("Second line.");
+    // Each page has its own address, so a reload comes back here.
+    expect(page.location.hash).toBe("#notes-by-date");
     expect(
       all(page)
         .find((e) => hasClass(e, "tab") && e.textContent === "Notes")

@@ -172,7 +172,9 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     setConfig(false);
     area.current?.scrollTo(0, 0);
   }
-  function home() {
+  function home(remember = true) {
+    if (remember && bridge.screen === undefined && destination)
+      history.pushState?.(null, "", "#home");
     reset();
     setStatus("home");
     setQuestion("");
@@ -184,7 +186,9 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     setStatus("stopped");
     input.current?.focus();
   }
-  function open(name: string, props: Props) {
+  function open(name: string, props: Props, remember = true) {
+    // A card opened on Home gets its own history entry, so Back returns to Home.
+    if (remember) history.pushState?.({ ask: { name, props } }, "", "#home");
     reset();
     setQuestion("");
     setDestination({
@@ -194,6 +198,17 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     });
     setStatus("done");
   }
+  useEffect(() => {
+    const onPop = (event: PopStateEvent) => {
+      if (location.hash !== "#home") return;
+      const card = (event.state as { ask?: { name: string; props: Props } })
+        ?.ask;
+      if (card) open(card.name, card.props, false);
+      else home(false);
+    };
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
+  });
   // The project written to most recently, not the shared global scope.
   const recentProject = projects
     ?.filter((p) => p.project !== "global" && p.lastWrite)
@@ -402,7 +417,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
             {atHome ? (
               <h1>Ask your memory</h1>
             ) : (
-              <button type="button" className="ask-link" onClick={home}>
+              <button type="button" className="ask-link" onClick={() => home()}>
                 ← Back to home
               </button>
             )}
@@ -542,7 +557,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                   >
                     Send
                   </button>
-                  <button type="button" className="btn" onClick={home}>
+                  <button type="button" className="btn" onClick={() => home()}>
                     Cancel
                   </button>
                 </div>

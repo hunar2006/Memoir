@@ -412,7 +412,14 @@
   const tab = (name, iconName, label, ...extra) =>
     h(
       "button",
-      { type: "button", class: "tab", onclick: () => show(name) },
+      {
+        type: "button",
+        class: "tab",
+        onclick: () => {
+          backTo = null;
+          void show(name);
+        },
+      },
       icon(iconName),
       label,
       ...extra,
@@ -426,6 +433,42 @@
     tools: tab("tools", "plug", "Apps"),
   };
   const settingsTab = tab("settings", "sliders", "Settings");
+  // Each page has its own address, so reload and Back keep your place.
+  const HASH_FOR = {
+    ask: "#home",
+    review: "#review",
+    memories: "#notes",
+    timeline: "#notes-by-date",
+    projects: "#projects",
+    tools: "#apps",
+    quality: "#quality",
+    settings: "#settings",
+  };
+  const viewForHash = (hash) =>
+    Object.keys(HASH_FOR).find((key) => HASH_FOR[key] === hash) ?? null;
+  // Where a note was opened from, for its "Back to …" link.
+  let backTo = null;
+  const PAGE_NAMES = {
+    review: "Review",
+    projects: "Projects",
+    quality: "Quality",
+    timeline: "Notes",
+  };
+
+  async function openNoteFrom(id) {
+    const from = view;
+    await show("memories");
+    backTo = PAGE_NAMES[from] ? from : null;
+    await openMemory({ id });
+  }
+
+  globalThis.addEventListener?.("popstate", (event) => {
+    // Home handles its own cards; only a change of page reaches here.
+    if (event.state?.ask && view === "ask") return;
+    const next = viewForHash(location.hash);
+    if (next && next !== view) void show(next, false);
+  });
+
   // Pages without a tab of their own light up the tab they belong to.
   const TAB_FOR = {
     timeline: "memories",
@@ -527,8 +570,10 @@
     return o;
   }
 
-  async function show(name) {
+  async function show(name, remember = true) {
     if (closed) return;
+    if (remember && view !== null && HASH_FOR[name] !== location.hash)
+      history.pushState?.(null, "", HASH_FOR[name]);
     island?.unmount();
     island = null;
     view = name;
@@ -1549,8 +1594,7 @@
         reviewItem(look.title, null, look.text, [
           actionButton("Open", async () => {
             if (look.id) {
-              await show("memories");
-              await openMemory({ id: look.id });
+              await openNoteFrom(look.id);
             } else await show("projects");
           }),
         ]),
@@ -2079,6 +2123,21 @@
     fill(
       main,
       notice,
+      backTo
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "ask-link back-link",
+              onclick: () => {
+                const target = backTo;
+                backTo = null;
+                void show(target);
+              },
+            },
+            `← Back to ${PAGE_NAMES[backTo]}`,
+          )
+        : null,
       notesHead("list"),
       filters,
       activeChips(),
@@ -2370,8 +2429,7 @@
                           type: "button",
                           class: "btn",
                           onclick: async () => {
-                            await show("memories");
-                            await openMemory({ id: rule.id });
+                            await openNoteFrom(rule.id);
                           },
                         },
                         "Check why",
@@ -2694,8 +2752,7 @@
         type: "button",
         class: "btn small",
         onclick: async () => {
-          await show("memories");
-          await openMemory({ id });
+          await openNoteFrom(id);
         },
       },
       "Open note",
@@ -3057,8 +3114,9 @@
       dialog.node,
     );
     const match = /^#t=([A-Za-z0-9_-]{16,128})$/.exec(location.hash);
+    const startView = viewForHash(location.hash);
     // Clear the one-time token from the address bar before anything else.
-    if (location.hash) history.replaceState(null, "", location.pathname);
+    if (match) history.replaceState(null, "", location.pathname);
     session = readSession();
     if (match) {
       try {
@@ -3083,11 +3141,13 @@
     try {
       const overview = await refreshOverview();
       await show(
-        globalThis.MemoirAsk
-          ? "ask"
-          : overview.held > 0
-            ? "review"
-            : "memories",
+        startView ??
+          (globalThis.MemoirAsk
+            ? "ask"
+            : overview.held > 0
+              ? "review"
+              : "memories"),
+        false,
       );
       if (view !== "ask") main.classList.add("arrived");
     } catch (error) {

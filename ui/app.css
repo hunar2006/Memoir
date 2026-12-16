@@ -1549,3 +1549,14 @@ kbd {
 .settings-model .ask-settings > h2:first-child {
   display: none;
 }
+.back-link {
+  all: unset;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 14px;
+  margin: 16px 0 0;
+  display: inline-block;
+}
+.back-link:focus-visible {
+  outline: 2px solid var(--focus);
+}
