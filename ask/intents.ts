@@ -27,6 +27,8 @@ const LOCAL_SCREENS = new Set([
   "ReviewQueue",
   "DecisionTimeline",
   "DuplicatePairs",
+  "HandoffCard",
+  "MemoryList",
 ]);
 
 /** True when a typed question needs no model: its local destination is reliable. */
@@ -37,8 +39,15 @@ export function answersLocally(destination: Destination | null): boolean {
 export function intent(
   question: string,
   projects: string[],
+  recentProject?: string,
 ): Destination | null {
-  const project = detectProject(question, projects);
+  const named = detectProject(question, projects);
+  const resuming =
+    /\b(handoff|left off|leave off|next|resume|pick up|continue)\b/.test(
+      question.toLowerCase(),
+    );
+  // "Where did I leave off?" with no project named means the one used last.
+  const project = named ?? (resuming ? recentProject : undefined);
   const props = project ? { project } : {};
   const q = question.toLowerCase();
   const screen = (name: string, title: string, extra = {}) => ({
@@ -60,10 +69,15 @@ export function intent(
     const query = q
       .split(/\b(?:about|on|for)\b/)
       .at(1)
-      ?.trim();
-    return screen("MemoryList", "Decisions", { tags: ["decision"], query });
+      ?.replace(/[?.!]+$/u, "")
+      .trim();
+    return screen("MemoryList", "Decisions", {
+      tags: ["decision"],
+      query,
+      widen: true,
+    });
   }
-  if (project && /\b(handoff|left off|leave off|next|resume|pick up)\b/.test(q))
+  if (project && resuming)
     return screen("HandoffCard", "Continue " + project);
   if (project && /\b(rules?|instructions?|suggestions?)\b/.test(q))
     return screen("InstructionList", "Rules in " + project);

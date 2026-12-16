@@ -29,6 +29,7 @@ export function MemoryList({
   status,
   since,
   limit,
+  widen,
 }: MemoryListProps) {
   const { api, open, version } = useAsk();
   const tagsKey = tags && tags.length > 0 ? tags.join("\u0000") : "";
@@ -45,13 +46,14 @@ export function MemoryList({
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState<number>(0);
+  const [widened, setWidened] = useState<boolean>(false);
 
   const retry = useCallback(() => setRetryTick((n) => n + 1), []);
 
   const buildRequest = useCallback(
-    (cursor?: string): Record<string, unknown> => {
+    (cursor?: string, all = false): Record<string, unknown> => {
       const body: Record<string, unknown> = {};
-      if (query && query.trim() !== "") body.query = query.trim();
+      if (!all && query && query.trim() !== "") body.query = query.trim();
       if (project) body.project = project;
       if (normalizedTags.length > 0) body.tags = normalizedTags;
       if (writer) body.writer = writer;
@@ -75,9 +77,20 @@ export function MemoryList({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setWidened(false);
+    const searched = Boolean(query && query.trim() !== "");
     api<MemoriesResponse>("/api/memories", buildRequest())
-      .then((res) => {
+      .then(async (res) => {
         if (cancelled) return;
+        // Search matches whole words, so "pricing" misses "Price": fall back to the whole set.
+        if (widen && searched && (res.items ?? []).length === 0) {
+          res = await api<MemoriesResponse>(
+            "/api/memories",
+            buildRequest(undefined, true),
+          );
+          if (cancelled) return;
+          setWidened(true);
+        }
         const incoming = res.items ?? [];
         const capped =
           limit !== undefined && limit > 0
@@ -101,7 +114,7 @@ export function MemoryList({
     return () => {
       cancelled = true;
     };
-  }, [api, buildRequest, limit, version, retryTick]);
+  }, [api, buildRequest, limit, version, retryTick, widen, query]);
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) return;
@@ -110,7 +123,7 @@ export function MemoryList({
     try {
       const res = await api<MemoriesResponse>(
         "/api/memories",
-        buildRequest(nextCursor),
+        buildRequest(nextCursor, widened),
       );
       setItems((prev) => [...(prev ?? []), ...(res.items ?? [])]);
       setNextCursor(res.nextCursor ?? null);
@@ -119,7 +132,7 @@ export function MemoryList({
     } finally {
       setLoadingMore(false);
     }
-  }, [api, buildRequest, loadingMore, nextCursor]);
+  }, [api, buildRequest, loadingMore, nextCursor, widened]);
 
   const activeFilters = useMemo(() => {
     const chips: { name: string; value: string }[] = [];
@@ -188,6 +201,13 @@ export function MemoryList({
             </li>
           ))}
         </ul>
+      ) : null}
+
+      {widened ? (
+        <p className="ask-muted">
+          Nothing matched <bdi>{query}</bdi>, so here is everything else that
+          fits.
+        </p>
       ) : null}
 
       {error !== null ? <ErrorBlock message={error} onRetry={retry} /> : null}

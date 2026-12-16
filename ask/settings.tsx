@@ -206,12 +206,25 @@ export function Connect({
   model,
   settings,
   retry,
+  compact,
 }: {
   model?: string;
   settings: () => void;
   retry?: () => void;
+  /** Results are already on screen: one line, with the steps behind a button. */
+  compact?: boolean;
 }) {
   const name = model && /^[\w][\w.:/-]*$/u.test(model) ? model : "qwen3:8b";
+  const [open, setOpen] = useState(!compact);
+  if (!open)
+    return (
+      <p className="ask-connect-line">
+        No model is connected, so these are plain search results.{" "}
+        <button type="button" className="ask-link" onClick={() => setOpen(true)}>
+          Connect a model
+        </button>
+      </p>
+    );
   return (
     <section className="ask-connect">
       <h2>Connect a model on this computer</h2>

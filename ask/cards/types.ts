@@ -229,6 +229,8 @@ export interface MemoryListProps {
   status?: "active" | "flagged";
   since?: string;
   limit?: number;
+  /** When the search finds nothing, show every note that matches the other filters. */
+  widen?: boolean;
 }
 
 export interface MemoryCardProps {

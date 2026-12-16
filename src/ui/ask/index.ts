@@ -108,11 +108,19 @@ export function createAsk(options: AskOptions): AskHandler {
       return task;
     },
 
-    async preview(body: Record<string, unknown>): Promise<{ text: string }> {
+    async preview(body: Record<string, unknown>): Promise<{
+      text: string;
+      query: string;
+      projects: readonly string[];
+    }> {
       const { question } = parseStreamBody(body);
       // Same retrieval and prompt builder as stream, so the preview cannot drift from what is sent.
       const retrieval = await retrieveAskContext(store, question);
-      return { text: buildUserPrompt(question, retrieval) };
+      return {
+        text: buildUserPrompt(question, retrieval),
+        query: retrieval.ftsQuery,
+        projects: retrieval.detectedProjects,
+      };
     },
 
     async stream(

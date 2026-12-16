@@ -198,13 +198,37 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     .sort((a, b) =>
       (b.lastWrite ?? "").localeCompare(a.lastWrite ?? ""),
     )[0]?.project;
+  // Without a model, show the notes Ask's own search found for the question.
+  async function matches(text: string): Promise<Destination | null> {
+    try {
+      const found = await bridge.api<{ query: string; projects: string[] }>(
+        "/api/ask/preview",
+        { question: text, revision: settings?.revision ?? "local" },
+      );
+      if (!found.query) return null;
+      return {
+        name: "MemoryList",
+        title: "Notes that match",
+        props: {
+          query: found.query,
+          ...(found.projects.length === 1 ? { project: found.projects[0] } : {}),
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
   async function ask(q: string, local = false, confirmed = false) {
     if (config) return;
     const text = q.trim();
     if (!text || text.length > 500) return;
     reset();
     setQuestion(text);
-    const fallback = intent(text, projects?.map((p) => p.project) ?? []);
+    const fallback = intent(
+      text,
+      projects?.map((p) => p.project) ?? [],
+      recentProject,
+    );
     // Shortcuts, and typed questions whose screen is unambiguous, never need a model.
     if (fallback && (local || answersLocally(fallback))) {
       setStatus("done");
@@ -213,7 +237,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     }
     if (!settings) {
       setStatus("offline");
-      setDestination(fallback);
+      setDestination(fallback ?? (await matches(text)));
       return;
     }
     if (settings.provider !== "ollama" && !confirmed && !trusted) {
@@ -280,7 +304,9 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     } catch (error) {
       if (signal.aborted) return;
       setResponse("");
-      setDestination(fallback);
+      const local = fallback ?? (await matches(text));
+      if (signal.aborted) return;
+      setDestination(local);
       if ((error as { code?: string }).code === "SETTINGS_CHANGED") {
         setStatus("changed");
         setSettings(null);
@@ -562,6 +588,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
             {status === "invalid" && <Missing />}
             {status === "offline" && (
               <Connect
+                compact={destination !== null}
                 model={settings?.model}
                 retry={() => void ask(question)}
                 settings={() => {
