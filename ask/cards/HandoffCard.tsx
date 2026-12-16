@@ -5,7 +5,6 @@ import {
   EmptyBlock,
   ErrorBlock,
   errorMessage,
-  formatDateTime,
   NotFoundBlock,
   parseHandoffContent,
   PlainTextWithHidden,
@@ -13,6 +12,7 @@ import {
   StatusBadge,
   useCopyState,
   WriterBadge,
+  When,
 } from "./shared";
 import type { HandoffCardProps, IndexState } from "./types";
 
@@ -253,7 +253,9 @@ export function HandoffCard({
         <>
           <div className="ask-row-meta">
             <WriterBadge writer={handoff.writer} />
-            <span className="ask-when">{formatDateTime(handoff.created)}</span>
+            <span className="ask-when">
+              <When iso={handoff.created} />
+            </span>
             {loading ? (
               <span className="ask-refreshing" role="status">
                 Refreshing

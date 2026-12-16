@@ -296,14 +296,36 @@
     return `${n.toLocaleString()} ${n === 1 ? one : many}`;
   }
 
+  // "Today, 10:29 AM", "Yesterday, 10:29 PM" or "Dec 13, 10:29 PM"; the full date on hover.
   function when(iso) {
     const date = new Date(iso);
-    return Number.isNaN(date.getTime())
-      ? iso
-      : date.toLocaleString(undefined, {
-          dateStyle: "medium",
+    if (Number.isNaN(date.getTime())) return iso;
+    return h(
+      "time",
+      {
+        datetime: iso,
+        title: date.toLocaleString(undefined, {
+          dateStyle: "full",
           timeStyle: "short",
-        });
+        }),
+      },
+      shortWhen(date),
+    );
+  }
+
+  function shortWhen(date) {
+    const time = date.toLocaleTimeString(undefined, { timeStyle: "short" });
+    const day = (d) => d.toLocaleDateString("en-CA");
+    const now = new Date();
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (day(date) === day(now)) return `Today, ${time}`;
+    if (day(date) === day(yesterday)) return `Yesterday, ${time}`;
+    return `${date.toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    })}, ${time}`;
   }
 
   function localTime(iso) {
@@ -754,10 +776,10 @@
       approve: "This makes the note searchable with a warning.",
       reject: "This removes the held note. Git keeps its history.",
       delete: "This removes the note. Git keeps its history.",
-      fine: "Hide this warning here. Tools still see the original safety labels.",
+      fine: "Hide this warning here. Apps still see the original safety labels.",
       pin: "This replaces the current project brief.",
-      confirm: "This instruction becomes a rule for your tools.",
-      instruct: "This becomes a rule for your tools.",
+      confirm: "This suggested rule becomes a rule for your apps.",
+      instruct: "This becomes a rule for your apps.",
       merge: "A new note replaces both originals in search.",
     };
     dialog.ask(
@@ -782,7 +804,7 @@
           }
           say(
             result.indexStale
-              ? "Saved. Rebuild the index in Memories."
+              ? "Saved. Rebuild the index in Notes."
               : (OUTCOMES[result.outcome] ?? "Done."),
             "done",
           );
@@ -919,7 +941,7 @@
       h(
         "dl",
         null,
-        row("Writer", who(d.writer)),
+        row("Saved by", who(d.writer)),
         row(held ? "Would go to" : "Project", h("bdi", null, d.project)),
         row("Created", when(d.created)),
         row(
@@ -973,7 +995,7 @@
         box.hidden = false;
       } else if (d.model === null) {
         caption.textContent =
-          "Not in the index, so no tool can recall it. Rebuild the index from Memories.";
+          "Not in the index, so no app can recall it. Rebuild the index from Notes.";
         box.hidden = true;
       } else {
         caption.textContent = held
@@ -1684,8 +1706,8 @@
   const search = h("input", {
     type: "search",
     class: "input",
-    "aria-label": "Search memories",
-    placeholder: "Search memories",
+    "aria-label": "Search notes",
+    placeholder: "Search notes",
     autocomplete: "off",
     spellcheck: "false",
     maxlength: "500",
@@ -1828,7 +1850,7 @@
 
   function askDelete(d) {
     dialog.ask(
-      "Delete this memory?",
+      "Delete this note?",
       `Delete this memory from ${d.project}. Creates commit delete(user): ${d.id}. Git can restore it.`,
       "Delete",
       () =>
@@ -1890,7 +1912,7 @@
           h(
             "h2",
             { class: "detail-title", id: "detail-title", tabindex: "-1" },
-            "Memory",
+            "Note",
           ),
           flagged ? status("flag", "Flagged") : null,
           h(
@@ -2064,7 +2086,7 @@
         h(
           "p",
           null,
-          "Rebuild it to list and search your memories. Memoir reads every note again; it can take a moment.",
+          "Rebuild it to list and search your notes. Memoir reads every note again; it can take a moment.",
         ),
         button,
       );
@@ -2077,13 +2099,13 @@
         : h(
             "section",
             { class: "empty" },
-            h("h2", null, "No memories yet"),
+            h("h2", null, "No notes yet"),
             h(
               "p",
               null,
               "Run ",
               h("code", null, "memoir setup"),
-              " to connect your AI tools, then ask one to save a note to Memoir, for example: \u201cSave to Memoir: we deploy from main.\u201d",
+              " to connect your AI apps, then ask one to save a note to Memoir, for example: \u201cSave to Memoir: we deploy from main.\u201d",
             ),
           );
     } else {
@@ -2109,11 +2131,11 @@
             filtered
               ? count(memories.items.length, "match", "matches")
               : memories.items.length === memories.total
-                ? count(memories.total, "memory", "memories")
-                : `${memories.items.length.toLocaleString()} of ${count(memories.total, "memory", "memories")}`,
+                ? count(memories.total, "note", "notes")
+                : `${memories.items.length.toLocaleString()} of ${count(memories.total, "note", "notes")}`,
           ),
           list(
-            "Memories",
+            "Notes",
             memories.items,
             memories.selectedId,
             memoryRow,
@@ -2285,7 +2307,7 @@
                       who(row.writer),
                       h("span", { class: "when history-when" }, when(row.when)),
                     ),
-                    h("td", null, h("bdi", null, row.what)),
+                    h("td", { title: row.what }, h("bdi", null, plainHistory(row.what))),
                   ),
                 ),
               ),
@@ -2293,6 +2315,33 @@
           ),
       activityLog.next !== null ? moreButton(() => loadActivity(true)) : null,
     );
+  }
+
+  const IMPORTERS = { "import-claude": "Claude", "import-chatgpt": "ChatGPT" };
+
+  /** A commit subject from src/git/messages.ts in plain words; unknown ones show as is. */
+  function plainHistory(what) {
+    const m = (re) => re.exec(what);
+    let r;
+    if ((r = m(/^save\(([\w-]+)\): \S+ to (\S+) \[/u)))
+      return `${nameOf(r[1])} saved a note in ${r[2]}`;
+    if ((r = m(/^hold\(([\w-]+)\): /u)))
+      return `${nameOf(r[1])} saved a note that was held for review`;
+    if ((r = m(/^catchup\(([\w-]+)\): (\d+) memor/u)))
+      return `${nameOf(r[1])} saved ${count(Number(r[2]), "note", "notes")}`;
+    if ((r = m(/^import\(([\w-]+)\): (\d+) memories to (\S+)/u)))
+      return `${count(Number(r[2]), "note", "notes")} imported from ${IMPORTERS[r[1]] ?? nameOf(r[1])} into ${r[3]}`;
+    if ((r = m(/^approve\(user\): \S+ to (\S+)/u)))
+      return `You approved a note in ${r[1]}`;
+    if (m(/^reject\(user\): /u)) return "You rejected a held note";
+    if ((r = m(/^delete\(user\): \S+ from (\S+)/u)))
+      return `You deleted a note from ${r[1]}`;
+    if ((r = m(/^review\(user\): marked \S+ in (\S+) as fine/u)))
+      return `You marked a note in ${r[1]} as fine`;
+    if ((r = m(/^adopt\(external\): \S+ in (\S+)/u)))
+      return `A note was changed outside Memoir in ${r[1]}`;
+    if (m(/^init\(user\): /u)) return "Memoir was set up";
+    return what;
   }
 
   // ---------- Timeline ----------
@@ -2409,7 +2458,7 @@
       timeline.index !== "ready"
         ? emptyState(
             "The index is not ready",
-            "Rebuild the index from Memories to see the timeline.",
+            "Rebuild the index from Notes to see notes by date.",
           )
         : timeline.entries.length === 0
           ? emptyState("No notes match this timeline")
@@ -2582,7 +2631,7 @@
       data.index !== "ready"
         ? emptyState(
             "The index is not ready",
-            "Rebuild the index from Memories to check quality.",
+            "Rebuild the index from Notes to check quality.",
           )
         : found.length === 0
           ? emptyState("No quality issues found")
@@ -2594,10 +2643,10 @@
 
   function toolsError(e) {
     if (e === null) return null;
-    const refused = "Until it is fixed, every tool is refused.";
+    const refused = "Until it is fixed, every app is refused.";
     const text =
       e.code === "MISSING"
-        ? "There is no permissions.yaml yet, so every tool is refused. Run memoir init to create it."
+        ? "There is no permissions.yaml yet, so every app is refused. Run memoir init to create it."
         : e.code === "TOO_LARGE"
           ? `permissions.yaml is too large to read. ${refused}`
           : `permissions.yaml does not parse (${e.code}${e.line ? `, line ${e.line}` : ""}${e.column ? `, column ${e.column}` : ""}). ${refused}`;
@@ -2619,13 +2668,13 @@
       h(
         "p",
         null,
-        "Open this file in a text editor to change what each tool may do:",
+        "Open this file in a text editor to change what each app may do:",
       ),
       h("pre", { class: "path-text", tabindex: "0" }, t.permissionsPath),
       h(
         "p",
         { class: "muted" },
-        "Changes apply on the next tool call. Nothing needs a restart.",
+        "Changes apply on the next request from an app. Nothing needs a restart.",
       ),
     );
     const open = h(

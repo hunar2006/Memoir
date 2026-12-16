@@ -2,7 +2,18 @@
 
 ## Unreleased
 
-- The project page shows its name once, separates Brief, Latest handoff, Instructions and Recent memories with clear dividers, and shows notes in the normal text font instead of code type. Thin and extra bold headings now share one weight.
+- Five tabs instead of eight: Home, Review, Notes, Projects and Apps, with Settings at the bottom. Timeline is now Notes by date, Quality opens from Review, and history, the skipped files scan and the answer model live in Settings. Nothing was removed.
+- Review lists everything that needs you (new apps, flagged notes and rules, suggested rules, duplicates) and each item clears in place. The badge counts all of it. Duplicates show both notes in full with the different words marked, and Keep both is remembered.
+- Home leads with what needs you, flagged notes show the reason first and the note text in a box, and the handoff has a Copy for another app button.
+- Without a model, Home still answers: where did I leave off opens the latest handoff, decision questions list decisions, and other questions show the notes that match.
+- Apps shows one status per app (Connected, Needs your OK, Not connected) and access in words. The demo shows all three.
+- A project looks the same from Home, Projects and Review, and gains Add note, Add rule, and Edit, Delete or Dismiss on each rule.
+- Each page has its own address, so reload and Back keep your place. Notes opened from another page have a Back link.
+- Narrow windows and phones get a bottom tab bar; nothing scrolls sideways.
+- One word per thing: notes, rules, apps, Saved by and You. App names replace ids everywhere, and the Timeline app filter works with Grok Build.
+- Dates read Today, Yesterday or Dec 13 with the time, with the full date on hover. Decisions group by your own day, not UTC.
+- History reads in plain words, such as Grok Build saved a note in lantern.
+- Notes use the normal text font, headings share one weight, and the selected tab is easier to see in light mode.
 
 ## 0.4.2 (2026-12-15)
 

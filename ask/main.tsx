@@ -41,7 +41,7 @@ const choices = [
   "What changed this week?",
   "What needs review?",
   "Find duplicate notes",
-  "Show my tools",
+  "Show my apps",
 ];
 const chipIcon = (q: string): IconName =>
   q.startsWith("What changed")

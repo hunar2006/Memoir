@@ -6,12 +6,12 @@ import {
   ErrorBlock,
   errorMessage,
   formatCount,
-  formatDateTime,
   plainReason,
   SegmentsText,
   SkeletonBlock,
   StatusBadge,
   WriterBadge,
+  When,
 } from "./shared";
 import type {
   HeldResponse,
@@ -248,7 +248,7 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
                           <bdi>{note.project}</bdi>
                         </button>
                         <span className="ask-when">
-                          {formatDateTime(note.created)}
+                          <When iso={note.created} />
                         </span>
                       </div>
                       {note.reason ? (
@@ -346,7 +346,7 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
                           <bdi>{note.project}</bdi>
                         </button>
                         <span className="ask-when">
-                          {formatDateTime(note.created)}
+                          <When iso={note.created} />
                         </span>
                       </div>
                       <bdi className="ask-note-body ask-review-text">

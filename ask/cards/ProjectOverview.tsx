@@ -6,7 +6,6 @@ import {
   ErrorBlock,
   errorMessage,
   formatCount,
-  formatDateTime,
   NotFoundBlock,
   PlainTextWithHidden,
   SegmentsText,
@@ -14,6 +13,7 @@ import {
   StatusBadge,
   useCopyState,
   WriterBadge,
+  When,
 } from "./shared";
 import type {
   MemoriesResponse,
@@ -131,7 +131,7 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
       >
         <NotFoundBlock
           title="No project specified"
-          body="Pick a project to inspect its brief, rules, and recent memories."
+          body="Pick a project to inspect its brief, rules, and recent notes."
           actionLabel="All projects"
           onAction={() => open("Projects", {})}
         />
@@ -273,11 +273,13 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
         {row?.lastWrite ? (
           <div className="ask-fact">
             <dt>Last write</dt>
-            <dd>{formatDateTime(row.lastWrite)}</dd>
+            <dd>
+              <When iso={row.lastWrite} />
+            </dd>
           </div>
         ) : null}
         <div className="ask-fact ask-fact-wide">
-          <dt>Writers</dt>
+          <dt>Saved by</dt>
           <dd className="ask-writer-list">
             {row && row.writers.length > 0 ? (
               row.writers.map((w) => <WriterBadge key={w} writer={w} />)
@@ -336,7 +338,7 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
                 </span>
               ) : null}
               <span className="ask-when">
-                {formatDateTime(data.latestHandoff.created)}
+                <When iso={data.latestHandoff.created} />
               </span>
               {data.latestHandoff.status === "flagged" ? (
                 <StatusBadge kind="flag" label="Flagged" />
@@ -492,11 +494,11 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
           </p>
         ) : data.recent.length === 0 ? (
           <EmptyBlock
-            title="No memories yet"
+            title="No notes yet"
             body="Notes saved under this project appear here."
           />
         ) : (
-          <ul className="ask-list" aria-label="Recent project memories">
+          <ul className="ask-list" aria-label="Recent project notes">
             {data.recent.map((note) => (
               <li key={note.id}>
                 <button
@@ -510,7 +512,7 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
                   <span className="ask-row-meta">
                     <WriterBadge writer={note.writer} />
                     <span className="ask-when">
-                      {formatDateTime(note.created)}
+                      <When iso={note.created} />
                     </span>
                     {note.status === "flagged" ? (
                       <StatusBadge kind="flag" label="Flagged" />
@@ -530,7 +532,7 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
           onClick={() => open("MemoryList", { project })}
         >
           <Icon name="library" size="sm" />
-          <span>Memories</span>
+          <span>Notes</span>
         </button>
         <button
           type="button"
@@ -549,7 +551,7 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
           onClick={() => open("InstructionList", { project })}
         >
           <Icon name="check" size="sm" />
-          <span>Instructions</span>
+          <span>Rules</span>
         </button>
         <button
           type="button"

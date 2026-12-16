@@ -60,10 +60,10 @@ export function intent(
   if (/\b(duplicates?|similar|overlap\w*|merge)\b/.test(q))
     return screen("DuplicatePairs", "Similar notes");
   if (
-    /\b(set up|setup|connect\w*|access|permissions?|tools?)\b/.test(q) &&
+    /\b(set up|setup|connect\w*|access|permissions?|tools?|apps?)\b/.test(q) &&
     !/\b(rules?|suggestions?)\b/.test(q)
   )
-    return screen("ToolStatus", "Tools and access");
+    return screen("ToolStatus", "Apps and access");
   if (/\b(decisions?|decide\w*|chose|choose|choices?)\b/.test(q)) {
     if (project) return screen("DecisionTimeline", "Decisions in " + project);
     const query = q

@@ -6,7 +6,6 @@ import {
   ErrorBlock,
   errorMessage,
   formatCount,
-  formatDateTime,
   isNotFoundError,
   NotFoundBlock,
   plainReason,
@@ -15,6 +14,7 @@ import {
   StatusBadge,
   useCopyState,
   WriterBadge,
+  When,
 } from "./shared";
 import type { MemoryCardProps, NoteDetail } from "./types";
 
@@ -136,7 +136,7 @@ export function MemoryCard({ id }: MemoryCardProps) {
         <NotFoundBlock
           title="Memory not found"
           body="This note may have been deleted, superseded, or moved."
-          actionLabel="Browse memories"
+          actionLabel="Browse notes"
           onAction={() => open("MemoryList", {})}
         />
       </article>
@@ -166,7 +166,7 @@ export function MemoryCard({ id }: MemoryCardProps) {
           ? "ask ask-card ask-memory-card ask-is-flagged"
           : "ask ask-card ask-memory-card"
       }
-      aria-label={held ? "Held memory" : "Memory"}
+      aria-label={held ? "Held note" : "Memory"}
     >
       <header className="ask-head">
         <div className="ask-head-main">
@@ -264,7 +264,7 @@ export function MemoryCard({ id }: MemoryCardProps) {
           ) : null}
 
           {editing ? (
-            <section className="ask-section" aria-label="Edit memory">
+            <section className="ask-section" aria-label="Edit note">
               <h3 className="ask-section-title">Edit note</h3>
               <p className="ask-caption">
                 Saving creates a new note by you and keeps the older version in
@@ -273,7 +273,7 @@ export function MemoryCard({ id }: MemoryCardProps) {
               <textarea
                 className="ask-input ask-textarea ask-mono"
                 rows={8}
-                aria-label="Edited memory text"
+                aria-label="Edited note text"
                 value={draft}
                 onChange={handleDraftChange}
               />
@@ -381,7 +381,7 @@ export function MemoryCard({ id }: MemoryCardProps) {
         <aside className="ask-detail-side" aria-label="Provenance">
           <dl className="ask-provenance">
             <div className="ask-prov-row">
-              <dt>Writer</dt>
+              <dt>Saved by</dt>
               <dd>
                 <WriterBadge writer={note.writer} />
               </dd>
@@ -402,7 +402,9 @@ export function MemoryCard({ id }: MemoryCardProps) {
             </div>
             <div className="ask-prov-row">
               <dt>Created</dt>
-              <dd>{formatDateTime(note.created)}</dd>
+              <dd>
+                <When iso={note.created} />
+              </dd>
             </div>
             <div className="ask-prov-row">
               <dt>Size</dt>

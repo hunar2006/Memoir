@@ -17,9 +17,9 @@ const SETUP_COMMAND = "memoir setup";
 function permissionsErrorText(
   err: NonNullable<ToolsResponse["error"]>,
 ): string {
-  const refused = "Until it is fixed, every tool is refused.";
+  const refused = "Until it is fixed, every app is refused.";
   if (err.code === "MISSING") {
-    return "There is no permissions.yaml yet, so every tool is refused. Run memoir init to create it.";
+    return "There is no permissions.yaml yet, so every app is refused. Run memoir init to create it.";
   }
   if (err.code === "TOO_LARGE") {
     return `permissions.yaml is too large to read. ${refused}`;
@@ -119,10 +119,7 @@ export function ToolStatus(props: ToolStatusProps = {}) {
               className="ask-btn ask-btn-sm"
               onClick={() => void copy("setup", SETUP_COMMAND)}
             >
-              <Icon
-                name={copiedKey === "setup" ? "check" : "copy"}
-                size="sm"
-              />
+              <Icon name={copiedKey === "setup" ? "check" : "copy"} size="sm" />
               <span>{copiedKey === "setup" ? "Copied" : "Copy setup"}</span>
             </button>
           )}

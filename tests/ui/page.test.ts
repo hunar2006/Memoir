@@ -386,7 +386,7 @@ describe("memoir ui page: Memories and Tools", () => {
     const page = openPage();
     await until(() => pageText(page).includes("The search index is missing"));
     button(page, "Rebuild the index")!.click();
-    await until(() => pageText(page).includes("No memories yet"));
+    await until(() => pageText(page).includes("No notes yet"));
     expect(pageText(page)).toContain("memoir setup");
     all(page)
       .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
@@ -522,6 +522,34 @@ describe("memoir ui page: Memories and Tools", () => {
     ).toBe("page");
   });
 
+  it("shows history in plain words, with the commit on hover", async () => {
+    const id = generateId();
+    await writeMemoryFile(store, {
+      id,
+      project: "garden",
+      tags: [],
+      writer: "cursor",
+      created: "2026-12-03T10:00:00Z",
+      status: "active",
+      body: "The greenhouse vents open at 24 degrees.",
+    });
+    await createStoreGit().commitSave(store, {
+      filePath: memoryFilePath(store, "garden", id),
+      writer: "cursor",
+      id,
+      project: "garden",
+      status: "active",
+      flags: [],
+    });
+    const page = openPage();
+    await until(() => byClass(page, "facts")?.textContent);
+    all(page)
+      .find((e) => hasClass(e, "tab") && e.textContent === "Settings")!
+      .click();
+    await until(() => pageText(page).includes("Grok Build saved a note in garden"));
+    expect(pageText(page)).not.toContain(`save(cursor): ${id}`);
+  });
+
   it("lists, searches and deletes a memory through the dialog", async () => {
     const id = generateId();
     await writeMemoryFile(store, {
@@ -590,7 +618,7 @@ describe("memoir ui page: Memories and Tools", () => {
     button(page, "Show permissions file location")!.click();
     expect(box.hidden).toBe(false);
     expect(box.textContent).toContain(path.join(store, "permissions.yaml"));
-    expect(box.textContent).toContain("Changes apply on the next tool call.");
+    expect(box.textContent).toContain("Changes apply on the next request from an app.");
   });
 });
 

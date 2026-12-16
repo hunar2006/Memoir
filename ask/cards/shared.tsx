@@ -6,14 +6,42 @@ export function formatCount(n: number, one: string, many: string): string {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }
 
+/** "Today, 10:29 AM", "Yesterday, 10:29 PM" or "Dec 13, 10:29 PM". */
 export function formatDateTime(iso: string): string {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime())
-    ? iso
-    : date.toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      });
+  if (Number.isNaN(date.getTime())) return iso;
+  const time = date.toLocaleTimeString(undefined, { timeStyle: "short" });
+  const day = (d: Date) => d.toLocaleDateString("en-CA");
+  const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (day(date) === day(now)) return `Today, ${time}`;
+  if (day(date) === day(yesterday)) return `Yesterday, ${time}`;
+  return `${date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  })}, ${time}`;
+}
+
+/** A short date with the full one on hover. */
+export function When({ iso }: { iso: string }) {
+  const date = new Date(iso);
+  return (
+    <time
+      dateTime={iso}
+      title={
+        Number.isNaN(date.getTime())
+          ? undefined
+          : date.toLocaleString(undefined, {
+              dateStyle: "full",
+              timeStyle: "short",
+            })
+      }
+    >
+      {formatDateTime(iso)}
+    </time>
+  );
 }
 
 export function formatDateHeading(isoOrDay: string): string {

@@ -6,12 +6,12 @@ import {
   ErrorBlock,
   errorMessage,
   formatCount,
-  formatDateTime,
   PlainTextWithHidden,
   SegmentsText,
   shortId,
   SkeletonBlock,
   WriterBadge,
+  When,
 } from "./shared";
 import type {
   DuplicatePairsProps,
@@ -371,7 +371,7 @@ export function DuplicatePairs({ project }: DuplicatePairsProps) {
                       ) : null}
                       {leftMeta ? (
                         <span className="ask-when">
-                          {formatDateTime(leftMeta.created)}
+                          <When iso={leftMeta.created} />
                         </span>
                       ) : null}
                     </div>
@@ -404,7 +404,7 @@ export function DuplicatePairs({ project }: DuplicatePairsProps) {
                       ) : null}
                       {rightMeta ? (
                         <span className="ask-when">
-                          {formatDateTime(rightMeta.created)}
+                          <When iso={rightMeta.created} />
                         </span>
                       ) : null}
                     </div>

@@ -7,7 +7,7 @@
   color-scheme: light dark;
   --bg: light-dark(#fdfdfc, #0d0d0f);
   --sunken: light-dark(#f2f2f0, #161619);
-  --hover: light-dark(#f4f4f2, #141417);
+  --hover: light-dark(#e8e8e5, #141417);
   --line: light-dark(#e3e3e0, #24242a);
   --line-strong: light-dark(#c4c4c0, #3a3a42);
   --text: light-dark(#111113, #ededf0);

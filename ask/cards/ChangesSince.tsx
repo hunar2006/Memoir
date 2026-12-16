@@ -6,13 +6,13 @@ import {
   ErrorBlock,
   errorMessage,
   formatCount,
-  formatDateTime,
   formatSinceLabel,
   PlainTextWithHidden,
   SkeletonBlock,
   StatusBadge,
   WriterBadge,
   appName,
+  When,
 } from "./shared";
 import type {
   ChangesSinceProps,
@@ -320,7 +320,7 @@ export function ChangesSince({
                                 </span>
                               ) : null}
                               <span className="ask-when">
-                                {formatDateTime(entry.created)}
+                                <When iso={entry.created} />
                               </span>
                               {entry.status === "flagged" ? (
                                 <StatusBadge kind="flag" label="Flagged" />

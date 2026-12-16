@@ -114,7 +114,7 @@ export function InstructionList({ project }: InstructionListProps) {
     >
       <header className="ask-head">
         <div className="ask-head-main">
-          <h2 className="ask-title">Instructions</h2>
+          <h2 className="ask-title">Rules</h2>
           <button
             type="button"
             className="ask-pill-btn"
@@ -139,7 +139,7 @@ export function InstructionList({ project }: InstructionListProps) {
 
       {userRules.length === 0 && suggestions.length === 0 ? (
         <EmptyBlock
-          title="No instructions yet"
+          title="No rules yet"
           body={
             project === "global"
               ? "Rules saved under global apply to every project."
@@ -220,12 +220,12 @@ export function InstructionList({ project }: InstructionListProps) {
               <StatusBadge kind="off" label="Context only" />
             </div>
             <p className="ask-caption">
-              Suggested by tools. Shown as background context only until you
-              promote them.
+              Suggested by your apps. Shown as background context only until you
+              make them rules.
             </p>
 
             {suggestions.length === 0 ? (
-              <p className="ask-caption">No pending tool suggestions.</p>
+              <p className="ask-caption">No suggested rules.</p>
             ) : (
               <ul className="ask-rule-cards">
                 {suggestions.map((item) => (

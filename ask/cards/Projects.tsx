@@ -6,11 +6,11 @@ import {
   ErrorBlock,
   errorMessage,
   formatCount,
-  formatDateTime,
   PlainTextWithHidden,
   SkeletonBlock,
   StatusBadge,
   WriterBadge,
+  When,
 } from "./shared";
 import type { ProjectRow, ProjectsProps, ProjectsResponse } from "./types";
 
@@ -121,7 +121,7 @@ export function Projects(props: ProjectsProps = {}) {
       {sorted.length === 0 ? (
         <EmptyBlock
           title="No projects yet"
-          body="Projects appear when a tool saves its first note."
+          body="Projects appear when an app saves its first note."
         />
       ) : (
         <ul className="ask-project-grid" aria-label="Project list">
@@ -179,7 +179,7 @@ export function Projects(props: ProjectsProps = {}) {
                     ) : null}
                     {p.lastWrite ? (
                       <span className="ask-when">
-                        {formatDateTime(p.lastWrite)}
+                        <When iso={p.lastWrite} />
                       </span>
                     ) : null}
                   </div>

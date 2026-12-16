@@ -6,13 +6,13 @@ import {
   ErrorBlock,
   errorMessage,
   formatCount,
-  formatDateTime,
   formatSinceLabel,
   plainReason,
   SegmentsText,
   SkeletonBlock,
   StatusBadge,
   WriterBadge,
+  When,
 } from "./shared";
 import type {
   IndexState,
@@ -173,14 +173,14 @@ export function MemoryList({
   const countLabel = isFiltered
     ? formatCount(list.length, "match", "matches")
     : list.length === total
-      ? formatCount(total, "memory", "memories")
-      : `${list.length.toLocaleString()} of ${formatCount(total, "memory", "memories")}`;
+      ? formatCount(total, "note", "notes")
+      : `${list.length.toLocaleString()} of ${formatCount(total, "note", "notes")}`;
 
   return (
     <section className="ask ask-card ask-memory-list" aria-label="Memories">
       <header className="ask-head">
         <div className="ask-head-main">
-          <h2 className="ask-title">Memories</h2>
+          <h2 className="ask-title">Notes</h2>
           {indexState === "ready" ? (
             <span className="ask-count">{countLabel}</span>
           ) : null}
@@ -223,11 +223,11 @@ export function MemoryList({
         />
       ) : list.length === 0 ? (
         <EmptyBlock
-          title={isFiltered ? "No matching memories" : "No memories yet"}
+          title={isFiltered ? "No matching notes" : "No notes yet"}
           body={
             isFiltered
               ? "No stored notes match these filters."
-              : "Connect your tools with memoir setup to start saving notes."
+              : "Connect your apps with memoir setup to start saving notes."
           }
         />
       ) : (
@@ -247,7 +247,7 @@ export function MemoryList({
                     <WriterBadge writer={note.writer} />
                     <bdi className="ask-proj">{note.project}</bdi>
                     <span className="ask-when">
-                      {formatDateTime(note.created)}
+                      <When iso={note.created} />
                     </span>
                     {note.status === "flagged" ? (
                       <StatusBadge kind="flag" label="Flagged" />
