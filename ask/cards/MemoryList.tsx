@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAsk } from "../context";
 import {
   EmptyBlock,
+  appName,
   ErrorBlock,
   errorMessage,
   formatCount,
@@ -127,7 +128,7 @@ export function MemoryList({
     if (project) chips.push({ name: "Project", value: project });
     if (normalizedTags.length > 0)
       chips.push({ name: "Tags", value: normalizedTags.join(", ") });
-    if (writer) chips.push({ name: "Writer", value: writer });
+    if (writer) chips.push({ name: "Saved by", value: appName(writer) });
     if (status)
       chips.push({
         name: "Status",

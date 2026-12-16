@@ -697,7 +697,7 @@
           h(
             "div",
             { class: "dialog-source" },
-            h("bdi", null, item.writer + " · " + item.id),
+            h("bdi", { title: item.id }, nameOf(item.writer)),
             h("p", null, segments(item.body)),
             ...(item.why ?? []).map((warning) =>
               h("p", { class: "is-flagged" }, warning.sentence),
@@ -846,6 +846,15 @@
     antigravity: ["Antigravity", "antigravity"],
   };
 
+  // Writers that are not apps get a plain name too; ids never show as names.
+  const OTHER_NAMES = {
+    user: "You",
+    "import-claude": "Claude import",
+    "import-chatgpt": "ChatGPT import",
+    external: "Outside Memoir",
+  };
+  const nameOf = (writer) => APPS[writer]?.[0] ?? OTHER_NAMES[writer] ?? writer;
+
   // Black logos; dark mode inverts them so they stay visible.
   const MONO_LOGOS = new Set(["grok-build", "chatgpt"]);
 
@@ -865,7 +874,7 @@
       "span",
       { class: writer === "user" ? "who who-user" : "who", title: writer },
       appMark(writer),
-      h("bdi", null, APPS[writer]?.[0] ?? writer),
+      h("bdi", null, nameOf(writer)),
     );
   }
 
@@ -1481,7 +1490,7 @@
     class: "input",
     "aria-label": "Project",
   });
-  const writerFilter = h("select", { class: "input", "aria-label": "Writer" });
+  const writerFilter = h("select", { class: "input", "aria-label": "Saved by" });
   const tagFilter = h("select", { class: "input", "aria-label": "Tag" });
   const statusFilter = h(
     "select",
@@ -1507,12 +1516,12 @@
   for (const select of [projectFilter, writerFilter, tagFilter, statusFilter])
     select.addEventListener("change", () => void show("memories"));
 
-  function fillSelect(select, all, values) {
+  function fillSelect(select, all, values, label = (value) => value) {
     const current = select.value;
     fill(
       select,
       h("option", { value: "" }, all),
-      values.map((value) => h("option", { value }, value)),
+      values.map((value) => h("option", { value }, label(value))),
     );
     select.value = values.includes(current) ? current : "";
   }
@@ -1522,7 +1531,7 @@
     const chips = [
       [search, "Search", search.value.trim()],
       [projectFilter, "Project", projectFilter.value],
-      [writerFilter, "Writer", writerFilter.value],
+      [writerFilter, "Saved by", nameOf(writerFilter.value)],
       [tagFilter, "Tag", tagFilter.value],
       [
         statusFilter,
@@ -1579,7 +1588,7 @@
     memories.index = data.index;
     memories.total = data.total;
     fillSelect(projectFilter, "All projects", data.projects);
-    fillSelect(writerFilter, "All writers", data.writers);
+    fillSelect(writerFilter, "All apps", data.writers, nameOf);
     fillSelect(tagFilter, "All tags", data.tags);
     if (!memories.items.some((item) => item.id === memories.selectedId))
       memories.selectedId = null;
@@ -2140,7 +2149,7 @@
                 h(
                   "span",
                   { class: "row-meta" },
-                  h("span", null, `by ${rule.writer}`),
+                  h("span", null, "Saved by ", who(rule.writer)),
                   rule.confirmed ? null : h("span", null, "not a rule yet"),
                   rule.flagged ? status("flag", "Flagged") : null,
                   !rule.confirmed && rule.writer !== "user"
@@ -2341,15 +2350,7 @@
     spellcheck: "false",
     maxlength: "200",
   });
-  const tlWriter = h("input", {
-    class: "input",
-    type: "text",
-    placeholder: "Writer",
-    "aria-label": "Writer",
-    autocomplete: "off",
-    spellcheck: "false",
-    maxlength: "64",
-  });
+  const tlWriter = h("select", { class: "input", "aria-label": "Saved by" });
   const tlSince = h(
     "select",
     { class: "input", "aria-label": "Time range" },
@@ -2367,12 +2368,12 @@
     tlSince,
   );
   let tlTimer = null;
-  for (const input of [tlBranch, tlWriter])
+  for (const input of [tlBranch])
     input.addEventListener("input", () => {
       clearTimeout(tlTimer);
       tlTimer = setTimeout(() => void show("timeline"), 300);
     });
-  for (const select of [tlProject, tlSince])
+  for (const select of [tlProject, tlWriter, tlSince])
     select.addEventListener("change", () => void show("timeline"));
 
   function timelineEntry(e) {
@@ -2448,6 +2449,7 @@
     timeline.next = data.nextCursor;
     timeline.index = data.index;
     fillSelect(tlProject, "All projects", data.projects);
+    fillSelect(tlWriter, "All apps", data.writers, nameOf);
     fill(
       main,
       notice,

@@ -73,8 +73,8 @@ function seedNote(
   };
 }
 
-function decision(text: string): (created: string) => string {
-  return (created) => `Decision ${created.slice(0, 10)}: ${text}`;
+function decision(text: string): string {
+  return `Decision: ${text}`;
 }
 
 function lanternSeed(): MemoryFile[] {

@@ -184,8 +184,17 @@ const APPS: Readonly<Record<string, readonly [string, string]>> = {
   antigravity: ["Antigravity", "antigravity"],
 };
 
+// Writers that are not apps get a plain name too; ids never show as names.
+const OTHER_NAMES: Readonly<Record<string, string>> = {
+  user: "You",
+  "import-claude": "Claude import",
+  "import-chatgpt": "ChatGPT import",
+  external: "Outside Memoir",
+};
+
 /** The app's current name for a writer id, or the id itself. */
-export const appName = (writer: string): string => APPS[writer]?.[0] ?? writer;
+export const appName = (writer: string): string =>
+  APPS[writer]?.[0] ?? OTHER_NAMES[writer] ?? writer;
 
 export function WriterBadge({ writer }: { writer: string }) {
   const app = APPS[writer];
@@ -204,7 +213,7 @@ export function WriterBadge({ writer }: { writer: string }) {
       ) : (
         <Icon name={writerIconName(writer)} size="sm" />
       )}
-      <bdi>{app?.[0] ?? writer}</bdi>
+      <bdi>{appName(writer)}</bdi>
     </span>
   );
 }

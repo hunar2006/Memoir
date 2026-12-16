@@ -443,7 +443,10 @@ export async function qualityView(
     : { index: state, ...value };
 }
 
-export type TimelineView = { readonly index: IndexState } & (
+export type TimelineView = {
+  readonly index: IndexState;
+  readonly writers: string[];
+} & (
   | TimelineResult
   | { entries: []; nextCursor: null; projects: []; filters: object }
 );
@@ -456,8 +459,12 @@ export async function timelineView(
   try {
     const { state, value } = await withIndex(store, (index) => {
       const page = readTimeline(index, options);
+      const writers = new Set<string>();
+      for (const project of index.listProjects())
+        index.getProjectSummary(project)?.writers.forEach((w) => writers.add(w));
       return {
         ...page,
+        writers: [...writers].sort(),
         entries: page.entries.map((entry) =>
           entry.status === "flagged" && index.uiReviewed(entry.id)
             ? { ...entry, status: "active" as const, flags: [] }
@@ -468,6 +475,7 @@ export async function timelineView(
     return value === null
       ? {
           index: state,
+          writers: [],
           entries: [],
           nextCursor: null,
           projects: [],

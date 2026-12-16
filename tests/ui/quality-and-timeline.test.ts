@@ -195,6 +195,7 @@ describe("POST /api/timeline", () => {
     expect(r.status).toBe(200);
     expect(r.body).toEqual({
       index: "missing",
+      writers: [],
       entries: [],
       nextCursor: null,
       projects: [],

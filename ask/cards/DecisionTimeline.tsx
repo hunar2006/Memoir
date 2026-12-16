@@ -116,7 +116,8 @@ export function DecisionTimeline({ project, since }: DecisionTimelineProps) {
   const groupedByDay = useMemo(() => {
     const groups: { day: string; entries: DecisionItem[] }[] = [];
     for (const item of visible) {
-      const day = item.created.slice(0, 10);
+      // Group by the viewer's own day, not the UTC day.
+      const day = new Date(item.created).toLocaleDateString("en-CA");
       const last = groups[groups.length - 1];
       if (!last || last.day !== day) {
         groups.push({ day, entries: [item] });

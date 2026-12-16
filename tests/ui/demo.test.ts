@@ -146,7 +146,7 @@ describe("memoir ui demo seed", { timeout: 60_000 }, () => {
     );
     expect(decisions).toHaveLength(2);
     for (const entry of decisions) {
-      expect(entry.content).toMatch(/^Decision \d{4}-\d{2}-\d{2}: /u);
+      expect(entry.content).toMatch(/^Decision: /u);
       const age = Date.now() - Date.parse(entry.created);
       expect(age).toBeGreaterThanOrEqual(0);
       expect(age).toBeLessThan(7 * DAY_MS);
