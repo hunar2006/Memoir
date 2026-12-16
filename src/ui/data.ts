@@ -611,6 +611,22 @@ export async function toolsInfo(
 }
 
 /**
+ * The demo's Apps rows: no real config is read, so two apps show as connected and one
+ * as found but not allowed yet, to show every status.
+ */
+export async function demoToolsInfo(store: string): Promise<ToolsInfo> {
+  const { DEMO_CONNECTED, DEMO_WAITING } = await import("./demo.js");
+  const info = await toolsInfo(store, store, {});
+  return {
+    ...info,
+    rows: info.rows.map((row) => ({
+      ...row,
+      configFound: DEMO_CONNECTED.includes(row.id) || row.id === DEMO_WAITING,
+    })),
+  };
+}
+
+/**
  * How many things Review lists: new apps, held and flagged notes, suggested rules and
  * duplicate pairs. "Worth a look" findings are not counted; they never need you.
  */
@@ -626,7 +642,7 @@ export async function waitingCount(
     readStoreStatus(store, undefined, true),
     listProjectPage(store),
     qualityView(store),
-    demo ? null : toolsInfo(store).catch(() => null),
+    (demo ? demoToolsInfo(store) : toolsInfo(store)).catch(() => null),
   ]);
   const suggested = projects.items
     .flatMap((p) => p.instructions)

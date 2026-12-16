@@ -596,3 +596,7 @@
 .ask-projects-page .ask-projects > .ask-head {
   display: none;
 }
+.ask-app-row {
+  justify-content: space-between;
+  padding: 8px 0;
+}

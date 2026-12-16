@@ -34,6 +34,7 @@ import {
   memoryDetail,
   qualityView,
   timelineView,
+  demoToolsInfo,
   toolsInfo,
   waitingCount,
 } from "./data.js";
@@ -372,13 +373,15 @@ export async function startUiServer(
         });
       }),
     "/api/tools": () =>
-      options.demo ? toolsInfo(store, store, {}) : toolsInfo(store),
+      options.demo ? demoToolsInfo(store) : toolsInfo(store),
     // Allow, in Review or Tools: only for an app setup found that permissions.yaml
     // does not list yet, so the page can never grant an app the user has not installed.
     "/api/allow-tool": async (b) => {
-      if (options.demo) throw new HttpError(400, "DEMO");
       const id = required(b, "id", (v) => /^[a-z0-9-]{1,40}$/u.test(v));
-      const info = await toolsInfo(store);
+      // The demo allows only its own fictional waiting app, on its temporary store.
+      const info = options.demo
+        ? await demoToolsInfo(store)
+        : await toolsInfo(store);
       const row = info.rows.find((r) => r.id === id);
       if (info.error || !row || !row.configFound || row.listed)
         throw new HttpError(400, "INVALID_INPUT");

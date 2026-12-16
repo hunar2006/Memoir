@@ -292,16 +292,6 @@
     );
   }
 
-  /** Icon alone on screen; the word stays for screen readers and as a tooltip. */
-  function quietStatus(kind, word) {
-    return h(
-      "span",
-      { class: `status st-${kind}`, title: word },
-      icon(STATUS_ICONS[kind]),
-      h("span", { class: "visually-hidden" }, word),
-    );
-  }
-
   function count(n, one, many) {
     return `${n.toLocaleString()} ${n === 1 ? one : many}`;
   }
@@ -600,6 +590,7 @@
             ? { initial: { name: "ProjectOverview", props: { project: initial } } }
             : {}),
           openSettings: () => void show("settings"),
+          openApps: () => void show("tools"),
           openProject: (project) => {
             pendingProject = project;
             void show("projects");
@@ -1377,7 +1368,7 @@
    */
   /** Apps setup found that permissions.yaml does not list: they stay blocked until allowed here. */
   function waitingApps(t) {
-    if (!t || t.error || lastOverview?.demo) return [];
+    if (!t || t.error) return [];
     return t.rows.filter((r) => r.configFound && !r.listed);
   }
 
@@ -1393,6 +1384,7 @@
           try {
             await call("/api/allow-tool", { id: row.id });
             await after();
+            void refreshWaiting();
             say(`${row.name} can use Memoir now.`, "done");
           } catch (error) {
             say(errorText(error), "error");
@@ -2576,10 +2568,6 @@
 
   // ---------- Tools ----------
 
-  function yesNo(value) {
-    return value ? quietStatus("on", "Yes") : quietStatus("off", "No");
-  }
-
   function toolsError(e) {
     if (e === null) return null;
     const refused = "Until it is fixed, every tool is refused.";
@@ -2630,36 +2618,34 @@
       icon("file-cog"),
       "Show permissions file location",
     );
+    // One status per app (D-120): set up here and listed, set up but waiting, or not set up.
+    const appStatus = (r) =>
+      r.configFound && r.listed
+        ? status("on", "Connected")
+        : r.configFound
+          ? status("warn", "Needs your OK")
+          : status("off", "Not connected");
+    const access = (r) => {
+      if (!r.read && !r.write) return "No access";
+      const verb =
+        r.read && r.write ? "Reads and writes" : r.read ? "Reads" : "Writes";
+      if (r.projects.length === 0) return "No projects";
+      return r.projects[0] === "*"
+        ? `${verb} all projects`
+        : [`${verb} `, r.projects.map((p) => h("bdi", { class: "tag" }, p))];
+    };
     const rows = t.rows.map((r) =>
       h(
-        "tr",
-        null,
+        "li",
+        { class: "app-card" },
+        h("span", { class: "who app-name" }, appMark(r.id), h("bdi", null, r.name)),
+        appStatus(r),
         h(
-          "th",
-          { scope: "row" },
-          h("span", { class: "who" }, appMark(r.id), h("bdi", null, r.name)),
-          r.listed || t.error
-            ? null
-            : h("span", { class: "muted small" }, " (defaults)"),
+          "span",
+          { class: "muted" },
+          r.listed || t.error ? access(r) : "Blocked until you allow it",
         ),
-        h(
-          "td",
-          null,
-          waitingApps(t).includes(r)
-            ? allowButton(r, loadTools)
-            : yesNo(r.configFound),
-        ),
-        h("td", null, yesNo(r.read)),
-        h("td", null, yesNo(r.write)),
-        h(
-          "td",
-          null,
-          r.projects.length === 0
-            ? h("span", { class: "muted" }, "None")
-            : r.projects[0] === "*"
-              ? "All projects"
-              : r.projects.map((p) => h("bdi", { class: "tag" }, p)),
-        ),
+        waitingApps(t).includes(r) ? allowButton(r, loadTools) : null,
       ),
     );
     const demo = lastOverview?.demo === true;
@@ -2708,38 +2694,12 @@
         h("h1", { class: "pane-title page-title" }, "Apps"),
         connect,
       ),
-      connectOut,
-
-      toolsError(t.error),
-      h(
-        "div",
-        { class: "table-wrap" },
-        h(
-          "table",
-          { class: "table" },
-          h(
-            "thead",
-            null,
-            h(
-              "tr",
-              null,
-              [
-                ["Tool", null],
-                ["Set up", "Set up on this computer"],
-                ["Read", "Allowed to read"],
-                ["Write", "Allowed to write"],
-                ["Projects", null],
-              ].map(([label, full]) =>
-                h("th", { scope: "col", title: full }, label),
-              ),
-            ),
-          ),
-          h("tbody", null, rows),
-        ),
-      ),
-      lastOverview?.demo
-        ? h("p", { class: "muted" }, "Example permissions for the demo.")
+      demo
+        ? h("p", { class: "muted" }, "Connect apps is turned off in the demo. These apps are examples.")
         : null,
+      connectOut,
+      toolsError(t.error),
+      h("ul", { class: "app-list", "aria-label": "Apps" }, rows),
       h("div", { class: "tools-actions" }, open),
       pathBox,
     );

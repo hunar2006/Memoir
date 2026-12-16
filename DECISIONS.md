@@ -124,6 +124,7 @@ Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#1
 | D-117 | 2026-12-16 | Review lists everything that needs you: new apps, flagged notes and flagged rules, suggested rules, duplicate pairs, and held notes while old ones remain. The sidebar badge counts them all through `/api/waiting`; "Worth a look" findings are shown but not counted. Extends D-84 and D-115. |
 | D-118 | 2026-12-16 | "Keep both" on a duplicate pair is saved in `<store>/kept-pairs.yaml`, keyed by the hashes of both note texts, so an edit brings the pair back. Tools never read the file, like `approvals.yaml`. Chosen over `.index/` because the index can be deleted at any time. |
 | D-119 | 2026-12-16 | The page has five tabs (Home, Review, Notes, Projects, Apps) plus Settings at the bottom of the sidebar. Timeline is Notes by date, Quality opens from Review, and Activity, the skipped files scan and the answer model live in Settings. Nothing was removed, only moved. Amends D-68, D-80 and D-108. |
+| D-120 | 2026-12-16 | Apps shows one status per app instead of set up, read and write: Connected (set up here and listed), Needs your OK (set up here, not listed; Allow lists it) or Not connected, plus access in words. The demo shows all three with fictional apps, and Allow works only on the demo's temporary store. On a real store Allow keeps D-115 exactly. Amends D-68. |
 
 ## Open
 

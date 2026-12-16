@@ -31,6 +31,8 @@ export interface Bridge {
   openSettings?: () => void;
   /** Opens a project on the Projects page; without it, it opens in place. */
   openProject?: (project: string) => void;
+  /** Opens the Apps page. */
+  openApps?: () => void;
 }
 export interface AskContext extends Bridge {
   open: (name: string, props: Props) => void;

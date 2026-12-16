@@ -9,6 +9,7 @@ import {
   listMemories,
   qualityView,
   timelineView,
+  demoToolsInfo,
   toolsInfo,
 } from "../../src/ui/data.js";
 import { activity, listProjectPage } from "../../src/ui/projects.js";
@@ -184,14 +185,18 @@ describe("memoir ui demo seed", { timeout: 60_000 }, () => {
     expect(tools.error).toBeNull();
     expect(tools.rows).toHaveLength(5);
     for (const row of tools.rows) {
+      // Antigravity is the demo's waiting app, left out of permissions.yaml.
       expect(row).toMatchObject({
-        listed: true,
-        read: true,
-        write: true,
+        listed: row.id !== "antigravity",
         configFound: false,
       });
-      expect(row.projects).toEqual(["*"]);
+      if (row.listed) expect(row.projects).toEqual(["*"]);
     }
+    // The page's demo rows show every status: connected, waiting and not connected.
+    const shown = (await demoToolsInfo(demo.store)).rows;
+    expect(shown.filter((r) => r.configFound && r.listed)).toHaveLength(2);
+    expect(shown.filter((r) => r.configFound && !r.listed)).toHaveLength(1);
+    expect(shown.filter((r) => !r.configFound)).toHaveLength(2);
 
     const hasGitHistory = await fs
       .stat(path.join(demo.store, ".git"))
