@@ -1006,7 +1006,7 @@
   /** The detail pane on screen now, so stepping can swap its content in place. */
   let detailPaneNode = null;
 
-  function split(listPane, detailPane) {
+  function split(listPane, detailPane, detailOpen = false) {
     detailPaneNode = h(
       "section",
       { class: "detail-pane", "aria-live": "off" },
@@ -1014,7 +1014,7 @@
     );
     return h(
       "div",
-      { class: "split" },
+      { class: detailOpen ? "split detail-open" : "split" },
       h("section", { class: "list-pane" }, listPane),
       detailPaneNode,
     );
@@ -1802,7 +1802,7 @@
     if (
       !memories.selectedId &&
       memories.items.length > 0 &&
-      globalThis.matchMedia?.("(min-width: 720px)").matches
+      globalThis.matchMedia?.("(min-width: 721px)").matches
     ) {
       memories.selectedId = memories.items[0].id;
       memories.detail = await call("/api/memories/get", {
@@ -1815,6 +1815,8 @@
   async function openMemory(item) {
     memories.selectedId = item.id;
     memories.detail = await call("/api/memories/get", { id: item.id });
+    // On a narrow window the note takes the list's place, with a way back.
+    memories.narrowOpen = isNarrow();
     drawMemories();
     focusDetail();
   }
@@ -2124,8 +2126,25 @@
           keyHints([["j", "k"], "Move"], [["d"], "Delete…"]),
         ],
         memories.detail
-          ? memoryDetailView(memories.detail)
+          ? [
+              memories.narrowOpen
+                ? h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "back-link",
+                      onclick: () => {
+                        memories.narrowOpen = false;
+                        drawMemories();
+                      },
+                    },
+                    "← Back to notes",
+                  )
+                : null,
+              memoryDetailView(memories.detail),
+            ]
           : emptyState("Pick a note"),
+        memories.narrowOpen && memories.detail !== null,
       );
     }
     fill(
@@ -2247,7 +2266,7 @@
                 h(
                   "tr",
                   null,
-                  ["Who", "When", "What"].map((label) =>
+                  ["Saved by", "What"].map((label) =>
                     h("th", { scope: "col" }, label),
                   ),
                 ),
@@ -2259,8 +2278,13 @@
                   h(
                     "tr",
                     null,
-                    h("th", { scope: "row" }, who(row.writer)),
-                    h("td", { class: "when" }, when(row.when)),
+                    // The date sits under the app, so a narrow window keeps one line per row.
+                    h(
+                      "th",
+                      { scope: "row" },
+                      who(row.writer),
+                      h("span", { class: "when history-when" }, when(row.when)),
+                    ),
                     h("td", null, h("bdi", null, row.what)),
                   ),
                 ),
