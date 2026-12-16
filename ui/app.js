@@ -536,14 +536,7 @@
       fact("database", "Index", indexWord, quietStatus(indexKind, indexWord)),
       fact("git", "Git", gitWord, quietStatus(gitKind, gitWord)),
     );
-    badge.textContent = String(o.held);
-    badge.hidden = o.held === 0;
-    tabs.review.setAttribute(
-      "aria-label",
-      o.held === 0
-        ? "Review"
-        : `Review, ${count(o.held, "held note", "held notes")}`,
-    );
+    void refreshWaiting();
     return o;
   }
 
@@ -744,6 +737,7 @@
           const result = await call("/api/" + route, payload);
           await refreshOverview().catch(() => {});
           if (view === "ask") island?.refresh();
+          if (view === "review") await loadReview(false);
           if (view === "memories") {
             memories.detail = null;
             memories.selectedId = null;
@@ -1041,6 +1035,10 @@
     left: null,
     selectedId: null,
     detail: null,
+    flagged: [],
+    rules: [],
+    pairs: [],
+    looks: [],
   };
 
   /** A "Load more" button; errors land in the notice. */
@@ -1069,8 +1067,74 @@
     review.detail = review.selectedId
       ? await call("/api/held/get", { id: review.selectedId }).catch(() => null)
       : null;
-    review.tools = await call("/api/tools").catch(() => null);
+    const [tools, flagged, projects, quality] = await Promise.all([
+      call("/api/tools").catch(() => null),
+      call("/api/memories", { status: "flagged" }).catch(() => ({ items: [] })),
+      call("/api/projects").catch(() => ({ items: [] })),
+      call("/api/quality").catch(() => ({ reports: [] })),
+    ]);
+    review.tools = tools;
+    review.flagged = flagged.items;
+    review.rules = projects.items.flatMap((p) =>
+      p.instructions.map((rule) => ({ ...rule, project: p.project })),
+    );
+    review.looks = (quality.reports ?? []).flatMap(worthALook);
+    review.pairs = await Promise.all(
+      (quality.reports ?? []).flatMap((r) =>
+        r.duplicates.flatMap((c) =>
+          c.suggestedSupersedeIds.map(async (other) => {
+            const [a, b] = await Promise.all([
+              call("/api/memories/get", { id: c.suggestedKeepId }),
+              call("/api/memories/get", { id: other }),
+            ]);
+            return { project: r.project, a, b };
+          }),
+        ),
+      ),
+    ).catch(() => []);
     if (view === "review") drawReview();
+    void refreshWaiting();
+  }
+
+  /** Findings that never need you but may be worth opening. */
+  function worthALook(report) {
+    const looks = report.contradictions.map((c) => ({
+      id: c.idA,
+      title: "These two notes may disagree",
+      text: c.previewA + " / " + c.previewB,
+    }));
+    for (const stale of report.stale)
+      looks.push({
+        id: stale.id,
+        title:
+          stale.reason === "stale_handoff"
+            ? "An old handoff"
+            : "A note names files that are gone",
+        text: stale.preview,
+      });
+    if (report.briefSuggestion?.reason === "brief_outdated")
+      looks.push({
+        project: report.project,
+        title: `The brief for ${report.project} is behind`,
+        text: count(
+          report.briefSuggestion.notesSinceBrief,
+          "note since it was written",
+          "notes since it was written",
+        ),
+      });
+    return looks;
+  }
+
+  async function refreshWaiting() {
+    const { count: n } = await call("/api/waiting").catch(() => ({
+      count: lastOverview?.held ?? 0,
+    }));
+    badge.textContent = String(n);
+    badge.hidden = n === 0;
+    tabs.review.setAttribute(
+      "aria-label",
+      n === 0 ? "Review" : `Review, ${count(n, "item waiting", "items waiting")}`,
+    );
   }
 
   function scanButton() {
@@ -1330,29 +1394,178 @@
     );
   }
 
-  function flaggedSection() {
-    const n = lastOverview?.flagged ?? 0;
-    if (n === 0) return null;
+  /** A Review item: what it is first, then who and where, then the note in its box. */
+  function reviewItem(title, meta, text, buttons) {
+    return h(
+      "li",
+      { class: "review-item" },
+      h("p", { class: "review-item-title" }, title),
+      meta ? h("div", { class: "row-meta" }, meta) : null,
+      text ? h("div", { class: "body review-text" }, text) : null,
+      h("div", { class: "row-actions" }, buttons),
+    );
+  }
+
+  function reviewSection(id, title, caption, items) {
+    if (items.length === 0) return null;
     return h(
       "section",
-      { class: "left", "aria-labelledby": "flagged-title" },
-      h(
-        "h2",
-        { id: "flagged-title" },
-        count(n, "flagged note", "flagged notes"),
+      { class: "review-section", "aria-labelledby": id },
+      h("h2", { id }, title, h("span", { class: "pane-count" }, String(items.length))),
+      caption ? h("p", { class: "muted" }, caption) : null,
+      h("ul", { class: "review-list" }, items),
+    );
+  }
+
+  function actionButton(label, run, iconName, primary) {
+    return h(
+      "button",
+      {
+        type: "button",
+        class: primary ? "btn small primary" : "btn small",
+        onclick: () =>
+          void Promise.resolve(run()).catch((error) =>
+            say(errorText(error), "error"),
+          ),
+      },
+      iconName ? icon(iconName) : null,
+      label,
+    );
+  }
+
+  function flaggedSection() {
+    const ids = new Set(review.flagged.map((n) => n.id));
+    const notes = review.flagged.map((note) =>
+      reviewItem(
+        [icon("flag"), note.reason ? plain(note.reason) : "Flagged"],
+        [who(note.writer), h("bdi", null, note.project), h("span", null, when(note.created))],
+        segments(note.firstLine),
+        [
+          actionButton("Mark as fine", () => askAction("fine", { id: note.id }), "check"),
+          actionButton("Edit", () => askAction("edit", { id: note.id }), "pencil"),
+          actionButton("Delete", () => askAction("delete", { id: note.id }), "trash"),
+        ],
       ),
-      h("p", { class: "muted" }, "Saved and visible to tools, with a warning."),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "btn",
-          onclick: () => {
-            statusFilter.value = "flagged";
-            void show("memories");
-          },
-        },
-        "Show flagged notes",
+    );
+    const rules = review.rules
+      .filter((rule) => rule.flagged && !ids.has(rule.id))
+      .map((rule) =>
+        reviewItem(
+          [icon("flag"), "A rule with a safety flag"],
+          [h("span", null, "Saved by ", who(rule.writer)), h("bdi", null, rule.project)],
+          rule.text,
+          [
+            actionButton("Mark as fine", () => askAction("fine", { id: rule.id }), "check"),
+            actionButton("Edit", () => askAction("edit", { id: rule.id }), "pencil"),
+            actionButton("Delete", () => askAction("delete", { id: rule.id }), "trash"),
+          ],
+        ),
+      );
+    return reviewSection(
+      "flagged-title",
+      "Flagged notes",
+      "Saved and visible to your apps, with a warning.",
+      [...notes, ...rules],
+    );
+  }
+
+  function suggestedSection() {
+    return reviewSection(
+      "suggested-title",
+      "Suggested rules",
+      "An app proposed these. They apply only once you make them rules.",
+      review.rules
+        .filter((rule) => !rule.confirmed && rule.writer !== "user")
+        .map((rule) =>
+          reviewItem(
+            rule.project === "global" ? "For every project" : ["For", h("bdi", null, rule.project)],
+            [h("span", null, "Suggested by ", who(rule.writer))],
+            rule.text,
+            [
+              actionButton("Make it a rule", () => askAction("confirm", { id: rule.id }), "check", true),
+              actionButton("Dismiss", () => askAction("delete", { id: rule.id }), "x"),
+            ],
+          ),
+        ),
+    );
+  }
+
+  /** Words in one note that the other does not have, marked so the difference shows. */
+  function markDiff(parts, otherParts) {
+    const words = (ps) =>
+      new Set(
+        ps
+          .filter((p) => !p.hidden)
+          .flatMap((p) => p.text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []),
+      );
+    const other = words(otherParts);
+    return parts.flatMap((part) =>
+      part.hidden
+        ? segments([part])
+        : part.text
+            .split(/([\p{L}\p{N}']+)/u)
+            .map((piece) =>
+              /^[\p{L}\p{N}']+$/u.test(piece) && !other.has(piece.toLowerCase())
+                ? h("mark", null, piece)
+                : piece,
+            ),
+    );
+  }
+
+  function duplicatesSection() {
+    return reviewSection(
+      "dupes-title",
+      "Duplicates",
+      "Words only one of the two notes has are marked.",
+      review.pairs.map(({ project, a, b }) => {
+        const [older, newer] = a.created <= b.created ? [a, b] : [b, a];
+        return h(
+          "li",
+          { class: "review-item" },
+          h("p", { class: "review-item-title" }, "Two notes say almost the same thing in", h("bdi", null, project)),
+          [newer, older].map((note, i) =>
+            h(
+              "div",
+              { class: "review-pair" },
+              h("div", { class: "row-meta" }, who(note.writer), h("span", null, when(note.created)), i === 0 ? h("span", null, "Newer") : null),
+              h("div", { class: "body review-text" }, markDiff(note.body, (i === 0 ? older : newer).body)),
+            ),
+          ),
+          h(
+            "div",
+            { class: "row-actions" },
+            actionButton("Keep the newer one", () => askAction("delete", { id: older.id }), "check", true),
+            actionButton("Merge", () => askAction("merge", { id: newer.id, otherId: older.id })),
+            actionButton("Keep both", async () => {
+              await call("/api/keep-both", {
+                id: a.id,
+                bodySha256: a.bodySha256,
+                otherId: b.id,
+                otherSha256: b.bodySha256,
+              });
+              say("Kept both notes.", "done");
+              await loadReview(false);
+            }),
+          ),
+        );
+      }),
+    );
+  }
+
+  function looksSection() {
+    return reviewSection(
+      "looks-title",
+      "Worth a look",
+      "Nothing here needs you, and none of it counts in the badge.",
+      review.looks.map((look) =>
+        reviewItem(look.title, null, look.text, [
+          actionButton("Open", async () => {
+            if (look.id) {
+              await show("memories");
+              await openMemory({ id: look.id });
+            } else await show("projects");
+          }),
+        ]),
       ),
     );
   }
@@ -1370,41 +1583,24 @@
     return box;
   }
 
-  /** A quiet count of what the store holds, so an empty queue still says something. */
-  function storeSummary() {
-    const o = lastOverview;
-    if (!o || o.active === null) return null;
-    const stat = (n, label) =>
-      h("div", null, h("dt", null, label), h("dd", null, n.toLocaleString()));
-    return h(
-      "section",
-      { class: "summary", "aria-label": "Your store" },
-      h("h2", null, "Your store"),
-      h(
-        "dl",
-        null,
-        stat(o.active + o.flagged, "memories"),
-        stat(o.flagged, "flagged"),
-        stat(o.held, "held"),
-      ),
-    );
-  }
+
 
   function drawReview() {
+    const held = review.items.length > 0;
+    const sections = [
+      newAppsSection(),
+      flaggedSection(),
+      suggestedSection(),
+      duplicatesSection(),
+      looksSection(),
+    ].filter(Boolean);
+    const waiting = sections.some(
+      (section) => section.getAttribute("aria-labelledby") !== "looks-title",
+    );
     const listPane = [
-      h(
-        "h1",
-        { class: "pane-title" },
-        "Review",
-        review.total > 0
-          ? h(
-              "span",
-              { class: "pane-count" },
-              count(review.total, "held", "held"),
-            )
-          : null,
-      ),
-      review.items.length > 0
+      h("h1", { class: "pane-title" }, "Review"),
+      // Held notes are from before D-84; they show only while old ones remain.
+      held
         ? list(
             "Held notes",
             review.items,
@@ -1418,16 +1614,14 @@
             (item) => showInPane(review, item, "/api/held/get", heldDetailView),
           )
         : null,
-      review.next !== null ? moreButton(() => loadReview(true)) : null,
-      review.items.length > 0
-        ? keyHints(
-            [["j", "k"], "Move"],
-            [["a"], "Approve…"],
-            [["r"], "Reject…"],
-          )
+      held && review.next !== null ? moreButton(() => loadReview(true)) : null,
+      held
+        ? keyHints([["j", "k"], "Move"], [["a"], "Approve…"], [["r"], "Reject…"])
         : null,
-      newAppsSection(),
-      flaggedSection(),
+      !held && !waiting
+        ? emptyState("All caught up", "Nothing needs you right now.")
+        : null,
+      ...sections,
       maintenance(
         review.left === null
           ? scanButton()
@@ -1437,33 +1631,18 @@
                 "section",
                 { class: "left", "aria-labelledby": "left-title" },
                 h("h2", { id: "left-title" }, "Left in place"),
-                h(
-                  "p",
-                  { class: "muted" },
-                  "Not loaded, so no tool can recall them.",
-                ),
+                h("p", { class: "muted" }, "Not loaded, so no app can recall them."),
                 h("ul", { class: "left-list" }, review.left.map(leftItem)),
               ),
       ),
-      storeSummary(),
     ];
-    const detailPane =
-      review.items.length === 0
-        ? waitingApps(review.tools).length > 0
-          ? emptyState(
-              "No held notes",
-              "A new app is waiting for you to allow it.",
-            )
-          : (lastOverview?.flagged ?? 0) > 0
-            ? emptyState(
-                "No held notes",
-                `${count(lastOverview.flagged, "flagged note is", "flagged notes are")} saved and visible to your tools. Check them from the list.`,
-              )
-            : emptyState("Nothing to review", "No flagged or held notes.")
-        : review.detail
-          ? heldDetailView(review.detail)
-          : emptyState("Pick a note");
-    fill(main, notice, split(listPane, detailPane));
+    if (held)
+      fill(
+        main,
+        notice,
+        split(listPane, review.detail ? heldDetailView(review.detail) : emptyState("Pick a note")),
+      );
+    else fill(main, notice, h("div", { class: "review-page" }, listPane));
   }
 
   // ---------- Memories ----------

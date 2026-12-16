@@ -14,6 +14,7 @@ import {
 } from "../permissions/index.js";
 import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
 import { writeFileAtomic } from "../store/files.js";
+import { recordKeptPair } from "../store/kept-pairs.js";
 import { withWriteLock } from "../store/lock.js";
 import {
   approveHeld,
@@ -34,6 +35,7 @@ import {
   qualityView,
   timelineView,
   toolsInfo,
+  waitingCount,
 } from "./data.js";
 import {
   activity,
@@ -487,6 +489,27 @@ export async function startUiServer(
         required(b, "otherSha256", (s) => HASH.test(s)),
         required(b, "text", (s) => s.length <= 8000),
       ),
+    // Keep both, in Review: remembered by the two texts, so an edit brings the pair back.
+    "/api/keep-both": async (b) => {
+      const id = required(b, "id", isValidId);
+      const otherId = required(b, "otherId", isValidId);
+      const hashes = [
+        required(b, "bodySha256", (v) => HASH.test(v)),
+        required(b, "otherSha256", (v) => HASH.test(v)),
+      ] as const;
+      if (id === otherId) throw new HttpError(400, "INVALID_INPUT");
+      const current = await Promise.all(
+        [id, otherId].map(async (n) => (await memoryDetail(store, n)).bodySha256),
+      );
+      if (current[0] !== hashes[0] || current[1] !== hashes[1])
+        throw new HttpError(409, "CHANGED");
+      await withWriteLock(store, () =>
+        recordKeptPair(store, hashes[0], hashes[1]),
+      );
+      return { kept: true };
+    },
+    // Everything Review lists, for the sidebar badge. /api/overview stays as pinned.
+    "/api/waiting": () => waitingCount(store, options.demo === true),
     "/api/pin": (b) =>
       pinNote(
         store,

@@ -161,6 +161,7 @@ const STORE_ENTRY_NAMES = new Set([
   "review",
   "permissions.yaml",
   "approvals.yaml",
+  "kept-pairs.yaml",
   "links.yaml",
   ".DS_Store",
   "desktop.ini",

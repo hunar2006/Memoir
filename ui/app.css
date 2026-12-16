@@ -1431,3 +1431,51 @@ kbd {
 .list {
   margin: 0;
 }
+
+/* Review: one column of sections; each item leads with what it is. */
+.review-page {
+  max-width: 860px;
+  padding: 24px 0 48px;
+}
+.review-section {
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.review-section h2 {
+  font-size: 18px;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.review-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.review-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.review-item-title {
+  margin: 0;
+  font-weight: 650;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.review-text mark {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.review-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
