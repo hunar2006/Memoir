@@ -448,6 +448,8 @@
     Object.keys(HASH_FOR).find((key) => HASH_FOR[key] === hash) ?? null;
   // Where a note was opened from, for its "Back to …" link.
   let backTo = null;
+  // A project to open when the Projects tab mounts.
+  let pendingProject = null;
   const PAGE_NAMES = {
     review: "Review",
     projects: "Projects",
@@ -584,12 +586,24 @@
     }
     clearNotice();
     try {
-      if (name === "ask") {
+      if (name === "ask" || name === "projects") {
         const root = h("div", { class: "ask" });
         fill(main, notice, root);
+        const initial = pendingProject;
+        pendingProject = null;
+        // Home and Projects share the React cards, so a project looks the same everywhere.
         island = globalThis.MemoirAsk.mount(root, {
           api: call,
           demo: lastOverview.demo === true,
+          ...(name === "projects" ? { screen: "projects" } : {}),
+          ...(initial
+            ? { initial: { name: "ProjectOverview", props: { project: initial } } }
+            : {}),
+          openSettings: () => void show("settings"),
+          openProject: (project) => {
+            pendingProject = project;
+            void show("projects");
+          },
           stream: (body, signal) => call("/api/ask", body, signal),
           action: (kind, args) =>
             void askAction(kind, args).catch((error) =>
@@ -598,7 +612,6 @@
         });
       } else if (name === "review") await loadReview();
       else if (name === "memories") await loadMemories(false);
-      else if (name === "projects") await loadProjects();
       else if (name === "timeline") await loadTimeline(false);
       else if (name === "quality") await loadQuality();
       else if (name === "settings") await loadActivity();
@@ -769,7 +782,7 @@
         try {
           const result = await call("/api/" + route, payload);
           await refreshOverview().catch(() => {});
-          if (view === "ask") island?.refresh();
+          if (view === "ask" || view === "projects") island?.refresh();
           if (view === "review") await loadReview(false);
           if (view === "memories") {
             memories.detail = null;
@@ -1595,7 +1608,10 @@
           actionButton("Open", async () => {
             if (look.id) {
               await openNoteFrom(look.id);
-            } else await show("projects");
+            } else {
+              pendingProject = look.project;
+              await show("projects");
+            }
           }),
         ]),
       ),
@@ -2168,359 +2184,6 @@
         option("list", "List", "memories"),
         option("date", "By date", "timeline"),
       ),
-    );
-  }
-
-  // ---------- Projects ----------
-
-  const projects = {
-    items: [],
-    total: 0,
-    next: null,
-    selectedId: null,
-    context: null,
-  };
-
-  async function loadProjects(more) {
-    const result = await call("/api/projects", {
-      limit: 50,
-      offset: more && projects.next !== null ? projects.next : 0,
-    });
-    if (view !== "projects") return;
-    const page = result.items.map((p) => ({ ...p, id: p.project }));
-    projects.items = more ? [...projects.items, ...page] : page;
-    projects.total = result.total;
-    projects.next = result.nextOffset;
-    if (!projects.items.some((p) => p.id === projects.selectedId))
-      projects.selectedId = projects.items[0]?.id ?? null;
-    drawProjects();
-  }
-
-  function openProject(item) {
-    projects.selectedId = item.id;
-    drawProjects();
-    focusDetail();
-  }
-
-  function projectRow(p) {
-    return [
-      h("span", { class: "row-line" }, h("bdi", null, p.project)),
-      h(
-        "span",
-        { class: "row-meta" },
-        count(p.active + p.flagged, "note", "notes"),
-        p.lastWrite ? h("span", { class: "when" }, when(p.lastWrite)) : null,
-        p.brief ? h("span", null, "Has a brief") : null,
-        p.briefFlagged || p.instructions.some((r) => r.flagged)
-          ? status("flag", "Flagged rules")
-          : null,
-      ),
-    ];
-  }
-
-  async function copyContext(project, which, button) {
-    try {
-      const text = await call("/api/projects/context", { project });
-      await navigator.clipboard.writeText(text[which]);
-      say(
-        which === "short"
-          ? "Copied the short version. It fits ChatGPT's custom instructions."
-          : "Copied. Paste it into ChatGPT, claude.ai or a project's instructions.",
-        "done",
-      );
-    } catch (error) {
-      if (!closed) say(errorText(error), "error");
-    }
-    button.focus?.();
-  }
-
-  function projectDetail(p) {
-    const text = h("textarea", {
-      class: "input",
-      rows: "3",
-      "aria-label": `New note for ${p.project}`,
-      placeholder: "Something every tool should know about this project",
-    });
-    const copy = h(
-      "button",
-      {
-        type: "button",
-        class: "btn",
-        onclick: () => void copyContext(p.project, "full", copy),
-      },
-      icon("copy"),
-      "Copy context",
-    );
-    const copyShort = h(
-      "button",
-      {
-        type: "button",
-        class: "btn",
-        onclick: () => void copyContext(p.project, "short", copyShort),
-      },
-      "Copy short version",
-    );
-    return h(
-      "article",
-      { class: "detail", "aria-labelledby": "detail-title" },
-      h(
-        "header",
-        { class: "detail-head" },
-        h(
-          "div",
-          { class: "head-row" },
-          h(
-            "h2",
-            { class: "detail-title", id: "detail-title", tabindex: "-1" },
-            h("bdi", null, p.project),
-          ),
-          h("div", { class: "actions" }, copy, copyShort),
-        ),
-      ),
-      h(
-        "aside",
-        { class: "side" },
-        h(
-          "dl",
-          null,
-          h(
-            "div",
-            null,
-            h("dt", null, "Active"),
-            h("dd", null, String(p.active)),
-          ),
-          h(
-            "div",
-            null,
-            h("dt", null, "Flagged"),
-            h("dd", null, String(p.flagged)),
-          ),
-          h(
-            "div",
-            null,
-            h("dt", null, "Writers"),
-            h("dd", null, p.writers.length ? p.writers.map(who) : "None yet"),
-          ),
-          p.lastWrite
-            ? h(
-                "div",
-                null,
-                h("dt", null, "Last write"),
-                h("dd", null, when(p.lastWrite)),
-              )
-            : null,
-        ),
-      ),
-      h(
-        "section",
-        { class: "body-section" },
-        h(
-          "h3",
-          null,
-          "Brief ",
-          p.briefFlagged ? status("flag", "Flagged") : null,
-        ),
-        p.brief
-          ? h("pre", { class: "body" }, p.brief)
-          : h(
-              "p",
-              { class: "caption" },
-              "No brief yet. Pin a note from Memories, or run memoir brief.",
-            ),
-      ),
-      instructionsSection(p),
-      h(
-        "section",
-        { class: "body-section" },
-        h("h3", null, "Add a note"),
-        text,
-        h(
-          "div",
-          { class: "tools-actions" },
-          h(
-            "button",
-            {
-              type: "button",
-              class: "btn",
-              onclick: () =>
-                void saveNote("add", { project: p.project, text: text.value }),
-            },
-            icon("plus"),
-            "Add note",
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              class: "btn",
-              onclick: () => {
-                fillSelect(
-                  projectFilter,
-                  "All projects",
-                  projects.items.map((x) => x.project),
-                );
-                projectFilter.value = p.project;
-                void show("memories");
-              },
-            },
-            "Show its notes",
-          ),
-        ),
-      ),
-    );
-  }
-
-  // D-83: rules agents are told to follow, written only by you; kept apart from memories.
-  function instructionsSection(p) {
-    const text = h("textarea", {
-      class: "input",
-      rows: "2",
-      "aria-label": `New instruction for ${p.project}`,
-      placeholder:
-        p.project === "global"
-          ? "A rule for every project, such as: no hyphens in drafts"
-          : "A rule for this project, such as: use pnpm, not npm",
-    });
-    return h(
-      "section",
-      { class: "body-section" },
-      h("h3", null, "Instructions"),
-      p.instructions.length
-        ? h(
-            "ul",
-            { class: "rules" },
-            p.instructions.map((rule) =>
-              h(
-                "li",
-                { class: rule.flagged ? "is-flagged" : null },
-                h("span", null, rule.text),
-                h(
-                  "span",
-                  { class: "row-meta" },
-                  h("span", null, "Saved by ", who(rule.writer)),
-                  rule.confirmed ? null : h("span", null, "not a rule yet"),
-                  rule.flagged ? status("flag", "Flagged") : null,
-                  !rule.confirmed && rule.writer !== "user"
-                    ? h(
-                        "button",
-                        {
-                          type: "button",
-                          class: "btn",
-                          onclick: async () => {
-                            try {
-                              await call("/api/confirm-instruction", {
-                                id: rule.id,
-                                bodySha256: rule.bodySha256,
-                              });
-                              say("Instruction is now a rule.", "done");
-                              await loadProjects();
-                            } catch (error) {
-                              if (!closed) say(errorText(error), "error");
-                            }
-                          },
-                        },
-                        "Make it a rule",
-                      )
-                    : null,
-                  rule.flagged
-                    ? h(
-                        "button",
-                        {
-                          type: "button",
-                          class: "btn",
-                          onclick: async () => {
-                            await openNoteFrom(rule.id);
-                          },
-                        },
-                        "Check why",
-                      )
-                    : null,
-                ),
-              ),
-            ),
-          )
-        : h(
-            "p",
-            { class: "caption" },
-            p.project === "global"
-              ? "No instructions for every project yet."
-              : "No instructions yet. Global instructions apply here too.",
-          ),
-      text,
-      h(
-        "div",
-        { class: "tools-actions" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "btn",
-            onclick: () =>
-              void saveNote("instruct", {
-                project: p.project,
-                text: text.value,
-              }),
-          },
-          icon("plus"),
-          "Add instruction",
-        ),
-        p.instructions.length
-          ? h(
-              "button",
-              {
-                type: "button",
-                class: "btn",
-                onclick: () => {
-                  fillSelect(
-                    projectFilter,
-                    "All projects",
-                    projects.items.map((x) => x.project),
-                  );
-                  projectFilter.value = p.project;
-                  fillSelect(tagFilter, "All tags", ["instruction"]);
-                  tagFilter.value = "instruction";
-                  void show("memories");
-                },
-              },
-              "Edit or remove",
-            )
-          : null,
-      ),
-    );
-  }
-
-  function drawProjects() {
-    const selected = projects.items.find((p) => p.id === projects.selectedId);
-    fill(
-      main,
-      notice,
-      h("h1", { class: "pane-title page-title" }, "Projects"),
-      projects.items.length === 0
-        ? emptyState(
-            "No projects yet",
-            "Projects appear when a tool saves its first note.",
-          )
-        : split(
-            [
-              h(
-                "p",
-                { class: "muted list-count" },
-                count(projects.total, "project", "projects"),
-              ),
-              list(
-                "Projects",
-                projects.items,
-                projects.selectedId,
-                projectRow,
-                openProject,
-              ),
-              projects.next !== null
-                ? moreButton(() => loadProjects(true))
-                : null,
-              keyHints([["j", "k"], "Move"]),
-            ],
-            selected ? projectDetail(selected) : emptyState("Pick a project"),
-          ),
     );
   }
 

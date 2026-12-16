@@ -191,10 +191,17 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
       <header className="ask-head">
         <div className="ask-head-main">
           <h2 className="ask-detail-title">
-            <bdi>{project}</bdi>
+            <bdi>
+              {project === "global" ? "Rules for every project" : project}
+            </bdi>
           </h2>
-          {row?.briefFlagged || flaggedCount > 0 ? (
-            <StatusBadge kind="flag" label="Flagged" />
+          {flaggedCount > 0 ? (
+            <StatusBadge
+              kind="flag"
+              label={formatCount(flaggedCount, "flagged note", "flagged notes")}
+            />
+          ) : row?.briefFlagged ? (
+            <StatusBadge kind="flag" label="Flagged brief" />
           ) : null}
           {loading ? (
             <span className="ask-refreshing" role="status">
@@ -219,7 +226,7 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
             onClick={() => void handleCopyContext("short")}
           >
             <Icon name={copiedKey === "short" ? "check" : "copy"} size="sm" />
-            <span>{copiedKey === "short" ? "Copied" : "Copy short"}</span>
+            <span>{copiedKey === "short" ? "Copied" : "Copy for ChatGPT"}</span>
           </button>
         </div>
       </header>
@@ -346,21 +353,31 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
 
       <section className="ask-section" aria-label="Instructions">
         <div className="ask-section-head">
-          <h3 className="ask-section-title">Instructions</h3>
-          <button
-            type="button"
-            className="ask-btn ask-btn-sm"
-            onClick={() => open("InstructionList", { project })}
-          >
-            <span>All instructions</span>
-          </button>
+          <h3 className="ask-section-title">Rules</h3>
+          <div className="ask-actions">
+            <button
+              type="button"
+              className="ask-btn ask-btn-sm"
+              onClick={() => action("instruct", { project })}
+            >
+              <Icon name="plus" size="sm" />
+              <span>Add rule</span>
+            </button>
+            <button
+              type="button"
+              className="ask-btn ask-btn-sm"
+              onClick={() => open("InstructionList", { project })}
+            >
+              <span>All rules</span>
+            </button>
+          </div>
         </div>
 
         {rules.length === 0 && suggestions.length === 0 ? (
           <p className="ask-caption">
             {project === "global"
               ? "No rules for every project yet."
-              : "No instructions yet. Global rules apply here too."}
+              : "No rules yet. Rules for every project apply here too."}
           </p>
         ) : (
           <div className="ask-stack-sm">
@@ -378,6 +395,22 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
                       {r.flagged ? (
                         <StatusBadge kind="flag" label="Flagged" />
                       ) : null}
+                      <button
+                        type="button"
+                        className="ask-btn ask-btn-sm"
+                        onClick={() => action("edit", { id: r.id })}
+                      >
+                        <Icon name="pencil" size="sm" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ask-btn ask-btn-sm"
+                        onClick={() => action("delete", { id: r.id })}
+                      >
+                        <Icon name="trash" size="sm" />
+                        <span>Delete</span>
+                      </button>
                     </span>
                   </li>
                 ))}
@@ -389,10 +422,10 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
                 <p className="ask-caption">
                   {formatCount(
                     suggestions.length,
-                    "tool suggestion",
-                    "tool suggestions",
-                  )}{" "}
-                  waiting for confirmation.
+                    "suggested rule",
+                    "suggested rules",
+                  )}
+                  , from your apps.
                 </p>
                 <ul className="ask-rule-list">
                   {suggestions.slice(0, 2).map((s) => (
@@ -404,7 +437,6 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
                       </span>
                       <span className="ask-row-meta">
                         <WriterBadge writer={s.writer} />
-                        <span>Not a rule yet</span>
                         <button
                           type="button"
                           className="ask-btn ask-btn-sm"
@@ -412,6 +444,14 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
                         >
                           <Icon name="check" size="sm" />
                           <span>Make it a rule</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="ask-btn ask-btn-sm"
+                          onClick={() => action("delete", { id: s.id })}
+                        >
+                          <Icon name="x" size="sm" />
+                          <span>Dismiss</span>
                         </button>
                       </span>
                     </li>
@@ -423,16 +463,26 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
         )}
       </section>
 
-      <section className="ask-section" aria-label="Recent memories">
+      <section className="ask-section" aria-label="Recent notes">
         <div className="ask-section-head">
-          <h3 className="ask-section-title">Recent memories</h3>
-          <button
-            type="button"
-            className="ask-btn ask-btn-sm"
-            onClick={() => open("MemoryList", { project })}
-          >
-            <span>All memories</span>
-          </button>
+          <h3 className="ask-section-title">Recent notes</h3>
+          <div className="ask-actions">
+            <button
+              type="button"
+              className="ask-btn ask-btn-sm"
+              onClick={() => action("add", { project })}
+            >
+              <Icon name="plus" size="sm" />
+              <span>Add note</span>
+            </button>
+            <button
+              type="button"
+              className="ask-btn ask-btn-sm"
+              onClick={() => open("MemoryList", { project })}
+            >
+              <span>All notes</span>
+            </button>
+          </div>
         </div>
 
         {data.indexState !== "ready" ? (
