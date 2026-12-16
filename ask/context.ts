@@ -23,6 +23,10 @@ export interface Bridge {
   action: (kind: Action, args: Target) => void;
   stream: (body: Props, signal: AbortSignal) => Promise<Response>;
   demo: boolean;
+  /** "settings" draws only the answer model settings, for the Settings page. */
+  screen?: "settings";
+  /** Opens the Settings page; without it, settings open inside Ask. */
+  openSettings?: () => void;
 }
 export interface AskContext extends Bridge {
   open: (name: string, props: Props) => void;

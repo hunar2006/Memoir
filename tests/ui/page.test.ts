@@ -364,11 +364,11 @@ describe("memoir ui page: decisions", () => {
     const page = openPage();
     await until(() => byClass(page, "facts")?.textContent);
     all(page)
-      .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
+      .find((e) => hasClass(e, "tab") && e.textContent === "Settings")!
       .click();
-    // Review no longer scans every note on open; the user asks for the scan.
+    // Settings does not scan every note on open; the user asks for the scan.
     (await until(() => button(page, "Scan for skipped files"))).click();
-    await until(() => pageText(page).includes("Left in place"));
+    await until(() => pageText(page).includes("Not loaded, so no app"));
     expect(pageText(page)).toContain(`${id}.md`);
     expect(pageText(page)).toContain("Secret found");
     expect(pageText(page)).toContain("(github)");
@@ -398,7 +398,7 @@ describe("memoir ui page: Memories and Tools", () => {
     const page = openPage();
     await until(() => byClass(page, "facts")?.textContent);
     all(page)
-      .find((e) => hasClass(e, "tab") && e.textContent === "Tools")!
+      .find((e) => hasClass(e, "tab") && e.textContent === "Apps")!
       .click();
     await until(() =>
       pageText(page).includes("Show permissions file location"),
@@ -427,8 +427,13 @@ describe("memoir ui page: Memories and Tools", () => {
     await rebuildIndex(store, { logger: () => {} });
     const page = openPage();
     await until(() => byClass(page, "facts")?.textContent);
-    button(page, "Review")!.click();
-    await until(() => pageText(page).includes("Flagged notes"));
+    all(page)
+      .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
+      .click();
+    // Duplicates draw last, after every Review request has answered.
+    await until(() => pageText(page).includes("Duplicates"));
+    expect(pageText(page)).toContain("Flagged notes");
+    expect(pageText(page)).toContain("Suggested rules");
     expect(pageText(page)).toContain(hostile);
     expect(
       all(page).every(
@@ -455,7 +460,8 @@ describe("memoir ui page: Memories and Tools", () => {
     await rebuildIndex(store, { logger: () => {} });
     const page = openPage();
     await until(() => byClass(page, "facts")?.textContent);
-    button(page, "Timeline")!.click();
+    button(page, "Notes")!.click();
+    (await until(() => button(page, "By date"))).click();
     // Timeline groups by the local calendar day, like every other view.
     const day = new Date("2026-12-03T10:00:00Z").toLocaleDateString(undefined, {
       dateStyle: "medium",
@@ -472,13 +478,16 @@ describe("memoir ui page: Memories and Tools", () => {
           /^\/apps\/[a-z-]+\.png$/u.test(e.getAttribute("src") ?? ""),
       ),
     ).toBe(true);
-    button(page, "Quality")!.click();
+    all(page)
+      .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
+      .click();
+    (await until(() => button(page, "All quality suggestions"))).click();
     await until(() => pageText(page).includes("Suggestions only"));
     expect(pageText(page)).toContain("No quality issues found");
     expect(pageText(page)).not.toMatch(/null|undefined/u);
   });
 
-  it("opens a Timeline entry's full note in Memories", async () => {
+  it("opens a By date row in place, under the Notes tab", async () => {
     const id = generateId();
     await writeMemoryFile(store, {
       id,
@@ -487,18 +496,22 @@ describe("memoir ui page: Memories and Tools", () => {
       writer: "cursor",
       created: "2026-12-03T10:00:00Z",
       status: "active",
-      body: "Decision: the greenhouse vents open at 24 degrees.",
+      body: "Decision: the greenhouse vents open at 24 degrees.\nSecond line.",
     });
     await rebuildIndex(store, { logger: () => {} });
     const page = openPage();
     await until(() => byClass(page, "facts")?.textContent);
-    button(page, "Timeline")!.click();
-    (await until(() => button(page, "Open note"))).click();
-    // The Memories detail pane names the note's id.
-    await until(() => pageText(page).includes(id));
+    button(page, "Notes")!.click();
+    (await until(() => button(page, "By date"))).click();
+    const row = await until(() => byClass(page, "tl-open"));
+    const body = byClass(page, "tl-body")!;
+    expect(body.hidden).toBe(true);
+    row.click();
+    expect(body.hidden).toBe(false);
+    expect(body.textContent).toContain("Second line.");
     expect(
       all(page)
-        .find((e) => hasClass(e, "tab") && e.textContent === "Memories")
+        .find((e) => hasClass(e, "tab") && e.textContent === "Notes")
         ?.getAttribute("aria-current"),
     ).toBe("page");
   });
@@ -562,7 +575,7 @@ describe("memoir ui page: Memories and Tools", () => {
     );
     const page = openPage();
     await until(() => byClass(page, "facts")?.textContent);
-    button(page, "Tools")!.click();
+    button(page, "Apps")!.click();
     await until(() => pageText(page).includes("does not parse"));
     expect(pageText(page)).toMatch(/line \d+/u);
     expect(pageText(page)).toContain("Set up");

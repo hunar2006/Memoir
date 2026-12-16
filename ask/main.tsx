@@ -68,6 +68,8 @@ function Chips({ items, run }: { items: string[]; run: (q: string) => void }) {
 function App({ bridge, version }: { bridge: Bridge; version: number }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [config, setConfig] = useState(false);
+  const openSettings = () =>
+    bridge.openSettings ? bridge.openSettings() : setConfig(true);
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [visit, setVisit] = useState<Visit | null>(null);
   const [question, setQuestion] = useState("");
@@ -313,7 +315,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
         void bridge
           .api<Settings>("/api/ask/settings")
           .then(setSettings)
-          .catch(() => setConfig(true));
+          .catch(() => openSettings());
       } else setStatus(settings.provider === "ollama" ? "offline" : "error");
     }
   }
@@ -340,6 +342,18 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
         choices[2],
       ]
     : choices;
+  if (bridge.screen === "settings")
+    return (
+      <Context.Provider
+        value={{ ...bridge, api, version, open, follow: ask, renderCard }}
+      >
+        <SettingsPanel
+          key={settings ? "loaded" : "empty"}
+          current={settings}
+          save={setSettings}
+        />
+      </Context.Provider>
+    );
   return (
     <Context.Provider
       value={{ ...bridge, api, version, open, follow: ask, renderCard }}
@@ -393,28 +407,6 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
               </button>
             )}
             {bridge.demo && <span className="ask-demo">Fictional demo</span>}
-            <button
-              type="button"
-              className="ask-settings-button"
-              aria-expanded={config}
-              disabled={loading}
-              onClick={() => setConfig((v) => !v)}
-            >
-              <svg
-                width="17"
-                height="17"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                aria-hidden="true"
-              >
-                <path d="M3 7h5m4 0h9M3 17h10m4 0h4" />
-                <circle cx="10" cy="7" r="2.5" />
-                <circle cx="15" cy="17" r="2.5" />
-              </svg>
-              Settings
-            </button>
           </div>
           {config && (
             <SettingsPanel
@@ -575,7 +567,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                       : "Check your settings before asking again."}
                   </p>
                 </div>
-                <button className="btn" onClick={() => setConfig(true)}>
+                <button className="btn" onClick={openSettings}>
                   Open settings
                 </button>
               </div>
@@ -596,7 +588,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                 model={settings?.model}
                 retry={() => void ask(question)}
                 settings={() => {
-                  setConfig(true);
+                  openSettings();
                   area.current?.scrollTo(0, 0);
                 }}
               />

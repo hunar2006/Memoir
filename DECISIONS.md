@@ -123,6 +123,7 @@ Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#1
 | D-116 | 2026-12-15 | The unwired performance modules from D-102 (daemon, fast stdio, git journal, OS lock) leave `main`; they live on the `archive/daemon-wiring` branch until the wiring work starts. Nothing called them, every install shipped them, and each audit had to review them. |
 | D-117 | 2026-12-16 | Review lists everything that needs you: new apps, flagged notes and flagged rules, suggested rules, duplicate pairs, and held notes while old ones remain. The sidebar badge counts them all through `/api/waiting`; "Worth a look" findings are shown but not counted. Extends D-84 and D-115. |
 | D-118 | 2026-12-16 | "Keep both" on a duplicate pair is saved in `<store>/kept-pairs.yaml`, keyed by the hashes of both note texts, so an edit brings the pair back. Tools never read the file, like `approvals.yaml`. Chosen over `.index/` because the index can be deleted at any time. |
+| D-119 | 2026-12-16 | The page has five tabs (Home, Review, Notes, Projects, Apps) plus Settings at the bottom of the sidebar. Timeline is Notes by date, Quality opens from Review, and Activity, the skipped files scan and the answer model live in Settings. Nothing was removed, only moved. Amends D-68, D-80 and D-108. |
 
 ## Open
 

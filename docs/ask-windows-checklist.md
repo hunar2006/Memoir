@@ -11,7 +11,7 @@ node dist/cli/main.js --version
 node dist/cli/main.js ui --demo
 ```
 
-Expect `0.4.0`, a one time loopback link and **Fictional demo** in the Ask tab. The other seven tabs should still be available. Look for Lantern, Orchard and Paperboat, a project digest and a flagged item.
+Expect `0.4.0`, a one time loopback link and **Fictional demo** on Home. Review, Notes, Projects, Apps and Settings should still be available. Look for Lantern, Orchard and Paperboat, a project digest and a flagged item.
 
 ## Second minute
 

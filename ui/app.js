@@ -128,6 +128,20 @@
       ],
       ["path", { d: "M9 8V2" }],
     ],
+    house: [
+      ["path", { d: "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" }],
+      [
+        "path",
+        {
+          d: "M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+        },
+      ],
+    ],
+    sliders: [
+      ["path", { d: "M3 7h5m4 0h9M3 17h10m4 0h4" }],
+      ["circle", { cx: "10", cy: "7", r: "2.5" }],
+      ["circle", { cx: "15", cy: "17", r: "2.5" }],
+    ],
     inbox: [
       ["polyline", { points: "22 12 16 12 14 15 10 15 8 12 2 12" }],
       [
@@ -395,58 +409,30 @@
   });
   const notice = h("div", { class: "notice", hidden: true });
   const badge = h("span", { class: "badge", hidden: true });
+  const tab = (name, iconName, label, ...extra) =>
+    h(
+      "button",
+      { type: "button", class: "tab", onclick: () => show(name) },
+      icon(iconName),
+      label,
+      ...extra,
+    );
+  // Five tabs (D-119); Settings sits apart at the bottom of the sidebar.
   const tabs = {
-    ask: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("ask") },
-      icon("search"),
-      "Ask",
-    ),
-    review: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("review") },
-      icon("inbox"),
-      "Review",
-      badge,
-    ),
-    memories: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("memories") },
-      icon("library"),
-      "Memories",
-    ),
-    projects: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("projects") },
-      icon("folder"),
-      "Projects",
-    ),
-    timeline: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("timeline") },
-      icon("git"),
-      "Timeline",
-    ),
-    quality: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("quality") },
-      icon("eye"),
-      "Quality",
-    ),
-    activity: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("activity") },
-      icon("history"),
-      "Activity",
-    ),
-    tools: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("tools") },
-      icon("plug"),
-      "Tools",
-    ),
+    ask: tab("ask", "house", "Home"),
+    review: tab("review", "inbox", "Review", badge),
+    memories: tab("memories", "library", "Notes"),
+    projects: tab("projects", "folder", "Projects"),
+    tools: tab("tools", "plug", "Apps"),
   };
-  const facts = h("dl", { class: "facts" });
+  const settingsTab = tab("settings", "sliders", "Settings");
+  // Pages without a tab of their own light up the tab they belong to.
+  const TAB_FOR = {
+    timeline: "memories",
+    quality: "review",
+    settings: "settings",
+  };
+  const facts = h("p", { class: "facts" });
   const main = h("main", { class: "main", tabindex: "-1" });
   const dialog = buildDialog();
   let view = null;
@@ -482,7 +468,7 @@
     island?.unmount();
     island = null;
     dialog.close();
-    for (const tab of Object.values(tabs)) tab.disabled = true;
+    for (const tab of [...Object.values(tabs), settingsTab]) tab.disabled = true;
     fill(
       main,
       h(
@@ -515,26 +501,27 @@
 
   let lastOverview = null;
 
-  function fact(name, label, value, shown) {
-    return h(
-      "div",
-      { title: `${label}: ${value}` },
-      h("dt", null, icon(name), h("span", { class: "visually-hidden" }, label)),
-      h("dd", null, shown ?? h("span", { class: "visually-hidden" }, value)),
-    );
-  }
-
   async function refreshOverview() {
     const o = await call("/api/overview");
     lastOverview = o;
     const [indexKind, indexWord] = INDEX_WORDS[o.index] ?? ["warn", o.index];
     const [gitKind, gitWord] = GIT_WORDS[o.git] ?? ["warn", o.git];
+    // One line: where notes live, or the one problem worth knowing about.
+    const problem =
+      indexKind !== "on"
+        ? `Search index: ${indexWord.toLowerCase()}`
+        : gitKind !== "on"
+          ? `History: git ${gitWord.toLowerCase()}`
+          : null;
+    facts.title = o.demo ? "Temporary demo store" : o.store;
     fill(
       facts,
-      // Icons only; each fact's full wording is its tooltip and screen reader text.
-      fact("folder", "Store", o.demo ? "Temporary demo" : o.store, null),
-      fact("database", "Index", indexWord, quietStatus(indexKind, indexWord)),
-      fact("git", "Git", gitWord, quietStatus(gitKind, gitWord)),
+      icon(problem ? "flag" : "folder"),
+      h(
+        "span",
+        null,
+        problem ?? (o.demo ? "Fictional demo store" : "Saved on this computer"),
+      ),
     );
     void refreshWaiting();
     return o;
@@ -545,8 +532,9 @@
     island?.unmount();
     island = null;
     view = name;
-    for (const [key, tab] of Object.entries(tabs)) {
-      if (key === name) tab.setAttribute("aria-current", "page");
+    const current = TAB_FOR[name] ?? name;
+    for (const [key, tab] of [...Object.entries(tabs), ["settings", settingsTab]]) {
+      if (key === current) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
     clearNotice();
@@ -568,7 +556,7 @@
       else if (name === "projects") await loadProjects();
       else if (name === "timeline") await loadTimeline(false);
       else if (name === "quality") await loadQuality();
-      else if (name === "activity") await loadActivity();
+      else if (name === "settings") await loadActivity();
       else await loadTools();
     } catch (error) {
       if (!closed) say(errorText(error), "error");
@@ -1158,7 +1146,7 @@
     } catch (error) {
       if (!closed) say(errorText(error), "error");
     }
-    if (view === "review") drawReview();
+    if (view === "settings") await loadActivity(false);
   }
 
   async function openHeld(item) {
@@ -1556,7 +1544,7 @@
     return reviewSection(
       "looks-title",
       "Worth a look",
-      "Nothing here needs you, and none of it counts in the badge.",
+      "Nothing here needs you. All suggestions are under Quality.",
       review.looks.map((look) =>
         reviewItem(look.title, null, look.text, [
           actionButton("Open", async () => {
@@ -1570,18 +1558,7 @@
     );
   }
 
-  /** Housekeeping that rarely matters; open on its own when it found something. */
-  function maintenance(content) {
-    const box = h(
-      "details",
-      { class: "maintenance" },
-      h("summary", null, "Maintenance"),
-      content,
-    );
-    // Set directly: h() treats any prop starting with "on" as an event listener.
-    box.open = review.left !== null;
-    return box;
-  }
+
 
 
 
@@ -1622,18 +1599,14 @@
         ? emptyState("All caught up", "Nothing needs you right now.")
         : null,
       ...sections,
-      maintenance(
-        review.left === null
-          ? scanButton()
-          : review.left.length === 0
-            ? h("p", { class: "muted" }, "No skipped files.")
-            : h(
-                "section",
-                { class: "left", "aria-labelledby": "left-title" },
-                h("h2", { id: "left-title" }, "Left in place"),
-                h("p", { class: "muted" }, "Not loaded, so no app can recall them."),
-                h("ul", { class: "left-list" }, review.left.map(leftItem)),
-              ),
+      h(
+        "p",
+        { class: "muted review-more" },
+        h(
+          "button",
+          { type: "button", class: "btn small", onclick: () => void show("quality") },
+          "All quality suggestions",
+        ),
       ),
     ];
     if (held)
@@ -1773,6 +1746,17 @@
       memories.selectedId = null;
     if (memories.detail && memories.detail.id !== memories.selectedId)
       memories.detail = null;
+    // Wide windows open the newest note, as Projects does; narrow ones keep the list.
+    if (
+      !memories.selectedId &&
+      memories.items.length > 0 &&
+      globalThis.matchMedia?.("(min-width: 720px)").matches
+    ) {
+      memories.selectedId = memories.items[0].id;
+      memories.detail = await call("/api/memories/get", {
+        id: memories.selectedId,
+      }).catch(() => null);
+    }
     if (view === "memories") drawMemories();
   }
 
@@ -2089,16 +2073,42 @@
         ],
         memories.detail
           ? memoryDetailView(memories.detail)
-          : emptyState("Pick a memory"),
+          : emptyState("Pick a note"),
       );
     }
     fill(
       main,
       notice,
-      h("h1", { class: "pane-title page-title" }, "Memories"),
+      notesHead("list"),
       filters,
       activeChips(),
       body,
+    );
+  }
+
+  /** Notes title with the List and By date switch; both views are the same notes. */
+  function notesHead(mode) {
+    const option = (value, label, target) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "seg",
+          "aria-pressed": String(mode === value),
+          onclick: () => mode !== value && void show(target),
+        },
+        label,
+      );
+    return h(
+      "div",
+      { class: "page-head" },
+      h("h1", { class: "pane-title page-title" }, "Notes"),
+      h(
+        "div",
+        { class: "segmented", role: "group", "aria-label": "Show notes" },
+        option("list", "List", "memories"),
+        option("date", "By date", "timeline"),
+      ),
     );
   }
 
@@ -2459,21 +2469,53 @@
   // ---------- Activity ----------
 
   const activityLog = { items: [], next: null };
+  let settingsRoot = null;
+  let settingsIsland = null;
 
   async function loadActivity(more) {
     const result = await call("/api/activity", {
       limit: 60,
       offset: more && activityLog.next !== null ? activityLog.next : 0,
     });
-    if (view !== "activity") return;
+    if (view !== "settings") return;
     activityLog.items = more
       ? [...activityLog.items, ...result.items]
       : result.items;
     activityLog.next = result.nextOffset;
+    settingsRoot ??= h("div", { class: "ask settings-model" });
+    if (!settingsIsland)
+      settingsIsland = globalThis.MemoirAsk?.mount(settingsRoot, {
+        api: call,
+        demo: lastOverview?.demo === true,
+        screen: "settings",
+        stream: (body, signal) => call("/api/ask", body, signal),
+        action: () => {},
+      });
     fill(
       main,
       notice,
-      h("h1", { class: "pane-title page-title" }, "Activity"),
+      h("h1", { class: "pane-title page-title" }, "Settings"),
+      h(
+        "section",
+        { class: "review-section", "aria-labelledby": "model-title" },
+        h("h2", { id: "model-title" }, "Answer model"),
+        h("p", { class: "muted" }, "Home answers questions with this model. Without one, it shows plain search results."),
+        settingsRoot,
+      ),
+      h(
+        "section",
+        { class: "review-section", "aria-labelledby": "skipped-title" },
+        h("h2", { id: "skipped-title" }, "Skipped files"),
+        review.left === null
+          ? scanButton()
+          : review.left.length === 0
+            ? h("p", { class: "muted" }, "No skipped files.")
+            : [
+                h("p", { class: "muted" }, "Not loaded, so no app can recall them."),
+                h("ul", { class: "left-list" }, review.left.map(leftItem)),
+              ],
+      ),
+      h("h2", { class: "settings-history" }, "History"),
       h("p", { class: "muted" }, "From the store's git history."),
       activityLog.items.length === 0
         ? emptyState(
@@ -2556,40 +2598,33 @@
     select.addEventListener("change", () => void show("timeline"));
 
   function timelineEntry(e) {
-    const body = h("pre", { class: "tl-body", hidden: true }, e.content);
-    const toggle = h(
+    const body = h("pre", { class: "body tl-body", hidden: true }, e.content);
+    // The whole row opens the note in place; no separate Show and Open buttons.
+    const row = h(
       "button",
       {
         type: "button",
-        class: "btn small tl-toggle",
+        class: "tl-open",
         "aria-expanded": "false",
         onclick: () => {
           body.hidden = !body.hidden;
-          toggle.setAttribute("aria-expanded", String(!body.hidden));
-          toggle.textContent = body.hidden ? "Show note" : "Hide note";
+          row.setAttribute("aria-expanded", String(!body.hidden));
         },
       },
-      "Show note",
-    );
-    return h(
-      "li",
-      { class: "tl-entry" },
       h(
-        "div",
+        "span",
         { class: "row-meta" },
         h("span", { class: "when" }, localTime(e.created)),
-        h("bdi", { class: "proj" }, `[${e.project}]`),
+        h("bdi", { class: "proj" }, e.project),
         e.git_branch
           ? h("bdi", { class: "chip tl-branch" }, `(${e.git_branch})`)
           : null,
         who(e.writer),
-        h("span", { class: `kind kind-${e.kind}` }, e.kind),
         e.status === "flagged" ? status("flag", "Flagged") : null,
       ),
       h("bdi", { class: "row-line" }, e.summary),
-      h("div", { class: "row-actions" }, toggle, openNoteButton(e.id)),
-      body,
     );
+    return h("li", { class: "tl-entry" }, row, body);
   }
 
   function timelineDays(entries) {
@@ -2632,7 +2667,7 @@
     fill(
       main,
       notice,
-      h("h1", { class: "pane-title page-title" }, "Timeline"),
+      notesHead("date"),
       tlFilters,
       timeline.index !== "ready"
         ? emptyState(
@@ -2950,7 +2985,7 @@
       h(
         "div",
         { class: "page-head" },
-        h("h1", { class: "pane-title page-title" }, "Tools"),
+        h("h1", { class: "pane-title page-title" }, "Apps"),
         connect,
       ),
       connectOut,
@@ -3015,7 +3050,7 @@
         { class: "topbar" },
         h("span", { class: "brand" }, "Memoir"),
         h("nav", { class: "tabs", "aria-label": "Views" }, Object.values(tabs)),
-        facts,
+        h("div", { class: "sidebar-foot" }, settingsTab, facts),
       ),
       main,
       live,

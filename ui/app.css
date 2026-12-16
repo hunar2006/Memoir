@@ -1479,3 +1479,73 @@ kbd {
   flex-direction: column;
   gap: 6px;
 }
+
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+.seg {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.seg[aria-pressed="true"] {
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 650;
+}
+.sidebar-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.facts {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.settings-history {
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+}
+.review-more {
+  margin-top: 32px;
+}
+.tl-open {
+  all: unset;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin: 0 -8px;
+}
+.tl-open:hover {
+  background: var(--hover);
+}
+.tl-open:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.tl-body {
+  margin-top: 8px;
+}
+.settings-model .ask-settings > h2:first-child {
+  display: none;
+}

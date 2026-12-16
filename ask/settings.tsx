@@ -38,7 +38,8 @@ export function SettingsPanel({
 }: {
   current: Settings | null;
   save: (s: Settings) => void;
-  close: () => void;
+  /** Absent on the Settings page, where there is nothing to cancel back to. */
+  close?: () => void;
 }) {
   const { api, demo } = useAsk();
   const [provider, setProvider] = useState<Provider>(
@@ -173,9 +174,11 @@ export function SettingsPanel({
       <button disabled={saving} type="submit" className="btn primary">
         Save settings
       </button>{" "}
-      <button type="button" className="btn" onClick={close}>
-        Cancel
-      </button>
+      {close && (
+        <button type="button" className="btn" onClick={close}>
+          Cancel
+        </button>
+      )}
     </form>
   );
 }
