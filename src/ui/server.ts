@@ -14,6 +14,7 @@ import {
 } from "../permissions/index.js";
 import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
 import { writeFileAtomic } from "../store/files.js";
+import { recordKeptPair } from "../store/kept-pairs.js";
 import { withWriteLock } from "../store/lock.js";
 import {
   approveHeld,
@@ -33,7 +34,9 @@ import {
   memoryDetail,
   qualityView,
   timelineView,
+  demoToolsInfo,
   toolsInfo,
+  waitingCount,
 } from "./data.js";
 import {
   activity,
@@ -370,13 +373,15 @@ export async function startUiServer(
         });
       }),
     "/api/tools": () =>
-      options.demo ? toolsInfo(store, store, {}) : toolsInfo(store),
+      options.demo ? demoToolsInfo(store) : toolsInfo(store),
     // Allow, in Review or Tools: only for an app setup found that permissions.yaml
     // does not list yet, so the page can never grant an app the user has not installed.
     "/api/allow-tool": async (b) => {
-      if (options.demo) throw new HttpError(400, "DEMO");
       const id = required(b, "id", (v) => /^[a-z0-9-]{1,40}$/u.test(v));
-      const info = await toolsInfo(store);
+      // The demo allows only its own fictional waiting app, on its temporary store.
+      const info = options.demo
+        ? await demoToolsInfo(store)
+        : await toolsInfo(store);
       const row = info.rows.find((r) => r.id === id);
       if (info.error || !row || !row.configFound || row.listed)
         throw new HttpError(400, "INVALID_INPUT");
@@ -487,6 +492,27 @@ export async function startUiServer(
         required(b, "otherSha256", (s) => HASH.test(s)),
         required(b, "text", (s) => s.length <= 8000),
       ),
+    // Keep both, in Review: remembered by the two texts, so an edit brings the pair back.
+    "/api/keep-both": async (b) => {
+      const id = required(b, "id", isValidId);
+      const otherId = required(b, "otherId", isValidId);
+      const hashes = [
+        required(b, "bodySha256", (v) => HASH.test(v)),
+        required(b, "otherSha256", (v) => HASH.test(v)),
+      ] as const;
+      if (id === otherId) throw new HttpError(400, "INVALID_INPUT");
+      const current = await Promise.all(
+        [id, otherId].map(async (n) => (await memoryDetail(store, n)).bodySha256),
+      );
+      if (current[0] !== hashes[0] || current[1] !== hashes[1])
+        throw new HttpError(409, "CHANGED");
+      await withWriteLock(store, () =>
+        recordKeptPair(store, hashes[0], hashes[1]),
+      );
+      return { kept: true };
+    },
+    // Everything Review lists, for the sidebar badge. /api/overview stays as pinned.
+    "/api/waiting": () => waitingCount(store, options.demo === true),
     "/api/pin": (b) =>
       pinNote(
         store,

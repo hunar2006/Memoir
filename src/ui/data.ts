@@ -32,6 +32,8 @@ import {
   splitHiddenCodePoints,
 } from "../tools/render-memory.js";
 import { analyzeIndexedProject, type QualityReport } from "../quality/index.js";
+import { sha256Text } from "../index/hash.js";
+import { pairKey, readKeptPairs } from "../store/kept-pairs.js";
 import {
   readTimeline,
   type TimelineOptions,
@@ -431,11 +433,28 @@ export async function qualityView(
   store: string,
   project?: string,
 ): Promise<QualityView> {
+  const kept = await readKeptPairs(store);
   const { state, value } = await withIndex(store, async (index) => {
     const projects = index.listProjects();
     const reports: QualityReport[] = [];
-    for (const p of project === undefined ? projects : [project])
-      reports.push(await analyzeIndexedProject(index, { project: p }));
+    const hash = (id: string) => {
+      const note = index.getById(id);
+      return note ? sha256Text(note.content) : id;
+    };
+    for (const p of project === undefined ? projects : [project]) {
+      const report = await analyzeIndexedProject(index, { project: p });
+      // Pairs the user chose to keep in Review stay hidden until either text changes.
+      const duplicates = report.duplicates
+        .map((cluster) => ({
+          ...cluster,
+          suggestedSupersedeIds: cluster.suggestedSupersedeIds.filter(
+            (other) =>
+              !kept.has(pairKey(hash(cluster.suggestedKeepId), hash(other))),
+          ),
+        }))
+        .filter((cluster) => cluster.suggestedSupersedeIds.length > 0);
+      reports.push({ ...report, duplicates });
+    }
     return { projects, reports };
   });
   return value === null
@@ -443,7 +462,10 @@ export async function qualityView(
     : { index: state, ...value };
 }
 
-export type TimelineView = { readonly index: IndexState } & (
+export type TimelineView = {
+  readonly index: IndexState;
+  readonly writers: string[];
+} & (
   | TimelineResult
   | { entries: []; nextCursor: null; projects: []; filters: object }
 );
@@ -456,8 +478,12 @@ export async function timelineView(
   try {
     const { state, value } = await withIndex(store, (index) => {
       const page = readTimeline(index, options);
+      const writers = new Set<string>();
+      for (const project of index.listProjects())
+        index.getProjectSummary(project)?.writers.forEach((w) => writers.add(w));
       return {
         ...page,
+        writers: [...writers].sort(),
         entries: page.entries.map((entry) =>
           entry.status === "flagged" && index.uiReviewed(entry.id)
             ? { ...entry, status: "active" as const, flags: [] }
@@ -468,6 +494,7 @@ export async function timelineView(
     return value === null
       ? {
           index: state,
+          writers: [],
           entries: [],
           nextCursor: null,
           projects: [],
@@ -580,5 +607,55 @@ export async function toolsInfo(
             }
           : null,
     rows,
+  };
+}
+
+/**
+ * The demo's Apps rows: no real config is read, so two apps show as connected and one
+ * as found but not allowed yet, to show every status.
+ */
+export async function demoToolsInfo(store: string): Promise<ToolsInfo> {
+  const { DEMO_CONNECTED, DEMO_WAITING } = await import("./demo.js");
+  const info = await toolsInfo(store, store, {});
+  return {
+    ...info,
+    rows: info.rows.map((row) => ({
+      ...row,
+      configFound: DEMO_CONNECTED.includes(row.id) || row.id === DEMO_WAITING,
+    })),
+  };
+}
+
+/**
+ * How many things Review lists: new apps, held and flagged notes, suggested rules and
+ * duplicate pairs. "Worth a look" findings are not counted; they never need you.
+ */
+export async function waitingCount(
+  store: string,
+  demo: boolean,
+): Promise<{ count: number }> {
+  const [{ readStoreStatus }, { listProjectPage }] = await Promise.all([
+    import("../cli/status.js"),
+    import("./projects.js"),
+  ]);
+  const [status, projects, quality, tools] = await Promise.all([
+    readStoreStatus(store, undefined, true),
+    listProjectPage(store),
+    qualityView(store),
+    (demo ? demoToolsInfo(store) : toolsInfo(store)).catch(() => null),
+  ]);
+  const suggested = projects.items
+    .flatMap((p) => p.instructions)
+    .filter((rule) => !rule.confirmed && rule.writer !== "user").length;
+  const pairs = quality.reports
+    .flatMap((r) => r.duplicates)
+    .reduce((n, c) => n + c.suggestedSupersedeIds.length, 0);
+  const apps =
+    tools && !tools.error
+      ? tools.rows.filter((r) => r.configFound && !r.listed).length
+      : 0;
+  return {
+    count:
+      apps + (status.held ?? 0) + (status.flagged ?? 0) + suggested + pairs,
   };
 }

@@ -30,13 +30,12 @@ export interface DemoStore {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const CLIENTS = [
-  "antigravity",
-  "claude-code",
-  "claude-desktop",
-  "codex",
-  "cursor",
-];
+// Apps the demo lists in permissions.yaml. Antigravity is left out on purpose: it is the
+// demo's app waiting for Allow in Review and Apps.
+const CLIENTS = ["claude-code", "claude-desktop", "codex", "cursor"];
+/** Demo apps shown as set up on this computer (D-120). */
+export const DEMO_CONNECTED: readonly string[] = ["claude-code", "codex"];
+export const DEMO_WAITING = "antigravity";
 
 interface SeedExtra {
   readonly tags?: readonly string[];
@@ -73,8 +72,8 @@ function seedNote(
   };
 }
 
-function decision(text: string): (created: string) => string {
-  return (created) => `Decision ${created.slice(0, 10)}: ${text}`;
+function decision(text: string): string {
+  return `Decision: ${text}`;
 }
 
 function lanternSeed(): MemoryFile[] {

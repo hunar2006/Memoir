@@ -5,7 +5,6 @@ import {
   EmptyBlock,
   ErrorBlock,
   errorMessage,
-  formatDateTime,
   NotFoundBlock,
   parseHandoffContent,
   PlainTextWithHidden,
@@ -13,6 +12,7 @@ import {
   StatusBadge,
   useCopyState,
   WriterBadge,
+  When,
 } from "./shared";
 import type { HandoffCardProps, IndexState } from "./types";
 
@@ -47,7 +47,8 @@ export function HandoffCard({
   project,
   branch,
   hideWhenEmpty = false,
-}: HandoffCardProps) {
+  copyOnly = false,
+}: HandoffCardProps & { copyOnly?: boolean }) {
   const { api, open, version } = useAsk();
   const [handoff, setHandoff] = useState<SelectedHandoff | null | undefined>(
     undefined,
@@ -252,7 +253,9 @@ export function HandoffCard({
         <>
           <div className="ask-row-meta">
             <WriterBadge writer={handoff.writer} />
-            <span className="ask-when">{formatDateTime(handoff.created)}</span>
+            <span className="ask-when">
+              <When iso={handoff.created} />
+            </span>
             {loading ? (
               <span className="ask-refreshing" role="status">
                 Refreshing
@@ -360,6 +363,23 @@ export function HandoffCard({
               <PlainTextWithHidden text={handoff.content} />
             </pre>
           )}
+          {copyOnly ? (
+            <div className="ask-actions ask-copy-only">
+              <button
+                type="button"
+                className="ask-btn ask-btn-sm"
+                onClick={() => void copy("handoff", handoff.content)}
+              >
+                <Icon
+                  name={copiedKey === "handoff" ? "check" : "copy"}
+                  size="sm"
+                />
+                <span>
+                  {copiedKey === "handoff" ? "Copied" : "Copy for another app"}
+                </span>
+              </button>
+            </div>
+          ) : null}
         </>
       )}
     </article>

@@ -17,9 +17,9 @@ const SETUP_COMMAND = "memoir setup";
 function permissionsErrorText(
   err: NonNullable<ToolsResponse["error"]>,
 ): string {
-  const refused = "Until it is fixed, every tool is refused.";
+  const refused = "Until it is fixed, every app is refused.";
   if (err.code === "MISSING") {
-    return "There is no permissions.yaml yet, so every tool is refused. Run memoir init to create it.";
+    return "There is no permissions.yaml yet, so every app is refused. Run memoir init to create it.";
   }
   if (err.code === "TOO_LARGE") {
     return `permissions.yaml is too large to read. ${refused}`;
@@ -35,7 +35,7 @@ function permissionsErrorText(
 
 export function ToolStatus(props: ToolStatusProps = {}) {
   void props;
-  const { api, open, version } = useAsk();
+  const { api, version, openApps } = useAsk();
   const [data, setData] = useState<ToolsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -82,27 +82,47 @@ export function ToolStatus(props: ToolStatusProps = {}) {
   }
 
   const rows = data?.rows ?? [];
-  const configuredCount = rows.filter((r) => r.configFound).length;
+  const connected = rows.filter((r) => r.configFound && r.listed).length;
+  // One status per app, the same three words as the Apps page (D-120).
+  const statusOf = (r: (typeof rows)[number]) =>
+    r.configFound && r.listed ? (
+      <StatusBadge kind="on" label="Connected" />
+    ) : r.configFound ? (
+      <StatusBadge kind="warn" label="Needs your OK" />
+    ) : (
+      <StatusBadge kind="off" label="Not connected" />
+    );
 
   return (
-    <section className="ask ask-card ask-tools" aria-label="Tool status">
+    <section className="ask ask-card ask-tools" aria-label="App status">
       <header className="ask-head">
         <div className="ask-head-main">
-          <h2 className="ask-title">Tools</h2>
+          <h2 className="ask-title">Apps</h2>
           <span className="ask-count">
-            {configuredCount.toLocaleString()} of {rows.length.toLocaleString()}{" "}
-            configured
+            {connected.toLocaleString()} of {rows.length.toLocaleString()}{" "}
+            connected
           </span>
         </div>
         <div className="ask-actions">
-          <button
-            type="button"
-            className="ask-btn ask-btn-sm"
-            onClick={() => void copy("setup", SETUP_COMMAND)}
-          >
-            <Icon name={copiedKey === "setup" ? "check" : "copy"} size="sm" />
-            <span>{copiedKey === "setup" ? "Copied" : "Copy setup"}</span>
-          </button>
+          {openApps ? (
+            <button
+              type="button"
+              className="ask-btn ask-btn-sm"
+              onClick={openApps}
+            >
+              <Icon name="arrowRight" size="sm" />
+              <span>Open Apps</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="ask-btn ask-btn-sm"
+              onClick={() => void copy("setup", SETUP_COMMAND)}
+            >
+              <Icon name={copiedKey === "setup" ? "check" : "copy"} size="sm" />
+              <span>{copiedKey === "setup" ? "Copied" : "Copy setup"}</span>
+            </button>
+          )}
           {data?.permissionsPath ? (
             <button
               type="button"
@@ -116,13 +136,6 @@ export function ToolStatus(props: ToolStatusProps = {}) {
           ) : null}
         </div>
       </header>
-
-      <div className="ask-setup-bar">
-        <span className="ask-caption">
-          Run in your terminal to connect detected AI tools:
-        </span>
-        <code className="ask-cmd">{SETUP_COMMAND}</code>
-      </div>
 
       {copyError ? (
         <p className="ask-caption" role="status">
@@ -141,85 +154,18 @@ export function ToolStatus(props: ToolStatusProps = {}) {
 
       {rows.length === 0 ? (
         <EmptyBlock
-          title="No tools listed"
-          body="Run memoir setup to detect and configure your tools."
+          title="No apps listed"
+          body="Connect apps from the Apps page, or run memoir setup."
         />
       ) : (
-        <div className="ask-table-wrap">
-          <table className="ask-table">
-            <thead>
-              <tr>
-                <th scope="col">Tool</th>
-                <th scope="col">Config</th>
-                <th scope="col">Read</th>
-                <th scope="col">Write</th>
-                <th scope="col">Projects</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.id}>
-                  <th scope="row">
-                    <span className="ask-tool-name">
-                      <WriterBadge writer={row.id} />
-                      {row.name !== row.id ? (
-                        <span className="ask-tool-label">
-                          <bdi>{row.name}</bdi>
-                        </span>
-                      ) : null}
-                      {!row.listed && !data?.error ? (
-                        <span className="ask-muted ask-small"> (defaults)</span>
-                      ) : null}
-                    </span>
-                  </th>
-                  <td>
-                    {row.configFound ? (
-                      <StatusBadge kind="on" label="Found" />
-                    ) : (
-                      <StatusBadge kind="off" label="Not found" />
-                    )}
-                  </td>
-                  <td>
-                    {row.read ? (
-                      <StatusBadge kind="on" label="Yes" />
-                    ) : (
-                      <StatusBadge kind="off" label="No" />
-                    )}
-                  </td>
-                  <td>
-                    {row.write ? (
-                      <StatusBadge kind="on" label="Yes" />
-                    ) : (
-                      <StatusBadge kind="off" label="No" />
-                    )}
-                  </td>
-                  <td>
-                    {row.projects.length === 0 ? (
-                      <span className="ask-muted">None</span>
-                    ) : row.projects[0] === "*" ? (
-                      <span>All projects</span>
-                    ) : (
-                      <span className="ask-tags">
-                        {row.projects.map((proj) => (
-                          <button
-                            key={proj}
-                            type="button"
-                            className="ask-tag-btn"
-                            onClick={() =>
-                              open("ProjectOverview", { project: proj })
-                            }
-                          >
-                            <bdi>{proj}</bdi>
-                          </button>
-                        ))}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="ask-list" aria-label="Apps">
+          {rows.map((row) => (
+            <li key={row.id} className="ask-row-meta ask-app-row">
+              <WriterBadge writer={row.id} />
+              {statusOf(row)}
+            </li>
+          ))}
+        </ul>
       )}
 
       {showPath && data?.permissionsPath ? (

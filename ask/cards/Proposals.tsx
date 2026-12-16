@@ -186,7 +186,7 @@ export function ProposedRule({ project, text }: ProposedRuleProps) {
         rows={3}
         value={draft}
         onChange={handleChange}
-        placeholder="Write the rule for your tools"
+        placeholder="Write the rule for your apps"
       />
 
       <div className="ask-editor-foot">

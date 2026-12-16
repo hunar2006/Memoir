@@ -21,7 +21,7 @@ memoir setup
 
 `memoir setup` creates your store (a `Memoir` folder in your home directory), finds the apps above and adds Memoir to each one's config, backing up the old file first. Run `memoir setup --dry-run` first to see what it would change. It also adds a Memoir icon: in the Start menu on Windows, in Applications on macOS, and in the app menu on Linux. Then restart those apps.
 
-Installed a new app later? Open `memoir ui`, go to Tools and click Connect apps, or run `memoir setup` again. To update, rerun the installer. `memoir disconnect` removes Memoir from every app and keeps your notes. [docs/setup](docs/setup/README.md) covers other tools, access control and uninstalling.
+Installed a new app later? Open `memoir ui`, go to Apps and click Connect apps, or run `memoir setup` again. To update, rerun the installer. `memoir disconnect` removes Memoir from every app and keeps your notes. [docs/setup](docs/setup/README.md) covers other tools, access control and uninstalling.
 
 ## Try it with two apps
 
@@ -61,9 +61,9 @@ In a code repo you don't name the project; Memoir works it out from the repo, so
 memoir ui
 ```
 
-This opens a page on your own computer where you can browse and edit notes, manage rules, check flagged notes and see who changed what. `memoir timeline` lists recent saves and `memoir doctor` points out duplicates, contradictions and old handoffs. Neither changes anything.
+This opens a page on your own computer with five tabs: Home, Review (everything that needs you), Notes, Projects and Apps, plus Settings for the answer model and history. `memoir timeline` lists recent saves and `memoir doctor` points out duplicates, contradictions and old handoffs. Neither changes anything.
 
-**Ask** questions your notes in plain language. It uses Ollama on your computer by default. To try it with three fictional projects first, run `memoir ui --demo`.
+**Home** answers questions about your notes in plain language. It uses Ollama on your computer by default, and without a model it still shows the notes that match. To try it with three fictional projects first, run `memoir ui --demo`.
 
 ## Apps that can't run Memoir
 

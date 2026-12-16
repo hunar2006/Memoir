@@ -41,7 +41,7 @@ const choices = [
   "What changed this week?",
   "What needs review?",
   "Find duplicate notes",
-  "Show my tools",
+  "Show my apps",
 ];
 const chipIcon = (q: string): IconName =>
   q.startsWith("What changed")
@@ -68,6 +68,8 @@ function Chips({ items, run }: { items: string[]; run: (q: string) => void }) {
 function App({ bridge, version }: { bridge: Bridge; version: number }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [config, setConfig] = useState(false);
+  const openSettings = () =>
+    bridge.openSettings ? bridge.openSettings() : setConfig(true);
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [visit, setVisit] = useState<Visit | null>(null);
   const [question, setQuestion] = useState("");
@@ -170,7 +172,13 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     setConfig(false);
     area.current?.scrollTo(0, 0);
   }
-  function home() {
+  function home(remember = true) {
+    if (remember && bridge.screen !== "settings" && destination)
+      history.pushState?.(
+        null,
+        "",
+        bridge.screen === "projects" ? "#projects" : "#home",
+      );
     reset();
     setStatus("home");
     setQuestion("");
@@ -182,7 +190,22 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     setStatus("stopped");
     input.current?.focus();
   }
-  function open(name: string, props: Props) {
+  function open(name: string, props: Props, remember = true) {
+    // A project always opens on the Projects page, so the sidebar shows where you are.
+    if (
+      name === "ProjectOverview" &&
+      bridge.screen !== "projects" &&
+      bridge.openProject &&
+      typeof props.project === "string"
+    )
+      return bridge.openProject(props.project);
+    // A card opened on Home gets its own history entry, so Back returns to Home.
+    if (remember)
+      history.pushState?.(
+        { ask: { name, props } },
+        "",
+        bridge.screen === "projects" ? "#projects" : "#home",
+      );
     reset();
     setQuestion("");
     setDestination({
@@ -192,19 +215,63 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     });
     setStatus("done");
   }
+  useEffect(() => {
+    if (bridge.initial) open(bridge.initial.name, bridge.initial.props, false);
+    // Only on mount: the page passes a card to open once.
+  }, []);
+  useEffect(() => {
+    const onPop = (event: PopStateEvent) => {
+      if (
+        location.hash !== (bridge.screen === "projects" ? "#projects" : "#home")
+      )
+        return;
+      const card = (event.state as { ask?: { name: string; props: Props } })
+        ?.ask;
+      if (card) open(card.name, card.props, false);
+      else home(false);
+    };
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
+  });
   // The project written to most recently, not the shared global scope.
   const recentProject = projects
     ?.filter((p) => p.project !== "global" && p.lastWrite)
     .sort((a, b) =>
       (b.lastWrite ?? "").localeCompare(a.lastWrite ?? ""),
     )[0]?.project;
+  // Without a model, show the notes Ask's own search found for the question.
+  async function matches(text: string): Promise<Destination | null> {
+    try {
+      const found = await bridge.api<{ query: string; projects: string[] }>(
+        "/api/ask/preview",
+        { question: text, revision: settings?.revision ?? "local" },
+      );
+      if (!found.query) return null;
+      return {
+        name: "MemoryList",
+        title: "Notes that match",
+        props: {
+          query: found.query,
+          ...(found.projects.length === 1
+            ? { project: found.projects[0] }
+            : {}),
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
   async function ask(q: string, local = false, confirmed = false) {
     if (config) return;
     const text = q.trim();
     if (!text || text.length > 500) return;
     reset();
     setQuestion(text);
-    const fallback = intent(text, projects?.map((p) => p.project) ?? []);
+    const fallback = intent(
+      text,
+      projects?.map((p) => p.project) ?? [],
+      recentProject,
+    );
     // Shortcuts, and typed questions whose screen is unambiguous, never need a model.
     if (fallback && (local || answersLocally(fallback))) {
       setStatus("done");
@@ -213,7 +280,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     }
     if (!settings) {
       setStatus("offline");
-      setDestination(fallback);
+      setDestination(fallback ?? (await matches(text)));
       return;
     }
     if (settings.provider !== "ollama" && !confirmed && !trusted) {
@@ -280,14 +347,16 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     } catch (error) {
       if (signal.aborted) return;
       setResponse("");
-      setDestination(fallback);
+      const local = fallback ?? (await matches(text));
+      if (signal.aborted) return;
+      setDestination(local);
       if ((error as { code?: string }).code === "SETTINGS_CHANGED") {
         setStatus("changed");
         setSettings(null);
         void bridge
           .api<Settings>("/api/ask/settings")
           .then(setSettings)
-          .catch(() => setConfig(true));
+          .catch(() => openSettings());
       } else setStatus(settings.provider === "ollama" ? "offline" : "error");
     }
   }
@@ -314,6 +383,19 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
         choices[2],
       ]
     : choices;
+  const onProjects = bridge.screen === "projects";
+  if (bridge.screen === "settings")
+    return (
+      <Context.Provider
+        value={{ ...bridge, api, version, open, follow: ask, renderCard }}
+      >
+        <SettingsPanel
+          key={settings ? "loaded" : "empty"}
+          current={settings}
+          save={setSettings}
+        />
+      </Context.Provider>
+    );
   return (
     <Context.Provider
       value={{ ...bridge, api, version, open, follow: ask, renderCard }}
@@ -360,35 +442,13 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
         <header className="ask-intro">
           <div className="ask-heading">
             {atHome ? (
-              <h1>Ask your memory</h1>
+              <h1>{onProjects ? "Projects" : "Ask your memory"}</h1>
             ) : (
-              <button type="button" className="ask-link" onClick={home}>
-                ← Back to home
+              <button type="button" className="ask-link" onClick={() => home()}>
+                {onProjects ? "← Back to projects" : "← Back to home"}
               </button>
             )}
             {bridge.demo && <span className="ask-demo">Fictional demo</span>}
-            <button
-              type="button"
-              className="ask-settings-button"
-              aria-expanded={config}
-              disabled={loading}
-              onClick={() => setConfig((v) => !v)}
-            >
-              <svg
-                width="17"
-                height="17"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                aria-hidden="true"
-              >
-                <path d="M3 7h5m4 0h9M3 17h10m4 0h4" />
-                <circle cx="10" cy="7" r="2.5" />
-                <circle cx="15" cy="17" r="2.5" />
-              </svg>
-              Settings
-            </button>
           </div>
           {config && (
             <SettingsPanel
@@ -400,60 +460,75 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
               close={() => setConfig(false)}
             />
           )}
-          <form
-            className="ask-search"
-            aria-busy={loading}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!loading) void ask(question);
-            }}
-          >
-            <input
-              ref={input}
-              type="text"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              autoComplete="off"
-              maxLength={500}
-              aria-label="Ask your memory"
-              placeholder="Where did I leave off?"
-              readOnly={loading}
-            />
-            {loading ? (
-              <button
-                key="stop"
-                type="button"
-                onClick={(event) => {
-                  event.preventDefault();
-                  stop();
-                }}
-              >
-                Stop
-              </button>
-            ) : (
-              <button
-                key="ask"
-                type="submit"
-                disabled={!question.trim() || config}
-              >
-                Ask <span aria-hidden="true">↗</span>
-              </button>
-            )}
-          </form>
-          {settings && !config && <Disclosure {...settings} />}
-          {atHome && !config && (
+          {!onProjects && (
+            <form
+              className="ask-search"
+              aria-busy={loading}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!loading) void ask(question);
+              }}
+            >
+              <input
+                ref={input}
+                type="text"
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                autoComplete="off"
+                maxLength={500}
+                aria-label="Ask your memory"
+                placeholder="Where did I leave off?"
+                readOnly={loading}
+              />
+              {loading ? (
+                <button
+                  key="stop"
+                  type="button"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    stop();
+                  }}
+                >
+                  Stop
+                </button>
+              ) : (
+                <button
+                  key="ask"
+                  type="submit"
+                  disabled={!question.trim() || config}
+                >
+                  Ask <span aria-hidden="true">↗</span>
+                </button>
+              )}
+            </form>
+          )}
+          {!onProjects && settings && !config && <Disclosure {...settings} />}
+          {!onProjects && atHome && !config && (
             <Chips items={suggestions} run={(q) => void ask(q, true)} />
           )}
         </header>
         <div className="ask-results" key={sequence}>
           <Boundary>
-            {atHome && visit && (
+            {atHome && onProjects && (
+              <div className="ask-projects-page">
+                <Cards.Projects />
+              </div>
+            )}
+            {atHome && !onProjects && visit && (
               <div className="ask-home">
                 {/* The day starts with where you left off, before anything else. */}
+                <section className="ask-checks">
+                  <h2>Needs your attention</h2>
+                  <Cards.ReviewQueue />
+                </section>
                 {recentProject && (
                   <section className="ask-continue">
                     <h2>Continue {recentProject}</h2>
-                    <Cards.HandoffCard project={recentProject} hideWhenEmpty />
+                    <Cards.HandoffCard
+                      project={recentProject}
+                      hideWhenEmpty
+                      copyOnly
+                    />
                   </section>
                 )}
                 <section className="ask-recent">
@@ -461,10 +536,6 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                     {visit.returning ? "Since your last visit" : "This week"}
                   </h2>
                   <Cards.ChangesSince since={visit.since} compact />
-                </section>
-                <section className="ask-checks">
-                  <h2>Needs your attention</h2>
-                  <Cards.ReviewQueue />
                 </section>
                 <section className="ask-collection">
                   <h2>Your projects</h2>
@@ -520,7 +591,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                   >
                     Send
                   </button>
-                  <button type="button" className="btn" onClick={home}>
+                  <button type="button" className="btn" onClick={() => home()}>
                     Cancel
                   </button>
                 </div>
@@ -545,7 +616,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                       : "Check your settings before asking again."}
                   </p>
                 </div>
-                <button className="btn" onClick={() => setConfig(true)}>
+                <button className="btn" onClick={openSettings}>
                   Open settings
                 </button>
               </div>
@@ -562,10 +633,11 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
             {status === "invalid" && <Missing />}
             {status === "offline" && (
               <Connect
+                compact={destination !== null}
                 model={settings?.model}
                 retry={() => void ask(question)}
                 settings={() => {
-                  setConfig(true);
+                  openSettings();
                   area.current?.scrollTo(0, 0);
                 }}
               />

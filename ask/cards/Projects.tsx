@@ -6,11 +6,11 @@ import {
   ErrorBlock,
   errorMessage,
   formatCount,
-  formatDateTime,
   PlainTextWithHidden,
   SkeletonBlock,
   StatusBadge,
   WriterBadge,
+  When,
 } from "./shared";
 import type { ProjectRow, ProjectsProps, ProjectsResponse } from "./types";
 
@@ -43,11 +43,10 @@ export function Projects(props: ProjectsProps = {}) {
     api<ProjectsResponse>("/api/projects", {})
       .then((res) => {
         if (cancelled) return;
-        const list = (res.items ?? []).filter(
-          (p) => p.project !== "global" || p.lastWrite || p.instructions.length,
-        );
+        // global always shows, so the first rule for every project has a place to go.
+        const list = res.items ?? [];
         setItems(list);
-        setTotal(list.length);
+        setTotal(list.filter((p) => p.project !== "global").length);
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -60,7 +59,12 @@ export function Projects(props: ProjectsProps = {}) {
     };
   }, [api, version, retryTick]);
 
-  const sorted = useMemo(() => (items ? sortProjects(items) : []), [items]);
+  const sorted = useMemo(
+    () =>
+      items ? sortProjects(items.filter((p) => p.project !== "global")) : [],
+    [items],
+  );
+  const global = items?.find((p) => p.project === "global");
 
   if (loading && items === null) {
     return (
@@ -96,10 +100,28 @@ export function Projects(props: ProjectsProps = {}) {
 
       {error !== null ? <ErrorBlock message={error} onRetry={retry} /> : null}
 
+      {global ? (
+        <button
+          type="button"
+          className="ask-global-rules"
+          onClick={() => open("ProjectOverview", { project: "global" })}
+        >
+          <Icon name="folder" size="sm" />
+          <span>Rules for every project</span>
+          <span className="ask-muted">
+            {formatCount(
+              global.instructions.filter((r) => r.confirmed).length,
+              "rule",
+              "rules",
+            )}
+          </span>
+        </button>
+      ) : null}
+
       {sorted.length === 0 ? (
         <EmptyBlock
           title="No projects yet"
-          body="Projects appear when a tool saves its first note."
+          body="Projects appear when an app saves its first note."
         />
       ) : (
         <ul className="ask-project-grid" aria-label="Project list">
@@ -157,7 +179,7 @@ export function Projects(props: ProjectsProps = {}) {
                     ) : null}
                     {p.lastWrite ? (
                       <span className="ask-when">
-                        {formatDateTime(p.lastWrite)}
+                        <When iso={p.lastWrite} />
                       </span>
                     ) : null}
                   </div>

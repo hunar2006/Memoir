@@ -23,3 +23,15 @@ it("reads 'where did I leave off' as the handoff", () => {
     "HandoffCard",
   );
 });
+
+it("opens the latest handoff when no project is named", () => {
+  const destination = intent("Where did I leave off?", projects, "lantern");
+  expect(destination?.name).toBe("HandoffCard");
+  expect(destination?.props.project).toBe("lantern");
+  expect(answersLocally(destination)).toBe(true);
+});
+
+it("widens a decision search that finds nothing", () => {
+  const destination = intent("What did we decide about pricing?", projects);
+  expect(destination?.props).toMatchObject({ query: "pricing", widen: true });
+});

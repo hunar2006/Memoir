@@ -23,6 +23,16 @@ export interface Bridge {
   action: (kind: Action, args: Target) => void;
   stream: (body: Props, signal: AbortSignal) => Promise<Response>;
   demo: boolean;
+  /** "settings" draws only the model settings; "projects" draws the Projects page. */
+  screen?: "settings" | "projects";
+  /** A card to open when the page mounts. */
+  initial?: { name: string; props: Props };
+  /** Opens the Settings page; without it, settings open inside Ask. */
+  openSettings?: () => void;
+  /** Opens a project on the Projects page; without it, it opens in place. */
+  openProject?: (project: string) => void;
+  /** Opens the Apps page. */
+  openApps?: () => void;
 }
 export interface AskContext extends Bridge {
   open: (name: string, props: Props) => void;

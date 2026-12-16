@@ -128,6 +128,20 @@
       ],
       ["path", { d: "M9 8V2" }],
     ],
+    house: [
+      ["path", { d: "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" }],
+      [
+        "path",
+        {
+          d: "M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+        },
+      ],
+    ],
+    sliders: [
+      ["path", { d: "M3 7h5m4 0h9M3 17h10m4 0h4" }],
+      ["circle", { cx: "10", cy: "7", r: "2.5" }],
+      ["circle", { cx: "15", cy: "17", r: "2.5" }],
+    ],
     inbox: [
       ["polyline", { points: "22 12 16 12 14 15 10 15 8 12 2 12" }],
       [
@@ -278,28 +292,40 @@
     );
   }
 
-  /** Icon alone on screen; the word stays for screen readers and as a tooltip. */
-  function quietStatus(kind, word) {
-    return h(
-      "span",
-      { class: `status st-${kind}`, title: word },
-      icon(STATUS_ICONS[kind]),
-      h("span", { class: "visually-hidden" }, word),
-    );
-  }
-
   function count(n, one, many) {
     return `${n.toLocaleString()} ${n === 1 ? one : many}`;
   }
 
+  // "Today, 10:29 AM", "Yesterday, 10:29 PM" or "Dec 13, 10:29 PM"; the full date on hover.
   function when(iso) {
     const date = new Date(iso);
-    return Number.isNaN(date.getTime())
-      ? iso
-      : date.toLocaleString(undefined, {
-          dateStyle: "medium",
+    if (Number.isNaN(date.getTime())) return iso;
+    return h(
+      "time",
+      {
+        datetime: iso,
+        title: date.toLocaleString(undefined, {
+          dateStyle: "full",
           timeStyle: "short",
-        });
+        }),
+      },
+      shortWhen(date),
+    );
+  }
+
+  function shortWhen(date) {
+    const time = date.toLocaleTimeString(undefined, { timeStyle: "short" });
+    const day = (d) => d.toLocaleDateString("en-CA");
+    const now = new Date();
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (day(date) === day(now)) return `Today, ${time}`;
+    if (day(date) === day(yesterday)) return `Yesterday, ${time}`;
+    return `${date.toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    })}, ${time}`;
   }
 
   function localTime(iso) {
@@ -395,58 +421,75 @@
   });
   const notice = h("div", { class: "notice", hidden: true });
   const badge = h("span", { class: "badge", hidden: true });
+  const tab = (name, iconName, label, ...extra) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: "tab",
+        onclick: () => {
+          backTo = null;
+          void show(name);
+        },
+      },
+      icon(iconName),
+      label,
+      ...extra,
+    );
+  // Five tabs (D-119); Settings sits apart at the bottom of the sidebar.
   const tabs = {
-    ask: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("ask") },
-      icon("search"),
-      "Ask",
-    ),
-    review: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("review") },
-      icon("inbox"),
-      "Review",
-      badge,
-    ),
-    memories: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("memories") },
-      icon("library"),
-      "Memories",
-    ),
-    projects: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("projects") },
-      icon("folder"),
-      "Projects",
-    ),
-    timeline: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("timeline") },
-      icon("git"),
-      "Timeline",
-    ),
-    quality: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("quality") },
-      icon("eye"),
-      "Quality",
-    ),
-    activity: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("activity") },
-      icon("history"),
-      "Activity",
-    ),
-    tools: h(
-      "button",
-      { type: "button", class: "tab", onclick: () => show("tools") },
-      icon("plug"),
-      "Tools",
-    ),
+    ask: tab("ask", "house", "Home"),
+    review: tab("review", "inbox", "Review", badge),
+    memories: tab("memories", "library", "Notes"),
+    projects: tab("projects", "folder", "Projects"),
+    tools: tab("tools", "plug", "Apps"),
   };
-  const facts = h("dl", { class: "facts" });
+  const settingsTab = tab("settings", "sliders", "Settings");
+  // Each page has its own address, so reload and Back keep your place.
+  const HASH_FOR = {
+    ask: "#home",
+    review: "#review",
+    memories: "#notes",
+    timeline: "#notes-by-date",
+    projects: "#projects",
+    tools: "#apps",
+    quality: "#quality",
+    settings: "#settings",
+  };
+  const viewForHash = (hash) =>
+    Object.keys(HASH_FOR).find((key) => HASH_FOR[key] === hash) ?? null;
+  // Where a note was opened from, for its "Back to …" link.
+  let backTo = null;
+  // A project to open when the Projects tab mounts.
+  let pendingProject = null;
+  const PAGE_NAMES = {
+    review: "Review",
+    projects: "Projects",
+    quality: "Quality",
+    timeline: "Notes",
+  };
+
+  async function openNoteFrom(id) {
+    const from = view;
+    await show("memories");
+    backTo = PAGE_NAMES[from] ? from : null;
+    await openMemory({ id });
+  }
+
+  globalThis.addEventListener?.("popstate", (event) => {
+    // Home handles its own cards; only a change of page reaches here.
+    if (event.state?.ask && view === "ask") return;
+    const next = viewForHash(location.hash);
+    if (next && next !== view) void show(next, false);
+  });
+
+  // Pages without a tab of their own light up the tab they belong to.
+  const TAB_FOR = {
+    timeline: "memories",
+    quality: "review",
+    settings: "settings",
+  };
+  const facts = h("p", { class: "facts" });
   const main = h("main", { class: "main", tabindex: "-1" });
   const dialog = buildDialog();
   let view = null;
@@ -482,7 +525,7 @@
     island?.unmount();
     island = null;
     dialog.close();
-    for (const tab of Object.values(tabs)) tab.disabled = true;
+    for (const tab of [...Object.values(tabs), settingsTab]) tab.disabled = true;
     fill(
       main,
       h(
@@ -515,55 +558,65 @@
 
   let lastOverview = null;
 
-  function fact(name, label, value, shown) {
-    return h(
-      "div",
-      { title: `${label}: ${value}` },
-      h("dt", null, icon(name), h("span", { class: "visually-hidden" }, label)),
-      h("dd", null, shown ?? h("span", { class: "visually-hidden" }, value)),
-    );
-  }
-
   async function refreshOverview() {
     const o = await call("/api/overview");
     lastOverview = o;
     const [indexKind, indexWord] = INDEX_WORDS[o.index] ?? ["warn", o.index];
     const [gitKind, gitWord] = GIT_WORDS[o.git] ?? ["warn", o.git];
+    // One line: where notes live, or the one problem worth knowing about.
+    const problem =
+      indexKind !== "on"
+        ? `Search index: ${indexWord.toLowerCase()}`
+        : gitKind !== "on"
+          ? `History: git ${gitWord.toLowerCase()}`
+          : null;
+    facts.title = o.demo ? "Temporary demo store" : o.store;
     fill(
       facts,
-      // Icons only; each fact's full wording is its tooltip and screen reader text.
-      fact("folder", "Store", o.demo ? "Temporary demo" : o.store, null),
-      fact("database", "Index", indexWord, quietStatus(indexKind, indexWord)),
-      fact("git", "Git", gitWord, quietStatus(gitKind, gitWord)),
+      icon(problem ? "flag" : "folder"),
+      h(
+        "span",
+        null,
+        problem ?? (o.demo ? "Fictional demo store" : "Saved on this computer"),
+      ),
     );
-    badge.textContent = String(o.held);
-    badge.hidden = o.held === 0;
-    tabs.review.setAttribute(
-      "aria-label",
-      o.held === 0
-        ? "Review"
-        : `Review, ${count(o.held, "held note", "held notes")}`,
-    );
+    void refreshWaiting();
     return o;
   }
 
-  async function show(name) {
+  async function show(name, remember = true) {
     if (closed) return;
+    if (remember && view !== null && HASH_FOR[name] !== location.hash)
+      history.pushState?.(null, "", HASH_FOR[name]);
     island?.unmount();
     island = null;
     view = name;
-    for (const [key, tab] of Object.entries(tabs)) {
-      if (key === name) tab.setAttribute("aria-current", "page");
+    const current = TAB_FOR[name] ?? name;
+    for (const [key, tab] of [...Object.entries(tabs), ["settings", settingsTab]]) {
+      if (key === current) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
     clearNotice();
     try {
-      if (name === "ask") {
+      if (name === "ask" || name === "projects") {
         const root = h("div", { class: "ask" });
         fill(main, notice, root);
+        const initial = pendingProject;
+        pendingProject = null;
+        // Home and Projects share the React cards, so a project looks the same everywhere.
         island = globalThis.MemoirAsk.mount(root, {
           api: call,
           demo: lastOverview.demo === true,
+          ...(name === "projects" ? { screen: "projects" } : {}),
+          ...(initial
+            ? { initial: { name: "ProjectOverview", props: { project: initial } } }
+            : {}),
+          openSettings: () => void show("settings"),
+          openApps: () => void show("tools"),
+          openProject: (project) => {
+            pendingProject = project;
+            void show("projects");
+          },
           stream: (body, signal) => call("/api/ask", body, signal),
           action: (kind, args) =>
             void askAction(kind, args).catch((error) =>
@@ -572,10 +625,9 @@
         });
       } else if (name === "review") await loadReview();
       else if (name === "memories") await loadMemories(false);
-      else if (name === "projects") await loadProjects();
       else if (name === "timeline") await loadTimeline(false);
       else if (name === "quality") await loadQuality();
-      else if (name === "activity") await loadActivity();
+      else if (name === "settings") await loadActivity();
       else await loadTools();
     } catch (error) {
       if (!closed) say(errorText(error), "error");
@@ -697,7 +749,7 @@
           h(
             "div",
             { class: "dialog-source" },
-            h("bdi", null, item.writer + " · " + item.id),
+            h("bdi", { title: item.id }, nameOf(item.writer)),
             h("p", null, segments(item.body)),
             ...(item.why ?? []).map((warning) =>
               h("p", { class: "is-flagged" }, warning.sentence),
@@ -724,10 +776,10 @@
       approve: "This makes the note searchable with a warning.",
       reject: "This removes the held note. Git keeps its history.",
       delete: "This removes the note. Git keeps its history.",
-      fine: "Hide this warning here. Tools still see the original safety labels.",
+      fine: "Hide this warning here. Apps still see the original safety labels.",
       pin: "This replaces the current project brief.",
-      confirm: "This instruction becomes a rule for your tools.",
-      instruct: "This becomes a rule for your tools.",
+      confirm: "This suggested rule becomes a rule for your apps.",
+      instruct: "This becomes a rule for your apps.",
       merge: "A new note replaces both originals in search.",
     };
     dialog.ask(
@@ -743,7 +795,8 @@
         try {
           const result = await call("/api/" + route, payload);
           await refreshOverview().catch(() => {});
-          if (view === "ask") island?.refresh();
+          if (view === "ask" || view === "projects") island?.refresh();
+          if (view === "review") await loadReview(false);
           if (view === "memories") {
             memories.detail = null;
             memories.selectedId = null;
@@ -751,7 +804,7 @@
           }
           say(
             result.indexStale
-              ? "Saved. Rebuild the index in Memories."
+              ? "Saved. Rebuild the index in Notes."
               : (OUTCOMES[result.outcome] ?? "Done."),
             "done",
           );
@@ -846,6 +899,15 @@
     antigravity: ["Antigravity", "antigravity"],
   };
 
+  // Writers that are not apps get a plain name too; ids never show as names.
+  const OTHER_NAMES = {
+    user: "You",
+    "import-claude": "Claude import",
+    "import-chatgpt": "ChatGPT import",
+    external: "Outside Memoir",
+  };
+  const nameOf = (writer) => APPS[writer]?.[0] ?? OTHER_NAMES[writer] ?? writer;
+
   // Black logos; dark mode inverts them so they stay visible.
   const MONO_LOGOS = new Set(["grok-build", "chatgpt"]);
 
@@ -865,7 +927,7 @@
       "span",
       { class: writer === "user" ? "who who-user" : "who", title: writer },
       appMark(writer),
-      h("bdi", null, APPS[writer]?.[0] ?? writer),
+      h("bdi", null, nameOf(writer)),
     );
   }
 
@@ -879,7 +941,7 @@
       h(
         "dl",
         null,
-        row("Writer", who(d.writer)),
+        row("Saved by", who(d.writer)),
         row(held ? "Would go to" : "Project", h("bdi", null, d.project)),
         row("Created", when(d.created)),
         row(
@@ -933,7 +995,7 @@
         box.hidden = false;
       } else if (d.model === null) {
         caption.textContent =
-          "Not in the index, so no tool can recall it. Rebuild the index from Memories.";
+          "Not in the index, so no app can recall it. Rebuild the index from Notes.";
         box.hidden = true;
       } else {
         caption.textContent = held
@@ -966,7 +1028,7 @@
   /** The detail pane on screen now, so stepping can swap its content in place. */
   let detailPaneNode = null;
 
-  function split(listPane, detailPane) {
+  function split(listPane, detailPane, detailOpen = false) {
     detailPaneNode = h(
       "section",
       { class: "detail-pane", "aria-live": "off" },
@@ -974,7 +1036,7 @@
     );
     return h(
       "div",
-      { class: "split" },
+      { class: detailOpen ? "split detail-open" : "split" },
       h("section", { class: "list-pane" }, listPane),
       detailPaneNode,
     );
@@ -1032,6 +1094,10 @@
     left: null,
     selectedId: null,
     detail: null,
+    flagged: [],
+    rules: [],
+    pairs: [],
+    looks: [],
   };
 
   /** A "Load more" button; errors land in the notice. */
@@ -1060,8 +1126,74 @@
     review.detail = review.selectedId
       ? await call("/api/held/get", { id: review.selectedId }).catch(() => null)
       : null;
-    review.tools = await call("/api/tools").catch(() => null);
+    const [tools, flagged, projects, quality] = await Promise.all([
+      call("/api/tools").catch(() => null),
+      call("/api/memories", { status: "flagged" }).catch(() => ({ items: [] })),
+      call("/api/projects").catch(() => ({ items: [] })),
+      call("/api/quality").catch(() => ({ reports: [] })),
+    ]);
+    review.tools = tools;
+    review.flagged = flagged.items;
+    review.rules = projects.items.flatMap((p) =>
+      p.instructions.map((rule) => ({ ...rule, project: p.project })),
+    );
+    review.looks = (quality.reports ?? []).flatMap(worthALook);
+    review.pairs = await Promise.all(
+      (quality.reports ?? []).flatMap((r) =>
+        r.duplicates.flatMap((c) =>
+          c.suggestedSupersedeIds.map(async (other) => {
+            const [a, b] = await Promise.all([
+              call("/api/memories/get", { id: c.suggestedKeepId }),
+              call("/api/memories/get", { id: other }),
+            ]);
+            return { project: r.project, a, b };
+          }),
+        ),
+      ),
+    ).catch(() => []);
     if (view === "review") drawReview();
+    void refreshWaiting();
+  }
+
+  /** Findings that never need you but may be worth opening. */
+  function worthALook(report) {
+    const looks = report.contradictions.map((c) => ({
+      id: c.idA,
+      title: "These two notes may disagree",
+      text: c.previewA + " / " + c.previewB,
+    }));
+    for (const stale of report.stale)
+      looks.push({
+        id: stale.id,
+        title:
+          stale.reason === "stale_handoff"
+            ? "An old handoff"
+            : "A note names files that are gone",
+        text: stale.preview,
+      });
+    if (report.briefSuggestion?.reason === "brief_outdated")
+      looks.push({
+        project: report.project,
+        title: `The brief for ${report.project} is behind`,
+        text: count(
+          report.briefSuggestion.notesSinceBrief,
+          "note since it was written",
+          "notes since it was written",
+        ),
+      });
+    return looks;
+  }
+
+  async function refreshWaiting() {
+    const { count: n } = await call("/api/waiting").catch(() => ({
+      count: lastOverview?.held ?? 0,
+    }));
+    badge.textContent = String(n);
+    badge.hidden = n === 0;
+    tabs.review.setAttribute(
+      "aria-label",
+      n === 0 ? "Review" : `Review, ${count(n, "item waiting", "items waiting")}`,
+    );
   }
 
   function scanButton() {
@@ -1085,7 +1217,7 @@
     } catch (error) {
       if (!closed) say(errorText(error), "error");
     }
-    if (view === "review") drawReview();
+    if (view === "settings") await loadActivity(false);
   }
 
   async function openHeld(item) {
@@ -1258,7 +1390,7 @@
    */
   /** Apps setup found that permissions.yaml does not list: they stay blocked until allowed here. */
   function waitingApps(t) {
-    if (!t || t.error || lastOverview?.demo) return [];
+    if (!t || t.error) return [];
     return t.rows.filter((r) => r.configFound && !r.listed);
   }
 
@@ -1274,6 +1406,7 @@
           try {
             await call("/api/allow-tool", { id: row.id });
             await after();
+            void refreshWaiting();
             say(`${row.name} can use Memoir now.`, "done");
           } catch (error) {
             say(errorText(error), "error");
@@ -1288,114 +1421,219 @@
   }
 
   function newAppsSection() {
-    const waiting = waitingApps(review.tools);
-    if (waiting.length === 0) return null;
-    return h(
-      "section",
-      { class: "left", "aria-labelledby": "new-apps-title" },
-      h(
-        "h2",
-        { id: "new-apps-title" },
-        waiting.length === 1
-          ? "New app found"
-          : `${waiting.length} new apps found`,
-      ),
-      h("p", { class: "muted" }, "Blocked until you allow it."),
-      h(
-        "ul",
-        { class: "left-list" },
-        waiting.map((row) =>
-          h(
-            "li",
-            { class: "row-actions" },
-            h(
-              "span",
-              { class: "who" },
-              appMark(row.id),
-              h("bdi", null, row.name),
-            ),
-            allowButton(row, () => loadReview(false)),
-          ),
+    return reviewSection(
+      "new-apps-title",
+      "New apps",
+      "Found on this computer. Blocked until you allow them.",
+      waitingApps(review.tools).map((row) =>
+        reviewItem(
+          h("span", { class: "who" }, appMark(row.id), h("bdi", null, row.name)),
+          null,
+          null,
+          [allowButton(row, () => loadReview(false))],
         ),
       ),
     );
   }
 
+  /** A Review item: what it is first, then who and where, then the note in its box. */
+  function reviewItem(title, meta, text, buttons) {
+    return h(
+      "li",
+      { class: "review-item" },
+      h("p", { class: "review-item-title" }, title),
+      meta ? h("div", { class: "row-meta" }, meta) : null,
+      text ? h("div", { class: "body review-text" }, text) : null,
+      h("div", { class: "row-actions" }, buttons),
+    );
+  }
+
+  function reviewSection(id, title, caption, items) {
+    if (items.length === 0) return null;
+    return h(
+      "section",
+      { class: "review-section", "aria-labelledby": id },
+      h("h2", { id }, title, h("span", { class: "pane-count" }, String(items.length))),
+      caption ? h("p", { class: "muted" }, caption) : null,
+      h("ul", { class: "review-list" }, items),
+    );
+  }
+
+  function actionButton(label, run, iconName, primary) {
+    return h(
+      "button",
+      {
+        type: "button",
+        class: primary ? "btn small primary" : "btn small",
+        onclick: () =>
+          void Promise.resolve(run()).catch((error) =>
+            say(errorText(error), "error"),
+          ),
+      },
+      iconName ? icon(iconName) : null,
+      label,
+    );
+  }
+
   function flaggedSection() {
-    const n = lastOverview?.flagged ?? 0;
-    if (n === 0) return null;
-    return h(
-      "section",
-      { class: "left", "aria-labelledby": "flagged-title" },
-      h(
-        "h2",
-        { id: "flagged-title" },
-        count(n, "flagged note", "flagged notes"),
+    const ids = new Set(review.flagged.map((n) => n.id));
+    const notes = review.flagged.map((note) =>
+      reviewItem(
+        [icon("flag"), note.reason ? plain(note.reason) : "Flagged"],
+        [who(note.writer), h("bdi", null, note.project), h("span", null, when(note.created))],
+        segments(note.firstLine),
+        [
+          actionButton("Mark as fine", () => askAction("fine", { id: note.id }), "check"),
+          actionButton("Edit", () => askAction("edit", { id: note.id }), "pencil"),
+          actionButton("Delete", () => askAction("delete", { id: note.id }), "trash"),
+        ],
       ),
-      h("p", { class: "muted" }, "Saved and visible to tools, with a warning."),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "btn",
-          onclick: () => {
-            statusFilter.value = "flagged";
-            void show("memories");
-          },
-        },
-        "Show flagged notes",
+    );
+    const rules = review.rules
+      .filter((rule) => rule.flagged && !ids.has(rule.id))
+      .map((rule) =>
+        reviewItem(
+          [icon("flag"), "A rule with a safety flag"],
+          [h("span", null, "Saved by ", who(rule.writer)), h("bdi", null, rule.project)],
+          rule.text,
+          [
+            actionButton("Mark as fine", () => askAction("fine", { id: rule.id }), "check"),
+            actionButton("Edit", () => askAction("edit", { id: rule.id }), "pencil"),
+            actionButton("Delete", () => askAction("delete", { id: rule.id }), "trash"),
+          ],
+        ),
+      );
+    return reviewSection(
+      "flagged-title",
+      "Flagged notes",
+      "Saved and visible to your apps, with a warning.",
+      [...notes, ...rules],
+    );
+  }
+
+  function suggestedSection() {
+    return reviewSection(
+      "suggested-title",
+      "Suggested rules",
+      "An app proposed these. They apply only once you make them rules.",
+      review.rules
+        .filter((rule) => !rule.confirmed && rule.writer !== "user")
+        .map((rule) =>
+          reviewItem(
+            rule.project === "global" ? "For every project" : ["For", h("bdi", null, rule.project)],
+            [h("span", null, "Suggested by ", who(rule.writer))],
+            rule.text,
+            [
+              actionButton("Make it a rule", () => askAction("confirm", { id: rule.id }), "check", true),
+              actionButton("Dismiss", () => askAction("delete", { id: rule.id }), "x"),
+            ],
+          ),
+        ),
+    );
+  }
+
+  /** Words in one note that the other does not have, marked so the difference shows. */
+  function markDiff(parts, otherParts) {
+    const words = (ps) =>
+      new Set(
+        ps
+          .filter((p) => !p.hidden)
+          .flatMap((p) => p.text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []),
+      );
+    const other = words(otherParts);
+    return parts.flatMap((part) =>
+      part.hidden
+        ? segments([part])
+        : part.text
+            .split(/([\p{L}\p{N}']+)/u)
+            .map((piece) =>
+              /^[\p{L}\p{N}']+$/u.test(piece) && !other.has(piece.toLowerCase())
+                ? h("mark", null, piece)
+                : piece,
+            ),
+    );
+  }
+
+  function duplicatesSection() {
+    return reviewSection(
+      "dupes-title",
+      "Duplicates",
+      "Words only one of the two notes has are marked.",
+      review.pairs.map(({ project, a, b }) => {
+        const [older, newer] = a.created <= b.created ? [a, b] : [b, a];
+        return h(
+          "li",
+          { class: "review-item" },
+          h("p", { class: "review-item-title" }, "Two notes say almost the same thing in", h("bdi", null, project)),
+          [newer, older].map((note, i) =>
+            h(
+              "div",
+              { class: "review-pair" },
+              h("div", { class: "row-meta" }, who(note.writer), h("span", null, when(note.created)), i === 0 ? h("span", null, "Newer") : null),
+              h("div", { class: "body review-text" }, markDiff(note.body, (i === 0 ? older : newer).body)),
+            ),
+          ),
+          h(
+            "div",
+            { class: "row-actions" },
+            actionButton("Keep the newer one", () => askAction("delete", { id: older.id }), "check", true),
+            actionButton("Merge", () => askAction("merge", { id: newer.id, otherId: older.id })),
+            actionButton("Keep both", async () => {
+              await call("/api/keep-both", {
+                id: a.id,
+                bodySha256: a.bodySha256,
+                otherId: b.id,
+                otherSha256: b.bodySha256,
+              });
+              say("Kept both notes.", "done");
+              await loadReview(false);
+            }),
+          ),
+        );
+      }),
+    );
+  }
+
+  function looksSection() {
+    return reviewSection(
+      "looks-title",
+      "Worth a look",
+      "Nothing here needs you. All suggestions are under Quality.",
+      review.looks.map((look) =>
+        reviewItem(look.title, null, look.text, [
+          actionButton("Open", async () => {
+            if (look.id) {
+              await openNoteFrom(look.id);
+            } else {
+              pendingProject = look.project;
+              await show("projects");
+            }
+          }),
+        ]),
       ),
     );
   }
 
-  /** Housekeeping that rarely matters; open on its own when it found something. */
-  function maintenance(content) {
-    const box = h(
-      "details",
-      { class: "maintenance" },
-      h("summary", null, "Maintenance"),
-      content,
-    );
-    // Set directly: h() treats any prop starting with "on" as an event listener.
-    box.open = review.left !== null;
-    return box;
-  }
 
-  /** A quiet count of what the store holds, so an empty queue still says something. */
-  function storeSummary() {
-    const o = lastOverview;
-    if (!o || o.active === null) return null;
-    const stat = (n, label) =>
-      h("div", null, h("dt", null, label), h("dd", null, n.toLocaleString()));
-    return h(
-      "section",
-      { class: "summary", "aria-label": "Your store" },
-      h("h2", null, "Your store"),
-      h(
-        "dl",
-        null,
-        stat(o.active + o.flagged, "memories"),
-        stat(o.flagged, "flagged"),
-        stat(o.held, "held"),
-      ),
-    );
-  }
+
+
 
   function drawReview() {
+    const held = review.items.length > 0;
+    const sections = [
+      newAppsSection(),
+      flaggedSection(),
+      suggestedSection(),
+      duplicatesSection(),
+      looksSection(),
+    ].filter(Boolean);
+    const waiting = sections.some(
+      (section) => section.getAttribute("aria-labelledby") !== "looks-title",
+    );
     const listPane = [
-      h(
-        "h1",
-        { class: "pane-title" },
-        "Review",
-        review.total > 0
-          ? h(
-              "span",
-              { class: "pane-count" },
-              count(review.total, "held", "held"),
-            )
-          : null,
-      ),
-      review.items.length > 0
+      h("h1", { class: "pane-title" }, "Review"),
+      // Held notes are from before D-84; they show only while old ones remain.
+      held
         ? list(
             "Held notes",
             review.items,
@@ -1409,52 +1647,31 @@
             (item) => showInPane(review, item, "/api/held/get", heldDetailView),
           )
         : null,
-      review.next !== null ? moreButton(() => loadReview(true)) : null,
-      review.items.length > 0
-        ? keyHints(
-            [["j", "k"], "Move"],
-            [["a"], "Approve…"],
-            [["r"], "Reject…"],
-          )
+      held && review.next !== null ? moreButton(() => loadReview(true)) : null,
+      held
+        ? keyHints([["j", "k"], "Move"], [["a"], "Approve…"], [["r"], "Reject…"])
         : null,
-      newAppsSection(),
-      flaggedSection(),
-      maintenance(
-        review.left === null
-          ? scanButton()
-          : review.left.length === 0
-            ? h("p", { class: "muted" }, "No skipped files.")
-            : h(
-                "section",
-                { class: "left", "aria-labelledby": "left-title" },
-                h("h2", { id: "left-title" }, "Left in place"),
-                h(
-                  "p",
-                  { class: "muted" },
-                  "Not loaded, so no tool can recall them.",
-                ),
-                h("ul", { class: "left-list" }, review.left.map(leftItem)),
-              ),
+      !held && !waiting
+        ? emptyState("All caught up", "Nothing needs you right now.")
+        : null,
+      ...sections,
+      h(
+        "p",
+        { class: "muted review-more" },
+        h(
+          "button",
+          { type: "button", class: "btn small", onclick: () => void show("quality") },
+          "All quality suggestions",
+        ),
       ),
-      storeSummary(),
     ];
-    const detailPane =
-      review.items.length === 0
-        ? waitingApps(review.tools).length > 0
-          ? emptyState(
-              "No held notes",
-              "A new app is waiting for you to allow it.",
-            )
-          : (lastOverview?.flagged ?? 0) > 0
-            ? emptyState(
-                "No held notes",
-                `${count(lastOverview.flagged, "flagged note is", "flagged notes are")} saved and visible to your tools. Check them from the list.`,
-              )
-            : emptyState("Nothing to review", "No flagged or held notes.")
-        : review.detail
-          ? heldDetailView(review.detail)
-          : emptyState("Pick a note");
-    fill(main, notice, split(listPane, detailPane));
+    if (held)
+      fill(
+        main,
+        notice,
+        split(listPane, review.detail ? heldDetailView(review.detail) : emptyState("Pick a note")),
+      );
+    else fill(main, notice, h("div", { class: "review-page" }, listPane));
   }
 
   // ---------- Memories ----------
@@ -1471,8 +1688,8 @@
   const search = h("input", {
     type: "search",
     class: "input",
-    "aria-label": "Search memories",
-    placeholder: "Search memories",
+    "aria-label": "Search notes",
+    placeholder: "Search notes",
     autocomplete: "off",
     spellcheck: "false",
     maxlength: "500",
@@ -1481,7 +1698,7 @@
     class: "input",
     "aria-label": "Project",
   });
-  const writerFilter = h("select", { class: "input", "aria-label": "Writer" });
+  const writerFilter = h("select", { class: "input", "aria-label": "Saved by" });
   const tagFilter = h("select", { class: "input", "aria-label": "Tag" });
   const statusFilter = h(
     "select",
@@ -1507,12 +1724,12 @@
   for (const select of [projectFilter, writerFilter, tagFilter, statusFilter])
     select.addEventListener("change", () => void show("memories"));
 
-  function fillSelect(select, all, values) {
+  function fillSelect(select, all, values, label = (value) => value) {
     const current = select.value;
     fill(
       select,
       h("option", { value: "" }, all),
-      values.map((value) => h("option", { value }, value)),
+      values.map((value) => h("option", { value }, label(value))),
     );
     select.value = values.includes(current) ? current : "";
   }
@@ -1522,7 +1739,7 @@
     const chips = [
       [search, "Search", search.value.trim()],
       [projectFilter, "Project", projectFilter.value],
-      [writerFilter, "Writer", writerFilter.value],
+      [writerFilter, "Saved by", nameOf(writerFilter.value)],
       [tagFilter, "Tag", tagFilter.value],
       [
         statusFilter,
@@ -1579,18 +1796,31 @@
     memories.index = data.index;
     memories.total = data.total;
     fillSelect(projectFilter, "All projects", data.projects);
-    fillSelect(writerFilter, "All writers", data.writers);
+    fillSelect(writerFilter, "All apps", data.writers, nameOf);
     fillSelect(tagFilter, "All tags", data.tags);
     if (!memories.items.some((item) => item.id === memories.selectedId))
       memories.selectedId = null;
     if (memories.detail && memories.detail.id !== memories.selectedId)
       memories.detail = null;
+    // Wide windows open the newest note, as Projects does; narrow ones keep the list.
+    if (
+      !memories.selectedId &&
+      memories.items.length > 0 &&
+      globalThis.matchMedia?.("(min-width: 721px)").matches
+    ) {
+      memories.selectedId = memories.items[0].id;
+      memories.detail = await call("/api/memories/get", {
+        id: memories.selectedId,
+      }).catch(() => null);
+    }
     if (view === "memories") drawMemories();
   }
 
   async function openMemory(item) {
     memories.selectedId = item.id;
     memories.detail = await call("/api/memories/get", { id: item.id });
+    // On a narrow window the note takes the list's place, with a way back.
+    memories.narrowOpen = isNarrow();
     drawMemories();
     focusDetail();
   }
@@ -1602,7 +1832,7 @@
 
   function askDelete(d) {
     dialog.ask(
-      "Delete this memory?",
+      "Delete this note?",
       `Delete this memory from ${d.project}. Creates commit delete(user): ${d.id}. Git can restore it.`,
       "Delete",
       () =>
@@ -1664,7 +1894,7 @@
           h(
             "h2",
             { class: "detail-title", id: "detail-title", tabindex: "-1" },
-            "Memory",
+            "Note",
           ),
           flagged ? status("flag", "Flagged") : null,
           h(
@@ -1838,7 +2068,7 @@
         h(
           "p",
           null,
-          "Rebuild it to list and search your memories. Memoir reads every note again; it can take a moment.",
+          "Rebuild it to list and search your notes. Memoir reads every note again; it can take a moment.",
         ),
         button,
       );
@@ -1851,13 +2081,13 @@
         : h(
             "section",
             { class: "empty" },
-            h("h2", null, "No memories yet"),
+            h("h2", null, "No notes yet"),
             h(
               "p",
               null,
               "Run ",
               h("code", null, "memoir setup"),
-              " to connect your AI tools, then ask one to save a note to Memoir, for example: \u201cSave to Memoir: we deploy from main.\u201d",
+              " to connect your AI apps, then ask one to save a note to Memoir, for example: \u201cSave to Memoir: we deploy from main.\u201d",
             ),
           );
     } else {
@@ -1883,11 +2113,11 @@
             filtered
               ? count(memories.items.length, "match", "matches")
               : memories.items.length === memories.total
-                ? count(memories.total, "memory", "memories")
-                : `${memories.items.length.toLocaleString()} of ${count(memories.total, "memory", "memories")}`,
+                ? count(memories.total, "note", "notes")
+                : `${memories.items.length.toLocaleString()} of ${count(memories.total, "note", "notes")}`,
           ),
           list(
-            "Memories",
+            "Notes",
             memories.items,
             memories.selectedId,
             memoryRow,
@@ -1900,392 +2130,128 @@
           keyHints([["j", "k"], "Move"], [["d"], "Delete…"]),
         ],
         memories.detail
-          ? memoryDetailView(memories.detail)
-          : emptyState("Pick a memory"),
+          ? [
+              memories.narrowOpen
+                ? h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "back-link",
+                      onclick: () => {
+                        memories.narrowOpen = false;
+                        drawMemories();
+                      },
+                    },
+                    "← Back to notes",
+                  )
+                : null,
+              memoryDetailView(memories.detail),
+            ]
+          : emptyState("Pick a note"),
+        memories.narrowOpen && memories.detail !== null,
       );
     }
     fill(
       main,
       notice,
-      h("h1", { class: "pane-title page-title" }, "Memories"),
+      backTo
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "ask-link back-link",
+              onclick: () => {
+                const target = backTo;
+                backTo = null;
+                void show(target);
+              },
+            },
+            `← Back to ${PAGE_NAMES[backTo]}`,
+          )
+        : null,
+      notesHead("list"),
       filters,
       activeChips(),
       body,
     );
   }
 
-  // ---------- Projects ----------
-
-  const projects = {
-    items: [],
-    total: 0,
-    next: null,
-    selectedId: null,
-    context: null,
-  };
-
-  async function loadProjects(more) {
-    const result = await call("/api/projects", {
-      limit: 50,
-      offset: more && projects.next !== null ? projects.next : 0,
-    });
-    if (view !== "projects") return;
-    const page = result.items.map((p) => ({ ...p, id: p.project }));
-    projects.items = more ? [...projects.items, ...page] : page;
-    projects.total = result.total;
-    projects.next = result.nextOffset;
-    if (!projects.items.some((p) => p.id === projects.selectedId))
-      projects.selectedId = projects.items[0]?.id ?? null;
-    drawProjects();
-  }
-
-  function openProject(item) {
-    projects.selectedId = item.id;
-    drawProjects();
-    focusDetail();
-  }
-
-  function projectRow(p) {
-    return [
-      h("span", { class: "row-line" }, h("bdi", null, p.project)),
+  /** Notes title with the List and By date switch; both views are the same notes. */
+  function notesHead(mode) {
+    const option = (value, label, target) =>
       h(
-        "span",
-        { class: "row-meta" },
-        count(p.active + p.flagged, "note", "notes"),
-        p.lastWrite ? h("span", { class: "when" }, when(p.lastWrite)) : null,
-        p.brief ? h("span", null, "Has a brief") : null,
-        p.briefFlagged || p.instructions.some((r) => r.flagged)
-          ? status("flag", "Flagged rules")
-          : null,
-      ),
-    ];
-  }
-
-  async function copyContext(project, which, button) {
-    try {
-      const text = await call("/api/projects/context", { project });
-      await navigator.clipboard.writeText(text[which]);
-      say(
-        which === "short"
-          ? "Copied the short version. It fits ChatGPT's custom instructions."
-          : "Copied. Paste it into ChatGPT, claude.ai or a project's instructions.",
-        "done",
+        "button",
+        {
+          type: "button",
+          class: "seg",
+          "aria-pressed": String(mode === value),
+          onclick: () => mode !== value && void show(target),
+        },
+        label,
       );
-    } catch (error) {
-      if (!closed) say(errorText(error), "error");
-    }
-    button.focus?.();
-  }
-
-  function projectDetail(p) {
-    const text = h("textarea", {
-      class: "input",
-      rows: "3",
-      "aria-label": `New note for ${p.project}`,
-      placeholder: "Something every tool should know about this project",
-    });
-    const copy = h(
-      "button",
-      {
-        type: "button",
-        class: "btn",
-        onclick: () => void copyContext(p.project, "full", copy),
-      },
-      icon("copy"),
-      "Copy context",
-    );
-    const copyShort = h(
-      "button",
-      {
-        type: "button",
-        class: "btn",
-        onclick: () => void copyContext(p.project, "short", copyShort),
-      },
-      "Copy short version",
-    );
     return h(
-      "article",
-      { class: "detail", "aria-labelledby": "detail-title" },
-      h(
-        "header",
-        { class: "detail-head" },
-        h(
-          "div",
-          { class: "head-row" },
-          h(
-            "h2",
-            { class: "detail-title", id: "detail-title", tabindex: "-1" },
-            h("bdi", null, p.project),
-          ),
-          h("div", { class: "actions" }, copy, copyShort),
-        ),
-      ),
-      h(
-        "aside",
-        { class: "side" },
-        h(
-          "dl",
-          null,
-          h(
-            "div",
-            null,
-            h("dt", null, "Active"),
-            h("dd", null, String(p.active)),
-          ),
-          h(
-            "div",
-            null,
-            h("dt", null, "Flagged"),
-            h("dd", null, String(p.flagged)),
-          ),
-          h(
-            "div",
-            null,
-            h("dt", null, "Writers"),
-            h("dd", null, p.writers.length ? p.writers.map(who) : "None yet"),
-          ),
-          p.lastWrite
-            ? h(
-                "div",
-                null,
-                h("dt", null, "Last write"),
-                h("dd", null, when(p.lastWrite)),
-              )
-            : null,
-        ),
-      ),
-      h(
-        "section",
-        { class: "body-section" },
-        h(
-          "h3",
-          null,
-          "Brief ",
-          p.briefFlagged ? status("flag", "Flagged") : null,
-        ),
-        p.brief
-          ? h("pre", { class: "body" }, p.brief)
-          : h(
-              "p",
-              { class: "caption" },
-              "No brief yet. Pin a note from Memories, or run memoir brief.",
-            ),
-      ),
-      instructionsSection(p),
-      h(
-        "section",
-        { class: "body-section" },
-        h("h3", null, "Add a note"),
-        text,
-        h(
-          "div",
-          { class: "tools-actions" },
-          h(
-            "button",
-            {
-              type: "button",
-              class: "btn",
-              onclick: () =>
-                void saveNote("add", { project: p.project, text: text.value }),
-            },
-            icon("plus"),
-            "Add note",
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              class: "btn",
-              onclick: () => {
-                fillSelect(
-                  projectFilter,
-                  "All projects",
-                  projects.items.map((x) => x.project),
-                );
-                projectFilter.value = p.project;
-                void show("memories");
-              },
-            },
-            "Show its notes",
-          ),
-        ),
-      ),
-    );
-  }
-
-  // D-83: rules agents are told to follow, written only by you; kept apart from memories.
-  function instructionsSection(p) {
-    const text = h("textarea", {
-      class: "input",
-      rows: "2",
-      "aria-label": `New instruction for ${p.project}`,
-      placeholder:
-        p.project === "global"
-          ? "A rule for every project, such as: no hyphens in drafts"
-          : "A rule for this project, such as: use pnpm, not npm",
-    });
-    return h(
-      "section",
-      { class: "body-section" },
-      h("h3", null, "Instructions"),
-      p.instructions.length
-        ? h(
-            "ul",
-            { class: "rules" },
-            p.instructions.map((rule) =>
-              h(
-                "li",
-                { class: rule.flagged ? "is-flagged" : null },
-                h("span", null, rule.text),
-                h(
-                  "span",
-                  { class: "row-meta" },
-                  h("span", null, `by ${rule.writer}`),
-                  rule.confirmed ? null : h("span", null, "not a rule yet"),
-                  rule.flagged ? status("flag", "Flagged") : null,
-                  !rule.confirmed && rule.writer !== "user"
-                    ? h(
-                        "button",
-                        {
-                          type: "button",
-                          class: "btn",
-                          onclick: async () => {
-                            try {
-                              await call("/api/confirm-instruction", {
-                                id: rule.id,
-                                bodySha256: rule.bodySha256,
-                              });
-                              say("Instruction is now a rule.", "done");
-                              await loadProjects();
-                            } catch (error) {
-                              if (!closed) say(errorText(error), "error");
-                            }
-                          },
-                        },
-                        "Make it a rule",
-                      )
-                    : null,
-                  rule.flagged
-                    ? h(
-                        "button",
-                        {
-                          type: "button",
-                          class: "btn",
-                          onclick: async () => {
-                            await show("memories");
-                            await openMemory({ id: rule.id });
-                          },
-                        },
-                        "Check why",
-                      )
-                    : null,
-                ),
-              ),
-            ),
-          )
-        : h(
-            "p",
-            { class: "caption" },
-            p.project === "global"
-              ? "No instructions for every project yet."
-              : "No instructions yet. Global instructions apply here too.",
-          ),
-      text,
+      "div",
+      { class: "page-head" },
+      h("h1", { class: "pane-title page-title" }, "Notes"),
       h(
         "div",
-        { class: "tools-actions" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "btn",
-            onclick: () =>
-              void saveNote("instruct", {
-                project: p.project,
-                text: text.value,
-              }),
-          },
-          icon("plus"),
-          "Add instruction",
-        ),
-        p.instructions.length
-          ? h(
-              "button",
-              {
-                type: "button",
-                class: "btn",
-                onclick: () => {
-                  fillSelect(
-                    projectFilter,
-                    "All projects",
-                    projects.items.map((x) => x.project),
-                  );
-                  projectFilter.value = p.project;
-                  fillSelect(tagFilter, "All tags", ["instruction"]);
-                  tagFilter.value = "instruction";
-                  void show("memories");
-                },
-              },
-              "Edit or remove",
-            )
-          : null,
+        { class: "segmented", role: "group", "aria-label": "Show notes" },
+        option("list", "List", "memories"),
+        option("date", "By date", "timeline"),
       ),
-    );
-  }
-
-  function drawProjects() {
-    const selected = projects.items.find((p) => p.id === projects.selectedId);
-    fill(
-      main,
-      notice,
-      h("h1", { class: "pane-title page-title" }, "Projects"),
-      projects.items.length === 0
-        ? emptyState(
-            "No projects yet",
-            "Projects appear when a tool saves its first note.",
-          )
-        : split(
-            [
-              h(
-                "p",
-                { class: "muted list-count" },
-                count(projects.total, "project", "projects"),
-              ),
-              list(
-                "Projects",
-                projects.items,
-                projects.selectedId,
-                projectRow,
-                openProject,
-              ),
-              projects.next !== null
-                ? moreButton(() => loadProjects(true))
-                : null,
-              keyHints([["j", "k"], "Move"]),
-            ],
-            selected ? projectDetail(selected) : emptyState("Pick a project"),
-          ),
     );
   }
 
   // ---------- Activity ----------
 
   const activityLog = { items: [], next: null };
+  let settingsRoot = null;
+  let settingsIsland = null;
 
   async function loadActivity(more) {
     const result = await call("/api/activity", {
       limit: 60,
       offset: more && activityLog.next !== null ? activityLog.next : 0,
     });
-    if (view !== "activity") return;
+    if (view !== "settings") return;
     activityLog.items = more
       ? [...activityLog.items, ...result.items]
       : result.items;
     activityLog.next = result.nextOffset;
+    settingsRoot ??= h("div", { class: "ask settings-model" });
+    if (!settingsIsland)
+      settingsIsland = globalThis.MemoirAsk?.mount(settingsRoot, {
+        api: call,
+        demo: lastOverview?.demo === true,
+        screen: "settings",
+        stream: (body, signal) => call("/api/ask", body, signal),
+        action: () => {},
+      });
     fill(
       main,
       notice,
-      h("h1", { class: "pane-title page-title" }, "Activity"),
+      h("h1", { class: "pane-title page-title" }, "Settings"),
+      h(
+        "section",
+        { class: "review-section", "aria-labelledby": "model-title" },
+        h("h2", { id: "model-title" }, "Answer model"),
+        h("p", { class: "muted" }, "Home answers questions with this model. Without one, it shows plain search results."),
+        settingsRoot,
+      ),
+      h(
+        "section",
+        { class: "review-section", "aria-labelledby": "skipped-title" },
+        h("h2", { id: "skipped-title" }, "Skipped files"),
+        review.left === null
+          ? scanButton()
+          : review.left.length === 0
+            ? h("p", { class: "muted" }, "No skipped files.")
+            : [
+                h("p", { class: "muted" }, "Not loaded, so no app can recall them."),
+                h("ul", { class: "left-list" }, review.left.map(leftItem)),
+              ],
+      ),
+      h("h2", { class: "settings-history" }, "History"),
       h("p", { class: "muted" }, "From the store's git history."),
       activityLog.items.length === 0
         ? emptyState(
@@ -2304,7 +2270,7 @@
                 h(
                   "tr",
                   null,
-                  ["Who", "When", "What"].map((label) =>
+                  ["Saved by", "What"].map((label) =>
                     h("th", { scope: "col" }, label),
                   ),
                 ),
@@ -2316,9 +2282,14 @@
                   h(
                     "tr",
                     null,
-                    h("th", { scope: "row" }, who(row.writer)),
-                    h("td", { class: "when" }, when(row.when)),
-                    h("td", null, h("bdi", null, row.what)),
+                    // The date sits under the app, so a narrow window keeps one line per row.
+                    h(
+                      "th",
+                      { scope: "row" },
+                      who(row.writer),
+                      h("span", { class: "when history-when" }, when(row.when)),
+                    ),
+                    h("td", { title: row.what }, h("bdi", null, plainHistory(row.what))),
                   ),
                 ),
               ),
@@ -2326,6 +2297,33 @@
           ),
       activityLog.next !== null ? moreButton(() => loadActivity(true)) : null,
     );
+  }
+
+  const IMPORTERS = { "import-claude": "Claude", "import-chatgpt": "ChatGPT" };
+
+  /** A commit subject from src/git/messages.ts in plain words; unknown ones show as is. */
+  function plainHistory(what) {
+    const m = (re) => re.exec(what);
+    let r;
+    if ((r = m(/^save\(([\w-]+)\): \S+ to (\S+) \[/u)))
+      return `${nameOf(r[1])} saved a note in ${r[2]}`;
+    if ((r = m(/^hold\(([\w-]+)\): /u)))
+      return `${nameOf(r[1])} saved a note that was held for review`;
+    if ((r = m(/^catchup\(([\w-]+)\): (\d+) memor/u)))
+      return `${nameOf(r[1])} saved ${count(Number(r[2]), "note", "notes")}`;
+    if ((r = m(/^import\(([\w-]+)\): (\d+) memories to (\S+)/u)))
+      return `${count(Number(r[2]), "note", "notes")} imported from ${IMPORTERS[r[1]] ?? nameOf(r[1])} into ${r[3]}`;
+    if ((r = m(/^approve\(user\): \S+ to (\S+)/u)))
+      return `You approved a note in ${r[1]}`;
+    if (m(/^reject\(user\): /u)) return "You rejected a held note";
+    if ((r = m(/^delete\(user\): \S+ from (\S+)/u)))
+      return `You deleted a note from ${r[1]}`;
+    if ((r = m(/^review\(user\): marked \S+ in (\S+) as fine/u)))
+      return `You marked a note in ${r[1]} as fine`;
+    if ((r = m(/^adopt\(external\): \S+ in (\S+)/u)))
+      return `A note was changed outside Memoir in ${r[1]}`;
+    if (m(/^init\(user\): /u)) return "Memoir was set up";
+    return what;
   }
 
   // ---------- Timeline ----------
@@ -2341,15 +2339,7 @@
     spellcheck: "false",
     maxlength: "200",
   });
-  const tlWriter = h("input", {
-    class: "input",
-    type: "text",
-    placeholder: "Writer",
-    "aria-label": "Writer",
-    autocomplete: "off",
-    spellcheck: "false",
-    maxlength: "64",
-  });
+  const tlWriter = h("select", { class: "input", "aria-label": "Saved by" });
   const tlSince = h(
     "select",
     { class: "input", "aria-label": "Time range" },
@@ -2367,49 +2357,42 @@
     tlSince,
   );
   let tlTimer = null;
-  for (const input of [tlBranch, tlWriter])
+  for (const input of [tlBranch])
     input.addEventListener("input", () => {
       clearTimeout(tlTimer);
       tlTimer = setTimeout(() => void show("timeline"), 300);
     });
-  for (const select of [tlProject, tlSince])
+  for (const select of [tlProject, tlWriter, tlSince])
     select.addEventListener("change", () => void show("timeline"));
 
   function timelineEntry(e) {
-    const body = h("pre", { class: "tl-body", hidden: true }, e.content);
-    const toggle = h(
+    const body = h("pre", { class: "body tl-body", hidden: true }, e.content);
+    // The whole row opens the note in place; no separate Show and Open buttons.
+    const row = h(
       "button",
       {
         type: "button",
-        class: "btn small tl-toggle",
+        class: "tl-open",
         "aria-expanded": "false",
         onclick: () => {
           body.hidden = !body.hidden;
-          toggle.setAttribute("aria-expanded", String(!body.hidden));
-          toggle.textContent = body.hidden ? "Show note" : "Hide note";
+          row.setAttribute("aria-expanded", String(!body.hidden));
         },
       },
-      "Show note",
-    );
-    return h(
-      "li",
-      { class: "tl-entry" },
       h(
-        "div",
+        "span",
         { class: "row-meta" },
         h("span", { class: "when" }, localTime(e.created)),
-        h("bdi", { class: "proj" }, `[${e.project}]`),
+        h("bdi", { class: "proj" }, e.project),
         e.git_branch
           ? h("bdi", { class: "chip tl-branch" }, `(${e.git_branch})`)
           : null,
         who(e.writer),
-        h("span", { class: `kind kind-${e.kind}` }, e.kind),
         e.status === "flagged" ? status("flag", "Flagged") : null,
       ),
       h("bdi", { class: "row-line" }, e.summary),
-      h("div", { class: "row-actions" }, toggle, openNoteButton(e.id)),
-      body,
     );
+    return h("li", { class: "tl-entry" }, row, body);
   }
 
   function timelineDays(entries) {
@@ -2448,15 +2431,16 @@
     timeline.next = data.nextCursor;
     timeline.index = data.index;
     fillSelect(tlProject, "All projects", data.projects);
+    fillSelect(tlWriter, "All apps", data.writers, nameOf);
     fill(
       main,
       notice,
-      h("h1", { class: "pane-title page-title" }, "Timeline"),
+      notesHead("date"),
       tlFilters,
       timeline.index !== "ready"
         ? emptyState(
             "The index is not ready",
-            "Rebuild the index from Memories to see the timeline.",
+            "Rebuild the index from Notes to see notes by date.",
           )
         : timeline.entries.length === 0
           ? emptyState("No notes match this timeline")
@@ -2478,8 +2462,7 @@
         type: "button",
         class: "btn small",
         onclick: async () => {
-          await show("memories");
-          await openMemory({ id });
+          await openNoteFrom(id);
         },
       },
       "Open note",
@@ -2630,7 +2613,7 @@
       data.index !== "ready"
         ? emptyState(
             "The index is not ready",
-            "Rebuild the index from Memories to check quality.",
+            "Rebuild the index from Notes to check quality.",
           )
         : found.length === 0
           ? emptyState("No quality issues found")
@@ -2640,16 +2623,12 @@
 
   // ---------- Tools ----------
 
-  function yesNo(value) {
-    return value ? quietStatus("on", "Yes") : quietStatus("off", "No");
-  }
-
   function toolsError(e) {
     if (e === null) return null;
-    const refused = "Until it is fixed, every tool is refused.";
+    const refused = "Until it is fixed, every app is refused.";
     const text =
       e.code === "MISSING"
-        ? "There is no permissions.yaml yet, so every tool is refused. Run memoir init to create it."
+        ? "There is no permissions.yaml yet, so every app is refused. Run memoir init to create it."
         : e.code === "TOO_LARGE"
           ? `permissions.yaml is too large to read. ${refused}`
           : `permissions.yaml does not parse (${e.code}${e.line ? `, line ${e.line}` : ""}${e.column ? `, column ${e.column}` : ""}). ${refused}`;
@@ -2671,13 +2650,13 @@
       h(
         "p",
         null,
-        "Open this file in a text editor to change what each tool may do:",
+        "Open this file in a text editor to change what each app may do:",
       ),
       h("pre", { class: "path-text", tabindex: "0" }, t.permissionsPath),
       h(
         "p",
         { class: "muted" },
-        "Changes apply on the next tool call. Nothing needs a restart.",
+        "Changes apply on the next request from an app. Nothing needs a restart.",
       ),
     );
     const open = h(
@@ -2694,36 +2673,34 @@
       icon("file-cog"),
       "Show permissions file location",
     );
+    // One status per app (D-120): set up here and listed, set up but waiting, or not set up.
+    const appStatus = (r) =>
+      r.configFound && r.listed
+        ? status("on", "Connected")
+        : r.configFound
+          ? status("warn", "Needs your OK")
+          : status("off", "Not connected");
+    const access = (r) => {
+      if (!r.read && !r.write) return "No access";
+      const verb =
+        r.read && r.write ? "Reads and writes" : r.read ? "Reads" : "Writes";
+      if (r.projects.length === 0) return "No projects";
+      return r.projects[0] === "*"
+        ? `${verb} all projects`
+        : [`${verb} `, r.projects.map((p) => h("bdi", { class: "tag" }, p))];
+    };
     const rows = t.rows.map((r) =>
       h(
-        "tr",
-        null,
+        "li",
+        { class: "app-card" },
+        h("span", { class: "who app-name" }, appMark(r.id), h("bdi", null, r.name)),
+        appStatus(r),
         h(
-          "th",
-          { scope: "row" },
-          h("span", { class: "who" }, appMark(r.id), h("bdi", null, r.name)),
-          r.listed || t.error
-            ? null
-            : h("span", { class: "muted small" }, " (defaults)"),
+          "span",
+          { class: "muted" },
+          r.listed || t.error ? access(r) : "Blocked until you allow it",
         ),
-        h(
-          "td",
-          null,
-          waitingApps(t).includes(r)
-            ? allowButton(r, loadTools)
-            : yesNo(r.configFound),
-        ),
-        h("td", null, yesNo(r.read)),
-        h("td", null, yesNo(r.write)),
-        h(
-          "td",
-          null,
-          r.projects.length === 0
-            ? h("span", { class: "muted" }, "None")
-            : r.projects[0] === "*"
-              ? "All projects"
-              : r.projects.map((p) => h("bdi", { class: "tag" }, p)),
-        ),
+        waitingApps(t).includes(r) ? allowButton(r, loadTools) : null,
       ),
     );
     const demo = lastOverview?.demo === true;
@@ -2769,41 +2746,15 @@
       h(
         "div",
         { class: "page-head" },
-        h("h1", { class: "pane-title page-title" }, "Tools"),
+        h("h1", { class: "pane-title page-title" }, "Apps"),
         connect,
       ),
-      connectOut,
-
-      toolsError(t.error),
-      h(
-        "div",
-        { class: "table-wrap" },
-        h(
-          "table",
-          { class: "table" },
-          h(
-            "thead",
-            null,
-            h(
-              "tr",
-              null,
-              [
-                ["Tool", null],
-                ["Set up", "Set up on this computer"],
-                ["Read", "Allowed to read"],
-                ["Write", "Allowed to write"],
-                ["Projects", null],
-              ].map(([label, full]) =>
-                h("th", { scope: "col", title: full }, label),
-              ),
-            ),
-          ),
-          h("tbody", null, rows),
-        ),
-      ),
-      lastOverview?.demo
-        ? h("p", { class: "muted" }, "Example permissions for the demo.")
+      demo
+        ? h("p", { class: "muted" }, "Connect apps is turned off in the demo. These apps are examples.")
         : null,
+      connectOut,
+      toolsError(t.error),
+      h("ul", { class: "app-list", "aria-label": "Apps" }, rows),
       h("div", { class: "tools-actions" }, open),
       pathBox,
     );
@@ -2834,15 +2785,16 @@
         { class: "topbar" },
         h("span", { class: "brand" }, "Memoir"),
         h("nav", { class: "tabs", "aria-label": "Views" }, Object.values(tabs)),
-        facts,
+        h("div", { class: "sidebar-foot" }, settingsTab, facts),
       ),
       main,
       live,
       dialog.node,
     );
     const match = /^#t=([A-Za-z0-9_-]{16,128})$/.exec(location.hash);
+    const startView = viewForHash(location.hash);
     // Clear the one-time token from the address bar before anything else.
-    if (location.hash) history.replaceState(null, "", location.pathname);
+    if (match) history.replaceState(null, "", location.pathname);
     session = readSession();
     if (match) {
       try {
@@ -2867,11 +2819,13 @@
     try {
       const overview = await refreshOverview();
       await show(
-        globalThis.MemoirAsk
-          ? "ask"
-          : overview.held > 0
-            ? "review"
-            : "memories",
+        startView ??
+          (globalThis.MemoirAsk
+            ? "ask"
+            : overview.held > 0
+              ? "review"
+              : "memories"),
+        false,
       );
       if (view !== "ask") main.classList.add("arrived");
     } catch (error) {
