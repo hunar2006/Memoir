@@ -73,7 +73,7 @@
 .ask .ask-detail-title {
   margin: 0;
   font-size: 30px;
-  font-weight: 200;
+  font-weight: 500;
   line-height: 1.2;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
@@ -585,7 +585,7 @@
 .ask .ask-empty-title {
   margin: 0;
   font-size: 22px;
-  font-weight: 200;
+  font-weight: 500;
   line-height: 1.25;
   letter-spacing: -0.015em;
 }
@@ -1417,7 +1417,7 @@
 
 .ask .ask-stat-value {
   font-size: 32px;
-  font-weight: 200;
+  font-weight: 500;
   line-height: 1.15;
   letter-spacing: -0.02em;
 }
@@ -1483,4 +1483,51 @@
   .ask .ask-stat-skel {
     animation: none;
   }
+}
+
+/* ---------- calmer reading: one type family, clear sections ---------- */
+
+.ask .ask-title,
+.ask .ask-section-title {
+  font-weight: 650;
+}
+
+.ask .ask-detail-title {
+  font-size: 28px;
+  font-weight: 650;
+}
+
+.ask .ask-section-title {
+  font-size: 15px;
+}
+
+/* Each section is its own block with a rule above it, so the eye finds the next one. */
+.ask .ask-section + .ask-section {
+  margin-top: 8px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+/* Notes are prose, so they use the body font rather than code type. */
+.ask .ask-note-body,
+.ask .ask-preview-text {
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.ask .ask-note-body,
+.ask .ask-handoff-preview {
+  border-radius: 10px;
+  padding: 14px 18px;
+}
+
+.ask .ask-facts-strip {
+  gap: 12px 40px;
+  padding: 16px 0;
+}
+
+.ask .ask-fact dd {
+  font-size: 16px;
+  font-weight: 600;
 }
