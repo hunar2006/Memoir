@@ -320,14 +320,19 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
                 {flagged.map((note) => (
                   <li key={note.id} className="ask-review-item">
                     <div className="ask-review-body">
+                      {/* The reason leads; the note's own words stay in a box, never as the title. */}
                       <button
                         type="button"
-                        className="ask-review-open"
+                        className="ask-review-open ask-review-reason-title"
                         onClick={() => open("MemoryCard", { id: note.id })}
                       >
-                        <bdi className="ask-row-line">
-                          <SegmentsText parts={note.firstLine} />
-                        </bdi>
+                        <Icon name="flag" size="sm" />
+                        <span>
+                          {note.reason ? plainReason(note.reason) : "Flagged"}
+                          {note.labels.length > 1
+                            ? ` (+${note.labels.length - 1} more)`
+                            : ""}
+                        </span>
                       </button>
                       <div className="ask-row-meta">
                         <WriterBadge writer={note.writer} />
@@ -344,14 +349,9 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
                           {formatDateTime(note.created)}
                         </span>
                       </div>
-                      {note.reason ? (
-                        <p className="ask-review-reason">
-                          {plainReason(note.reason)}
-                          {note.labels.length > 1
-                            ? ` (+${note.labels.length - 1} more)`
-                            : ""}
-                        </p>
-                      ) : null}
+                      <bdi className="ask-note-body ask-review-text">
+                        <SegmentsText parts={note.firstLine} />
+                      </bdi>
                     </div>
 
                     <div className="ask-actions">

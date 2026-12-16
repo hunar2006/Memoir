@@ -47,7 +47,8 @@ export function HandoffCard({
   project,
   branch,
   hideWhenEmpty = false,
-}: HandoffCardProps) {
+  copyOnly = false,
+}: HandoffCardProps & { copyOnly?: boolean }) {
   const { api, open, version } = useAsk();
   const [handoff, setHandoff] = useState<SelectedHandoff | null | undefined>(
     undefined,
@@ -360,6 +361,23 @@ export function HandoffCard({
               <PlainTextWithHidden text={handoff.content} />
             </pre>
           )}
+          {copyOnly ? (
+            <div className="ask-actions ask-copy-only">
+              <button
+                type="button"
+                className="ask-btn ask-btn-sm"
+                onClick={() => void copy("handoff", handoff.content)}
+              >
+                <Icon
+                  name={copiedKey === "handoff" ? "check" : "copy"}
+                  size="sm"
+                />
+                <span>
+                  {copiedKey === "handoff" ? "Copied" : "Copy for another app"}
+                </span>
+              </button>
+            </div>
+          ) : null}
         </>
       )}
     </article>

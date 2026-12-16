@@ -476,10 +476,18 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
             {atHome && visit && (
               <div className="ask-home">
                 {/* The day starts with where you left off, before anything else. */}
+                <section className="ask-checks">
+                  <h2>Needs your attention</h2>
+                  <Cards.ReviewQueue />
+                </section>
                 {recentProject && (
                   <section className="ask-continue">
                     <h2>Continue {recentProject}</h2>
-                    <Cards.HandoffCard project={recentProject} hideWhenEmpty />
+                    <Cards.HandoffCard
+                      project={recentProject}
+                      hideWhenEmpty
+                      copyOnly
+                    />
                   </section>
                 )}
                 <section className="ask-recent">
@@ -487,10 +495,6 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                     {visit.returning ? "Since your last visit" : "This week"}
                   </h2>
                   <Cards.ChangesSince since={visit.since} compact />
-                </section>
-                <section className="ask-checks">
-                  <h2>Needs your attention</h2>
-                  <Cards.ReviewQueue />
                 </section>
                 <section className="ask-collection">
                   <h2>Your projects</h2>

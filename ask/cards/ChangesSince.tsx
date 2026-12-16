@@ -71,6 +71,19 @@ function groupByProjectAndTool(
   });
 }
 
+/** "from 4 apps and you": who saved, without a list that reads like fractions. */
+function fromWho(writers: readonly string[]): string {
+  const apps = writers.filter((w) => w !== "user");
+  const you = writers.length > apps.length;
+  const appPart =
+    apps.length === 1
+      ? appName(apps[0]!)
+      : apps.length > 1
+        ? formatCount(apps.length, "app", "apps")
+        : "";
+  return "from " + [appPart, you ? "you" : ""].filter(Boolean).join(" and ");
+}
+
 export function ChangesSince({
   since,
   project,
@@ -237,15 +250,8 @@ export function ChangesSince({
               }
             >
               <strong>{group.project}</strong>
-              <span>{formatCount(group.total, "save", "saves")}</span>
-              <small>
-                {group.tools
-                  .map(
-                    (tool) =>
-                      appName(tool.writer) + " · " + tool.entries.length,
-                  )
-                  .join("  /  ")}
-              </small>
+              <span>{formatCount(group.total, "note", "notes")}</span>
+              <small>{fromWho(group.tools.map((tool) => tool.writer))}</small>
               <Icon name="folder" size="sm" />
             </button>
           ))}
