@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.3 (2026-12-17)
 
 - Five tabs instead of eight: Home, Review, Notes, Projects and Apps, with Settings at the bottom. Timeline is now Notes by date, Quality opens from Review, and history, the skipped files scan and the answer model live in Settings. Nothing was removed.
 - Review lists everything that needs you (new apps, flagged notes and rules, suggested rules, duplicates) and each item clears in place. The badge counts all of it. Duplicates show both notes in full with the different words marked, and Keep both is remembered.
