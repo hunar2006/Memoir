@@ -2783,7 +2783,12 @@
       h(
         "header",
         { class: "topbar" },
-        h("span", { class: "brand" }, "Memoir"),
+        h(
+          "span",
+          { class: "brand" },
+          h("img", { class: "brand-mark", src: "/favicon.svg", alt: "" }),
+          "Memoir",
+        ),
         h("nav", { class: "tabs", "aria-label": "Views" }, Object.values(tabs)),
         h("div", { class: "sidebar-foot" }, settingsTab, facts),
       ),

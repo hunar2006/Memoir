@@ -72,6 +72,10 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
     bridge.openSettings ? bridge.openSettings() : setConfig(true);
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [visit, setVisit] = useState<Visit | null>(null);
+  // Always the last seven days; "since your last visit" was often empty.
+  const [weekAgo] = useState(() =>
+    new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
+  );
   const [question, setQuestion] = useState("");
   const [destination, setDestination] = useState<Destination | null>(null);
   const [response, setResponse] = useState("");
@@ -532,10 +536,8 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                   </section>
                 )}
                 <section className="ask-recent">
-                  <h2>
-                    {visit.returning ? "Since your last visit" : "This week"}
-                  </h2>
-                  <Cards.ChangesSince since={visit.since} compact />
+                  <h2>This week</h2>
+                  <Cards.ChangesSince since={weekAgo} compact />
                 </section>
                 <section className="ask-collection">
                   <h2>Your projects</h2>

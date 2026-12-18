@@ -202,9 +202,11 @@ describe("memoir ui page: hostile note", () => {
 
     // Nothing from the note became markup: no element a note could have asked for.
     const created = new Set(page.doc.created);
-    // The only images are the page's own app logos, from a fixed list of files.
+    // The only images are the page's own logo and app logos, from a fixed list of files.
     for (const img of all(page).filter((e) => e.tagName === "IMG"))
-      expect(img.getAttribute("src")).toMatch(/^\/apps\/[a-z-]+\.png$/u);
+      expect(img.getAttribute("src")).toMatch(
+        /^(\/apps\/[a-z-]+\.png|\/favicon\.svg)$/u,
+      );
     for (const tag of [
       "SCRIPT",
       "SVG",
@@ -450,7 +452,9 @@ describe("memoir ui page: Memories and Tools", () => {
       all(page).every(
         (e) =>
           e.tagName !== "IMG" ||
-          /^\/apps\/[a-z-]+\.png$/u.test(e.getAttribute("src") ?? ""),
+          /^(\/apps\/[a-z-]+\.png|\/favicon\.svg)$/u.test(
+            e.getAttribute("src") ?? "",
+          ),
       ),
     ).toBe(true);
     expect(pageText(page)).not.toMatch(/null|undefined/u);
@@ -486,7 +490,9 @@ describe("memoir ui page: Memories and Tools", () => {
       all(page).every(
         (e) =>
           e.tagName !== "IMG" ||
-          /^\/apps\/[a-z-]+\.png$/u.test(e.getAttribute("src") ?? ""),
+          /^(\/apps\/[a-z-]+\.png|\/favicon\.svg)$/u.test(
+            e.getAttribute("src") ?? "",
+          ),
       ),
     ).toBe(true);
     all(page)
