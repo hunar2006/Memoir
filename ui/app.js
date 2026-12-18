@@ -2360,6 +2360,11 @@
                     r.log ? h("pre", { class: "body" }, r.log) : null,
                   ],
             );
+            // Installed (or already current): a second click would only confuse.
+            if (r.ok || r.upToDate) {
+              button.hidden = true;
+              return;
+            }
           } catch (error) {
             fill(out, h("p", null, errorText(error)));
           }
