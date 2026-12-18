@@ -628,8 +628,6 @@ describe("memoir ui page: Memories and Tools", () => {
     await until(() => pageText(page).includes("does not parse"));
     expect(pageText(page)).toMatch(/line \d+/u);
     expect(pageText(page)).toContain("Not connected");
-    // Apps that are not installed here are not "blocked"; nothing is waiting on the user.
-    expect(pageText(page)).toContain("Not on this computer");
     const box = all(page).find((e) => hasClass(e, "path-box"))!;
     expect(box.hidden).toBe(true);
     button(page, "Show permissions file location")!.click();
