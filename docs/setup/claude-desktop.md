@@ -8,7 +8,7 @@
 
    | OS | Path |
    |---|---|
-   | Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+   | Windows | `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\claude_desktop_config.json` for the usual install (from claude.ai, the Microsoft Store or WinGet); `%APPDATA%\Claude\claude_desktop_config.json` otherwise. The app's Edit Config button can open the wrong one. |
    | macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 
 2. Paste the `claude-desktop` block that `memoir init --client claude-desktop` prints. If the file already has an `mcpServers` object, add only the `"memoir": { ... }` entry inside it.
@@ -41,7 +41,7 @@ If `memoir` is missing, read the logs:
 
 | OS | Logs |
 |---|---|
-| Windows | `%APPDATA%\Claude\logs` (`mcp.log`, `mcp-server-memoir.log`) |
+| Windows | `logs` next to the config file above (`mcp.log`, `mcp-server-memoir.log`) |
 | macOS | `~/Library/Logs/Claude` |
 
 ## Remove

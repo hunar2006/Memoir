@@ -14,6 +14,7 @@
 - Dates read Today, Yesterday or Dec 13 with the time, with the full date on hover. Decisions group by your own day, not UTC.
 - History reads in plain words, such as Grok Build saved a note in lantern.
 - Notes use the normal text font, headings share one weight, and the selected tab is easier to see in light mode.
+- On Windows, setup now writes Claude Desktop's config where the app reads it. The usual install (from claude.ai, the Microsoft Store or WinGet) reads a folder under `%LOCALAPPDATA%\Packages`, so Memoir never appeared there before.
 - The sidebar shows the Memoir logo next to the name, and Home always shows This week instead of Since your last visit.
 
 ## 0.4.2 (2026-12-15)
