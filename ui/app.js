@@ -1412,19 +1412,12 @@
     return t.rows.filter((r) => r.configFound && !r.listed);
   }
 
-  async function downloadPlugin() {
-    const { name, data } = await call("/api/claude-plugin");
-    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(
-      new Blob([bytes], { type: "application/zip" }),
+  async function savePlugin() {
+    const { path } = await call("/api/claude-plugin");
+    say(
+      `Saved ${path}. In Claude, open Settings > Plugins > Add > Upload plugin and pick it.`,
+      "done",
     );
-    // A detached link: nothing with an href is ever added to the page.
-    const link = document.createElement("a");
-    link.download = name;
-    link.href = url;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    say("Downloaded memoir.plugin. Upload it in Claude: Settings > Plugins > Add > Upload plugin.", "done");
   }
 
   function allowButton(row, after) {
@@ -2830,7 +2823,7 @@
               h(
                 "p",
                 { class: "muted" },
-                "Newer Claude apps need one more step: download the plugin, then in Claude open Settings > Plugins > Add > Upload plugin and pick it.",
+                "Newer Claude apps need one more step: save the plugin to your Downloads, then in Claude open Settings > Plugins > Add > Upload plugin and pick it.",
               ),
               lastOverview?.demo
                 ? null
@@ -2840,12 +2833,12 @@
                       type: "button",
                       class: "btn small",
                       onclick: () =>
-                        void downloadPlugin().catch((error) =>
+                        void savePlugin().catch((error) =>
                           say(errorText(error), "error"),
                         ),
                     },
                     icon("download"),
-                    "Download plugin",
+                    "Save plugin to Downloads",
                   ),
             )
           : null,

@@ -16,7 +16,7 @@
 - Notes use the normal text font, headings share one weight, and the selected tab is easier to see in light mode.
 - Setup writes `memoir.plugin` to your Downloads folder. Newer Claude apps only start Memoir from an uploaded plugin, so connecting Claude is now one upload: Settings > Plugins > Add > Upload plugin. The plugin also brings the Memoir skill.
 - Updates from the page: Memoir checks GitHub at most once a day, shows when a new version is out, and Update now in Settings installs it and reconnects your apps (`memoir update` does the same from a terminal). Turn the check off in Settings.
-- The Apps page has a Download plugin button for Claude, so connecting Claude needs no terminal.
+- The Apps page can save the Claude plugin to your Downloads, so connecting Claude needs no terminal.
 - On Windows, setup now writes Claude Desktop's config where the app reads it. The usual install (from claude.ai, the Microsoft Store or WinGet) reads a folder under `%LOCALAPPDATA%\Packages`, so Memoir never appeared there before.
 - The sidebar shows the Memoir logo next to the name, and Home always shows This week instead of Since your last visit.
 
