@@ -1,4 +1,7 @@
 import { existsSync } from "node:fs";
+import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { packageVersion } from "../version.js";
 import path from "node:path";
 import { crc32 } from "node:zlib";
 import type { LaunchCommand } from "./init.js";
@@ -15,6 +18,23 @@ export function claudePluginPath(homeDir: string): string {
   return path.join(
     existsSync(downloads) ? downloads : homeDir,
     CLAUDE_PLUGIN_NAME,
+  );
+}
+
+/** The plugin for this computer: Memoir's launch command, the store and the bundled skill. */
+export async function claudePluginBytes(
+  launch: LaunchCommand,
+  storePath: string,
+): Promise<Buffer> {
+  // Same relative path from src/cli and dist/cli; the skill folder ships in the package.
+  const skill = await fs
+    .readFile(
+      fileURLToPath(new URL("../../skill/memoir/SKILL.md", import.meta.url)),
+      "utf8",
+    )
+    .catch(() => null);
+  return zipStored(
+    claudePluginFiles(launch, storePath, skill, packageVersion()),
   );
 }
 

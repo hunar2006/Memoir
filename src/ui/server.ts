@@ -16,6 +16,11 @@ import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
 import { writeFileAtomic } from "../store/files.js";
 import { recordKeptPair } from "../store/kept-pairs.js";
 import { checkForUpdate, setUpdateCheck } from "../update.js";
+import { execFile } from "node:child_process";
+import os from "node:os";
+import { promisify } from "node:util";
+import { claudePluginBytes, claudePluginPath } from "../cli/claude-plugin.js";
+import { currentLaunchCommand } from "../cli/init.js";
 import { packageVersion } from "../version.js";
 import { withWriteLock } from "../store/lock.js";
 import {
@@ -527,6 +532,38 @@ export async function startUiServer(
             enabled: false,
           }
         : checkForUpdate(),
+    // Update now, from the page: runs `memoir update` (install, then setup) and waits.
+    "/api/update/install": async () => {
+      if (options.demo) throw new HttpError(400, "DEMO");
+      const entry = process.argv[1];
+      if (!entry) throw new HttpError(500, "INTERNAL");
+      const run = promisify(execFile);
+      try {
+        const { stdout } = await run(process.execPath, [entry, "update"], {
+          timeout: 5 * 60 * 1000,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        });
+        return { ok: true, log: stdout.slice(-2000) };
+      } catch (error) {
+        const e = error as { code?: unknown; stdout?: string; stderr?: string };
+        return {
+          ok: false,
+          upToDate: e.code === 2,
+          log: `${e.stdout ?? ""}${e.stderr ?? ""}`.slice(-2000),
+        };
+      }
+    },
+    // Save the Claude plugin to Downloads (as setup does) so the page needs no download link.
+    "/api/claude-plugin": async () => {
+      if (options.demo) throw new HttpError(400, "DEMO");
+      const file = claudePluginPath(os.homedir());
+      await writeFileAtomic(
+        file,
+        await claudePluginBytes(currentLaunchCommand(), store),
+      );
+      return { path: file };
+    },
     "/api/update/settings": async (b) => {
       if (options.demo) throw new HttpError(400, "DEMO");
       if (typeof b.enabled !== "boolean")

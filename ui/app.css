@@ -1707,3 +1707,23 @@ kbd {
     display: none;
   }
 }
+.app-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.app-note p {
+  margin: 0;
+}
+.update-now {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.update-out pre {
+  max-height: 200px;
+  overflow: auto;
+}
