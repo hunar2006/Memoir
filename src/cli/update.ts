@@ -25,7 +25,7 @@ export async function runUpdateCommand(
     stderr.write(`[memoir] INVALID_INPUT: ${USAGE}\n`);
     return 1;
   }
-  const status = await checkForUpdate({ force: true });
+  const status = await checkForUpdate({ force: true, explicit: true });
   if (status.latest === null)
     stdout.write(
       `Memoir ${status.current}. Could not reach GitHub to check for a newer release.\n`,
@@ -36,14 +36,17 @@ export async function runUpdateCommand(
     stdout.write(
       `Memoir ${status.latest} is available (you have ${status.current}).\n`,
     );
-  if (check || !status.available) return 0;
+  if (check) return 0;
+  // Nothing was installed: 1 when GitHub was unreachable, 2 when already up to date.
+  if (status.latest === null) return 1;
+  if (!status.available) return 2;
 
   // A source checkout runs from the repo, not from npm's global folder.
   if (!/[\\/]node_modules[\\/]/u.test(process.argv[1] ?? "")) {
     stdout.write(
       "This copy runs from a source folder, so update it with git pull and pnpm build.\n",
     );
-    return 0;
+    return 3;
   }
   const windows = process.platform === "win32";
   stdout.write("Installing the latest release…\n");

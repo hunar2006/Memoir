@@ -103,3 +103,21 @@ it("ignores a tag that is not a version", async () => {
   });
   expect(status).toMatchObject({ latest: null, available: false });
 });
+
+it("checks when the user asks, even with the daily check turned off", async () => {
+  await setUpdateCheck(false, {
+    env: env(),
+    homeDir: home,
+    fetchImpl: reply("v99.0.0"),
+  });
+  calls = 0;
+  const asked = await checkForUpdate({
+    env: env(),
+    homeDir: home,
+    force: true,
+    explicit: true,
+    fetchImpl: reply("v99.0.0"),
+  });
+  expect(calls).toBe(1);
+  expect(asked).toMatchObject({ available: true, enabled: false });
+});

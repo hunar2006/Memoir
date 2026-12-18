@@ -5,12 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultAskConfigPath } from "../ui/ask/settings.js";
-import { packageVersion } from "../version.js";
-import {
-  claudePluginFiles,
-  claudePluginPath,
-  zipStored,
-} from "./claude-plugin.js";
+import { claudePluginBytes, claudePluginPath } from "./claude-plugin.js";
 import readline from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
@@ -505,12 +500,7 @@ async function writeClaudePlugin(
   stdout: OutputStream,
 ): Promise<void> {
   const file = claudePluginPath(homeDir);
-  const skillText = await readOptional(fileURLToPath(SKILL_SOURCE)).catch(
-    () => null,
-  );
-  const bytes = zipStored(
-    claudePluginFiles(launch, storePath, skillText, packageVersion()),
-  );
+  const bytes = await claudePluginBytes(launch, storePath);
   let verb: string;
   try {
     const current = await fs.readFile(file).catch(() => null);

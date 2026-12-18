@@ -21,7 +21,7 @@ memoir setup
 
 `memoir setup` creates your store (a `Memoir` folder in your home directory), finds the apps above and adds Memoir to each one's config, backing up the old file first. Run `memoir setup --dry-run` first to see what it would change. It also adds a Memoir icon: in the Start menu on Windows, in Applications on macOS, and in the app menu on Linux. Then restart those apps.
 
-Installed a new app later? Open `memoir ui`, go to Apps and click Connect apps, or run `memoir setup` again. To update, run `memoir update`; the page tells you when a new release is out. `memoir disconnect` removes Memoir from every app and keeps your notes. [docs/setup](docs/setup/README.md) covers other tools, access control and uninstalling.
+Installed a new app later? Open `memoir ui`, go to Apps and click Connect apps, or run `memoir setup` again. When a new release is out, the page tells you and Update now in Settings installs it (or run `memoir update`). `memoir disconnect` removes Memoir from every app and keeps your notes. [docs/setup](docs/setup/README.md) covers other tools, access control and uninstalling.
 
 ## Try it with two apps
 

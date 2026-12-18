@@ -36,6 +36,8 @@ export interface UpdateOptions {
   readonly now?: Date;
   /** Ask GitHub even when the last check was under a day ago. */
   readonly force?: boolean;
+  /** The user asked (memoir update): check even with the daily check turned off in Settings. */
+  readonly explicit?: boolean;
 }
 
 export function updateStatePath(options: UpdateOptions = {}): string {
@@ -93,7 +95,9 @@ export async function checkForUpdate(
     available: latest !== null && isNewer(latest, current),
     enabled,
   });
-  if (!enabled) return status(state.latest ?? null);
+  const allowed =
+    enabled || (options.explicit === true && !env.MEMOIR_NO_UPDATE_CHECK);
+  if (!allowed) return status(state.latest ?? null);
   const now = options.now ?? new Date();
   const fresh =
     state.checkedAt !== undefined &&

@@ -1412,6 +1412,21 @@
     return t.rows.filter((r) => r.configFound && !r.listed);
   }
 
+  async function downloadPlugin() {
+    const { name, data } = await call("/api/claude-plugin");
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(
+      new Blob([bytes], { type: "application/zip" }),
+    );
+    // A detached link: nothing with an href is ever added to the page.
+    const link = document.createElement("a");
+    link.download = name;
+    link.href = url;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    say("Downloaded memoir.plugin. Upload it in Claude: Settings > Plugins > Add > Upload plugin.", "done");
+  }
+
   function allowButton(row, after) {
     const button = h(
       "button",
@@ -2318,6 +2333,52 @@
     );
   }
 
+  /** Update now: the server runs memoir update (install, then setup) and reports back. */
+  function updateNow() {
+    const out = h("div", { class: "update-out", role: "status" });
+    const button = h(
+      "button",
+      {
+        type: "button",
+        class: "btn primary",
+        onclick: async () => {
+          button.disabled = true;
+          fill(out, h("p", { class: "muted" }, "Updating. This can take a minute…"));
+          try {
+            const r = await call("/api/update/install");
+            fill(
+              out,
+              r.ok
+                ? h(
+                    "p",
+                    null,
+                    "Updated. Close this page and open Memoir again, then restart your apps.",
+                  )
+                : r.upToDate
+                  ? h("p", null, "You already have the latest version.")
+                  : [
+                    h(
+                      "p",
+                      null,
+                      "The update didn't finish. Run ",
+                      h("code", null, "memoir update"),
+                      " in a terminal instead.",
+                    ),
+                    r.log ? h("pre", { class: "body" }, r.log) : null,
+                  ],
+            );
+          } catch (error) {
+            fill(out, h("p", null, errorText(error)));
+          }
+          button.disabled = false;
+        },
+      },
+      icon("download"),
+      "Update now",
+    );
+    return h("div", { class: "update-now" }, button, out);
+  }
+
   function updatesSection() {
     const u = updateInfo;
     const toggle = h("input", {
@@ -2349,15 +2410,7 @@
             ? `Memoir ${u?.current ?? ""} is the latest release.`
             : `Memoir ${u?.current ?? ""}.`,
       ),
-      u?.available
-        ? h(
-            "p",
-            { class: "muted" },
-            "To update, run ",
-            h("code", null, "memoir update"),
-            " in a terminal. It installs the new version and reconnects your apps.",
-          )
-        : null,
+      u?.available ? updateNow() : null,
       h(
         "label",
         { class: "check-row", for: "update-check" },
@@ -2772,9 +2825,28 @@
         // D-121: newer Claude apps start Memoir only from the uploaded plugin.
         r.id === "claude-desktop" && r.configFound
           ? h(
-              "p",
-              { class: "muted app-note" },
-              "Newer Claude apps need one more step: in Claude, Settings > Plugins > Add > Upload plugin, then pick memoir.plugin from your Downloads folder.",
+              "div",
+              { class: "app-note" },
+              h(
+                "p",
+                { class: "muted" },
+                "Newer Claude apps need one more step: download the plugin, then in Claude open Settings > Plugins > Add > Upload plugin and pick it.",
+              ),
+              lastOverview?.demo
+                ? null
+                : h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "btn small",
+                      onclick: () =>
+                        void downloadPlugin().catch((error) =>
+                          say(errorText(error), "error"),
+                        ),
+                    },
+                    icon("download"),
+                    "Download plugin",
+                  ),
             )
           : null,
       ),
