@@ -527,3 +527,40 @@ describe("memoirEntryEnv", () => {
     ).toBeNull();
   });
 });
+
+describe("clientTargets on Windows", () => {
+  it("uses the MSIX Claude Desktop folder when that install exists", async () => {
+    const { clientTargets } = await import("../../src/cli/setup.js");
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-msix-"));
+    try {
+      const local = path.join(home, "AppData", "Local");
+      const env = {
+        APPDATA: path.join(home, "AppData", "Roaming"),
+        LOCALAPPDATA: local,
+      };
+      const desktop = () =>
+        clientTargets(home, env, "win32").find(
+          (t) => t.id === "claude-desktop",
+        )!;
+      // Without an MSIX install, the plain %APPDATA% folder.
+      expect(desktop().configFile).toBe(
+        path.join(env.APPDATA, "Claude", "claude_desktop_config.json"),
+      );
+      const msix = path.join(
+        local,
+        "Packages",
+        "Claude_pzs8sxrjxfjjc",
+        "LocalCache",
+        "Roaming",
+        "Claude",
+      );
+      await fs.mkdir(msix, { recursive: true });
+      expect(desktop().configFile).toBe(
+        path.join(msix, "claude_desktop_config.json"),
+      );
+      expect(desktop().marker).toBe(msix);
+    } finally {
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+});

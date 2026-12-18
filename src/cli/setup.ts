@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -97,6 +98,31 @@ type Outcome = "added" | "updated" | "unchanged" | "skipped";
 
 const NOWHERE: OutputStream = { write: () => true };
 
+/**
+ * Claude Desktop installed as an MSIX package (the claude.ai download, Microsoft Store
+ * and WinGet all are) reads its config from a virtualized folder, not %APPDATA%\Claude.
+ * A config written to %APPDATA% is silently ignored there.
+ */
+function msixClaudeDir(
+  homeDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+): string | null {
+  const packages = path.join(
+    env.LOCALAPPDATA ?? path.join(homeDir, "AppData", "Local"),
+    "Packages",
+  );
+  try {
+    for (const name of readdirSync(packages).sort()) {
+      if (!/^Claude_[a-z0-9]+$/iu.test(name)) continue;
+      const dir = path.join(packages, name, "LocalCache", "Roaming", "Claude");
+      if (existsSync(dir)) return dir;
+    }
+  } catch {
+    // No Packages folder: not an MSIX install.
+  }
+  return null;
+}
+
 /** Where each supported tool keeps its user level MCP config (docs/setup). */
 export function clientTargets(
   homeDir: string,
@@ -105,10 +131,11 @@ export function clientTargets(
 ): ClientTarget[] {
   const desktopDir =
     platform === "win32"
-      ? path.join(
+      ? (msixClaudeDir(homeDir, env) ??
+        path.join(
           env.APPDATA ?? path.join(homeDir, "AppData", "Roaming"),
           "Claude",
-        )
+        ))
       : platform === "darwin"
         ? path.join(homeDir, "Library", "Application Support", "Claude")
         : path.join(
