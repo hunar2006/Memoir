@@ -2812,7 +2812,11 @@
         h(
           "span",
           { class: "muted" },
-          r.listed || t.error ? access(r) : "Blocked until you allow it",
+          r.listed || t.error
+            ? access(r)
+            : r.configFound
+              ? "Blocked until you allow it"
+              : "Not on this computer",
         ),
         waitingApps(t).includes(r) ? allowButton(r, loadTools) : null,
         // D-121: newer Claude apps start Memoir only from the uploaded plugin.
