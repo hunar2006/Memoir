@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Update now hides itself once the update is done, so a second click can't show a confusing "already latest" next to the old version number.
+
 ## 0.4.4 (2026-12-17)
 
 - The Apps page says Not on this computer for apps that aren't installed, instead of Blocked until you allow it, which is now only for apps found but not allowed yet.
