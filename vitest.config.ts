@@ -6,6 +6,8 @@ const windows = process.platform === "win32";
 
 export default defineConfig({
   test: {
+    // Tests never ask GitHub for releases; tests/update.test.ts passes its own fetch.
+    env: { MEMOIR_NO_UPDATE_CHECK: "1" },
     ...(windows
       ? { maxWorkers: 2, testTimeout: 30_000, hookTimeout: 30_000 }
       : {}),

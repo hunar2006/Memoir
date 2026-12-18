@@ -15,6 +15,8 @@ import {
 import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
 import { writeFileAtomic } from "../store/files.js";
 import { recordKeptPair } from "../store/kept-pairs.js";
+import { checkForUpdate, setUpdateCheck } from "../update.js";
+import { packageVersion } from "../version.js";
 import { withWriteLock } from "../store/lock.js";
 import {
   approveHeld,
@@ -502,7 +504,9 @@ export async function startUiServer(
       ] as const;
       if (id === otherId) throw new HttpError(400, "INVALID_INPUT");
       const current = await Promise.all(
-        [id, otherId].map(async (n) => (await memoryDetail(store, n)).bodySha256),
+        [id, otherId].map(
+          async (n) => (await memoryDetail(store, n)).bodySha256,
+        ),
       );
       if (current[0] !== hashes[0] || current[1] !== hashes[1])
         throw new HttpError(409, "CHANGED");
@@ -513,6 +517,22 @@ export async function startUiServer(
     },
     // Everything Review lists, for the sidebar badge. /api/overview stays as pinned.
     "/api/waiting": () => waitingCount(store, options.demo === true),
+    // D-122: the server asks GitHub (at most daily); the page itself never goes online.
+    "/api/update": async () =>
+      options.demo
+        ? {
+            current: packageVersion(),
+            latest: null,
+            available: false,
+            enabled: false,
+          }
+        : checkForUpdate(),
+    "/api/update/settings": async (b) => {
+      if (options.demo) throw new HttpError(400, "DEMO");
+      if (typeof b.enabled !== "boolean")
+        throw new HttpError(400, "INVALID_INPUT");
+      return setUpdateCheck(b.enabled);
+    },
     "/api/pin": (b) =>
       pinNote(
         store,

@@ -328,7 +328,7 @@ describe("memoir setup", () => {
     const text = await fs.readFile(claudeSkill, "utf8");
     expect(text).toContain(SERVER_INSTRUCTIONS);
     expect(await fs.readFile(agentsSkill, "utf8")).toBe(text);
-    expect(out).toContain("For the Claude desktop app");
+    expect(out).not.toContain("For the Claude desktop app");
 
     expect(await run()).toBe(0);
     expect(out).toContain(`Skill: already set (${claudeSkill})`);
@@ -562,5 +562,36 @@ describe("clientTargets on Windows", () => {
     } finally {
       await fs.rm(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the Claude plugin", () => {
+  it("is written with this computer's paths and the skill, and is stable across runs", async () => {
+    const { claudePluginFiles, zipStored } =
+      await import("../../src/cli/claude-plugin.js");
+    const launch = { command: "node", args: ["/x/main.js"] };
+    const files = claudePluginFiles(launch, "/store", "skill text", "9.9.9");
+    expect(files.map((f) => f.name)).toEqual([
+      ".claude-plugin/plugin.json",
+      ".mcp.json",
+      "skills/memoir/SKILL.md",
+    ]);
+    expect(JSON.parse(files[1]!.data.toString())).toEqual({
+      mcpServers: {
+        memoir: {
+          command: "node",
+          args: ["/x/main.js"],
+          env: { MEMOIR_CLIENT: "claude-desktop", MEMOIR_HOME: "/store" },
+        },
+      },
+    });
+    const zip = zipStored(files);
+    expect(zip.equals(zipStored(files))).toBe(true);
+    // Every name and body is in the archive as written (stored, not compressed).
+    for (const f of files) {
+      expect(zip.includes(Buffer.from(f.name))).toBe(true);
+      expect(zip.includes(f.data)).toBe(true);
+    }
+    expect(zip.readUInt32LE(zip.length - 22)).toBe(0x06054b50);
   });
 });

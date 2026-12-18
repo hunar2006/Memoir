@@ -1,0 +1,115 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { crc32 } from "node:zlib";
+import type { LaunchCommand } from "./init.js";
+
+// Newer Claude apps (19.x) start only the local servers that come from an uploaded
+// plugin; they ignore claude_desktop_config.json. Setup writes this plugin with the
+// user's own paths so connecting Claude is one upload (D-121).
+
+export const CLAUDE_PLUGIN_NAME = "memoir.plugin";
+
+/** Downloads when it exists (where people look for a file to upload), else home. */
+export function claudePluginPath(homeDir: string): string {
+  const downloads = path.join(homeDir, "Downloads");
+  return path.join(
+    existsSync(downloads) ? downloads : homeDir,
+    CLAUDE_PLUGIN_NAME,
+  );
+}
+
+export function claudePluginFiles(
+  launch: LaunchCommand,
+  storePath: string,
+  skillText: string | null,
+  version: string,
+): { name: string; data: Buffer }[] {
+  const json = (value: unknown) =>
+    Buffer.from(JSON.stringify(value, null, 2) + "\n", "utf8");
+  return [
+    {
+      name: ".claude-plugin/plugin.json",
+      data: json({
+        name: "memoir",
+        version,
+        description:
+          "Memoir, your local memory shared by your AI apps: save, search and read project notes stored on this computer.",
+        author: { name: "Memoir" },
+        homepage: "https://github.com/hunar2006/Memoir",
+        license: "MIT",
+      }),
+    },
+    {
+      name: ".mcp.json",
+      data: json({
+        mcpServers: {
+          memoir: {
+            command: launch.command,
+            args: [...launch.args],
+            env: { MEMOIR_CLIENT: "claude-desktop", MEMOIR_HOME: storePath },
+          },
+        },
+      }),
+    },
+    ...(skillText === null
+      ? []
+      : [
+          {
+            name: "skills/memoir/SKILL.md",
+            data: Buffer.from(skillText, "utf8"),
+          },
+        ]),
+  ];
+}
+
+/**
+ * A plain zip with no compression and a fixed date, so the same input always gives the
+ * same bytes and setup can tell when the file is already up to date.
+ */
+export function zipStored(files: { name: string; data: Buffer }[]): Buffer {
+  const local: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  const DOS_TIME = 0;
+  const DOS_DATE = ((2026 - 1980) << 9) | (1 << 5) | 1; // 2026-01-01
+  for (const file of files) {
+    const name = Buffer.from(file.name, "utf8");
+    const crc = crc32(file.data);
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0);
+    head.writeUInt16LE(20, 4); // version needed
+    head.writeUInt16LE(0x0800, 6); // names are UTF-8
+    head.writeUInt16LE(0, 8); // stored
+    head.writeUInt16LE(DOS_TIME, 10);
+    head.writeUInt16LE(DOS_DATE, 12);
+    head.writeUInt32LE(crc, 14);
+    head.writeUInt32LE(file.data.length, 18);
+    head.writeUInt32LE(file.data.length, 22);
+    head.writeUInt16LE(name.length, 26);
+    head.writeUInt16LE(0, 28);
+    local.push(head, name, file.data);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(20, 4);
+    entry.writeUInt16LE(20, 6);
+    entry.writeUInt16LE(0x0800, 8);
+    entry.writeUInt16LE(0, 10);
+    entry.writeUInt16LE(DOS_TIME, 12);
+    entry.writeUInt16LE(DOS_DATE, 14);
+    entry.writeUInt32LE(crc, 16);
+    entry.writeUInt32LE(file.data.length, 20);
+    entry.writeUInt32LE(file.data.length, 24);
+    entry.writeUInt16LE(name.length, 28);
+    entry.writeUInt32LE(offset, 42);
+    central.push(entry, name);
+    offset += head.length + name.length + file.data.length;
+  }
+  const centralSize = central.reduce((n, b) => n + b.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(centralSize, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, ...central, end]);
+}

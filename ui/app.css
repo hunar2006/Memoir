@@ -1668,3 +1668,42 @@ kbd {
   height: 22px;
   flex: none;
 }
+.app-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+}
+
+.update-line {
+  all: unset;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--accent);
+  cursor: pointer;
+}
+.update-line[hidden] {
+  display: none;
+}
+.update-line:hover {
+  background: var(--hover);
+}
+.update-line:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.check-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 12px;
+  cursor: pointer;
+}
+@media (max-width: 720px) {
+  .sidebar-foot .update-line {
+    display: none;
+  }
+}

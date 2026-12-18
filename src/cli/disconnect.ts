@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
+import { claudePluginPath } from "./claude-plugin.js";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -268,6 +270,22 @@ export async function runDisconnect(
         }),
       );
     }
+
+  // The uploaded copy lives inside Claude; only the user can remove it there.
+  const plugin = claudePluginPath(homeDir);
+  if (existsSync(plugin)) {
+    report(
+      "Claude plugin",
+      plugin,
+      await attempt(async () => {
+        if (!dryRun) await fs.rm(plugin, { force: true });
+        return { outcome: "removed" };
+      }),
+    );
+    stdout.write(
+      "  If you uploaded it, also remove Memoir in Claude: Settings > Plugins.\n",
+    );
+  }
 
   if (!dryRun)
     stdout.write("Restart your AI tools so they stop starting Memoir.\n");

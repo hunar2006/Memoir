@@ -2,7 +2,7 @@
 
 `memoir setup` adds Memoir here for you ([Setup](README.md)). Use this page to check it loaded, or to add it by hand.
 
-Newer versions of the Claude app (19.x on Windows) no longer start every server in `claude_desktop_config.json` or `~/.claude.json`. They run only the local servers listed under Settings > Plugins, marked "Local MCP server". If Memoir is not on that list after a full restart, add it there as a local MCP server with the command, argument and two environment variables from the block below. Setup cannot add it to that list for you.
+Newer versions of the Claude app (19.x on Windows) ignore `claude_desktop_config.json` and start only local servers that come from an uploaded plugin. So setup also writes `memoir.plugin` to your Downloads folder, with this computer's paths and the Memoir skill inside. Upload it once: in Claude, Settings > Plugins > Add > Upload plugin, pick `memoir.plugin`, then quit Claude from the tray and reopen it. Memoir then shows under Plugins as a "Local MCP server". A new chat may need to be linked to your computer before it can use Memoir.
 
 ## Add Memoir by hand
 
