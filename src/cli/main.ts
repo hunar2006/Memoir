@@ -13,7 +13,7 @@ silenceSqliteExperimentalWarning();
 const args = process.argv.slice(2);
 const command = args[0] ?? "serve";
 
-const HELP = `Usage: memoir [serve|reindex|setup|disconnect|init|import|export|add|brief|instruct|context|continue|handoff|doctor|timeline|semantic|link|approve|reject|delete|status|ui]
+const HELP = `Usage: memoir [serve|reindex|setup|update|disconnect|init|import|export|add|brief|instruct|context|continue|handoff|doctor|timeline|semantic|link|approve|reject|delete|status|ui]
 
   setup            Create the store and connect Claude, Cursor and Codex
   disconnect       Remove Memoir from your tools (keeps your notes)
@@ -37,6 +37,7 @@ const HELP = `Usage: memoir [serve|reindex|setup|disconnect|init|import|export|a
   import repo      Import a repo's AGENTS.md, CLAUDE.md and Cursor rules
   export           Write a project's brief and instructions into a rules file
   reindex          Rebuild the search index from the note files
+  update           Install the latest release and reconnect your apps (--check to only look)
   init             Create the store without connecting any tools
   serve            Run the MCP server (your AI tools start this)
 
@@ -89,6 +90,9 @@ try {
   } else if (command === "setup") {
     const { runSetup } = await import("./setup.js");
     process.exitCode = await runSetup(args.slice(1));
+  } else if (command === "update") {
+    const { runUpdateCommand } = await import("./update.js");
+    process.exitCode = await runUpdateCommand(args.slice(1));
   } else if (command === "disconnect") {
     const { runDisconnect } = await import("./disconnect.js");
     process.exitCode = await runDisconnect(args.slice(1));

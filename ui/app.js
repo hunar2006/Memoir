@@ -490,6 +490,23 @@
     settings: "settings",
   };
   const facts = h("p", { class: "facts" });
+  // D-122: a newer release, shown under the store line until the user updates.
+  const updateLine = h("button", {
+    type: "button",
+    class: "update-line",
+    hidden: true,
+    onclick: () => void show("settings"),
+  });
+  let updateInfo = null;
+
+  async function refreshUpdate() {
+    updateInfo = await call("/api/update").catch(() => null);
+    const ready = updateInfo?.available === true;
+    updateLine.hidden = !ready;
+    if (ready)
+      fill(updateLine, icon("download"), `Memoir ${updateInfo.latest} is available`);
+    if (view === "settings") void loadActivity(false);
+  }
   const main = h("main", { class: "main", tabindex: "-1" });
   const dialog = buildDialog();
   let view = null;
@@ -581,6 +598,7 @@
       ),
     );
     void refreshWaiting();
+    if (updateInfo === null) void refreshUpdate();
     return o;
   }
 
@@ -2238,6 +2256,7 @@
         h("p", { class: "muted" }, "Home answers questions with this model. Without one, it shows plain search results."),
         settingsRoot,
       ),
+      updatesSection(),
       h(
         "section",
         { class: "review-section", "aria-labelledby": "skipped-title" },
@@ -2296,6 +2315,55 @@
             ),
           ),
       activityLog.next !== null ? moreButton(() => loadActivity(true)) : null,
+    );
+  }
+
+  function updatesSection() {
+    const u = updateInfo;
+    const toggle = h("input", {
+      type: "checkbox",
+      id: "update-check",
+      ...(u?.enabled === false ? {} : { checked: "" }),
+      ...(lastOverview?.demo ? { disabled: "" } : {}),
+      onchange: async () => {
+        try {
+          updateInfo = await call("/api/update/settings", {
+            enabled: toggle.checked,
+          });
+          await refreshUpdate();
+        } catch (error) {
+          say(errorText(error), "error");
+        }
+      },
+    });
+    return h(
+      "section",
+      { class: "review-section", "aria-labelledby": "updates-title" },
+      h("h2", { id: "updates-title" }, "Updates"),
+      h(
+        "p",
+        null,
+        u?.available
+          ? `Memoir ${u.latest} is available. You have ${u.current}.`
+          : u?.latest
+            ? `Memoir ${u?.current ?? ""} is the latest release.`
+            : `Memoir ${u?.current ?? ""}.`,
+      ),
+      u?.available
+        ? h(
+            "p",
+            { class: "muted" },
+            "To update, run ",
+            h("code", null, "memoir update"),
+            " in a terminal. It installs the new version and reconnects your apps.",
+          )
+        : null,
+      h(
+        "label",
+        { class: "check-row", for: "update-check" },
+        toggle,
+        "Check GitHub for a new release once a day",
+      ),
     );
   }
 
@@ -2701,6 +2769,14 @@
           r.listed || t.error ? access(r) : "Blocked until you allow it",
         ),
         waitingApps(t).includes(r) ? allowButton(r, loadTools) : null,
+        // D-121: newer Claude apps start Memoir only from the uploaded plugin.
+        r.id === "claude-desktop" && r.configFound
+          ? h(
+              "p",
+              { class: "muted app-note" },
+              "Newer Claude apps need one more step: in Claude, Settings > Plugins > Add > Upload plugin, then pick memoir.plugin from your Downloads folder.",
+            )
+          : null,
       ),
     );
     const demo = lastOverview?.demo === true;
@@ -2790,7 +2866,7 @@
           "Memoir",
         ),
         h("nav", { class: "tabs", "aria-label": "Views" }, Object.values(tabs)),
-        h("div", { class: "sidebar-foot" }, settingsTab, facts),
+        h("div", { class: "sidebar-foot" }, settingsTab, updateLine, facts),
       ),
       main,
       live,

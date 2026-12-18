@@ -5,6 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultAskConfigPath } from "../ui/ask/settings.js";
+import { packageVersion } from "../version.js";
+import {
+  claudePluginFiles,
+  claudePluginPath,
+  zipStored,
+} from "./claude-plugin.js";
 import readline from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
@@ -485,8 +491,41 @@ async function installSkill(
     }
     stdout.write(`Skill: ${verb} (${file})\n`);
   }
+}
+
+/**
+ * D-121: newer Claude apps run only servers from an uploaded plugin, so write one with
+ * this computer's paths (it carries the skill too) and say where to upload it.
+ */
+async function writeClaudePlugin(
+  homeDir: string,
+  launch: LaunchCommand,
+  storePath: string,
+  dryRun: boolean,
+  stdout: OutputStream,
+): Promise<void> {
+  const file = claudePluginPath(homeDir);
+  const skillText = await readOptional(fileURLToPath(SKILL_SOURCE)).catch(
+    () => null,
+  );
+  const bytes = zipStored(
+    claudePluginFiles(launch, storePath, skillText, packageVersion()),
+  );
+  let verb: string;
+  try {
+    const current = await fs.readFile(file).catch(() => null);
+    if (current !== null && current.equals(bytes)) verb = "already up to date";
+    else {
+      if (!dryRun) await writeFileAtomic(file, bytes);
+      verb = dryRun ? "would write" : "written";
+    }
+  } catch {
+    stdout.write("Claude plugin: skipped, could not write it\n");
+    return;
+  }
+  stdout.write(`Claude plugin: ${verb} (${file})\n`);
   stdout.write(
-    `For the Claude desktop app, add the skill folder ${path.dirname(fileURLToPath(SKILL_SOURCE))} in its settings.\n`,
+    "  To connect the Claude app: in Claude, open Settings > Plugins > Add > Upload plugin, pick that file, then quit Claude from the tray and reopen it. One time only.\n",
   );
 }
 
@@ -957,6 +996,8 @@ export async function runSetup(
       restart.push(target.name);
   }
   if (skill) await installSkill(homeDir, found, dryRun, stdout);
+  if (found.some((t) => t.id === "claude-desktop"))
+    await writeClaudePlugin(homeDir, launch, storePath, dryRun, stdout);
   if (hooks) {
     const supported = found.filter((t) =>
       ["claude-code", "cursor", "codex"].includes(t.id),

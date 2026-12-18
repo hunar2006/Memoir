@@ -43,6 +43,10 @@ A tool counts as installed when its config folder exists. For each one, setup ad
 
 Setup also copies the Memoir skill, which explains to an agent how to use Memoir, to `~/.claude/skills/memoir/` when it found Claude Code and to `~/.agents/skills/memoir/` when it found Codex or Cursor. A skill file you changed is never overwritten. `--no-skill` skips this. For the Claude desktop app, add the folder setup prints in its settings. Passing `--verify` saves as one tool and searches as another in a throwaway store, which checks Memoir itself without touching your real store. It does not show that your apps loaded their configs: for that, restart them, tell one to save a Memoir note and ask another to find it.
 
+## update
+
+`memoir update` checks GitHub for the latest release, installs it the same way the installer does, then runs `memoir setup` again so every app keeps working. `memoir update --check` only says whether a newer release exists. `memoir ui` also checks at most once a day and shows "Memoir x.y.z is available" in the sidebar and in Settings. The check asks GitHub for the latest release number and sends nothing else; turn it off in Settings or set `MEMOIR_NO_UPDATE_CHECK=1`.
+
 ## disconnect
 
 ```powershell
