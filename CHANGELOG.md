@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 (2026-12-17)
+
+- The Apps page says Not on this computer for apps that aren't installed, instead of Blocked until you allow it, which is now only for apps found but not allowed yet.
+
 ## 0.4.3 (2026-12-17)
 
 - Five tabs instead of eight: Home, Review, Notes, Projects and Apps, with Settings at the bottom. Timeline is now Notes by date, Quality opens from Review, and history, the skipped files scan and the answer model live in Settings. Nothing was removed.
