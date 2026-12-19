@@ -46,7 +46,7 @@ async function projectMarkers(folder: string): Promise<string[]> {
   return found;
 }
 
-export const GITIGNORE_CONTENT = ".index/\n.write.lock\n.contacts/\n";
+export const GITIGNORE_CONTENT = ".index/\n.write.lock\n";
 export const GITATTRIBUTES_CONTENT = "* text=auto eol=lf\n";
 
 export interface OutputStream {
