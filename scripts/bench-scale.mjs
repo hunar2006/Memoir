@@ -229,8 +229,9 @@ function run(command, args, options) {
 
 /** Linux only, with passwordless sudo (GitHub runners): makes cold runs read from disk. */
 function dropCaches() {
-  if (!flag("--drop-caches") || process.platform !== "linux") return;
-  spawnSync("sh", ["-c", "sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null"], { stdio: "ignore" });
+  if (!flag("--drop-caches")) return;
+  if (process.platform !== "linux") throw new Error("--drop-caches requires Linux");
+  run("sh", ["-c", "sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null"]);
 }
 
 class McpClient {
@@ -269,7 +270,10 @@ class McpClient {
     const r = await this.request("tools/call", { name: "get_project", arguments: { project } });
     const ms = since(t);
     if (r.isError) throw new Error(`get_project ${project}: ${JSON.stringify(r).slice(0, 500)}`);
-    return { ms, chars: r.content?.[0]?.text?.length ?? 0 };
+    const data = r.structuredContent;
+    if (data?.project !== project || !Array.isArray(data.memories) || !data.memories.length || !r.content?.[0]?.text?.trim())
+      throw new Error(`Invalid get_project result for ${project}`);
+    return { ms, chars: r.content[0].text.length };
   }
   close() {
     this.child.stdin.end();
@@ -397,7 +401,7 @@ async function measureLoad(chrome, sessionId, navigate) {
     } else if ((m.method === "Network.loadingFinished" || m.method === "Network.loadingFailed") && api.has(p.requestId)) {
       const r = api.get(p.requestId);
       r.end = p.timestamp;
-      if (m.method === "Network.loadingFailed") r.status ??= "failed";
+      if (m.method === "Network.loadingFailed") r.status = "failed";
       lastActivity = performance.now();
     } else if (m.method === "Page.loadEventFired") loaded = true;
   });
@@ -414,13 +418,20 @@ async function measureLoad(chrome, sessionId, navigate) {
   const done = [...api.values()].filter((r) => r.end !== null);
   const end = Math.max(...done.map((r) => r.end));
   const notice = await chrome.send("Runtime.evaluate", {
-    expression: "document.querySelector('.notice-error:not([hidden])')?.textContent ?? null",
+    expression: `(() => {
+      if (document.querySelector('.notice-error:not([hidden])')) return "Page reported an error";
+      const badge = document.querySelector('.badge:not([hidden])');
+      if (badge?.textContent !== "${result.waiting.count}") return "Missing or incorrect Review badge";
+      if (location.hash === "#review")
+        return document.querySelector(".pane-title")?.textContent === "Review" && document.body.innerText.includes("Housekeeping") ? null : "Review did not render";
+      return document.querySelector('[aria-label="Handoff text"]')?.textContent.trim() ? null : "Home did not render";
+    })()`,
     returnByValue: true,
   }, sessionId);
   return {
     ms: start === null || done.length === 0 ? null : round((end - start) * 1000),
     timedOut,
-    pageError: notice.result.value,
+    pageError: notice.exceptionDetails || notice.result.value === undefined ? "DOM check failed" : notice.result.value,
     failed: [...api.values()].filter((r) => r.status !== 200).map((r) => `${r.path} ${r.status ?? "pending"}`),
     requests: done.map((r) => ({ path: r.path, ms: round((r.end - r.start) * 1000) })).sort((a, b) => b.ms - a.ms),
   };
@@ -458,7 +469,8 @@ const home = path.join(root, "home");
 await fs.mkdir(home, { recursive: true });
 // Isolated home: no real apps, settings or update check leak in or out.
 const env = {
-  ...process.env,
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key))),
+  CODEX_HOME: path.join(home, ".codex"),
   MEMOIR_HOME: store,
   MEMOIR_CLIENT: "bench",
   MEMOIR_NO_UPDATE_CHECK: "1",
@@ -475,7 +487,7 @@ try {
   let t = performance.now();
   result.shape = await seedStore(store);
   result.seedMs = since(t);
-  const git = (...args) => run("git", ["-c", "user.name=Memoir Bench", "-c", "user.email=bench@example.invalid", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], { cwd: store });
+  const git = (...args) => run("git", ["-c", "user.name=Memoir Bench", "-c", "user.email=bench@example.invalid", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], { cwd: store, env });
   git("add", "--", "projects", "review");
   git("commit", "-q", "-m", "seed synthetic benchmark notes");
   t = performance.now();
@@ -505,13 +517,19 @@ try {
   const ui = await startUi(env);
   try {
     let s = performance.now();
-    await ui.post("/api/waiting", {}, ui.session);
+    const expected = result.shape.flagged + result.shape.suggestions;
+    const checkWaiting = async () => {
+      const reply = await ui.post("/api/waiting", {}, ui.session);
+      if (reply?.count !== expected) throw new Error(`Expected ${expected} decisions, got ${reply?.count}`);
+      return reply;
+    };
+    await checkWaiting();
     const cold = since(s);
     const warm = [];
     let waiting;
     for (let i = 0; i < RUNS * 2; i += 1) {
       s = performance.now();
-      waiting = await ui.post("/api/waiting", {}, ui.session);
+      waiting = await checkWaiting();
       warm.push(since(s));
     }
     result.waiting = { ...stats(cold, warm), count: waiting.count };
@@ -534,6 +552,8 @@ try {
       for (const [name, hash] of [["Home", "#home"], ["Review", "#review"]]) {
         const { cold, warm } = await measurePage(chrome, env, hash);
         const all = [cold, ...warm];
+        if (all.some((r) => r.timedOut || r.pageError || r.failed.length || !Number.isFinite(r.ms)))
+          throw new Error(`${name} failed validation: ${JSON.stringify(all.map(({ timedOut, pageError, failed }) => ({ timedOut, pageError, failed })))}`);
         result.pages[name] = {
           ...stats(cold.ms, warm.map((w) => w.ms).filter((v) => v !== null)),
           problems: [...new Set(all.flatMap((r) => [...(r.timedOut ? ["did not settle in 60 s"] : []), ...(r.pageError ? [`page error: ${r.pageError}`] : []), ...r.failed]))],
@@ -582,7 +602,7 @@ for (const [project, s] of Object.entries(result.getProject ?? {}))
 const lines = [
   `## Store scale benchmark: ${NOTES.toLocaleString("en-US")} synthetic notes`,
   "",
-  `Budget: ${BUDGET_MS} ms for cold and warm p95. Cold is a fresh process${flag("--drop-caches") ? " after dropping the OS file cache" : ""}, and a fresh browser context for pages. Warm is ${RUNS} reloads (pages) or ${RUNS * 2} repeats (API and get_project) in the same process.`,
+  `Budget: ${BUDGET_MS} ms for cold and warm p95. Cold is a fresh process${flag("--drop-caches") && !result.error ? " after dropping the OS file cache" : ""}, and a fresh browser context for pages. Warm is ${RUNS} reloads (pages) or ${RUNS * 2} repeats (API and get_project) in the same process.`,
   "",
   "| Measure | Cold | Warm p50 | Warm p95 | Warm max | Under 1 s | Notes |",
   "|---|---|---|---|---|---|---|",
