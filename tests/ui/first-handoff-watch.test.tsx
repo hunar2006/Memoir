@@ -43,8 +43,19 @@ describe("watching for the first handoff", () => {
     expect(calls).toHaveBeenCalledTimes(3);
   });
 
+  it("reports a handoff saved before the guide first showed, so Home loads it", async () => {
+    vi.useFakeTimers();
+    const { api, calls } = fakeApi(arrived);
+    const show = vi.fn();
+    const arrive = vi.fn();
+    watchFirstHandoff(api, show, arrive);
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(show).not.toHaveBeenCalled();
+    expect(arrive).toHaveBeenCalledWith("orchard");
+  });
+
   it.each([
-    ["a handoff already exists", arrived],
     ["the guide was dismissed", { ...guide, dismissed: true }],
     ["no app can save", { ...guide, steps: [] }],
   ])("shows nothing and stops when %s", async (_name, reply) => {
