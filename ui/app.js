@@ -532,11 +532,12 @@
       try {
         status = await call("/api/update/version");
       } catch {
-        return;
+        // A transient failure should not disable checks for the rest of the session.
+        status = null;
       } finally {
         versionPending = false;
       }
-      if (!closed && pageActive && !updateBusy && installedUpdate === previous)
+      if (status && !closed && pageActive && !updateBusy && installedUpdate === previous)
         noteInstalledVersion(status.installedVersion);
       scheduleVersionCheck();
     }, 10_000);
@@ -2503,7 +2504,9 @@
           const result = await call("/api/update/install");
           if (result.ok) {
             noteInstalledVersion(result.installedVersion, result.uploadClaudePlugin);
-            updateFeedback.textContent = "";
+            updateFeedback.textContent = result.installedVersion
+              ? ""
+              : "The updater finished, but this copy has not changed. Run memoir --version in a new terminal to check which copy is installed.";
           } else if (result.upToDate) {
             updateInfo = { ...updateInfo, available: false };
             updateFeedback.textContent = "You already have the latest version.";
@@ -2580,7 +2583,11 @@
         ? `Memoir ${updateInfo.latest} is available.`
         : updateInfo?.latest
           ? "You have the latest release."
-          : "";
+          : updateInfo?.canCheck === false
+            ? lastOverview?.demo
+              ? "Update checks are disabled in the demo."
+              : "Update checks are disabled by MEMOIR_NO_UPDATE_CHECK."
+            : "";
     if (updateMessage.textContent !== notice) updateMessage.textContent = notice;
     updateMessage.hidden = !notice;
     updateLine.hidden = !installedUpdate && !available;

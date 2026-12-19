@@ -246,6 +246,21 @@ describe("Memoir updates", () => {
     }
   });
 
+  it("does not report the running version as a newly installed update", async () => {
+    const entry = path.join(store, "unchanged-update.cjs");
+    await fs.writeFile(entry, "process.exitCode = 0;");
+    const oldEntry = process.argv[1];
+    process.argv[1] = entry;
+    try {
+      expect(json(await api("/api/update/install"))).toMatchObject({
+        ok: true,
+        installedVersion: null,
+      });
+    } finally {
+      process.argv[1] = oldEntry!;
+    }
+  });
+
   it.each([
     ["start\r\nYou may need to upload the plugin again\r\n", true],
     ["start\nYou may need to upload the plugin again\n", true],
