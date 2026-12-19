@@ -35,6 +35,8 @@ The first app should report that it saved a handoff. Check that the next chat pi
 
 ## Check for updates and reopen Memoir
 
+Still on v0.4.4? Use the [versioned v0.4.5 installer](../README.md#install) for this upgrade. The older updater does not verify the package checksum.
+
 1. In Memoir, open **Settings** and click **Check now** to check for a new release.
 2. If one is available, click **Update now**. Wait for Memoir to report that the update finished.
 3. When you see **Reopen Memoir**, close the old page and open Memoir from its shortcut or run `memoir ui` again. If the update asks you to upload the Claude plugin again, [upload the regenerated file](#upload-the-claude-desktop-plugin). Fully quit and reopen the connected apps so they use the new version.
@@ -47,4 +49,4 @@ In a terminal, `memoir update --check` just checks and `memoir update` installs 
 2. If you uploaded the Claude Desktop plugin on Windows, macOS or Linux, open **Plugins** in Claude, select **Memoir** and remove it there. The downloaded `memoir.plugin` file and Claude's installed copy are separate. Fully quit and reopen Claude afterward. See [Remove Memoir from Claude Desktop](setup/claude-desktop.md#remove).
 3. If you also want to delete your notes, first run `memoir status` and record the store path. The default is `%USERPROFILE%\Memoir` on Windows and `~/Memoir` on macOS and Linux. If you set `MEMOIR_HOME`, use that location.
 4. To remove the installed package on Windows, macOS or Linux, run `npm uninstall -g @hunar2006/memoir` after disconnecting.
-5. To finish deleting your notes, back up anything you want to keep, then delete the store folder you recorded. This also removes its project data and any Git history for the store.
+5. **Optional: delete your notes.** Uninstalling leaves them in place. Only if you want to erase them, confirm the recorded folder contains only your Memoir store and back it up before deleting it. This also removes the store's Git history.
