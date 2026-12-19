@@ -11,7 +11,7 @@ import {
   permissionScopes,
   planFirstHandoff,
 } from "../ui/first-handoff.js";
-import { claudePluginBytes, claudePluginPath } from "./claude-plugin.js";
+import { CLAUDE_PLUGIN_REUPLOAD, saveClaudePlugin } from "./claude-plugin.js";
 import readline from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
@@ -503,30 +503,35 @@ async function installSkill(
  * this computer's paths (it carries the skill too) and say where to upload it.
  */
 async function writeClaudePlugin(
+  env: Readonly<Record<string, string | undefined>>,
   homeDir: string,
+  platform: NodeJS.Platform,
   launch: LaunchCommand,
   storePath: string,
   dryRun: boolean,
   stdout: OutputStream,
 ): Promise<void> {
-  const file = claudePluginPath(homeDir);
-  const bytes = await claudePluginBytes(launch, storePath);
-  let verb: string;
-  try {
-    const current = await fs.readFile(file).catch(() => null);
-    if (current !== null && current.equals(bytes)) verb = "already up to date";
-    else {
-      if (!dryRun) await writeFileAtomic(file, bytes);
-      verb = dryRun ? "would write" : "written";
-    }
-  } catch {
-    stdout.write("Claude plugin: skipped, could not write it\n");
+  const plugin = await saveClaudePlugin(launch, storePath, {
+    env,
+    homeDir,
+    platform,
+    dryRun,
+  }).catch(() => null);
+  if (!plugin) {
+    stdout.write("Claude plugin: could not complete the save\n");
     return;
   }
-  stdout.write(`Claude plugin: ${verb} (${file})\n`);
-  stdout.write(
-    "  To connect the Claude app: in Claude, open Settings > Plugins > Add > Upload plugin, pick that file, then quit Claude from the tray and reopen it. One time only.\n",
-  );
+  const verb = plugin.upToDate
+    ? "already up to date"
+    : dryRun
+      ? "would write"
+      : "written";
+  stdout.write(`Claude plugin: ${verb} (${plugin.path})\n`);
+  if (plugin.changed && !dryRun) stdout.write(`${CLAUDE_PLUGIN_REUPLOAD}\n`);
+  if (plugin.first || plugin.changed)
+    stdout.write(
+      "  In Claude Desktop, open Settings > Plugins > Add > Upload plugin, pick that file, then quit Claude completely and reopen it.\n",
+    );
 }
 
 const quote = (arg: string) => `"${arg.replace(/"/gu, '\\"')}"`;
@@ -1131,7 +1136,15 @@ export async function runSetup(
   }
   if (skill) await installSkill(homeDir, found, dryRun, stdout);
   if (found.some((t) => t.id === "claude-desktop"))
-    await writeClaudePlugin(homeDir, launch, storePath, dryRun, stdout);
+    await writeClaudePlugin(
+      env,
+      homeDir,
+      platform,
+      launch,
+      storePath,
+      dryRun,
+      stdout,
+    );
   if (hooks) {
     const change = refresh ? "refresh" : "install";
     const supported = found.filter((t) =>

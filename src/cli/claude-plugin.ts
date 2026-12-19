@@ -1,10 +1,15 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { PLUGIN_LAUNCHER } from "../store/contacts.js";
-import { packageVersion } from "../version.js";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
+import { PLUGIN_LAUNCHER } from "../store/contacts.js";
+import { writeFileAtomic } from "../store/files.js";
+import { withWriteLock } from "../store/lock.js";
+import { defaultAskConfigPath } from "../ui/ask/settings.js";
+import { packageVersion } from "../version.js";
 import type { LaunchCommand } from "./init.js";
 
 // Newer Claude apps (19.x) start only the local servers that come from an uploaded
@@ -12,6 +17,7 @@ import type { LaunchCommand } from "./init.js";
 // user's own paths so connecting Claude is one upload (D-121).
 
 export const CLAUDE_PLUGIN_NAME = "memoir.plugin";
+export const CLAUDE_PLUGIN_REUPLOAD = "You may need to upload the plugin again";
 
 /** Downloads when it exists (where people look for a file to upload), else home. */
 export function claudePluginPath(homeDir: string): string {
@@ -37,6 +43,72 @@ export async function claudePluginBytes(
   return zipStored(
     claudePluginFiles(launch, storePath, skill, packageVersion()),
   );
+}
+
+const pluginDigest = (bytes: Buffer) =>
+  createHash("sha256").update(bytes).digest("hex");
+
+/** Save the upload file and remember only its digest in Memoir's per-user settings. */
+export async function saveClaudePlugin(
+  launch: LaunchCommand,
+  storePath: string,
+  {
+    homeDir = os.homedir(),
+    env = process.env,
+    platform = process.platform,
+    dryRun = false,
+  }: {
+    homeDir?: string;
+    env?: Readonly<Record<string, string | undefined>>;
+    platform?: NodeJS.Platform;
+    dryRun?: boolean;
+  } = {},
+): Promise<{
+  path: string;
+  upToDate: boolean;
+  first: boolean;
+  changed: boolean;
+}> {
+  const bytes = await claudePluginBytes(launch, storePath);
+  const digest = pluginDigest(bytes);
+  const settings = path.dirname(defaultAskConfigPath(env, homeDir, platform));
+  const digestFile = path.join(settings, "claude-plugin.sha256");
+
+  const save = async (assertHeld?: () => Promise<void>) => {
+    const file = claudePluginPath(homeDir);
+    const current = await fs.readFile(file).catch(() => null);
+    const recorded = await fs.readFile(digestFile, "utf8").then(
+      (text) => text.trim(),
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      },
+    );
+    // Earlier Memoir versions only wrote the archive. Use it once as a baseline
+    // when present, then rely on the digest even if the archive is moved or deleted.
+    const storedDigest = /^[0-9a-f]{64}$/u.test(recorded ?? "") ? recorded : null;
+    const previous = storedDigest ?? (current && pluginDigest(current));
+    const upToDate = current?.equals(bytes) === true;
+    if (assertHeld) {
+      if (!upToDate)
+        await writeFileAtomic(file, bytes, { beforeRename: assertHeld });
+      if (recorded !== digest)
+        await writeFileAtomic(digestFile, `${digest}\n`, {
+          replacing: true,
+          beforeRename: assertHeld,
+        });
+    }
+    return {
+      path: file,
+      upToDate,
+      first: previous === null,
+      changed: previous !== null && previous !== digest,
+    };
+  };
+
+  if (dryRun) return save();
+  await fs.mkdir(settings, { recursive: true });
+  return withWriteLock(settings, (lock) => save(() => lock.assertHeld()));
 }
 
 export function claudePluginFiles(
