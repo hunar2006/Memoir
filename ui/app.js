@@ -641,7 +641,10 @@
               say(errorText(error), "error"),
             ),
         });
-      } else if (name === "review") await loadReview();
+      } else if (name === "review") {
+        review.flaggedPages = 1;
+        await loadReview();
+      }
       else if (name === "memories") await loadMemories(false);
       else if (name === "timeline") await loadTimeline(false);
       else if (name === "quality") await loadQuality();
@@ -1113,6 +1116,8 @@
     selectedId: null,
     detail: null,
     flagged: [],
+    flaggedNext: null,
+    flaggedPages: 1,
     rules: [],
     pairs: [],
     looks: [],
@@ -1131,6 +1136,26 @@
     );
   }
 
+  async function loadFlagged(pages) {
+    // Actions can change cursor boundaries. Replay only the pages already opened.
+    const items = [];
+    let cursor, loaded = 0;
+    while (loaded < pages) {
+      const page = await call("/api/memories", { status: "flagged", cursor })
+        .catch((error) => {
+          if (!cursor) throw error;
+          // Keep the last good cursor so Load more can retry a failed page.
+          return null;
+        });
+      if (!page) break;
+      items.push(...page.items);
+      loaded++;
+      cursor = page.nextCursor;
+      if (!cursor) break;
+    }
+    return { items, nextCursor: cursor, loaded };
+  }
+
   async function loadReview(more) {
     const data = await call("/api/held", {
       limit: 50,
@@ -1146,12 +1171,14 @@
       : null;
     const [tools, flagged, projects, quality] = await Promise.all([
       call("/api/tools").catch(() => null),
-      call("/api/memories", { status: "flagged" }).catch(() => ({ items: [] })),
+      loadFlagged(review.flaggedPages),
       call("/api/projects").catch(() => ({ items: [] })),
       call("/api/quality").catch(() => ({ reports: [] })),
     ]);
     review.tools = tools;
     review.flagged = flagged.items;
+    review.flaggedPages = flagged.loaded;
+    review.flaggedNext = flagged.nextCursor ?? null;
     review.rules = projects.items.flatMap((p) =>
       p.instructions.map((rule) => ({ ...rule, project: p.project })),
     );
@@ -1183,13 +1210,20 @@
     for (const stale of report.stale)
       looks.push({
         id: stale.id,
+        handoff: stale.reason === "stale_handoff",
         title:
           stale.reason === "stale_handoff"
             ? "An old handoff"
             : "A note names files that are gone",
         text: stale.preview,
       });
-    if (report.briefSuggestion?.reason === "brief_outdated")
+    if (report.briefSuggestion?.reason === "no_brief")
+      looks.push({
+        project: report.project,
+        title: `${report.project} has no brief`,
+        text: "Open the project to add a brief.",
+      });
+    else if (report.briefSuggestion?.reason === "brief_outdated")
       looks.push({
         project: report.project,
         title: `The brief for ${report.project} is behind`,
@@ -1203,9 +1237,9 @@
   }
 
   async function refreshWaiting() {
-    const { count: n } = await call("/api/waiting").catch(() => ({
-      count: lastOverview?.held ?? 0,
-    }));
+    const result = await call("/api/waiting").catch(() => null);
+    if (!result) return;
+    const n = result.count;
     badge.textContent = String(n);
     badge.hidden = n === 0;
     tabs.review.setAttribute(
@@ -1529,12 +1563,30 @@
           ],
         ),
       );
-    return reviewSection(
+    const section = reviewSection(
       "flagged-title",
       "Flagged notes",
       "Saved and visible to your apps, with a warning.",
       [...notes, ...rules],
     );
+    if (section && review.flaggedNext) {
+      const cursor = review.flaggedNext;
+      const more = actionButton("Load more flagged notes", async () => {
+        more.disabled = true;
+        try {
+          const page = await call("/api/memories", { status: "flagged", cursor });
+          if (view !== "review" || review.flaggedNext !== cursor) return;
+          review.flagged.push(...page.items);
+          review.flaggedPages++;
+          review.flaggedNext = page.nextCursor;
+          drawReview();
+        } finally {
+          more.disabled = false;
+        }
+      });
+      section.append(more);
+    }
+    return section;
   }
 
   function suggestedSection() {
@@ -1543,7 +1595,8 @@
       "Suggested rules",
       "An app proposed these. They apply only once you make them rules.",
       review.rules
-        .filter((rule) => !rule.confirmed && rule.writer !== "user")
+        // A flagged suggestion shows under Flagged until marked fine (D-127: count once).
+        .filter((rule) => !rule.confirmed && !rule.flagged && rule.writer !== "user")
         .map((rule) =>
           reviewItem(
             rule.project === "global" ? "For every project" : ["For", h("bdi", null, rule.project)],
@@ -1580,52 +1633,51 @@
     );
   }
 
-  function duplicatesSection() {
-    return reviewSection(
-      "dupes-title",
-      "Duplicates",
-      "Words only one of the two notes has are marked.",
-      review.pairs.map(({ project, a, b }) => {
-        const [older, newer] = a.created <= b.created ? [a, b] : [b, a];
-        return h(
-          "li",
-          { class: "review-item" },
-          h("p", { class: "review-item-title" }, "Two notes say almost the same thing in", h("bdi", null, project)),
-          [newer, older].map((note, i) =>
-            h(
-              "div",
-              { class: "review-pair" },
-              h("div", { class: "row-meta" }, who(note.writer), h("span", null, when(note.created)), i === 0 ? h("span", null, "Newer") : null),
-              h("div", { class: "body review-text" }, markDiff(note.body, (i === 0 ? older : newer).body)),
-            ),
-          ),
+  /** Duplicate pairs; words only one of the two notes has are marked. */
+  function duplicateItems() {
+    return review.pairs.map(({ project, a, b }) => {
+      const [older, newer] = a.created <= b.created ? [a, b] : [b, a];
+      return h(
+        "li",
+        { class: "review-item" },
+        h("p", { class: "review-item-title" }, "Two notes say almost the same thing in", h("bdi", null, project)),
+        [newer, older].map((note, i) =>
           h(
             "div",
-            { class: "row-actions" },
-            actionButton("Keep the newer one", () => askAction("delete", { id: older.id }), "check", true),
-            actionButton("Merge", () => askAction("merge", { id: newer.id, otherId: older.id })),
-            actionButton("Keep both", async () => {
-              await call("/api/keep-both", {
-                id: a.id,
-                bodySha256: a.bodySha256,
-                otherId: b.id,
-                otherSha256: b.bodySha256,
-              });
-              say("Kept both notes.", "done");
-              await loadReview(false);
-            }),
+            { class: "review-pair" },
+            h("div", { class: "row-meta" }, who(note.writer), h("span", null, when(note.created)), i === 0 ? h("span", null, "Newer") : null),
+            h("div", { class: "body review-text" }, markDiff(note.body, (i === 0 ? older : newer).body)),
           ),
-        );
-      }),
-    );
+        ),
+        h(
+          "div",
+          { class: "row-actions" },
+          actionButton("Keep the newer one", () => askAction("delete", { id: older.id }), "check", true),
+          actionButton("Merge", () => askAction("merge", { id: newer.id, otherId: older.id })),
+          actionButton("Keep both", async () => {
+            await call("/api/keep-both", {
+              id: a.id,
+              bodySha256: a.bodySha256,
+              otherId: b.id,
+              otherSha256: b.bodySha256,
+            });
+            say("Kept both notes.", "done");
+            await loadReview(false);
+          }),
+        ),
+      );
+    });
   }
 
-  function looksSection() {
-    return reviewSection(
-      "looks-title",
-      "Worth a look",
-      "Nothing here needs you. All suggestions are under Quality.",
-      review.looks.map((look) =>
+  /**
+   * Housekeeping (D-127): duplicates, old handoffs and other quality findings. Its count
+   * is its own and never joins the Review badge.
+   */
+  function housekeepingSection() {
+    // Old handoffs first, then the other findings.
+    const looks = [...review.looks]
+      .sort((x, y) => Number(!x.handoff) - Number(!y.handoff))
+      .map((look) =>
         reviewItem(look.title, null, look.text, [
           actionButton("Open", async () => {
             if (look.id) {
@@ -1636,7 +1688,12 @@
             }
           }),
         ]),
-      ),
+      );
+    return reviewSection(
+      "housekeeping-title",
+      "Housekeeping",
+      "Tidying that can wait. Not counted in the Review badge.",
+      [...duplicateItems(), ...looks],
     );
   }
 
@@ -1650,11 +1707,10 @@
       newAppsSection(),
       flaggedSection(),
       suggestedSection(),
-      duplicatesSection(),
-      looksSection(),
+      housekeepingSection(),
     ].filter(Boolean);
     const waiting = sections.some(
-      (section) => section.getAttribute("aria-labelledby") !== "looks-title",
+      (section) => section.getAttribute("aria-labelledby") !== "housekeeping-title",
     );
     const listPane = [
       h("h1", { class: "pane-title" }, "Review"),
