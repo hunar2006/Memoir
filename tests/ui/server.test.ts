@@ -16,6 +16,7 @@ import {
 } from "../../src/store/index.js";
 import { CSP, startUiServer, type UiServer } from "../../src/ui/server.js";
 import { defaultAskConfigPath } from "../../src/ui/ask/settings.js";
+import * as version from "../../src/version.js";
 
 // UI-01b "Every request": each check has its own test here.
 
@@ -182,6 +183,107 @@ afterEach(async () => {
   server.close();
   await server.closed;
   await fs.rm(store, { recursive: true, force: true });
+});
+
+describe("Memoir updates", () => {
+  it("checks explicitly with daily checks off, and distinguishes the two versions", async () => {
+    vi.stubEnv("LOCALAPPDATA", store);
+    vi.stubEnv("XDG_CONFIG_HOME", store);
+    vi.stubEnv("HOME", store);
+    vi.stubEnv("MEMOIR_NO_UPDATE_CHECK", undefined);
+    const fetchRelease = vi.fn(async () => Response.json({ tag_name: "v99.0.0" }));
+    vi.stubGlobal("fetch", fetchRelease);
+    const launchVersion = version.packageVersion();
+    const getVersion = vi.spyOn(version, "packageVersion").mockReturnValue("99.0.0");
+    try {
+      expect((await api("/api/update/settings", { enabled: false })).status).toBe(200);
+      expect(json(await api("/api/update"))).toMatchObject({
+        current: launchVersion,
+        installedVersion: "99.0.0",
+        checkedAt: null,
+        enabled: false,
+      });
+      expect(json(await api("/api/update/version"))).toEqual({
+        installedVersion: "99.0.0",
+      });
+      expect(fetchRelease).not.toHaveBeenCalled();
+      expect(json(await api("/api/update", { checkNow: true }))).toMatchObject({
+        current: launchVersion,
+        installedVersion: "99.0.0",
+        available: false,
+        checkedAt: expect.any(String),
+        enabled: false,
+      });
+      expect(fetchRelease).toHaveBeenCalledTimes(1);
+    } finally {
+      getVersion.mockRestore();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("never checks for updates in the demo", async () => {
+    server.close();
+    await server.closed;
+    server = await startUiServer({ store, demo: true });
+    session = json(await api("/api/session", {
+      token: new URL(server.url).hash.slice("#t=".length),
+    })).session as string;
+    vi.stubEnv("MEMOIR_NO_UPDATE_CHECK", undefined);
+    const fetchRelease = vi.fn(async () => Response.json({ tag_name: "v99.0.0" }));
+    vi.stubGlobal("fetch", fetchRelease);
+    try {
+      expect(json(await api("/api/update", { checkNow: true }))).toMatchObject({
+        canCheck: false,
+        checkedAt: null,
+      });
+      expect((await api("/api/update/settings", { enabled: true })).status).toBe(400);
+      expect((await api("/api/update/install")).status).toBe(400);
+      expect(fetchRelease).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not report the running version as a newly installed update", async () => {
+    const entry = path.join(store, "unchanged-update.cjs");
+    await fs.writeFile(entry, "process.exitCode = 0;");
+    const oldEntry = process.argv[1];
+    process.argv[1] = entry;
+    try {
+      expect(json(await api("/api/update/install"))).toMatchObject({
+        ok: true,
+        installedVersion: null,
+      });
+    } finally {
+      process.argv[1] = oldEntry!;
+    }
+  });
+
+  it.each([
+    ["start\r\nYou may need to upload the plugin again\r\n", true],
+    ["start\nYou may need to upload the plugin again\n", true],
+    ["start\nYou may need to upload the plugin again.\n", false],
+    ["start\nSkipped: You may need to upload the plugin again\n", false],
+  ])("recognizes only the standalone setup warning in %j", async (output, warn) => {
+    const entry = path.join(store, "fake-update.cjs");
+    await fs.writeFile(entry, `process.stdout.write(${JSON.stringify(output + "x".repeat(2100))})`);
+    const oldEntry = process.argv[1];
+    process.argv[1] = entry;
+    const getVersion = vi.spyOn(version, "packageVersion").mockReturnValue("99.0.0");
+    try {
+      expect(json(await api("/api/update/install"))).toEqual({
+        ok: true,
+        installedVersion: "99.0.0",
+        uploadClaudePlugin: warn,
+        log: "x".repeat(2000),
+      });
+    } finally {
+      process.argv[1] = oldEntry!;
+      getVersion.mockRestore();
+    }
+  });
 });
 
 describe("memoir ui server: every request", () => {

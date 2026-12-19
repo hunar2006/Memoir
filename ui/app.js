@@ -358,6 +358,7 @@
   }
 
   async function call(path, body, signal) {
+    const passive = path === "/api/update/version";
     let response;
     try {
       response = await fetch(path, {
@@ -375,14 +376,15 @@
     } catch {
       if (signal?.aborted) throw new ApiError("CANCELLED");
       if (path === "/api/ask") throw new ApiError("PROVIDER_UNAVAILABLE");
-      stop("Memoir has stopped, so this page can't reach it.");
+      if (!passive) stop("Memoir has stopped, so this page can't reach it.");
       throw new ApiError("OFFLINE");
     }
     if (path === "/api/ask" && response.ok) return response;
     const data = await response.json().catch(() => null);
     if (response.ok) return data;
     const code = data?.error?.code ?? `HTTP_${response.status}`;
-    if (response.status === 401) stop("This page's session has ended.");
+    if (response.status === 401 && !passive)
+      stop("This page's session has ended.");
     throw new ApiError(code);
   }
 
@@ -490,7 +492,7 @@
     settings: "settings",
   };
   const facts = h("p", { class: "facts" });
-  // D-122: a newer release, shown under the store line until the user updates.
+  // D-122: show an available release or a pending reopen in the sidebar.
   const updateLine = h("button", {
     type: "button",
     class: "update-line",
@@ -498,15 +500,57 @@
     onclick: () => void show("settings"),
   });
   let updateInfo = null;
+  let installedUpdate = null;
+  let updateBusy = false;
+  let versionTimer;
+  let versionPending = false;
+  let pageActive = true;
 
   async function refreshUpdate() {
-    updateInfo = await call("/api/update").catch(() => null);
-    const ready = updateInfo?.available === true;
-    updateLine.hidden = !ready;
-    if (ready)
-      fill(updateLine, icon("download"), `Memoir ${updateInfo.latest} is available`);
-    if (view === "settings") void loadActivity(false);
+    try {
+      applyUpdateInfo(await call("/api/update"));
+    } catch (error) {
+      updateFeedback.textContent = errorText(error);
+    }
   }
+
+  function scheduleVersionCheck() {
+    clearTimeout(versionTimer);
+    if (
+      closed ||
+      !pageActive ||
+      document.visibilityState !== "visible" ||
+      !lastOverview ||
+      lastOverview.demo ||
+      versionPending
+    )
+      return;
+    versionTimer = setTimeout(async () => {
+      versionPending = true;
+      const previous = installedUpdate;
+      let status;
+      try {
+        status = await call("/api/update/version");
+      } catch {
+        // A transient failure should not disable checks for the rest of the session.
+        status = null;
+      } finally {
+        versionPending = false;
+      }
+      if (status && !closed && pageActive && !updateBusy && installedUpdate === previous)
+        noteInstalledVersion(status.installedVersion);
+      scheduleVersionCheck();
+    }, 10_000);
+  }
+  globalThis.addEventListener?.("pagehide", () => {
+    pageActive = false;
+    clearTimeout(versionTimer);
+  });
+  globalThis.addEventListener?.("pageshow", () => {
+    pageActive = true;
+    scheduleVersionCheck();
+  });
+  document.addEventListener?.("visibilitychange", scheduleVersionCheck);
   const main = h("main", { class: "main", tabindex: "-1" });
   const dialog = buildDialog();
   let view = null;
@@ -539,6 +583,7 @@
   function stop(reason) {
     if (closed) return;
     closed = true;
+    clearTimeout(versionTimer);
     island?.unmount();
     island = null;
     dialog.close();
@@ -2348,7 +2393,7 @@
         h("p", { class: "muted" }, "Home answers questions with this model. Without one, it shows plain search results."),
         settingsRoot,
       ),
-      updatesSection(),
+      updateSection,
       h(
         "section",
         { class: "review-section", "aria-labelledby": "skipped-title" },
@@ -2410,98 +2455,154 @@
     );
   }
 
-  /** Update now: the server runs memoir update (install, then setup) and reports back. */
-  function updateNow() {
-    const out = h("div", { class: "update-out", role: "status" });
-    const button = h(
-      "button",
-      {
-        type: "button",
-        class: "btn primary",
-        onclick: async () => {
-          button.disabled = true;
-          fill(out, h("p", { class: "muted" }, "Updating. This can take a minute…"));
-          try {
-            const r = await call("/api/update/install");
+  const updateVersion = h("p", null, "Loading version…");
+  const updateChecked = h("p", { class: "muted" });
+  const updateMessage = h("p", { role: "status", hidden: true });
+  const updateFeedback = h("div", { class: "update-out", role: "status" });
+
+  async function updateAction(action) {
+    updateBusy = true;
+    updateFeedback.textContent = "";
+    renderUpdates();
+    try {
+      await action();
+    } catch (error) {
+      updateFeedback.textContent = errorText(error);
+    } finally {
+      updateBusy = false;
+      renderUpdates();
+    }
+  }
+
+  const checkNowButton = h(
+    "button",
+    {
+      type: "button",
+      class: "btn",
+      disabled: true,
+      onclick: () =>
+        void updateAction(async () => {
+          updateFeedback.textContent = "Checking for updates…";
+          const status = await call("/api/update", { checkNow: true });
+          applyUpdateInfo(status);
+          updateFeedback.textContent = status.checkFailed
+            ? "Could not check for updates. Try again."
+            : "";
+        }),
+    },
+    "Check now",
+  );
+  const updateNowButton = h(
+    "button",
+    {
+      type: "button",
+      class: "btn primary",
+      hidden: true,
+      onclick: () =>
+        void updateAction(async () => {
+          updateFeedback.textContent = "Updating. This can take a minute…";
+          const result = await call("/api/update/install");
+          if (result.ok) {
+            noteInstalledVersion(result.installedVersion, result.uploadClaudePlugin);
+            updateFeedback.textContent = result.installedVersion
+              ? ""
+              : "The updater finished, but this copy has not changed. Run memoir --version in a new terminal to check which copy is installed.";
+          } else if (result.upToDate) {
+            updateInfo = { ...updateInfo, available: false };
+            updateFeedback.textContent = "You already have the latest version.";
+          } else {
             fill(
-              out,
-              r.ok
-                ? h(
-                    "p",
-                    null,
-                    "Updated. Close this page and open Memoir again, then restart your apps.",
-                  )
-                : r.upToDate
-                  ? h("p", null, "You already have the latest version.")
-                  : [
-                    h(
-                      "p",
-                      null,
-                      "The update didn't finish. Run ",
-                      h("code", null, "memoir update"),
-                      " in a terminal instead.",
-                    ),
-                    r.log ? h("pre", { class: "body" }, r.log) : null,
-                  ],
+              updateFeedback,
+              h(
+                "p",
+                null,
+                "The update didn't finish. Run ",
+                h("code", null, "memoir update"),
+                " in a terminal instead.",
+              ),
+              result.log ? h("pre", { class: "body" }, result.log) : null,
             );
-            // Installed (or already current): a second click would only confuse.
-            if (r.ok || r.upToDate) {
-              button.hidden = true;
-              return;
-            }
-          } catch (error) {
-            fill(out, h("p", null, errorText(error)));
           }
-          button.disabled = false;
-        },
-      },
-      icon("download"),
-      "Update now",
-    );
-    return h("div", { class: "update-now" }, button, out);
+        }),
+    },
+    icon("download"),
+    "Update now",
+  );
+  const updateToggle = h("input", {
+    type: "checkbox",
+    id: "update-check",
+    disabled: true,
+    onchange: () => {
+      const enabled = updateToggle.checked;
+      void updateAction(async () => {
+        applyUpdateInfo(await call("/api/update/settings", { enabled }));
+      });
+    },
+  });
+  const updateSection = h(
+    "section",
+    { class: "review-section", "aria-labelledby": "updates-title" },
+    h("h2", { id: "updates-title" }, "Updates"),
+    updateVersion,
+    updateChecked,
+    updateMessage,
+    h("div", { class: "update-actions" }, checkNowButton, updateNowButton),
+    updateFeedback,
+    h(
+      "label",
+      { class: "check-row", for: "update-check" },
+      updateToggle,
+      "Check GitHub for a new release once a day",
+    ),
+  );
+
+  function applyUpdateInfo(status) {
+    updateInfo = status;
+    updateVersion.textContent = `Running Memoir ${status.current}.`;
+    if (status.checkedAt) fill(updateChecked, "Last checked ", when(status.checkedAt));
+    else updateChecked.textContent = "Never checked for updates.";
+    noteInstalledVersion(status.installedVersion);
+    renderUpdates();
   }
 
-  function updatesSection() {
-    const u = updateInfo;
-    const toggle = h("input", {
-      type: "checkbox",
-      id: "update-check",
-      ...(u?.enabled === false ? {} : { checked: "" }),
-      ...(lastOverview?.demo ? { disabled: "" } : {}),
-      onchange: async () => {
-        try {
-          updateInfo = await call("/api/update/settings", {
-            enabled: toggle.checked,
-          });
-          await refreshUpdate();
-        } catch (error) {
-          say(errorText(error), "error");
-        }
-      },
-    });
-    return h(
-      "section",
-      { class: "review-section", "aria-labelledby": "updates-title" },
-      h("h2", { id: "updates-title" }, "Updates"),
-      h(
-        "p",
-        null,
-        u?.available
-          ? `Memoir ${u.latest} is available. You have ${u.current}.`
-          : u?.latest
-            ? `Memoir ${u?.current ?? ""} is the latest release.`
-            : `Memoir ${u?.current ?? ""}.`,
-      ),
-      u?.available ? updateNow() : null,
-      h(
-        "label",
-        { class: "check-row", for: "update-check" },
-        toggle,
-        "Check GitHub for a new release once a day",
-      ),
-    );
+  function noteInstalledVersion(version, uploadClaudePlugin = false) {
+    if (!version || (version === installedUpdate?.version && !uploadClaudePlugin))
+      return;
+    installedUpdate = { version, uploadClaudePlugin };
+    renderUpdates();
   }
 
+  function renderUpdates() {
+    const available = updateInfo?.available === true && installedUpdate === null;
+    const notice = installedUpdate
+      ? `Memoir ${installedUpdate.version} is installed. Reopen Memoir to use it.` +
+        (installedUpdate.uploadClaudePlugin
+          ? " Upload the Memoir plugin in Claude again."
+          : "")
+      : available
+        ? `Memoir ${updateInfo.latest} is available.`
+        : updateInfo?.latest
+          ? "You have the latest release."
+          : updateInfo?.canCheck === false
+            ? lastOverview?.demo
+              ? "Update checks are disabled in the demo."
+              : "Update checks are disabled by MEMOIR_NO_UPDATE_CHECK."
+            : "";
+    if (updateMessage.textContent !== notice) updateMessage.textContent = notice;
+    updateMessage.hidden = !notice;
+    updateLine.hidden = !installedUpdate && !available;
+    if (!updateLine.hidden)
+      fill(
+        updateLine,
+        icon("download"),
+        installedUpdate ? "Reopen Memoir" : `Memoir ${updateInfo.latest} is available`,
+      );
+    checkNowButton.disabled = updateBusy || !updateInfo?.canCheck;
+    updateNowButton.disabled = updateBusy;
+    updateNowButton.hidden = !available;
+    updateToggle.checked = updateInfo?.enabled === true;
+    updateToggle.disabled = updateBusy || !updateInfo?.canCheck;
+  }
   const IMPORTERS = { "import-claude": "Claude", "import-chatgpt": "ChatGPT" };
 
   /** A commit subject from src/git/messages.ts in plain words; unknown ones show as is. */
@@ -3054,6 +3155,7 @@
     );
     try {
       const overview = await refreshOverview();
+      scheduleVersionCheck();
       await show(
         startView ??
           (globalThis.MemoirAsk
