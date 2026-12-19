@@ -13,6 +13,7 @@ on:
       - "src/store/**"
       - "src/quality/**"
       - "src/tools/**"
+      - "src/server/**"
       - "src/cli/status.ts"
       - "src/cli/ui.ts"
       - "src/timeline/**"
