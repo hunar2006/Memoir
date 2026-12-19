@@ -626,7 +626,7 @@ export async function startUiServer(
     if (!sameSecret(req.headers["x-memoir-session"], session))
       throw new HttpError(401, "NO_SESSION");
     // Only the page's own authenticated calls count as use; any website can reach 127.0.0.1.
-    touch();
+    if (pathname !== "/api/first-handoff") touch();
     if (pathname === "/api/ask")
       return ask.stream((await readJson(req)) as Body, res);
     const route = routes[pathname];

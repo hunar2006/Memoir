@@ -100,6 +100,17 @@ describe("memoir setup", () => {
     expect(out).toContain("Codex (and the ChatGPT app): added");
   });
 
+  it("keeps already configured apps in the guide after a selective rerun", async () => {
+    await fs.mkdir(path.join(home, ".cursor"));
+    await fs.mkdir(path.join(home, ".codex"));
+    expect(await runPrompt([""])).toBe(0);
+    const prompts = out.split("Try your first handoff:\n")[1];
+    expect(prompts).toContain("2. In Codex");
+    out = "";
+    expect(await runPrompt(["C", "n", "yes"])).toBe(0);
+    expect(out.split("Try your first handoff:\n")[1]).toBe(prompts);
+  });
+
   it("connects only selected apps and limits their access with --scoped", async () => {
     await fs.mkdir(path.join(home, ".cursor"));
     await fs.mkdir(path.join(home, ".codex"));
