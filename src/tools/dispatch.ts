@@ -11,6 +11,7 @@ import {
   failureCode,
   saveFailureReceipts,
   ToolError,
+  UnknownCommitOutcome,
   toolFailure,
   type toolSuccess,
 } from "./errors.js";
@@ -89,7 +90,11 @@ export async function dispatchToolCall<Name extends ToolName>(
       code,
       error instanceof ToolError ? error.secretLabels : undefined,
       error instanceof ToolError ? error.detail : undefined,
-      name === "save_memory" ? saveFailureReceipts[code] : undefined,
+      name !== "save_memory"
+        ? undefined
+        : error instanceof UnknownCommitOutcome
+          ? "Save may not have completed: Git commit outcome unknown"
+          : saveFailureReceipts[code],
     );
   }
 }
