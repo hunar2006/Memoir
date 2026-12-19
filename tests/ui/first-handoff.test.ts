@@ -33,7 +33,7 @@ afterEach(async () => {
 async function setup(args: string[] = [], cwd = root) {
   let out = "";
   const env = { MEMOIR_HOME: store, APPDATA: path.join(home, "AppData") };
-  const code = await runSetup(args, {
+  const code = await runSetup(["--yes", ...args], {
     env,
     homeDir: home,
     cwd,
