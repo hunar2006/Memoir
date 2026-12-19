@@ -50,7 +50,7 @@ it("shows the latest project's branch, age, app and first copy action", () => {
           git_branch: "feature/irrigation",
           created,
           writer: "codex",
-          content: "Check irrigation.",
+          content: "Check irrigation.\u202e",
           status: "flagged",
           otherBranch: false,
         }}
@@ -63,6 +63,11 @@ it("shows the latest project's branch, age, app and first copy action", () => {
   expect(html).toContain(new Intl.RelativeTimeFormat().format(-2, "hour"));
   expect(html).toContain("<bdi>Codex</bdi>");
   expect(html).toContain("Flagged");
+  expect(html).toContain("Check irrigation.");
+  expect(html).not.toContain("\u202e");
+  expect(html.indexOf("Check irrigation.")).toBeLessThan(
+    html.indexOf("Copy for another app"),
+  );
   expect(html.indexOf("Copy for another app")).toBeGreaterThan(0);
   expect(html.indexOf("Open note")).toBeGreaterThan(
     html.indexOf("Copy for another app"),
