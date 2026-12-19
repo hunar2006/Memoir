@@ -664,26 +664,37 @@
         {
           "id": "claude-desktop",
           "name": "Claude Desktop",
+          "installed": false,
+          "lastUsedAt": null,
+          "pluginUsedAt": null,
           "configFound": false,
           "listed": false,
           "read": false,
           "write": false,
-          "projects": []
+          "projects": [],
+          "status": "absent"
         },
         {
           "id": "claude-code",
           "name": "Claude Code",
+          "installed": false,
+          "lastUsedAt": null,
+          "pluginUsedAt": null,
           "configFound": false,
           "listed": true,
           "read": true,
           "write": true,
           "projects": [
             "*"
-          ]
+          ],
+          "status": "absent"
         },
         {
           "id": "cursor",
           "name": "Grok Build",
+          "installed": false,
+          "lastUsedAt": null,
+          "pluginUsedAt": null,
           "configFound": false,
           "listed": true,
           "read": true,
@@ -691,36 +702,49 @@
           "projects": [
             "alpha",
             "global"
-          ]
+          ],
+          "status": "absent"
         },
         {
           "id": "codex",
           "name": "Codex (and the ChatGPT app)",
+          "installed": false,
+          "lastUsedAt": null,
+          "pluginUsedAt": null,
           "configFound": false,
           "listed": true,
           "read": true,
           "write": false,
           "projects": [
             "alpha"
-          ]
+          ],
+          "status": "absent"
         },
         {
           "id": "antigravity",
           "name": "Antigravity",
+          "installed": false,
+          "lastUsedAt": null,
+          "pluginUsedAt": null,
           "configFound": false,
           "listed": false,
           "read": false,
           "write": false,
-          "projects": []
+          "projects": [],
+          "status": "absent"
         },
         {
           "id": "readonly-none",
           "name": "readonly-none",
+          "installed": false,
+          "lastUsedAt": null,
+          "pluginUsedAt": null,
           "configFound": false,
           "listed": true,
           "read": false,
           "write": false,
-          "projects": []
+          "projects": [],
+          "status": "absent"
         }
       ]
     }

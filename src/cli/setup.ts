@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readContact } from "../store/contacts.js";
 import { defaultAskConfigPath } from "../ui/ask/settings.js";
 import {
   firstHandoffLines,
@@ -907,22 +908,22 @@ export async function runSetup(
 
   const storePath = resolveStorePath(env, homeDir);
   const targets = clientTargets(homeDir, env, platform);
+  const configuredHere = async (target: ClientTarget) => {
+    const config = await readOptional(target.configFile).catch(() => null);
+    const entry =
+      config === null ? null : memoirEntryEnv(config, target.format);
+    return (
+      entry?.client === target.id &&
+      path.relative(
+        storePath,
+        resolveStorePath({ MEMOIR_HOME: entry.home }, homeDir),
+      ) === ""
+    );
+  };
   let found: ClientTarget[] = [];
   for (const target of targets) {
     if (!(await exists(target.marker))) continue;
-    if (refresh) {
-      const config = await readOptional(target.configFile).catch(() => null);
-      const entry =
-        config === null ? null : memoirEntryEnv(config, target.format);
-      if (
-        entry?.client !== target.id ||
-        path.relative(
-          storePath,
-          resolveStorePath({ MEMOIR_HOME: entry.home }, homeDir),
-        ) !== ""
-      )
-        continue;
-    }
+    if (refresh && !(await configuredHere(target))) continue;
     found.push(target);
   }
   if (found.length === 0) {
@@ -1277,14 +1278,18 @@ export async function runSetup(
   const parsedPolicy =
     policyText === null ? null : parsePermissions(policyText);
   const grants = parsedPolicy?.ok ? parsedPolicy.policy.clients : null;
-  const lines = firstHandoffLines(
-    planFirstHandoff(
-      configured.flatMap(({ id, name }) => {
-        const grant = grants?.get(id);
-        return grant ? [{ id, name, ...permissionScopes(grant) }] : [];
-      }),
-    ),
-  );
+  const candidates = [];
+  // Choosing which apps to edit does not disconnect previously configured apps.
+  for (const target of targets) {
+    const { id, name } = target;
+    const grant = grants?.get(id);
+    if (!grant) continue;
+    if (!configured.includes(target) && !(await configuredHere(target)))
+      continue;
+    const contact = await readContact(storePath, id);
+    candidates.push({ id, name, ...permissionScopes(grant), ...contact });
+  }
+  const lines = firstHandoffLines(planFirstHandoff(candidates));
   if (lines.length > 0)
     stdout.write(`\nTry your first handoff:\n${lines.join("\n")}\n`);
   return failed ? 1 : 0;

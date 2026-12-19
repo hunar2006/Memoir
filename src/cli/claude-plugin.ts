@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { PLUGIN_LAUNCHER } from "../store/contacts.js";
 import { packageVersion } from "../version.js";
 import path from "node:path";
 import { crc32 } from "node:zlib";
@@ -66,7 +67,11 @@ export function claudePluginFiles(
           memoir: {
             command: launch.command,
             args: [...launch.args],
-            env: { MEMOIR_CLIENT: "claude-desktop", MEMOIR_HOME: storePath },
+            env: {
+              MEMOIR_CLIENT: "claude-desktop",
+              MEMOIR_HOME: storePath,
+              MEMOIR_LAUNCHER: PLUGIN_LAUNCHER,
+            },
           },
         },
       }),

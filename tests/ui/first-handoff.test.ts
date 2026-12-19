@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runSetup } from "../../src/cli/setup.js";
 import { rebuildIndex } from "../../src/index/index.js";
+import { recordContact } from "../../src/store/contacts.js";
 import { generateId, writeMemoryFile } from "../../src/store/index.js";
 import {
   dismissFirstHandoff,
@@ -71,6 +72,16 @@ describe("first handoff prompts (D-126)", () => {
       `1. In Grok Build, say: ${SAVE_PROMPT}`,
       `2. In Codex (and the ChatGPT app), say: ${CONTINUE_PROMPT}`,
     ]);
+  });
+
+  it("prefers the last caller in setup and Home on an existing store", async () => {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+    await fs.mkdir(path.join(home, ".codex"), { recursive: true });
+    await setup();
+    await recordContact(store, "codex", false);
+    const { printed, home: shown } = await setup();
+    expect(printed).toEqual(shown);
+    expect(printed[0]).toContain("In Codex");
   });
 
   it("uses a new chat in the same app when only one app is set up", async () => {
