@@ -451,40 +451,87 @@ export interface QualityView {
   readonly index: IndexState;
   readonly projects: string[];
   readonly reports: QualityReport[];
+  readonly duplicateNotes?: Record<string, DuplicateNote>;
 }
+
+type DuplicateNote = Pick<
+  NoteDetail,
+  "id" | "writer" | "created" | "body" | "bodySha256"
+>;
 
 /** Quality suggestions for one project or every project. Read only; changes nothing. */
 export async function qualityView(
   store: string,
   project?: string,
+  includeDuplicateNotes = false,
 ): Promise<QualityView> {
   const kept = await readKeptPairs(store);
+  const duplicateNotes: Record<string, DuplicateNote> = {};
   const { state, value } = await withIndex(store, async (index) => {
     const projects = index.listProjects();
     const reports: QualityReport[] = [];
-    const hash = (id: string) => {
-      const note = index.getById(id);
-      return note ? sha256Text(note.content) : id;
-    };
     for (const p of project === undefined ? projects : [project]) {
       const report = await analyzeIndexedProject(index, { project: p });
+      const notes = new Map<
+        string,
+        { record: IndexedMemory; hash: string } | null
+      >();
+      const lookup = (id: string) => {
+        if (!notes.has(id)) {
+          const record = index.getById(id);
+          notes.set(
+            id,
+            record?.project === p && record.superseded_by === undefined
+              ? { record, hash: sha256Text(record.content) }
+              : null,
+          );
+        }
+        return notes.get(id) ?? null;
+      };
       // Pairs the user chose to keep in Review stay hidden until either text changes.
-      const duplicates = report.duplicates
-        .map((cluster) => ({
-          ...cluster,
-          suggestedSupersedeIds: cluster.suggestedSupersedeIds.filter(
-            (other) =>
-              !kept.has(pairKey(hash(cluster.suggestedKeepId), hash(other))),
-          ),
-        }))
-        .filter((cluster) => cluster.suggestedSupersedeIds.length > 0);
+      const duplicates =
+        kept.size === 0
+          ? report.duplicates
+          : report.duplicates
+              .map((cluster) => {
+                const keepHash =
+                  lookup(cluster.suggestedKeepId)?.hash ?? cluster.suggestedKeepId;
+                return {
+                  ...cluster,
+                  suggestedSupersedeIds: cluster.suggestedSupersedeIds.filter(
+                    (other) => !kept.has(pairKey(keepHash, lookup(other)?.hash ?? other)),
+                  ),
+                };
+              })
+              .filter((cluster) => cluster.suggestedSupersedeIds.length > 0);
+      if (includeDuplicateNotes) {
+        const ids = new Set(
+          duplicates.flatMap((cluster) => [
+            cluster.suggestedKeepId,
+            ...cluster.suggestedSupersedeIds,
+          ]),
+        );
+        for (const id of ids) {
+          const note = lookup(id);
+          if (!note) continue;
+          duplicateNotes[id] = {
+            id,
+            writer: note.record.writer,
+            created: note.record.created,
+            body: splitHiddenCodePoints(note.record.content),
+            bodySha256: note.hash,
+          };
+        }
+      }
       reports.push({ ...report, duplicates });
     }
     return { projects, reports };
   });
-  return value === null
-    ? { index: state, projects: [], reports: [] }
-    : { index: state, ...value };
+  return {
+    index: state,
+    ...(value ?? { projects: [], reports: [] }),
+    ...(includeDuplicateNotes ? { duplicateNotes } : {}),
+  };
 }
 
 export type TimelineView = {

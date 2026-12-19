@@ -158,6 +158,57 @@ describe("POST /api/quality", () => {
     expect(await snapshot()).toEqual(before);
   });
 
+  it("includes each actionable duplicate note once, using safe text and matching hashes", async () => {
+    const hidden = "\u200b";
+    const newest = await note(
+      "garden",
+      `${DUP} <b>today</b>${hidden}`,
+      "2026-12-03T10:00:00Z",
+    );
+    await rebuildIndex(store, { logger: () => {} });
+    const options = { project: "garden", includeDuplicateNotes: true };
+    const standard = (await post("/api/quality", { project: "garden" })).body;
+    expect(standard).not.toHaveProperty("duplicateNotes");
+    const batch = (await post("/api/quality", options)).body as unknown as {
+      reports: {
+        duplicates: { suggestedKeepId: string; suggestedSupersedeIds: string[] }[];
+      }[];
+      duplicateNotes: Record<string, { body: unknown; bodySha256: string }>;
+    };
+    const [cluster] = batch.reports[0]!.duplicates;
+    const keep = cluster!.suggestedKeepId;
+    const [first, second] = cluster!.suggestedSupersedeIds;
+    expect(cluster!.suggestedSupersedeIds).toHaveLength(2);
+    expect(Object.keys(batch.duplicateNotes).sort()).toEqual(
+      [keep, first, second].sort(),
+    );
+    const shown = (await post("/api/memories/get", { id: newest })).body;
+    expect(batch.duplicateNotes[newest]).toEqual({
+      id: newest,
+      writer: shown.writer,
+      created: shown.created,
+      body: shown.body,
+      bodySha256: shown.bodySha256,
+    });
+    expect(batch.duplicateNotes[newest]!.body).toContainEqual({
+      text: "\\u{200B}",
+      hidden: true,
+    });
+    const kept = await post("/api/keep-both", {
+      id: keep,
+      bodySha256: batch.duplicateNotes[keep]!.bodySha256,
+      otherId: first,
+      otherSha256: batch.duplicateNotes[first!]!.bodySha256,
+    });
+    expect(kept.status).toBe(200);
+    const remaining = (await post("/api/quality", options)).body;
+    expect(Object.keys(remaining.duplicateNotes as object).sort()).toEqual(
+      [keep, second].sort(),
+    );
+    expect((await post("/api/quality", { includeDuplicateNotes: "true" })).status)
+      .toBe(400);
+  });
+
   it("refuses an invalid project with 400", async () => {
     for (const project of ["../etc", "Has Space", 7]) {
       const r = await post("/api/quality", { project });
