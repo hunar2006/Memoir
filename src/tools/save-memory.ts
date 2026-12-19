@@ -25,10 +25,13 @@ import {
   errorCode,
   storeUnavailable,
   ToolError,
+  UnknownCommitOutcome,
   toolSuccess,
 } from "./errors.js";
 import type { SaveMemoryInput } from "./schemas.js";
 import { gitStamp } from "./git-stamp.js";
+import { GIT_BRANCH_PATTERN } from "../store/format.js";
+import { escapedDisplayLine } from "./render-memory.js";
 import { findSimilar } from "./similar.js";
 import { haveSameTagSet } from "../index/hash.js";
 import path from "node:path";
@@ -94,8 +97,12 @@ export function saveReceipt(
 ): string {
   if (warnings.includes("DUPLICATE"))
     return "Already saved, no duplicate created";
+  const branch =
+    record.git_branch && GIT_BRANCH_PATTERN.test(record.git_branch)
+      ? ` on ${escapedDisplayLine(record.git_branch)}`
+      : "";
   const where = record.tags?.includes("handoff")
-    ? `Handoff saved to ${record.project}${record.git_branch ? ` on ${record.git_branch}` : ""}`
+    ? `Handoff saved to ${record.project}${branch}`
     : `Saved to ${record.project}`;
   const flagged =
     record.status === "active" ? "" : " with a warning, visible to your apps";
@@ -399,12 +406,15 @@ async function commitWrittenMemory(
   }
 
   if (result.status === "failed") {
-    if (result.error.reason === GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE) {
+    const unknown =
+      result.error.reason === GIT_FAILURE_REASONS.OUTCOME_INDETERMINATE;
+    if (unknown) {
       process.stderr.write(
         `[memoir] id=${memory.id} GIT_OUTCOME_INDETERMINATE: commit outcome is unknown\n`,
       );
     }
     await fs.rm(filePath, { force: true }).catch(() => {});
+    if (unknown) throw new UnknownCommitOutcome();
     throw new ToolError("GIT_FAILED");
   }
 
