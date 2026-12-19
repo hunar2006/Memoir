@@ -27,6 +27,12 @@ beforeEach(async () => {
   await fs.writeFile(path.join(root, "memoir.tgz"), "fixture");
   await fs.writeFile(path.join(root, "SHA256SUMS"), `${digest}  memoir.tgz\n`);
   const offline = (await fs.readFile(source, "utf8"))
+    // Windows PowerShell launched by pwsh can lack the file hash cmdlet.
+    .replace(
+      "param([switch]$Yes)",
+      () =>
+        "param([switch]$Yes)\nfunction Get-FileHash { throw 'Get-FileHash unavailable' }",
+    )
     .replaceAll(
       /Invoke-WebRequest .*?"\$base\/([^"]+)" -OutFile/g,
       'Copy-Item -LiteralPath "$env:MEMOIR_TEST_PREFIX/$1" -Destination',
