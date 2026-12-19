@@ -74,11 +74,21 @@ export function LatestHandoffCard({ handoff }: { handoff: HandoffNote }) {
   );
 }
 
-export function LatestHandoff({ empty }: { empty?: ReactNode }) {
+/**
+ * `empty` renders when the store has no handoff yet. It gets a refresh to call when one
+ * arrives, and stays mounted after the handoff shows, so its state (such as a prompt
+ * still to copy) survives.
+ */
+export function LatestHandoff({
+  empty,
+}: {
+  empty?: (refresh: () => void) => ReactNode;
+}) {
   const { api } = useAsk();
   const [result, setResult] = useState<HandoffResponse>();
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [wasEmpty, setWasEmpty] = useState(false);
   useEffect(() => {
     let alive = true;
     setResult(undefined);
@@ -95,23 +105,38 @@ export function LatestHandoff({ empty }: { empty?: ReactNode }) {
     };
   }, [api, attempt]);
 
-  if (result?.index === "ready" && !result.handoff) return empty ?? null;
-
+  const none = result?.index === "ready" && !result.handoff;
+  if (none && !wasEmpty) setWasEmpty(true);
+  // Same position whether or not the section shows, so the guide keeps its state.
   return (
-    <section className="ask-home-section" aria-labelledby="ask-latest-heading">
-      <h2 id="ask-latest-heading">Latest handoff</h2>
-      {error ? (
-        <ErrorBlock message={error} onRetry={() => setAttempt((n) => n + 1)} />
-      ) : !result ? (
-        <SkeletonBlock rows={2} />
-      ) : result.handoff ? (
-        <LatestHandoffCard key={result.handoff.id} handoff={result.handoff} />
-      ) : (
-        <EmptyBlock
-          title="The search index is not ready"
-          body="Run memoir reindex to load handoffs."
-        />
+    <>
+      {!none && (
+        <section
+          className="ask-home-section"
+          aria-labelledby="ask-latest-heading"
+        >
+          <h2 id="ask-latest-heading">Latest handoff</h2>
+          {error ? (
+            <ErrorBlock
+              message={error}
+              onRetry={() => setAttempt((n) => n + 1)}
+            />
+          ) : !result ? (
+            <SkeletonBlock rows={2} />
+          ) : result.handoff ? (
+            <LatestHandoffCard
+              key={result.handoff.id}
+              handoff={result.handoff}
+            />
+          ) : (
+            <EmptyBlock
+              title="The search index is not ready"
+              body="Run memoir reindex to load handoffs."
+            />
+          )}
+        </section>
       )}
-    </section>
+      {(wasEmpty || none) && empty?.(() => setAttempt((n) => n + 1))}
+    </>
   );
 }
