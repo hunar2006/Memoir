@@ -71,60 +71,60 @@ it("asks GitHub at most once a day and remembers the answer", async () => {
   expect(calls).toBe(2);
 });
 
-it("stays quiet when offline, and never calls out when turned off", async () => {
-  const offline = (async () => {
-    calls++;
-    throw new Error("offline");
-  }) as unknown as typeof fetch;
-  const status = await checkForUpdate({
-    env: env(),
-    homeDir: home,
-    fetchImpl: offline,
-    now: new Date("2026-12-18T00:00:00Z"),
-  });
-  expect(status).toMatchObject({
-    latest: null,
-    available: false,
-    checkedAt: "2026-12-18T00:00:00.000Z",
-    checkFailed: true,
-  });
-  await checkForUpdate({
-    env: env(),
-    homeDir: home,
-    fetchImpl: offline,
-    now: new Date("2026-12-18T01:00:00Z"),
-  });
-  expect(calls).toBe(1);
+it.each(["darwin", "win32", "linux"] as const)(
+  "stays quiet when offline, and never calls out when turned off on %s",
+  async (platform) => {
+    const profile = { env: env(), homeDir: home, platform };
+    const offline = (async () => {
+      calls++;
+      throw new Error("offline");
+    }) as unknown as typeof fetch;
+    const status = await checkForUpdate({
+      ...profile,
+      fetchImpl: offline,
+      now: new Date("2026-12-18T00:00:00Z"),
+    });
+    expect(status).toMatchObject({
+      latest: null,
+      available: false,
+      checkedAt: "2026-12-18T00:00:00.000Z",
+      checkFailed: true,
+    });
+    await checkForUpdate({
+      ...profile,
+      fetchImpl: offline,
+      now: new Date("2026-12-18T01:00:00Z"),
+    });
+    expect(calls).toBe(1);
 
-  await setUpdateCheck(false, {
-    env: env(),
-    homeDir: home,
-    fetchImpl: offline,
-  });
-  calls = 0;
-  const off = await checkForUpdate({
-    env: env(),
-    homeDir: home,
-    force: true,
-    fetchImpl: reply("v99.0.0"),
-  });
-  expect(off.enabled).toBe(false);
-  expect(calls).toBe(0);
+    await setUpdateCheck(false, {
+      ...profile,
+      fetchImpl: offline,
+    });
+    calls = 0;
+    const off = await checkForUpdate({
+      ...profile,
+      force: true,
+      fetchImpl: reply("v99.0.0"),
+    });
+    expect(off.enabled).toBe(false);
+    expect(calls).toBe(0);
 
-  const byEnv = await checkForUpdate({
-    env: { ...env(), MEMOIR_NO_UPDATE_CHECK: "1" },
-    homeDir: path.join(home, "other"),
-    fetchImpl: reply("v99.0.0"),
-    force: true,
-    explicit: true,
-  });
-  expect(byEnv).toMatchObject({
-    enabled: false,
-    canCheck: false,
-    checkedAt: "2026-12-18T00:00:00.000Z",
-  });
-  expect(calls).toBe(0);
-});
+    const byEnv = await checkForUpdate({
+      ...profile,
+      env: { ...profile.env, MEMOIR_NO_UPDATE_CHECK: "1" },
+      fetchImpl: reply("v99.0.0"),
+      force: true,
+      explicit: true,
+    });
+    expect(byEnv).toMatchObject({
+      enabled: false,
+      canCheck: false,
+      checkedAt: "2026-12-18T00:00:00.000Z",
+    });
+    expect(calls).toBe(0);
+  },
+);
 
 it("ignores a tag that is not a version", async () => {
   const status = await checkForUpdate({
