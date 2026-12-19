@@ -568,7 +568,7 @@ export async function startUiServer(
         });
         return {
           ok: true,
-          installedVersion: packageVersion(),
+          installedVersion: installedUpdate(),
           uploadClaudePlugin: stdout
             .split(/\r?\n/u)
             .includes(CLAUDE_PLUGIN_REUPLOAD),
