@@ -2,7 +2,7 @@ import type { IndexedMemory } from "../index/index.js";
 import { parseSearchQuery } from "../index/query.js";
 import { canReadProject, resolveReadScope } from "../permissions/index.js";
 import type { ToolContext } from "./context.js";
-import { ToolError, toolSuccess } from "./errors.js";
+import { noAccessSuccess, ToolError, toolSuccess } from "./errors.js";
 import { MEMORY_NOTICE, renderMemoryRecords } from "./render-memory.js";
 import type { SearchMemoryInput } from "./schemas.js";
 
@@ -105,7 +105,7 @@ export async function searchMemory(
       projects = [input.project];
     } else {
       const scope = resolveReadScope(permission);
-      if (scope.kind === "none") return respond([], false);
+      if (scope.kind === "none") return noAccessSuccess(respond([], false));
       projects = scope.kind === "all" ? null : scope.projects;
     }
     // Readable projects are filtered in SQL, so a note the client cannot read is never loaded.
@@ -145,7 +145,7 @@ export async function searchMemory(
   }
 
   const scope = resolveReadScope(permission);
-  if (scope.kind === "none") return respond([], false);
+  if (scope.kind === "none") return noAccessSuccess(respond([], false));
 
   const result = await context.read((index) =>
     index.search(
