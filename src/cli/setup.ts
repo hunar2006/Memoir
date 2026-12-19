@@ -1103,9 +1103,8 @@ export async function runSetup(
   const canHandoff = (id: string): boolean => {
     if (permText === null)
       return access.fullAccess !== false || access.project !== undefined;
-    if (!existingPolicy?.clients.has(id)) return false;
-    const permission = resolveClientPermission(existingPolicy, id);
-    return permission.read && permission.write;
+    const permission = policy?.clients.get(id);
+    return !!permission?.read && permission.write;
   };
   for (const target of found) {
     let result: { outcome: Outcome; detail?: string };
