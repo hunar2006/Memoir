@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
+import path from "node:path";
 import { clientTargets, memoirEntryEnv } from "../cli/setup.js";
 import {
   indexFilePath,
@@ -45,6 +46,7 @@ import {
   selectLatestHandoff,
   type HandoffSelection,
 } from "../tools/handoffs.js";
+import { firstHandoffSteps, type FirstHandoffStep } from "./first-handoff.js";
 
 // Read side of `memoir ui`. Everything returned here is attacker text except Memoir's own
 // words; the page draws it with textContent only.
@@ -642,9 +644,59 @@ export async function demoToolsInfo(store: string): Promise<ToolsInfo> {
   };
 }
 
+// The port changes between launches, so the choice lives beside ui-visit, not in the page.
+const dismissedFile = (store: string) =>
+  path.join(store, ".index", "ui-first-handoff-dismissed");
+
+export interface FirstHandoffView {
+  /** The newest handoff anywhere in the store, or null before the first one. */
+  readonly handoff: { readonly project: string } | null;
+  readonly dismissed: boolean;
+  /** Empty when no app can both read and save, so there is nothing to suggest. */
+  readonly steps: FirstHandoffStep[];
+}
+
+/** Set up apps that may both save and read, in setup's order, so Home and setup agree. */
+export function handoffApps(tools: ToolsInfo): string[] {
+  return tools.error
+    ? []
+    : tools.rows
+        .filter((r) => r.configFound && r.listed && r.read && r.write)
+        .map((r) => r.name);
+}
+
+/** D-126: what Home needs to offer, then retire, the first handoff guide. */
+export async function firstHandoffView(
+  store: string,
+  demo: boolean,
+): Promise<FirstHandoffView> {
+  const { value } = await withIndex(store, selectLatestHandoff);
+  const dismissed = await fs.lstat(dismissedFile(store)).then(
+    () => true,
+    () => false,
+  );
+  const tools = await (demo ? demoToolsInfo(store) : toolsInfo(store)).catch(
+    () => null,
+  );
+  return {
+    handoff: value ? { project: value.project } : null,
+    dismissed,
+    steps: firstHandoffSteps(tools ? handoffApps(tools) : []),
+  };
+}
+
+export async function dismissFirstHandoff(
+  store: string,
+): Promise<{ dismissed: true }> {
+  await fs.writeFile(dismissedFile(store), "").catch(() => {
+    /* A read only store hides the guide for this page only. */
+  });
+  return { dismissed: true };
+}
+
 /**
  * The Review badge (D-127): new apps awaiting approval, flagged notes and rules, and
- * suggested rules. Held notes count as flagged notes: they are the stronger safety outcome.
+ * suggested rules. Legacy holds remain available separately.
  * Housekeeping (duplicates, old handoffs, quality findings) never counts, so no quality
  * scan runs here.
  */

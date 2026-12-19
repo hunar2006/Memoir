@@ -576,3 +576,23 @@
   justify-content: space-between;
   padding: 8px 0;
 }
+.ask-first-handoff {
+  grid-column: 1/-1;
+}
+.ask-first-handoff-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 16px;
+}
+.ask-first-handoff-prompt {
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: var(--sunken);
+}
+.ask-first-handoff-actions {
+  display: flex;
+  gap: 16px;
+  margin-top: 16px;
+}

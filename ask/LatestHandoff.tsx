@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useAsk } from "./context";
 import { Icon } from "./cards/icons";
 import {
@@ -65,7 +65,7 @@ export function LatestHandoffCard({ handoff }: { handoff: HandoffNote }) {
   );
 }
 
-export function LatestHandoff() {
+export function LatestHandoff({ empty }: { empty?: ReactNode }) {
   const { api } = useAsk();
   const [result, setResult] = useState<HandoffResponse>();
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +86,7 @@ export function LatestHandoff() {
     };
   }, [api, attempt]);
 
-  if (result?.index === "ready" && !result.handoff) return null;
+  if (result?.index === "ready" && !result.handoff) return empty ?? null;
 
   return (
     <section className="ask-home-section" aria-labelledby="ask-latest-heading">
