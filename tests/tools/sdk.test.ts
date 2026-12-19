@@ -38,7 +38,9 @@ function expectError(
     structuredContent: { error: { code, message: expect.any(String) } },
   });
   const { error } = result.structuredContent as { error: { message: string } };
-  expect(result.content).toEqual([{ type: "text", text: error.message }]);
+  const [{ text }] = result.content as [{ type: "text"; text: string }];
+  // D-128: a failed save leads with a "Not saved: ..." receipt line.
+  expect(text.replace(/^Not saved: [^\n]*\n/u, "")).toBe(error.message);
 }
 
 it("checks built CLI results over SDK stdio", async (test) => {
@@ -132,7 +134,12 @@ it("checks built CLI results over SDK stdio", async (test) => {
     expect(
       JSON.stringify(refusal) ===
         JSON.stringify({
-          content: [{ type: "text", text: message }],
+          content: [
+            {
+              type: "text",
+              text: `Not saved: this looks like a secret\n${message}`,
+            },
+          ],
           structuredContent: { error: { code: "SECRET_DETECTED", message } },
           isError: true,
         }),

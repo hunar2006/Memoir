@@ -49,6 +49,8 @@ function saveResult(
     project: string;
     status: SaveMemoryStatus;
     flags?: string[];
+    tags?: readonly string[];
+    git_branch?: string;
   },
   options?: {
     commit?: string;
@@ -64,8 +66,7 @@ function saveResult(
     ...(similar.length > 0 ? (["SIMILAR"] as const) : []),
     ...(options?.long ? (["LONG"] as const) : []),
   ];
-  const duplicate = warnings.includes("DUPLICATE");
-  const summary = `${duplicate ? "Already saved" : "Saved"} memory ${id} in ${project}.`;
+  const summary = `${saveReceipt(record, warnings)}\nMemory ${id} in ${project}.`;
   return toolSuccess(
     `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}${options?.long ? " It is over 600 characters; a shorter note costs less to read next time, so do not save another copy." : ""}`,
     {
@@ -79,6 +80,29 @@ function saveResult(
       ...(similar.length > 0 ? { similar: [...similar] } : {}),
     },
   );
+}
+
+// D-128: the first line says plainly what happened to the save.
+export function saveReceipt(
+  record: {
+    project: string;
+    status: SaveMemoryStatus;
+    tags?: readonly string[];
+    git_branch?: string;
+  },
+  warnings: readonly SaveWarning[],
+): string {
+  if (warnings.includes("DUPLICATE"))
+    return "Already saved, no duplicate created";
+  const where = record.tags?.includes("handoff")
+    ? `Handoff saved to ${record.project}${record.git_branch ? ` on ${record.git_branch}` : ""}`
+    : `Saved to ${record.project}`;
+  const flagged =
+    record.status === "active" ? "" : " with a warning, visible to your apps";
+  const stale = warnings.includes("INDEX_STALE")
+    ? "; search will show it after the index is rebuilt"
+    : "";
+  return `${where}${flagged}${stale}`;
 }
 
 async function ensureDirectory(dir: string): Promise<void> {

@@ -9,6 +9,7 @@ import { PLUGIN_LAUNCHER, recordContact } from "../store/contacts.js";
 import { assertStoreAvailable, type ToolContext } from "./context.js";
 import {
   failureCode,
+  saveFailureReceipts,
   ToolError,
   toolFailure,
   type toolSuccess,
@@ -83,10 +84,12 @@ export async function dispatchToolCall<Name extends ToolName>(
       return result;
     });
   } catch (error) {
+    const code = failureCode(error);
     return toolFailure(
-      failureCode(error),
+      code,
       error instanceof ToolError ? error.secretLabels : undefined,
       error instanceof ToolError ? error.detail : undefined,
+      name === "save_memory" ? saveFailureReceipts[code] : undefined,
     );
   }
 }

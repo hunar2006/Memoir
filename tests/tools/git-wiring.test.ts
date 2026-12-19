@@ -284,7 +284,12 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
       });
       expect(failedSave).toEqual({
         isError: true,
-        content: [{ type: "text", text: "Git commit failed." }],
+        content: [
+          {
+            type: "text",
+            text: "Not saved: the git commit failed\nGit commit failed.",
+          },
+        ],
         structuredContent: {
           error: { code: "GIT_FAILED", message: "Git commit failed." },
         },

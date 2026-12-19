@@ -261,7 +261,8 @@ export function expectError(
   response: CallResult<unknown>,
   code: string,
 ): string {
-  const message = response.content[0].text;
+  // D-128: a failed save leads with a "Not saved: ..." receipt line.
+  const message = response.content[0].text.replace(/^Not saved: [^\n]*\n/u, "");
   expect(response).toEqual({
     isError: true,
     content: [{ type: "text", text: expect.any(String) }],
