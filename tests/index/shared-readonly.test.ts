@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   INDEX_ERROR_CODES,
@@ -58,6 +59,22 @@ afterEach(async () => {
 });
 
 describe("shareReadonlyIndex", () => {
+  it.runIf(process.platform === "win32")(
+    "releases an idle reader before an outside repair exhausts its retries",
+    async () => {
+      const store = await createTempStore();
+      await writeMemoryFile(store, makeMemory());
+      await rebuildIndex(store, { logger: () => {} });
+      cleanups.push(await shareReadonlyIndex(store));
+      const reader = track(await openIndex(store, { mode: "readonly" }));
+      reader.close();
+      // Bypass in-process cache retirement, as a separate CLI process would.
+      await delay(250);
+      const file = indexFilePath(store);
+      await fs.rename(file, `${file}.replaced`);
+    },
+  );
+
   it("serves parallel reads safely, survives double close, and sees concurrent writes immediately", async () => {
     const store = await createTempStore();
     const first = makeMemory({ project: "alpha", body: "First stored note." });

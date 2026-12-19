@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { readIndex } from "../cli/context.js";
 import { clientTargets, memoirEntryEnv } from "../cli/setup.js";
 import {
   indexFilePath,
@@ -834,7 +835,8 @@ export async function waitingCount(
   demo: boolean,
 ): Promise<{ count: number }> {
   const [indexCounts, tools] = await Promise.all([
-    withIndex(store, (index) => {
+    // Use the same missing/outdated index recovery as the Review project list.
+    readIndex(store, 0, (index) => {
       const flagged = index.uiCounts().flagged;
       let flaggedRules = 0;
       let suggested = 0;
@@ -857,6 +859,6 @@ export async function waitingCount(
       ? tools.rows.filter((r) => r.status === "needs-ok").length
       : 0;
   return {
-    count: apps + (indexCounts.value ?? 0),
+    count: apps + indexCounts,
   };
 }

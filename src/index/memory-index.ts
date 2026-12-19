@@ -2127,7 +2127,8 @@ export async function openIndex(
 // files' identity, size or modification time differ from the checked state. A replaced
 // main file gets a new connection. Idle connections close soon, since on Windows an open
 // connection blocks replacing a corrupt index file.
-const SHARED_IDLE_MS = 5_000;
+// Another process cannot retire our reader. Leave room in its 375 ms unlink retry window.
+const SHARED_IDLE_MS = process.platform === "win32" ? 100 : 5_000;
 
 interface SharedReader {
   readonly db: DatabaseSync;

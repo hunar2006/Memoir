@@ -139,12 +139,12 @@ async function held(body = ATTACK): Promise<string> {
   return id;
 }
 
-async function active(): Promise<string> {
+async function active(tags: string[] = []): Promise<string> {
   const id = generateId();
   await writeMemoryFile(store, {
     id,
     project: "garden",
-    tags: [],
+    tags,
     writer: "cursor",
     created: "2026-12-03T10:00:00Z",
     status: "active",
@@ -975,6 +975,19 @@ describe("Review badge (D-127)", () => {
     const id = await held();
     expect(json(await api("/api/waiting"))).toEqual({ count: 0 });
     expect((await api("/api/held/get", { id })).status).toBe(200);
+  });
+
+  it("recovers suggested rules when the badge is the first index reader", async () => {
+    await active(["instruction"]);
+    expect(json(await api("/api/waiting"))).toEqual({ count: 1 });
+    expect(json(await api("/api/projects"))).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          project: "garden",
+          instructions: [expect.anything()],
+        }),
+      ]),
+    });
   });
 
   it("counts flagged notes and rules and suggested rules once, and no housekeeping", async () => {
