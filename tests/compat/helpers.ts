@@ -522,6 +522,7 @@ export async function runCli(
     env.HOME = options.home;
     env.USERPROFILE = options.home;
     env.APPDATA = path.join(options.home, "AppData", "Roaming");
+    env.LOCALAPPDATA = path.join(options.home, "AppData", "Local");
     env.XDG_CONFIG_HOME = path.join(options.home, ".config");
     env.CODEX_HOME = path.join(options.home, ".codex");
   }
