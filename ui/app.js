@@ -1183,14 +1183,21 @@
   async function loadFlagged(pages) {
     // Actions can change cursor boundaries. Replay only the pages already opened.
     const items = [];
-    let cursor;
-    for (let i = 0; i < pages; i++) {
-      const page = await call("/api/memories", { status: "flagged", cursor });
+    let cursor, loaded = 0;
+    while (loaded < pages) {
+      const page = await call("/api/memories", { status: "flagged", cursor })
+        .catch((error) => {
+          if (!cursor) throw error;
+          // Keep the last good cursor so Load more can retry a failed page.
+          return null;
+        });
+      if (!page) break;
       items.push(...page.items);
+      loaded++;
       cursor = page.nextCursor;
       if (!cursor) break;
     }
-    return { items, nextCursor: cursor };
+    return { items, nextCursor: cursor, loaded };
   }
 
   async function loadReview(more) {
@@ -1208,12 +1215,13 @@
       : null;
     const [tools, flagged, projects, quality] = await Promise.all([
       call("/api/tools").catch(() => null),
-      loadFlagged(review.flaggedPages).catch(() => ({ items: [] })),
+      loadFlagged(review.flaggedPages),
       call("/api/projects").catch(() => ({ items: [] })),
       call("/api/quality").catch(() => ({ reports: [] })),
     ]);
     review.tools = tools;
     review.flagged = flagged.items;
+    review.flaggedPages = flagged.loaded;
     review.flaggedNext = flagged.nextCursor ?? null;
     review.rules = projects.items.flatMap((p) =>
       p.instructions.map((rule) => ({ ...rule, project: p.project })),
