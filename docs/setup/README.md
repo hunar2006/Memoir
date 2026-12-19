@@ -12,10 +12,10 @@ Memoir stores your notes on this computer. When a connected app reads a note, th
 ## 2. Install
 
 ```powershell
-npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memoir.tgz
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.5/install.ps1 | iex
 ```
 
-This installs the latest GitHub release and puts a `memoir` command on your PATH. To update later, run it again.
+On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.4.5/install.sh | sh`. The installer downloads `memoir.tgz` from the same release, checks it against the release's `SHA256SUMS`, installs nothing if they differ, then puts a `memoir` command on your PATH and runs `memoir setup`. To update later, run `memoir update`, which checks the package the same way.
 
 ## 3. Connect your tools
 

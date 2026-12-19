@@ -1,8 +1,14 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { checkForUpdate, isNewer, setUpdateCheck } from "../src/update.js";
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  checkForUpdate,
+  downloadVerifiedPackage,
+  isNewer,
+  setUpdateCheck,
+} from "../src/update.js";
 import { packageVersion } from "../src/version.js";
 
 let home: string;
@@ -120,4 +126,65 @@ it("checks when the user asks, even with the daily check turned off", async () =
   });
   expect(calls).toBe(1);
   expect(asked).toMatchObject({ available: true, enabled: false });
+});
+
+describe("downloadVerifiedPackage", () => {
+  const tgz = Buffer.from("pretend package bytes");
+  const hash = createHash("sha256").update(tgz).digest("hex");
+  const serve = (sums: string, status = 200) => {
+    const urls: string[] = [];
+    const impl = (async (url: string) => {
+      urls.push(url);
+      const body = url.endsWith("/SHA256SUMS") ? Buffer.from(sums) : tgz;
+      return {
+        ok: status === 200,
+        status,
+        arrayBuffer: async () =>
+          body.buffer.slice(body.byteOffset, body.byteOffset + body.length),
+      };
+    }) as unknown as typeof fetch;
+    return { impl, urls };
+  };
+
+  it("writes the package when it matches the release checksum", async () => {
+    const { impl, urls } = serve(
+      `${"0".repeat(64)}  install.sh\n${hash}  memoir.tgz\n`,
+    );
+    const file = await downloadVerifiedPackage("0.4.5", home, impl);
+    expect(await fs.readFile(file)).toEqual(tgz);
+    expect(urls).toEqual([
+      "https://github.com/hunar2006/Memoir/releases/download/v0.4.5/SHA256SUMS",
+      "https://github.com/hunar2006/Memoir/releases/download/v0.4.5/memoir.tgz",
+    ]);
+  });
+
+  it.each([
+    ["a wrong hash", `${"a".repeat(64)}  memoir.tgz\n`],
+    ["no entry", `${hash}  memoir-0.4.5.tgz\n`],
+    ["two entries", `${hash}  memoir.tgz\n${hash}  memoir.tgz\n`],
+    ["an uppercase hash", `${hash.toUpperCase()}  memoir.tgz\n`],
+  ])("writes nothing for %s", async (_name, sums) => {
+    await expect(
+      downloadVerifiedPackage("0.4.5", home, serve(sums).impl),
+    ).rejects.toThrow();
+    expect(await fs.readdir(home)).toEqual([]);
+  });
+
+  it("fails closed when a download fails or the version is not plain", async () => {
+    await expect(
+      downloadVerifiedPackage(
+        "0.4.5",
+        home,
+        serve(`${hash}  memoir.tgz\n`, 404).impl,
+      ),
+    ).rejects.toThrow(/HTTP 404/u);
+    await expect(
+      downloadVerifiedPackage(
+        "0.4.5/../x",
+        home,
+        serve(`${hash}  memoir.tgz\n`).impl,
+      ),
+    ).rejects.toThrow();
+    expect(await fs.readdir(home)).toEqual([]);
+  });
 });

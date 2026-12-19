@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,8 +12,8 @@ import { packageVersion } from "./version.js";
 
 export const LATEST_RELEASE_API =
   "https://api.github.com/repos/hunar2006/Memoir/releases/latest";
-export const LATEST_TGZ =
-  "https://github.com/hunar2006/Memoir/releases/latest/download/memoir.tgz";
+export const RELEASE_DOWNLOAD =
+  "https://github.com/hunar2006/Memoir/releases/download";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface UpdateStatus {
@@ -136,4 +137,46 @@ export async function setUpdateCheck(
   const file = updateStatePath(options);
   await writeState(file, { ...(await readState(file)), enabled });
   return checkForUpdate(options);
+}
+
+/** The hash SHA256SUMS lists for `name`; throws unless exactly one well formed line names it. */
+export function expectedSha256(sums: string, name: string): string {
+  const hits = sums
+    .split(/\r?\n/u)
+    .map((line) => /^([0-9a-f]{64}) [ *](.+)$/u.exec(line.trim()))
+    .filter((m) => m?.[2] === name);
+  if (hits.length !== 1)
+    throw new Error(`SHA256SUMS has no single entry for ${name}`);
+  return hits[0]![1]!;
+}
+
+/**
+ * Downloads memoir.tgz of release `version` into `dir` and checks it against that release's
+ * SHA256SUMS. Throws, writing nothing, unless the bytes match: nothing unverified is installed.
+ */
+export async function downloadVerifiedPackage(
+  version: string,
+  dir: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  if (!VERSION.test(version))
+    throw new Error(`not a release version: ${version}`);
+  const base = `${RELEASE_DOWNLOAD}/v${version.replace(/^v/u, "")}`;
+  const get = async (name: string): Promise<Buffer> => {
+    const response = await fetchImpl(`${base}/${name}`, {
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  };
+  const expected = expectedSha256(
+    (await get("SHA256SUMS")).toString("utf8"),
+    "memoir.tgz",
+  );
+  const bytes = await get("memoir.tgz");
+  if (createHash("sha256").update(bytes).digest("hex") !== expected)
+    throw new Error("memoir.tgz does not match the release checksum");
+  const file = path.join(dir, "memoir.tgz");
+  await fs.writeFile(file, bytes);
+  return file;
 }

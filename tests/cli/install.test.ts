@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 const windows = process.platform === "win32";
-const installer = fileURLToPath(
+const source = fileURLToPath(
   new URL(
     windows ? "../../scripts/install.ps1" : "../../scripts/install.sh",
     import.meta.url,
@@ -14,11 +15,28 @@ const installer = fileURLToPath(
 );
 let root: string;
 let bin: string;
+let installer: string;
 
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-installer-"));
   bin = path.join(root, "bin");
   await fs.mkdir(bin);
+  // Stub only the network calls. The consent tests still verify the local bytes.
+  installer = path.join(root, path.basename(source));
+  const digest = createHash("sha256").update("fixture").digest("hex");
+  await fs.writeFile(path.join(root, "memoir.tgz"), "fixture");
+  await fs.writeFile(path.join(root, "SHA256SUMS"), `${digest}  memoir.tgz\n`);
+  const offline = (await fs.readFile(source, "utf8"))
+    .replaceAll(
+      /Invoke-WebRequest .*?"\$base\/([^"]+)" -OutFile/g,
+      'Copy-Item -LiteralPath "$env:MEMOIR_TEST_PREFIX/$1" -Destination',
+    )
+    .replaceAll(
+      /curl -fsSL -o "([^"]+)" "\$base\/([^"]+)"/g,
+      'cp "$MEMOIR_TEST_PREFIX/$2" "$1"',
+    );
+  expect(offline).not.toMatch(/^(?:\s*Invoke-WebRequest|\s*curl )/mu);
+  await fs.writeFile(installer, offline);
   if (windows) {
     await fs.writeFile(
       path.join(bin, "npm.cmd"),
