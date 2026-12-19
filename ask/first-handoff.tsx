@@ -17,8 +17,8 @@ type Api = <T>(
 export const POLL_MS = 5000;
 
 /**
- * Asks until there is nothing left to show: a handoff exists, the guide was dismissed,
- * or no app can save. Shows the guide, and reports any handoff it finds, even one saved
+ * Wait for a handoff or dismissal, even if plugin setup is still pending.
+ * Shows the guide, and reports any handoff it finds, even one saved
  * before the guide showed, so Home can load it. The returned stop aborts the request in
  * flight and the next check.
  */
@@ -41,7 +41,7 @@ export function watchFirstHandoff(
         arrive(next.handoff.project);
         return;
       }
-      if (next.dismissed || next.steps.length === 0) return;
+      if (next.dismissed) return;
       show(next);
     } catch {
       if (controller.signal.aborted) return;
@@ -93,7 +93,7 @@ export function FirstHandoffGuide({
       Hide
     </button>
   );
-  if (!view) return null;
+  if (!arrived && !view?.steps.length) return null;
   return (
     <section className="ask-first-handoff" aria-labelledby="first-handoff">
       <h2 id="first-handoff">
@@ -101,7 +101,7 @@ export function FirstHandoffGuide({
           {arrived ? "Your first handoff arrived" : "Try your first handoff"}
         </span>
       </h2>
-      {view.steps.map((step, i) =>
+      {view?.steps.map((step, i) =>
         arrived && i === 0 ? null : (
           <p key={i} className="ask-first-handoff-step">
             {step.lead}{" "}

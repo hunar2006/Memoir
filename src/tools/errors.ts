@@ -92,6 +92,15 @@ export function toolSuccess(
   return { content: [{ type: "text" as const, text }], structuredContent };
 }
 
+// D-125: an empty success given only because the app may read nothing. The answer is
+// unchanged, but dispatch does not count it as contact.
+const noAccess = new WeakSet<object>();
+export function noAccessSuccess<T extends object>(result: T): T {
+  noAccess.add(result);
+  return result;
+}
+export const isNoAccess = (result: object): boolean => noAccess.has(result);
+
 export function errorCode(error: unknown): string | undefined {
   if (
     error &&

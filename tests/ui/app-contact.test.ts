@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudePluginFiles } from "../../src/cli/claude-plugin.js";
+import { GITIGNORE_CONTENT } from "../../src/cli/init.js";
 import { readContact, recordContact } from "../../src/store/contacts.js";
 import { ToolContext } from "../../src/tools/context.js";
 import { dispatchToolCall } from "../../src/tools/dispatch.js";
@@ -48,8 +50,8 @@ async function call(
   }
 }
 
-const noContacts = () =>
-  expect(fs.stat(path.join(store, ".contacts"))).rejects.toThrow();
+const contactsDir = () => path.join(store, ".index", "contacts");
+const noContacts = () => expect(fs.stat(contactsDir())).rejects.toThrow();
 
 describe("recording contact", () => {
   beforeEach(() =>
@@ -64,17 +66,30 @@ describe("recording contact", () => {
       lastUsedAt: expect.any(String),
       pluginUsedAt: null,
     });
-    const files = await fs.readdir(path.join(store, ".contacts"));
-    expect(files).toEqual(["codex.json"]);
-    const text = await fs.readFile(
-      path.join(store, ".contacts", "codex.json"),
-      "utf8",
+    const files = await fs.readdir(contactsDir());
+    expect(files).toEqual([`codex.call.${Date.parse(contact!.lastUsedAt)}`]);
+    expect(await fs.readFile(path.join(contactsDir(), files[0]!), "utf8")).toBe(
+      "",
     );
-    expect(Object.keys(JSON.parse(text))).toEqual([
-      "lastUsedAt",
-      "pluginUsedAt",
-    ]);
-    expect(text).not.toContain("zebrafish");
+  });
+
+  it("does not count an empty answer given because nothing is readable", async () => {
+    // Unlisted apps fall back to deny-all defaults: list and search succeed, empty.
+    for (const [tool, input] of [
+      ["list_memories", {}],
+      ["search_memory", { query: "zebrafish" }],
+      ["search_memory", { ids: ["01JF0000000000000000000000"] }],
+    ] as const) {
+      vi.stubEnv("MEMOIR_CLIENT", "antigravity");
+      const context = new ToolContext(store);
+      try {
+        const result = await dispatchToolCall(context, tool, input);
+        expect(result, JSON.stringify(result)).not.toHaveProperty("isError");
+      } finally {
+        await context.close();
+      }
+    }
+    await noContacts();
   });
 
   it("does not count a refused call as contact", async () => {
@@ -106,6 +121,42 @@ describe("recording contact", () => {
     const later = await readContact(store, "claude-desktop");
     expect(later?.pluginUsedAt).toBe(viaPlugin?.pluginUsedAt);
     expect(later?.lastUsedAt).not.toBe(viaPlugin?.lastUsedAt);
+  });
+
+  it("never moves either time back when servers write at once", async () => {
+    const at = (s: number) => new Date(Date.UTC(2026, 11, 18, 10, 0, s));
+    // An older config server finishing late must not undo a newer plugin call.
+    await Promise.all(
+      [5, 9, 1, 7, 3, 9].flatMap((s) => [
+        recordContact(store, "claude-desktop", true, at(s)),
+        recordContact(store, "claude-desktop", false, at(s - 1)),
+      ]),
+    );
+    await recordContact(store, "claude-desktop", false, at(2));
+    expect(await readContact(store, "claude-desktop")).toEqual({
+      lastUsedAt: at(9).toISOString(),
+      pluginUsedAt: at(9).toISOString(),
+    });
+    // Older names are pruned, so the folder stays small.
+    expect(await fs.readdir(contactsDir())).toEqual([
+      `claude-desktop.plugin.${at(9).getTime()}`,
+    ]);
+  });
+
+  it("stays out of Git for stores made before contacts existed", async () => {
+    // The .gitignore of every earlier store, and of a fresh one.
+    expect(GITIGNORE_CONTENT).toBe(".index/\n.write.lock\n");
+    await fs.writeFile(path.join(store, ".gitignore"), GITIGNORE_CONTENT);
+    execFileSync("git", ["init", "-q"], { cwd: store });
+    await recordContact(store, "codex", false);
+    const status = execFileSync(
+      "git",
+      ["status", "--porcelain", "--untracked-files=all"],
+      { cwd: store, encoding: "utf8" },
+    );
+    expect(await fs.readdir(contactsDir())).toHaveLength(1);
+    expect(status).toContain("?? .gitignore");
+    expect(status).not.toMatch(/index|contact/u);
   });
 
   it("records nothing for an unidentified app", async () => {
@@ -180,6 +231,12 @@ describe("app status", () => {
       "finish-setup",
     ],
     [
+      "finish setup after disconnect, despite an old call",
+      { configFound: false },
+      T,
+      "finish-setup",
+    ],
+    [
       "Claude Desktop: finish setup until a plugin call",
       { id: "claude-desktop" },
       T,
@@ -193,6 +250,16 @@ describe("app status", () => {
     expect(
       appStatus(row({ id: "claude-desktop", lastUsedAt: T, pluginUsedAt: T })),
     ).toBe("connected");
+    expect(
+      appStatus(
+        row({
+          id: "claude-desktop",
+          configFound: false,
+          lastUsedAt: T,
+          pluginUsedAt: T,
+        }),
+      ),
+    ).toBe("finish-setup");
   });
 });
 
@@ -202,17 +269,29 @@ describe("toolsInfo", () => {
     await fs.mkdir(path.join(home, ".codex"), { recursive: true });
     await fs.mkdir(path.join(home, ".claude"), { recursive: true });
     await writeFullAccessPermissions(store, ["codex", "cursor", "claude-code"]);
+    await fs.writeFile(
+      path.join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          memoir: { env: { MEMOIR_CLIENT: "claude-code", MEMOIR_HOME: store } },
+        },
+      }),
+    );
     await recordContact(store, "claude-code", false);
+    // Codex called, then was disconnected: its config no longer holds Memoir.
+    await recordContact(store, "codex", false);
     const info = await toolsInfo(store, home, {}, "win32");
     const by = Object.fromEntries(info.rows.map((r) => [r.id, r]));
     expect(by["claude-code"]).toMatchObject({
       installed: true,
+      configFound: true,
       status: "connected",
       lastUsedAt: expect.any(String),
     });
     expect(by.codex).toMatchObject({
       installed: true,
       configFound: false,
+      lastUsedAt: expect.any(String),
       status: "finish-setup",
     });
     // Listed in permissions.yaml but its folder is missing.
