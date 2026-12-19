@@ -21,6 +21,9 @@ export interface UpdateStatus {
   readonly latest: string | null;
   readonly available: boolean;
   readonly enabled: boolean;
+  readonly canCheck: boolean;
+  readonly checkedAt: string | null;
+  readonly checkFailed?: boolean;
 }
 
 interface UpdateState {
@@ -37,7 +40,7 @@ export interface UpdateOptions {
   readonly now?: Date;
   /** Ask GitHub even when the last check was under a day ago. */
   readonly force?: boolean;
-  /** The user asked (memoir update): check even with the daily check turned off in Settings. */
+  /** The user asked: check even with the daily check turned off in Settings. */
   readonly explicit?: boolean;
 }
 
@@ -88,22 +91,25 @@ export async function checkForUpdate(
   const current = packageVersion();
   const env = options.env ?? process.env;
   const file = updateStatePath(options);
-  const state = await readState(file);
-  const enabled = state.enabled !== false && !env.MEMOIR_NO_UPDATE_CHECK;
-  const status = (latest: string | null): UpdateStatus => ({
+  let state = await readState(file);
+  const canCheck = !env.MEMOIR_NO_UPDATE_CHECK;
+  const status = (checkFailed = false): UpdateStatus => ({
     current,
-    latest,
-    available: latest !== null && isNewer(latest, current),
-    enabled,
+    latest: state.latest ?? null,
+    available: state.latest != null && isNewer(state.latest, current),
+    enabled: state.enabled !== false && canCheck,
+    canCheck,
+    checkedAt: state.checkedAt ?? null,
+    ...(checkFailed ? { checkFailed: true } : {}),
   });
-  const allowed =
-    enabled || (options.explicit === true && !env.MEMOIR_NO_UPDATE_CHECK);
-  if (!allowed) return status(state.latest ?? null);
+  if (!canCheck || (state.enabled === false && !options.explicit))
+    return status();
   const now = options.now ?? new Date();
   const fresh =
     state.checkedAt !== undefined &&
     now.getTime() - Date.parse(state.checkedAt) < DAY_MS;
-  if (fresh && !options.force) return status(state.latest ?? null);
+  if (fresh && !options.force) return status();
+  let latest: string | null = null;
   try {
     const response = await (options.fetchImpl ?? fetch)(LATEST_RELEASE_API, {
       headers: {
@@ -114,20 +120,21 @@ export async function checkForUpdate(
     });
     if (!response.ok) throw new Error(String(response.status));
     const tag = ((await response.json()) as { tag_name?: unknown }).tag_name;
-    const latest =
+    latest =
       typeof tag === "string" && VERSION.test(tag)
         ? tag.replace(/^v/u, "")
         : null;
-    await writeState(file, {
-      ...state,
-      checkedAt: now.toISOString(),
-      ...(latest ? { latest } : {}),
-    }).catch(() => {});
-    return status(latest ?? state.latest ?? null);
   } catch {
-    // Offline or GitHub unreachable: keep what we knew; never an error for the user.
-    return status(state.latest ?? null);
+    // Keep the cached release if GitHub is unreachable.
   }
+  // Re-read after the request so a preference changed during the check is kept.
+  state = {
+    ...(await readState(file)),
+    checkedAt: now.toISOString(),
+    ...(latest ? { latest } : {}),
+  };
+  await writeState(file, state).catch(() => {});
+  return status(latest === null);
 }
 
 export async function setUpdateCheck(

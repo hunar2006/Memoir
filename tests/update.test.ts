@@ -58,8 +58,14 @@ it("asks GitHub at most once a day and remembers the answer", async () => {
     latest: "99.0.0",
     available: true,
     enabled: true,
+    canCheck: true,
+    checkedAt: now.toISOString(),
   });
-  await checkForUpdate({ ...options, now: new Date("2026-12-18T20:00:00Z") });
+  const cached = await checkForUpdate({
+    ...options,
+    now: new Date("2026-12-18T20:00:00Z"),
+  });
+  expect(cached.checkedAt).toBe(now.toISOString());
   expect(calls).toBe(1);
   await checkForUpdate({ ...options, now: new Date("2026-12-19T01:00:00Z") });
   expect(calls).toBe(2);
@@ -74,8 +80,21 @@ it("stays quiet when offline, and never calls out when turned off", async () => 
     env: env(),
     homeDir: home,
     fetchImpl: offline,
+    now: new Date("2026-12-18T00:00:00Z"),
   });
-  expect(status).toMatchObject({ latest: null, available: false });
+  expect(status).toMatchObject({
+    latest: null,
+    available: false,
+    checkedAt: "2026-12-18T00:00:00.000Z",
+    checkFailed: true,
+  });
+  await checkForUpdate({
+    env: env(),
+    homeDir: home,
+    fetchImpl: offline,
+    now: new Date("2026-12-18T01:00:00Z"),
+  });
+  expect(calls).toBe(1);
 
   await setUpdateCheck(false, {
     env: env(),
@@ -96,8 +115,14 @@ it("stays quiet when offline, and never calls out when turned off", async () => 
     env: { ...env(), MEMOIR_NO_UPDATE_CHECK: "1" },
     homeDir: path.join(home, "other"),
     fetchImpl: reply("v99.0.0"),
+    force: true,
+    explicit: true,
   });
-  expect(byEnv.enabled).toBe(false);
+  expect(byEnv).toMatchObject({
+    enabled: false,
+    canCheck: false,
+    checkedAt: "2026-12-18T00:00:00.000Z",
+  });
   expect(calls).toBe(0);
 });
 
@@ -123,9 +148,15 @@ it("checks when the user asks, even with the daily check turned off", async () =
     force: true,
     explicit: true,
     fetchImpl: reply("v99.0.0"),
+    now: new Date("2026-12-18T02:00:00Z"),
   });
   expect(calls).toBe(1);
-  expect(asked).toMatchObject({ available: true, enabled: false });
+  expect(asked).toMatchObject({
+    available: true,
+    enabled: false,
+    canCheck: true,
+    checkedAt: "2026-12-18T02:00:00.000Z",
+  });
 });
 
 describe("downloadVerifiedPackage", () => {
