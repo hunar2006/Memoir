@@ -53,6 +53,12 @@ export class ToolError extends Error {
   }
 }
 
+export class UnknownCommitOutcome extends ToolError {
+  constructor() {
+    super("GIT_FAILED");
+  }
+}
+
 function failureMessage(code: ToolErrorCode, secretLabels?: readonly string[]) {
   return code === "SECRET_DETECTED" && secretLabels?.length
     ? `${messages[code]} ${secretLabels.join(", ")}`
