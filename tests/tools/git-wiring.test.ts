@@ -27,6 +27,7 @@ import {
 } from "../../src/store/index.js";
 import { ToolContext } from "../../src/tools/context.js";
 import { dispatchToolCall } from "../../src/tools/dispatch.js";
+import * as stamps from "../../src/tools/git-stamp.js";
 import { writeFullAccessPermissions } from "./helpers.js";
 import { Child, launchCli } from "./wire.js";
 
@@ -268,6 +269,27 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     await fs.access(memoryFilePath(store, "garden", saved.id));
   });
 
+  it("omits a branch rejected by the store from the handoff receipt", async () => {
+    const ctx = makeContext();
+    await ctx.start();
+    vi.stubEnv("MEMOIR_CLIENT", "workbench");
+    vi.spyOn(stamps, "gitStamp").mockResolvedValue({
+      git_branch: "fix/caf\u00e9",
+    });
+    const result = await dispatchToolCall(ctx, "save_memory", {
+      project: "garden",
+      content: "Next: water the beds.",
+      tags: ["handoff"],
+    });
+    const { id } = result.structuredContent as { id: string };
+    const stored = await readMemoryFile(memoryFilePath(store, "garden", id));
+    expect(stored.ok).toBe(true);
+    if (stored.ok) expect(stored.memory.git_branch).toBeUndefined();
+    expect(result.content[0].text.split("\n")[0]).toBe(
+      "Handoff saved to garden",
+    );
+  });
+
   it("removes the written file and returns GIT_FAILED on forced commit failure (including OUTCOME_INDETERMINATE)", async () => {
     const git = createStoreGit({ processState: createGitProcessState() });
     const ctx = makeContext(git);
@@ -325,6 +347,12 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     });
     expect(indeterminate).toMatchObject({
       isError: true,
+      content: [
+        {
+          type: "text",
+          text: "Save may not have completed: Git commit outcome unknown\nGit commit failed.",
+        },
+      ],
       structuredContent: {
         error: { code: "GIT_FAILED", message: "Git commit failed." },
       },

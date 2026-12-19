@@ -4,7 +4,7 @@
 param([switch]$Yes)
 $ErrorActionPreference = "Stop"
 $MemoirVersion = "__MEMOIR_VERSION__" # filled in by the release workflow
-$base = if ($MemoirVersion -match '^\d+\.\d+\.\d+$') { "https://github.com/hunar2006/Memoir/releases/download/v$MemoirVersion" } else { "https://github.com/hunar2006/Memoir/releases/latest/download" }
+$base = if ($MemoirVersion -eq "__MEMOIR_VERSION__") { "https://github.com/hunar2006/Memoir/releases/latest/download" } else { "https://github.com/hunar2006/Memoir/releases/download/v$MemoirVersion" }
 
 $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $node) { throw "Memoir needs Node 22.13 or newer. Install it from https://nodejs.org, then run this again." }

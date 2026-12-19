@@ -23,12 +23,14 @@ const hash = createHash("sha256").update(tgz).digest("hex");
 let dir: string;
 let server: http.Server;
 let sums: string;
+let version: string;
 
 beforeEach(async () => {
+  version = "9.9.9";
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-installer-"));
   server = http.createServer((req, res) => {
-    if (req.url === "/v9.9.9/SHA256SUMS") res.end(sums);
-    else if (req.url === "/v9.9.9/memoir.tgz") res.end(tgz);
+    if (req.url === `/v${version}/SHA256SUMS`) res.end(sums);
+    else if (req.url === `/v${version}/memoir.tgz`) res.end(tgz);
     else res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -46,7 +48,7 @@ async function runInstaller(
   const port = (server.address() as AddressInfo).port;
   const copy = path.join(dir, name);
   const text = (await fs.readFile(script, "utf8"))
-    .replace("__MEMOIR_VERSION__", "9.9.9")
+    .replace("__MEMOIR_VERSION__", version)
     .replaceAll(
       "https://github.com/hunar2006/Memoir/releases/download/",
       `http://127.0.0.1:${port}/`,
@@ -99,14 +101,19 @@ async function runInstaller(
 }
 
 describe.each(installers)("%s", (name) => {
-  it("installs the downloaded package when it matches SHA256SUMS", async () => {
-    sums = `${"0".repeat(64)}  install.sh\n${hash}  memoir.tgz\n`;
-    const { ok, log, stderr } = await runInstaller(name);
-    expect(stderr).toBe("");
-    expect(ok).toBe(true);
-    expect(log).toMatch(/npm install -g .*memoir\.tgz/u);
-    expect(log).toMatch(/memoir setup --yes/u);
-  }, 90_000);
+  it.each(["9.9.9", "9.9.9-rc.1"])(
+    "installs the verified package from v%s",
+    async (tag) => {
+      version = tag;
+      sums = `${"0".repeat(64)}  install.sh\n${hash}  memoir.tgz\n`;
+      const { ok, log, stderr } = await runInstaller(name);
+      expect(stderr).toBe("");
+      expect(ok).toBe(true);
+      expect(log).toMatch(/npm install -g .*memoir\.tgz/u);
+      expect(log).toMatch(/memoir setup --yes/u);
+    },
+    90_000,
+  );
 
   it.each([
     [
