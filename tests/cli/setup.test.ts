@@ -1,8 +1,13 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { memoirEntryEnv, runSetup } from "../../src/cli/setup.js";
+import {
+  memoirEntryEnv,
+  runSetup,
+  setupChoicePath,
+} from "../../src/cli/setup.js";
 import { SERVER_INSTRUCTIONS } from "../../src/server/instructions.js";
 
 let root: string;
@@ -17,9 +22,10 @@ const launch = {
 };
 
 const run = (
-  args: string[] = [],
+  args: string[] = ["--yes"],
   cwd = current,
   extraEnv: Record<string, string> = {},
+  terminal: NonNullable<Parameters<typeof runSetup>[1]>["terminal"] = null,
 ) => {
   out = "";
   err = "";
@@ -32,11 +38,26 @@ const run = (
     homeDir: home,
     cwd,
     platform: "linux",
+    terminal: terminal ?? null,
     launch,
     stdout: { write: (c: string) => (out += c) },
     stderr: { write: (c: string) => (err += c) },
   });
 };
+
+function runPrompt(answers: string[], args: string[] = []) {
+  const input = new PassThrough();
+  const output = new Writable({
+    write(chunk, _encoding, done) {
+      out += String(chunk);
+      const answer = answers.shift();
+      if (answer === undefined) input.end();
+      else input.write(`${answer}\r\n`);
+      done();
+    },
+  });
+  return run(args, current, {}, { input, output });
+}
 const readJson = async (file: string) =>
   JSON.parse(await fs.readFile(file, "utf8")) as {
     [key: string]: unknown;
@@ -59,6 +80,157 @@ afterEach(async () => {
 });
 
 describe("memoir setup", () => {
+  it("shows the app names, full access and privacy disclosure before Enter connects them", async () => {
+    await fs.mkdir(path.join(home, ".cursor"));
+    await fs.mkdir(path.join(home, ".codex"));
+
+    expect(await runPrompt([""])).toBe(0);
+
+    const [summary] = out.split("Press Enter", 1);
+    expect(summary).toContain(
+      "Grok Build: can read and save notes in all projects",
+    );
+    expect(summary).toContain(
+      "Codex (and the ChatGPT app): can read and save notes in all projects",
+    );
+    expect(summary).toContain("that app may send it to its model provider");
+    expect(summary).not.toContain("Created the store");
+    expect(out).toContain("Grok Build: added");
+    expect(out).toContain("Codex (and the ChatGPT app): added");
+  });
+
+  it("connects only selected apps and limits their access with --scoped", async () => {
+    await fs.mkdir(path.join(home, ".cursor"));
+    await fs.mkdir(path.join(home, ".codex"));
+    const skipClaude = path.join(home, ".config", "Claude");
+    await fs.mkdir(skipClaude, { recursive: true });
+
+    expect(await runPrompt(["C", "n", "yes", ""], ["--scoped"])).toBe(0);
+
+    const permissions = await fs.readFile(
+      path.join(store, "permissions.yaml"),
+      "utf8",
+    );
+    expect(permissions).toContain("cursor:");
+    expect(permissions).toContain("write_projects: [current]");
+    expect(permissions).not.toMatch(/claude-desktop:|codex:/u);
+    await expect(
+      fs.stat(path.join(home, ".cursor", "hooks.json")),
+    ).resolves.toBeDefined();
+    await expect(fs.readdir(path.join(home, ".codex"))).resolves.toEqual([]);
+    await expect(fs.readdir(skipClaude)).resolves.toEqual([]);
+    await expect(
+      fs.stat(path.join(home, "Downloads", "memoir.plugin")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([[[]], [["q"]], [["C", "y"]], [["C", "n", ""]]])(
+    "leaves the store, configs and hook choice untouched after cancellation or EOF (%j)",
+    async (answers) => {
+      await fs.mkdir(path.join(home, ".cursor"));
+      await fs.mkdir(path.join(home, ".codex"));
+
+      expect(await runPrompt(answers, ["--no-session-start"])).toBe(0);
+      expect(out).toContain("Setup canceled");
+      await expect(fs.stat(store)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(fs.readdir(path.join(home, ".cursor"))).resolves.toEqual([]);
+      await expect(fs.readdir(path.join(home, ".codex"))).resolves.toEqual([]);
+      await expect(
+        fs.stat(setupChoicePath({}, home, "linux")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it("requires --yes for unattended changes", async () => {
+    await fs.mkdir(path.join(home, ".cursor"));
+    expect(await run([])).toBe(1);
+    expect(err).toContain("pass --yes for unattended setup");
+    await expect(fs.stat(store)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.readdir(path.join(home, ".cursor"))).resolves.toEqual([]);
+    expect(await run(["--yes"])).toBe(0);
+  });
+
+  it("does not recreate missing permissions for an existing store with --yes", async () => {
+    await fs.mkdir(path.join(store, "projects"), { recursive: true });
+    await fs.mkdir(path.join(home, ".cursor"));
+    expect(await run(["--yes"])).toBe(1);
+    expect(err).toContain("permissions.yaml");
+    await expect(
+      fs.stat(path.join(store, "permissions.yaml")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.readdir(path.join(home, ".cursor"))).resolves.toEqual([]);
+  });
+
+  it("refreshes configured apps for this store without connecting others or gaining access", async () => {
+    const cursor = path.join(home, ".cursor");
+    const codex = path.join(home, ".codex");
+    const claude = path.join(home, ".claude");
+    const antigravity = path.join(home, ".gemini", "config");
+    await fs.mkdir(cursor);
+    await fs.mkdir(codex);
+    expect(await run(["--yes"])).toBe(0);
+    await fs.unlink(path.join(cursor, "hooks.json"));
+    const permissions = await fs.readFile(
+      path.join(store, "permissions.yaml"),
+      "utf8",
+    );
+    await fs.mkdir(claude);
+    await fs.mkdir(antigravity, { recursive: true });
+    const otherConfig = path.join(antigravity, "mcp_config.json");
+    const otherStore = JSON.stringify({
+      mcpServers: {
+        memoir: {
+          env: {
+            MEMOIR_CLIENT: "antigravity",
+            MEMOIR_HOME: path.join(root, "other"),
+          },
+        },
+      },
+    });
+    await fs.writeFile(otherConfig, otherStore);
+
+    const oldArgs = launch.args;
+    launch.args = ["/opt/memoir-next/dist/cli/main.js"];
+    try {
+      expect(await run(["--refresh"])).toBe(0);
+      expect(
+        (await readJson(path.join(cursor, "mcp.json"))).mcpServers.memoir.args,
+      ).toEqual(launch.args);
+      await expect(
+        fs.readFile(path.join(codex, "hooks.json"), "utf8"),
+      ).resolves.toContain(launch.args[0]);
+    } finally {
+      launch.args = oldArgs;
+    }
+    await expect(fs.readFile(otherConfig, "utf8")).resolves.toBe(otherStore);
+    await expect(
+      fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
+    ).resolves.toBe(permissions);
+    await expect(
+      fs.stat(path.join(cursor, "hooks.json")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.readdir(claude)).resolves.toEqual([]);
+    await expect(
+      fs.stat(path.join(home, ".claude.json")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("asks for an explicit policy entry before exposing a new app to permissive defaults", async () => {
+    await fs.mkdir(path.join(home, ".cursor"));
+    await fs.mkdir(store);
+    const permissions =
+      'version: 1\ndefaults: { read: true, write: true, projects: ["*"] }\nclients: {}\n';
+    const file = path.join(store, "permissions.yaml");
+    await fs.writeFile(file, permissions);
+
+    expect(await run(["--yes"])).toBe(1);
+    expect(err).toContain(
+      "Add explicit entries in permissions.yaml before connecting Grok Build",
+    );
+    await expect(fs.readdir(path.join(home, ".cursor"))).resolves.toEqual([]);
+    await expect(fs.readFile(file, "utf8")).resolves.toBe(permissions);
+  });
+
   it("fails with a hint when no supported tool is installed", async () => {
     expect(await run()).toBe(1);
     expect(err).toContain("No supported tools found");
@@ -152,7 +324,7 @@ describe("memoir setup", () => {
     await fs.mkdir(path.join(home, ".claude"));
     await fs.writeFile(path.join(home, ".claude", "settings.json"), "");
 
-    expect(await run(["--hooks"])).toBe(0);
+    expect(await run(["--yes", "--hooks"])).toBe(0);
 
     const cursor = await readJson(path.join(home, ".cursor", "mcp.json"));
     expect(cursor.mcpServers.other).toEqual({ command: "y" });
@@ -168,7 +340,9 @@ describe("memoir setup", () => {
     const codexHome = path.join(root, "codex-home");
     await fs.mkdir(codexHome);
 
-    expect(await run(["--hooks"], current, { CODEX_HOME: codexHome })).toBe(0);
+    expect(
+      await run(["--yes", "--hooks"], current, { CODEX_HOME: codexHome }),
+    ).toBe(0);
 
     await expect(
       fs.readFile(path.join(codexHome, "config.toml"), "utf8"),
@@ -361,14 +535,14 @@ describe("memoir setup", () => {
         },
       }),
     );
-    expect(await run(["--no-session-start"])).toBe(0);
+    expect(await run(["--yes", "--no-session-start"])).toBe(0);
     expect(out).toContain("Session hook: off");
 
     // The "no" is remembered: a plain rerun (a script, Connect apps) keeps hooks off.
     expect(await run()).toBe(0);
     expect(out).toContain("Session hook: off");
 
-    expect(await run(["--hooks"])).toBe(0);
+    expect(await run(["--yes", "--hooks"])).toBe(0);
     expect(out).toContain(
       `Session hook (claude-code): updated (${settingsFile})`,
     );
@@ -383,14 +557,14 @@ describe("memoir setup", () => {
     );
     await fs.stat(`${settingsFile}.memoir-backup`);
 
-    expect(await run(["--hooks"])).toBe(0);
+    expect(await run(["--yes", "--hooks"])).toBe(0);
     expect(out).toContain("Session hook (claude-code): already set");
   });
 
   it("--scoped gives new apps the current project plus global read access", async () => {
     await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
 
-    expect(await run(["--scoped"])).toBe(0);
+    expect(await run(["--yes", "--scoped"])).toBe(0);
 
     const perms = await fs.readFile(
       path.join(store, "permissions.yaml"),
@@ -399,9 +573,7 @@ describe("memoir setup", () => {
     expect(perms).toContain("projects: [current, global]");
     expect(perms).toContain("write_projects: [current]");
     expect(out).toContain("Access each connected app will get:");
-    expect(out).toContain(
-      "Grok Build (cursor): read current, global; write current",
-    );
+    expect(out).toContain("Grok Build: read current, global; write current");
     expect(out.indexOf("Access each connected app")).toBeLessThan(
       out.indexOf("Grok Build: added"),
     );
@@ -412,7 +584,7 @@ describe("memoir setup", () => {
     const odd = path.join(root, "!!!");
     await fs.mkdir(odd, { recursive: true });
 
-    expect(await run(["--scoped"], odd)).toBe(0);
+    expect(await run(["--yes", "--scoped"], odd)).toBe(0);
 
     const perms = await fs.readFile(
       path.join(store, "permissions.yaml"),
@@ -420,9 +592,9 @@ describe("memoir setup", () => {
     );
     expect(perms).toContain("projects: [global]");
     expect(perms).not.toContain("write_projects");
-    expect(out).toContain("Grok Build (cursor): read global; write nothing");
+    expect(out).toContain("Grok Build: read global; write nothing");
     expect(out).toContain(
-      "new tools can read global but get no project write access",
+      "new apps can read global but get no project write access",
     );
     expect(out).not.toContain("run memoir link and setup again");
   });
@@ -439,7 +611,7 @@ describe("memoir setup", () => {
     expect(perms).toContain('projects: ["*"]');
     expect(perms).not.toContain("write_projects");
     expect(out).toContain(
-      "Grok Build (cursor): read all projects; write all projects",
+      "Grok Build: can read and save notes in all projects",
     );
     expect(out).toContain("memoir setup --scoped");
   });
@@ -468,9 +640,7 @@ describe("memoir setup", () => {
     expect(out).toContain(
       "Permissions: existing permissions.yaml left unchanged",
     );
-    expect(out).toContain(
-      "Grok Build (cursor): read alpha, global; write alpha",
-    );
+    expect(out).toContain("Grok Build: read alpha, global; write alpha");
     expect(
       await fs.readFile(path.join(store, "permissions.yaml"), "utf8"),
     ).toBe(original);
@@ -478,7 +648,7 @@ describe("memoir setup", () => {
 
   it("skips the skill with --no-skill", async () => {
     await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
-    expect(await run(["--no-skill"])).toBe(0);
+    expect(await run(["--yes", "--no-skill"])).toBe(0);
     expect(out).not.toContain("Skill:");
     await expect(
       fs.stat(path.join(home, ".claude", "skills")),

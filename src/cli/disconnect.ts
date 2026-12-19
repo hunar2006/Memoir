@@ -203,8 +203,8 @@ export async function runDisconnect(
       if (hookRaw === null) continue;
       const hook = await (
         client === "claude-code"
-          ? installHook(homeDir, NO_LAUNCH, storePath, dryRun, true)
-          : installNativeHook(file, client, NO_LAUNCH, storePath, dryRun, true)
+          ? installHook(homeDir, NO_LAUNCH, storePath, dryRun, "remove")
+          : installNativeHook(file, client, NO_LAUNCH, storePath, dryRun, "remove")
       ).catch(() => ({
         outcome: "skipped" as const,
         file,

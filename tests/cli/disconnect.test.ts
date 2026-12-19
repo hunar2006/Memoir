@@ -31,7 +31,7 @@ const io = () => {
   };
 };
 const setup = (args: string[] = []) =>
-  runSetup(args, {
+  runSetup(["--yes", ...args], {
     env: env(),
     homeDir: home,
     cwd: root,

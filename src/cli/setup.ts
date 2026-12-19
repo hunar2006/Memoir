@@ -16,8 +16,8 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
   parsePermissions,
   permissionsFilePath,
-  resolveClientPermission,
   type ClientPermission,
+  type PermissionsPolicy,
   type PermissionsTemplateAccess,
 } from "../permissions/index.js";
 import {
@@ -84,8 +84,12 @@ async function saveSessionStartChoice(
 
 export interface SetupOptions extends InitOptions {
   readonly cwd?: string;
-  /** False when nobody can answer a question (the UI's Connect apps button). */
-  readonly interactive?: boolean;
+  /** The Apps page can configure apps for this store without creating grants. */
+  readonly existingStoreOnly?: boolean;
+  readonly terminal?: {
+    readonly input: NodeJS.ReadableStream;
+    readonly output: NodeJS.WritableStream;
+  } | null;
   readonly platform?: NodeJS.Platform;
   readonly launch?: LaunchCommand;
   readonly runScript?: ScriptRunner;
@@ -550,14 +554,17 @@ function isMemoirHookEntry(value: unknown): boolean {
   return JSON.stringify(value).includes('context\\" \\"--hook');
 }
 
+type HookChange = "install" | "refresh" | "remove";
+
 export async function installNativeHook(
   file: string,
   client: "cursor" | "codex",
   launch: LaunchCommand,
   storePath: string,
   dryRun: boolean,
-  remove = false,
+  change: HookChange = "install",
 ): Promise<{ outcome: Outcome; file: string; detail?: string }> {
+  const remove = change === "remove";
   const command = sessionHookCommand(launch, storePath, client);
   const current = await readOptional(file);
   let config: Record<string, unknown>;
@@ -592,7 +599,7 @@ export async function installNativeHook(
           matcher: "startup|resume",
           hooks: [{ type: "command", command, additionalContextLimit: 4000 }],
         };
-  if (remove && kept.length === groups.length)
+  if (change !== "install" && kept.length === groups.length)
     return { outcome: "unchanged", file };
   if (
     !remove &&
@@ -624,8 +631,9 @@ export async function installHook(
   launch: LaunchCommand,
   storePath: string,
   dryRun: boolean,
-  remove = false,
+  change: HookChange = "install",
 ): Promise<{ outcome: Outcome; file: string; detail?: string }> {
+  const remove = change === "remove";
   const file = path.join(homeDir, ".claude", "settings.json");
   const command = sessionHookCommand(launch, storePath, "claude-code");
   const current = await readOptional(file);
@@ -657,7 +665,7 @@ export async function installHook(
     JSON.stringify(group).includes('context\\" \\"--hook');
   const kept = groups.filter((g) => !ours(g));
   const entry = { hooks: [{ type: "command", command }] };
-  if (remove && kept.length === groups.length)
+  if (change !== "install" && kept.length === groups.length)
     return { outcome: "unchanged", file };
   if (
     !remove &&
@@ -787,17 +795,63 @@ function scopeText(
 function clientAccessText(permission: ClientPermission): string {
   const writeWildcard = permission.writeWildcard ?? permission.wildcard;
   const writeProjects = permission.writeProjects ?? permission.projects;
+  if (
+    permission.read &&
+    permission.wildcard &&
+    permission.write &&
+    writeWildcard
+  )
+    return "can read and save notes in all projects";
   return `read ${scopeText(permission.read, permission.wildcard, permission.projects)}; write ${scopeText(permission.write, writeWildcard, writeProjects)}`;
 }
 
 function templateAccessText(access: PermissionsTemplateAccess): string {
   if (access.fullAccess !== false)
-    return "read all projects; write all projects";
+    return "can read and save notes in all projects";
   if (access.project === undefined) return "read global; write nothing";
   return `read ${access.project}, global; write ${access.project}`;
 }
 
-/** Run `memoir setup`: create the store if needed and connect every detected tool (D-67). */
+function defaultsGrantAccess({ defaults }: PermissionsPolicy): boolean {
+  return (
+    (defaults.read && (defaults.wildcard || defaults.projects.size > 0)) ||
+    (defaults.write &&
+      ((defaults.writeWildcard ?? defaults.wildcard) ||
+        (defaults.writeProjects ?? defaults.projects).size > 0))
+  );
+}
+
+async function chooseApps(
+  targets: ClientTarget[],
+  terminal: NonNullable<SetupOptions["terminal"]>,
+): Promise<ClientTarget[]> {
+  const prompt = readline.createInterface(terminal);
+  const lines = prompt[Symbol.asyncIterator]();
+  const ask = async (question: string) => {
+    prompt.setPrompt(question);
+    prompt.prompt();
+    const answer = await lines.next();
+    return answer.done ? undefined : answer.value.trim().toLowerCase();
+  };
+  try {
+    const answer = await ask(
+      "Press Enter to connect these apps, C to choose per app, or Q to cancel: ",
+    );
+    if (answer === "") return targets;
+    if (answer !== "c") return [];
+    const selected: ClientTarget[] = [];
+    for (const target of targets) {
+      const choice = await ask(`Connect ${target.name}? [y/N, Q to cancel] `);
+      if (choice === undefined || choice === "q") return [];
+      if (choice === "y" || choice === "yes") selected.push(target);
+    }
+    return selected;
+  } finally {
+    prompt.close();
+  }
+}
+
+/** Run `memoir setup` with consent before creating grants or writing app settings. */
 export async function runSetup(
   args: readonly string[],
   options?: SetupOptions,
@@ -811,9 +865,11 @@ export async function runSetup(
 
   let dryRun: boolean;
   let skill: boolean;
-  let hooks: boolean;
   let scoped: boolean;
   let verify: boolean;
+  let yes: boolean;
+  let refresh: boolean;
+  let explicitHooks: boolean | undefined;
   try {
     const { values } = parseArgs({
       args: [...args],
@@ -824,6 +880,8 @@ export async function runSetup(
         scoped: { type: "boolean" },
         hooks: { type: "boolean" },
         verify: { type: "boolean" },
+        yes: { type: "boolean" },
+        refresh: { type: "boolean" },
       },
       strict: true,
       allowPositionals: false,
@@ -831,42 +889,14 @@ export async function runSetup(
     dryRun = values["dry-run"] ?? false;
     verify = (values.verify ?? false) && !dryRun;
     skill = !(values["no-skill"] ?? false);
-    // The user's earlier answer wins over the default, so a later run (a script,
-    // Connect apps, the installer) never turns session start rules back on.
-    const saved = await readSessionStartChoice(env, homeDir, platform);
-    const explicit =
+    yes = values.yes ?? false;
+    refresh = values.refresh ?? false;
+    explicitHooks =
       values["no-session-start"] === true
         ? false
         : values.hooks === true
           ? true
           : undefined;
-    hooks = explicit ?? saved ?? true;
-    if (
-      explicit === undefined &&
-      saved === undefined &&
-      // A check should not stop to ask; it keeps the default (yes).
-      !verify &&
-      options?.interactive !== false &&
-      process.stdin.isTTY === true &&
-      process.stdout.isTTY === true
-    ) {
-      const prompt = readline.createInterface({
-        input: process.stdin,
-        output: process.stdout,
-      });
-      try {
-        const answer = await prompt.question(
-          "Load your global rules at session start? [Y/n] ",
-        );
-        hooks = !/^n(?:o)?$/iu.test(answer.trim());
-        if (!dryRun)
-          await saveSessionStartChoice(hooks, env, homeDir, platform);
-      } finally {
-        prompt.close();
-      }
-    } else if (explicit !== undefined && !dryRun) {
-      await saveSessionStartChoice(explicit, env, homeDir, platform);
-    }
     scoped = values.scoped ?? false;
   } catch (error) {
     const first =
@@ -875,29 +905,94 @@ export async function runSetup(
     return 1;
   }
 
+  const storePath = resolveStorePath(env, homeDir);
   const targets = clientTargets(homeDir, env, platform);
-  const found: ClientTarget[] = [];
+  let found: ClientTarget[] = [];
   for (const target of targets) {
-    if (await exists(target.marker)) found.push(target);
+    if (!(await exists(target.marker))) continue;
+    if (refresh) {
+      const config = await readOptional(target.configFile).catch(() => null);
+      const entry =
+        config === null ? null : memoirEntryEnv(config, target.format);
+      if (
+        entry?.client !== target.id ||
+        path.relative(
+          storePath,
+          resolveStorePath({ MEMOIR_HOME: entry.home }, homeDir),
+        ) !== ""
+      )
+        continue;
+    }
+    found.push(target);
   }
   if (found.length === 0) {
+    if (refresh) {
+      stdout.write(
+        "No apps to refresh for this store. Run memoir setup to connect apps.\n",
+      );
+      return 0;
+    }
     stderr.write(
       `[memoir] No supported tools found (${targets.map((t) => t.name).join(", ")}). Install one, or use memoir init --client <id> and add the printed config by hand.\n`,
     );
     return 1;
   }
 
-  const storePath = resolveStorePath(env, homeDir);
+  const existingStoreOnly = refresh || options?.existingStoreOnly === true;
+  const permPath = permissionsFilePath(storePath);
+  let permText: string | null;
+  try {
+    permText = await readOptional(permPath);
+  } catch {
+    stderr.write(
+      `[memoir] Could not read ${permPath}. Check the file and try again.\n`,
+    );
+    return 1;
+  }
+  if (permText === null) {
+    if (
+      (await exists(path.join(storePath, "projects"))) ||
+      (await exists(path.join(storePath, "review")))
+    ) {
+      stderr.write(
+        `[memoir] The store is missing ${permPath}. Restore it before connecting apps.\n`,
+      );
+      return 1;
+    }
+    if (existingStoreOnly) {
+      (refresh ? stdout : stderr).write(
+        "No existing store. Run memoir setup in a terminal to connect apps.\n",
+      );
+      return refresh ? 0 : 1;
+    }
+  }
+  const parsed = permText === null ? null : parsePermissions(permText);
+  if (parsed?.ok === false) {
+    stderr.write(`[memoir] ${permPath} is invalid. Fix it and try again.\n`);
+    return 1;
+  }
+  const policy = parsed?.policy;
+  if (policy && defaultsGrantAccess(policy)) {
+    const blocked = found.filter((target) => !policy.clients.has(target.id));
+    found = found.filter((target) => policy.clients.has(target.id));
+    if (blocked.length > 0)
+      stderr.write(
+        `[memoir] Add explicit entries in permissions.yaml before connecting ${new Intl.ListFormat("en").format(blocked.map((target) => target.name))}. This store gives access to unlisted apps by default.\n`,
+      );
+    if (found.length === 0) return 1;
+  }
+
   // D-88: full access by default, so saving works in every repo; --scoped narrows a new store.
-  const detected = scoped
-    ? await detectProject(storePath, [
-        {
-          folder: options?.cwd ?? process.cwd(),
-          explicit: true,
-          source: "setup folder",
-        },
-      ])
-    : null;
+  const detected =
+    scoped && permText === null
+      ? await detectProject(storePath, [
+          {
+            folder: options?.cwd ?? process.cwd(),
+            explicit: true,
+            source: "setup folder",
+          },
+        ])
+      : null;
   const access: PermissionsTemplateAccess =
     !scoped || detected === null
       ? { fullAccess: true }
@@ -905,10 +1000,73 @@ export async function runSetup(
           fullAccess: false,
           ...(detected.ok ? { project: detected.project } : {}),
         };
-  const permPath = permissionsFilePath(storePath);
-  const permText = await readOptional(permPath).catch(() => null);
-  let existingPolicy:
-    import("../permissions/index.js").PermissionsPolicy | null = null;
+  // The saved answer keeps an earlier opt-out in effect on future runs.
+  const savedHooks = await readSessionStartChoice(env, homeDir, platform);
+  const hooks = explicitHooks ?? savedHooks ?? true;
+  stdout.write(
+    `${permText === null ? "New store" : "Existing store"} at ${storePath}\nAccess each connected app will get:\n`,
+  );
+  for (const target of found) {
+    const grant = policy?.clients.get(target.id);
+    const text = grant
+      ? clientAccessText(grant)
+      : policy
+        ? "needs your approval in Memoir Review"
+        : templateAccessText(access);
+    stdout.write(`  ${target.name}: ${text}\n`);
+  }
+  if (permText === null && !scoped)
+    stdout.write(
+      "To limit access to the current project, run memoir setup --scoped.\n",
+    );
+  if (detected?.ok)
+    stdout.write(`Current project for this setup: ${detected.project}\n`);
+  if (detected && !detected.ok)
+    stdout.write(
+      "Current project: none detected, so new apps can read global but get no project write access.\n",
+    );
+  stdout.write(
+    refresh && hooks
+      ? "Session start: refreshing any existing Memoir hooks.\n"
+      : hooks
+        ? "Session start: supported apps load your global rules (--no-session-start turns this off).\n"
+        : "Session start: global rules are off (--hooks turns them on).\n",
+  );
+  stdout.write(
+    "Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider.\n",
+  );
+  if (!dryRun && !yes && !existingStoreOnly) {
+    const terminal =
+      options?.terminal !== undefined
+        ? options.terminal
+        : process.stdin.isTTY === true && process.stdout.isTTY === true
+          ? { input: process.stdin, output: process.stdout }
+          : undefined;
+    if (!terminal) {
+      stderr.write(
+        "[memoir] Setup needs a terminal for consent. Run memoir setup in a terminal or pass --yes for unattended setup.\n",
+      );
+      return 1;
+    }
+    found = await chooseApps(found, terminal);
+    if (found.length === 0) {
+      stdout.write("Setup canceled. No changes made.\n");
+      return 0;
+    }
+    // The user may have left this prompt open while editing the policy.
+    if (
+      !(await readOptional(permPath).then(
+        (text) => text === permText,
+        () => false,
+      ))
+    ) {
+      stderr.write(
+        "[memoir] Permissions changed during setup. Run memoir setup again.\n",
+      );
+      return 1;
+    }
+  }
+
   if (permText === null) {
     if (dryRun) {
       stdout.write(`Would create the store at ${storePath}
@@ -930,12 +1088,7 @@ export async function runSetup(
 `);
     }
   } else {
-    const parsedPermissions = parsePermissions(permText);
-    if (parsedPermissions.ok) existingPolicy = parsedPermissions.policy;
-    const missing = parsedPermissions.ok
-      ? found.filter((t) => !parsedPermissions.policy.clients.has(t.id))
-      : found;
-    stdout.write(`Using the store at ${storePath}\n`);
+    const missing = found.filter((t) => !policy?.clients.has(t.id));
     stdout.write("Permissions: existing permissions.yaml left unchanged\n");
     if (missing.length > 0) {
       stderr.write(
@@ -944,26 +1097,8 @@ export async function runSetup(
     }
   }
 
-  stdout.write("Access each connected app will get:\n");
-  for (const target of found) {
-    const text =
-      permText === null
-        ? templateAccessText(access)
-        : existingPolicy !== null
-          ? clientAccessText(resolveClientPermission(existingPolicy, target.id))
-          : "unknown, because permissions.yaml is invalid";
-    stdout.write(`  ${target.name} (${target.id}): ${text}\n`);
-  }
-  if (permText === null && !scoped)
-    stdout.write(
-      "To limit what an app can reach, edit permissions.yaml in the store (see docs/setup), or start a new store with memoir setup --scoped.\n",
-    );
-  if (permText === null && detected?.ok)
-    stdout.write(`Current project for this setup: ${detected.project}\n`);
-  if (permText === null && detected && !detected.ok)
-    stdout.write(
-      "Current project: none detected, so new tools can read global but get no project write access; edit permissions.yaml to grant one.\n",
-    );
+  if (explicitHooks !== undefined && !dryRun)
+    await saveSessionStartChoice(explicitHooks, env, homeDir, platform);
 
   let failed = false;
   const restart: string[] = [];
@@ -997,6 +1132,7 @@ export async function runSetup(
   if (found.some((t) => t.id === "claude-desktop"))
     await writeClaudePlugin(homeDir, launch, storePath, dryRun, stdout);
   if (hooks) {
+    const change = refresh ? "refresh" : "install";
     const supported = found.filter((t) =>
       ["claude-code", "cursor", "codex"].includes(t.id),
     );
@@ -1009,13 +1145,14 @@ export async function runSetup(
             : path.join(path.dirname(target.configFile), "hooks.json");
       const hook = await (
         target.id === "claude-code"
-          ? installHook(homeDir, launch, storePath, dryRun)
+          ? installHook(homeDir, launch, storePath, dryRun, change)
           : installNativeHook(
               file,
               target.id as "cursor" | "codex",
               launch,
               storePath,
               dryRun,
+              change,
             )
       ).catch(() => ({
         outcome: "skipped" as const,
@@ -1025,7 +1162,7 @@ export async function runSetup(
       const verb = {
         added: dryRun ? "would add" : "added",
         updated: dryRun ? "would update" : "updated",
-        unchanged: "already set",
+        unchanged: refresh ? "unchanged" : "already set",
         skipped: "skipped",
       }[hook.outcome];
       stdout.write(
@@ -1057,14 +1194,14 @@ export async function runSetup(
             : path.join(path.dirname(target.configFile), "hooks.json");
       const hook = await (
         target.id === "claude-code"
-          ? installHook(homeDir, launch, storePath, dryRun, true)
+          ? installHook(homeDir, launch, storePath, dryRun, "remove")
           : installNativeHook(
               file,
               target.id as "cursor" | "codex",
               launch,
               storePath,
               dryRun,
-              true,
+              "remove",
             )
       ).catch(() => ({ outcome: "skipped" as const, file }));
       if (hook.outcome === "updated" || hook.outcome === "added")
@@ -1119,10 +1256,6 @@ export async function runSetup(
     stdout.write(
       "In the ChatGPT app, Memoir works in Codex threads, which run on your PC. Normal chats run online and can't reach it; use memoir context there.\n",
     );
-  stdout.write(
-    "Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider." +
-      String.fromCharCode(10),
-  );
   if (verify) {
     const clientA = found[0].id;
     const clientB = found[1]?.id ?? "verify-reader";
@@ -1138,23 +1271,18 @@ export async function runSetup(
       failed = true;
     }
   }
-  // Read permissions.yaml again: init may have just written it. Contact times (D-125)
-  // are unknown here, so Claude Desktop, which needs its plugin, is never suggested.
-  const policyText = dryRun
-    ? null
-    : await readOptional(permPath).catch(() => null);
+  if (dryRun || refresh) return failed ? 1 : 0;
+  // Init may have created the policy during this setup.
+  const policyText = await readOptional(permPath).catch(() => null);
   const parsedPolicy =
     policyText === null ? null : parsePermissions(policyText);
-  const policy = parsedPolicy?.ok ? parsedPolicy.policy : null;
+  const grants = parsedPolicy?.ok ? parsedPolicy.policy.clients : null;
   const lines = firstHandoffLines(
     planFirstHandoff(
-      configured
-        .filter((t) => policy?.clients.has(t.id))
-        .map((t) => ({
-          id: t.id,
-          name: t.name,
-          ...permissionScopes(resolveClientPermission(policy!, t.id)),
-        })),
+      configured.flatMap(({ id, name }) => {
+        const grant = grants?.get(id);
+        return grant ? [{ id, name, ...permissionScopes(grant) }] : [];
+      }),
     ),
   );
   if (lines.length > 0)

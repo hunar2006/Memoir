@@ -414,9 +414,8 @@ export async function startUiServer(
       if (options.demo) throw new HttpError(400, "DEMO");
       let text = "";
       const sink = { write: (chunk: string) => ((text += chunk), true) };
-      // Nobody can answer a terminal question from a click; setup keeps the saved or default answer.
       const code = await runSetup([], {
-        interactive: false,
+        existingStoreOnly: true,
         env: { ...process.env, MEMOIR_HOME: store },
         stdout: sink,
         stderr: sink,
@@ -546,6 +545,7 @@ export async function startUiServer(
       const run = promisify(execFile);
       try {
         const { stdout } = await run(process.execPath, [entry, "update"], {
+          env: { ...process.env, MEMOIR_HOME: store },
           timeout: 5 * 60 * 1000,
           maxBuffer: 4 * 1024 * 1024,
           windowsHide: true,
