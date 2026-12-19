@@ -599,17 +599,16 @@ describe("memoir ui page: Memories and Tools", () => {
 
   it("does not substitute held notes when the decision count fails", async () => {
     await holdHostile();
-    let checked = false;
+    let checks = 0;
     const page = openPage(server.url, async (url, init) => {
       if (url !== "/api/waiting") return forward(url, init);
-      checked = true;
+      checks++;
       return { ok: false, status: 500, json: async () => ({}) };
     });
-    await until(() => checked);
+    await until(() => byClass(page, "review-more"));
     await page.settle();
-    expect(new Set(page.failures.splice(0))).toEqual(
-      new Set(["/api/waiting 500"]),
-    );
+    expect(checks).toBe(1);
+    expect(page.failures.splice(0)).toEqual(["/api/waiting 500"]);
     expect(byClass(page, "badge")?.textContent).not.toBe("1");
   });
 
@@ -718,7 +717,11 @@ describe("memoir ui page: Memories and Tools", () => {
         body,
       });
     await rebuildIndex(store, { logger: () => {} });
-    const page = openPage();
+    const asked: string[] = [];
+    const page = openPage(server.url, (url, init) => {
+      asked.push(url);
+      return forward(url, init);
+    });
     await until(() => byClass(page, "facts")?.textContent);
     all(page)
       .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
@@ -748,6 +751,24 @@ describe("memoir ui page: Memories and Tools", () => {
       ),
     ).toBe(true);
     expect(pageText(page)).not.toMatch(/null|undefined/u);
+    expect(asked.filter((url) => url === "/api/quality")).toHaveLength(1);
+    expect(asked).not.toContain("/api/memories/get");
+
+    const dialog = all(page).find((e) => e.tagName === "DIALOG")!;
+    button(page, "Keep the newer one")!.click();
+    await until(() => dialog.open);
+    expect(dialog.textContent).toContain("Delete in garden?");
+    button(page, "Cancel")!.click();
+    button(page, "Merge")!.click();
+    await until(() => dialog.open);
+    expect(dialog.textContent).toContain("Merge in garden?");
+    button(page, "Cancel")!.click();
+
+    const badgeReads = asked.filter((url) => url === "/api/waiting").length;
+    button(page, "Keep both")!.click();
+    await until(() => !pageText(page).includes("Two notes say almost the same thing in"));
+    expect(pageText(page)).toContain("Kept both notes.");
+    expect(asked.filter((url) => url === "/api/waiting")).toHaveLength(badgeReads);
   }, 20_000);
 
   it("draws Timeline and Quality as text, with the suggestions-only banner", async () => {

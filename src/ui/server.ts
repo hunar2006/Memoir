@@ -426,7 +426,18 @@ export async function startUiServer(
       return { ok: code === 0, lines: text.split(/\r?\n/u).filter(Boolean) };
     },
     // Quality and Timeline only read the index; neither takes the write lock.
-    "/api/quality": (b) => qualityView(store, field(b, "project", isValidSlug)),
+    "/api/quality": (b) => {
+      if (
+        b.includeDuplicateNotes !== undefined &&
+        typeof b.includeDuplicateNotes !== "boolean"
+      )
+        throw new HttpError(400, "INVALID_INPUT");
+      return qualityView(
+        store,
+        field(b, "project", isValidSlug),
+        b.includeDuplicateNotes === true,
+      );
+    },
     "/api/timeline": async (b) => {
       const since = field(b, "since", (v) => {
         if (v.length > 64) return false;

@@ -620,7 +620,7 @@
 
   let lastOverview = null;
 
-  async function refreshOverview() {
+  async function refreshOverview(refreshBadge = true) {
     const o = await call("/api/overview");
     lastOverview = o;
     const [indexKind, indexWord] = INDEX_WORDS[o.index] ?? ["warn", o.index];
@@ -642,7 +642,7 @@
         problem ?? (o.demo ? "Fictional demo store" : "Saved on this computer"),
       ),
     );
-    void refreshWaiting();
+    if (refreshBadge) void refreshWaiting();
     if (updateInfo === null) void refreshUpdate();
     return o;
   }
@@ -786,6 +786,11 @@
         ? await call("/api/memories/get", { id: args.otherId })
         : null;
     if (origin !== view || closed) return;
+    if (
+      (args.bodySha256 && note?.bodySha256 !== args.bodySha256) ||
+      (args.otherSha256 && other?.bodySha256 !== args.otherSha256)
+    )
+      throw new ApiError("CHANGED");
     const project = note?.project ?? args.project;
     const payload = note
       ? { id: note.id, bodySha256: note.bodySha256 }
@@ -860,9 +865,10 @@
         busy = true;
         try {
           const result = await call("/api/" + route, payload);
-          await refreshOverview().catch(() => {});
+          await refreshOverview(false).catch(() => {});
           if (view === "ask" || view === "projects") island?.refresh();
-          if (view === "review") await loadReview(false);
+          if (view === "review") await loadReview();
+          else void refreshWaiting();
           if (view === "memories") {
             memories.detail = null;
             memories.selectedId = null;
@@ -1134,7 +1140,7 @@
             ? `Rejected ${d.id}.${commit}`
             : `Deleted ${d.id} from ${result.project}.${commit}`;
       busy = false;
-      await refreshOverview().catch(() => {});
+      await refreshOverview(kind === "delete").catch(() => {});
       await after();
       say(
         result.indexStale
@@ -1201,7 +1207,8 @@
     return { items, nextCursor: cursor, loaded };
   }
 
-  async function loadReview(more) {
+  async function loadReview({ more = false, refreshBadge = true } = {}) {
+    if (refreshBadge) void refreshWaiting();
     const data = await call("/api/held", {
       limit: 50,
       offset: more && review.next !== null ? review.next : 0,
@@ -1211,15 +1218,18 @@
     review.next = data.nextOffset;
     if (!review.items.some((item) => item.id === review.selectedId))
       review.selectedId = review.items[0]?.id ?? null;
-    review.detail = review.selectedId
-      ? await call("/api/held/get", { id: review.selectedId }).catch(() => null)
-      : null;
-    const [tools, flagged, projects, quality] = await Promise.all([
+    const [detail, tools, flagged, projects, quality] = await Promise.all([
+      review.selectedId
+        ? call("/api/held/get", { id: review.selectedId }).catch(() => null)
+        : null,
       call("/api/tools").catch(() => null),
       loadFlagged(review.flaggedPages),
       call("/api/projects").catch(() => ({ items: [] })),
-      call("/api/quality").catch(() => ({ reports: [] })),
+      call("/api/quality", { includeDuplicateNotes: true }).catch(() => ({
+        reports: [],
+      })),
     ]);
+    review.detail = detail;
     review.tools = tools;
     review.flagged = flagged.items;
     review.flaggedPages = flagged.loaded;
@@ -1228,21 +1238,16 @@
       p.instructions.map((rule) => ({ ...rule, project: p.project })),
     );
     review.looks = (quality.reports ?? []).flatMap(worthALook);
-    review.pairs = await Promise.all(
-      (quality.reports ?? []).flatMap((r) =>
-        r.duplicates.flatMap((c) =>
-          c.suggestedSupersedeIds.map(async (other) => {
-            const [a, b] = await Promise.all([
-              call("/api/memories/get", { id: c.suggestedKeepId }),
-              call("/api/memories/get", { id: other }),
-            ]);
-            return { project: r.project, a, b };
-          }),
-        ),
+    review.pairs = (quality.reports ?? []).flatMap((r) =>
+      r.duplicates.flatMap((c) =>
+        c.suggestedSupersedeIds.flatMap((other) => {
+          const a = quality.duplicateNotes?.[c.suggestedKeepId];
+          const b = quality.duplicateNotes?.[other];
+          return a && b ? [{ project: r.project, a, b }] : [];
+        }),
       ),
-    ).catch(() => []);
+    );
     if (view === "review") drawReview();
-    void refreshWaiting();
   }
 
   /** Findings that never need you but may be worth opening. */
@@ -1539,7 +1544,6 @@
           try {
             await call("/api/allow-tool", { id: row.id });
             await after();
-            void refreshWaiting();
             say(`${row.name} can use Memoir now.`, "done");
           } catch (error) {
             say(errorText(error), "error");
@@ -1563,7 +1567,7 @@
           h("span", { class: "who" }, appMark(row.id), h("bdi", null, row.name)),
           null,
           null,
-          [allowButton(row, () => loadReview(false))],
+          [allowButton(row, loadReview)],
         ),
       ),
     );
@@ -1725,8 +1729,20 @@
         h(
           "div",
           { class: "row-actions" },
-          actionButton("Keep the newer one", () => askAction("delete", { id: older.id }), "check", true),
-          actionButton("Merge", () => askAction("merge", { id: newer.id, otherId: older.id })),
+          actionButton(
+            "Keep the newer one",
+            () => askAction("delete", { id: older.id, bodySha256: older.bodySha256 }),
+            "check",
+            true,
+          ),
+          actionButton("Merge", () =>
+            askAction("merge", {
+              id: newer.id,
+              bodySha256: newer.bodySha256,
+              otherId: older.id,
+              otherSha256: older.bodySha256,
+            }),
+          ),
           actionButton("Keep both", async () => {
             await call("/api/keep-both", {
               id: a.id,
@@ -1735,7 +1751,7 @@
               otherSha256: b.bodySha256,
             });
             say("Kept both notes.", "done");
-            await loadReview(false);
+            await loadReview({ refreshBadge: false });
           }),
         ),
       );
@@ -1802,7 +1818,9 @@
             (item) => showInPane(review, item, "/api/held/get", heldDetailView),
           )
         : null,
-      held && review.next !== null ? moreButton(() => loadReview(true)) : null,
+      held && review.next !== null
+        ? moreButton(() => loadReview({ more: true, refreshBadge: false }))
+        : null,
       held
         ? keyHints([["j", "k"], "Move"], [["a"], "Approve…"], [["r"], "Reject…"])
         : null,
@@ -3031,7 +3049,12 @@
         ),
         appStatus(r),
         accessLine(r),
-        waitingApps(t).includes(r) ? allowButton(r, loadTools) : null,
+        waitingApps(t).includes(r)
+          ? allowButton(r, async () => {
+              void refreshWaiting();
+              await loadTools();
+            })
+          : null,
         detail(r),
       ),
     );
@@ -3154,17 +3177,12 @@
       ),
     );
     try {
-      const overview = await refreshOverview();
+      const overview = await refreshOverview(false);
       scheduleVersionCheck();
-      await show(
-        startView ??
-          (globalThis.MemoirAsk
-            ? "ask"
-            : overview.held > 0
-              ? "review"
-              : "memories"),
-        false,
-      );
+      const initialView = startView ??
+        (globalThis.MemoirAsk ? "ask" : overview.held > 0 ? "review" : "memories");
+      if (initialView !== "review") void refreshWaiting();
+      await show(initialView, false);
       if (view !== "ask") main.classList.add("arrived");
     } catch (error) {
       if (!closed) say(errorText(error), "error");
