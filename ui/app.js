@@ -1113,6 +1113,7 @@
     selectedId: null,
     detail: null,
     flagged: [],
+    flaggedNext: null,
     rules: [],
     pairs: [],
     looks: [],
@@ -1152,6 +1153,7 @@
     ]);
     review.tools = tools;
     review.flagged = flagged.items;
+    review.flaggedNext = flagged.nextCursor ?? null;
     review.rules = projects.items.flatMap((p) =>
       p.instructions.map((rule) => ({ ...rule, project: p.project })),
     );
@@ -1190,7 +1192,13 @@
             : "A note names files that are gone",
         text: stale.preview,
       });
-    if (report.briefSuggestion?.reason === "brief_outdated")
+    if (report.briefSuggestion?.reason === "no_brief")
+      looks.push({
+        project: report.project,
+        title: `${report.project} has no brief`,
+        text: "Open the project to add a brief.",
+      });
+    else if (report.briefSuggestion?.reason === "brief_outdated")
       looks.push({
         project: report.project,
         title: `The brief for ${report.project} is behind`,
@@ -1204,9 +1212,9 @@
   }
 
   async function refreshWaiting() {
-    const { count: n } = await call("/api/waiting").catch(() => ({
-      count: lastOverview?.held ?? 0,
-    }));
+    const result = await call("/api/waiting").catch(() => null);
+    if (!result) return;
+    const n = result.count;
     badge.textContent = String(n);
     badge.hidden = n === 0;
     tabs.review.setAttribute(
@@ -1530,12 +1538,29 @@
           ],
         ),
       );
-    return reviewSection(
+    const section = reviewSection(
       "flagged-title",
       "Flagged notes",
       "Saved and visible to your apps, with a warning.",
       [...notes, ...rules],
     );
+    if (section && review.flaggedNext) {
+      const cursor = review.flaggedNext;
+      const more = actionButton("Load more flagged notes", async () => {
+        more.disabled = true;
+        try {
+          const page = await call("/api/memories", { status: "flagged", cursor });
+          if (view !== "review" || review.flaggedNext !== cursor) return;
+          review.flagged.push(...page.items);
+          review.flaggedNext = page.nextCursor;
+          drawReview();
+        } finally {
+          more.disabled = false;
+        }
+      });
+      section.append(more);
+    }
+    return section;
   }
 
   function suggestedSection() {
