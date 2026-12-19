@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readContact } from "../store/contacts.js";
 import { defaultAskConfigPath } from "../ui/ask/settings.js";
 import {
   firstHandoffLines,
@@ -1277,14 +1278,14 @@ export async function runSetup(
   const parsedPolicy =
     policyText === null ? null : parsePermissions(policyText);
   const grants = parsedPolicy?.ok ? parsedPolicy.policy.clients : null;
-  const lines = firstHandoffLines(
-    planFirstHandoff(
-      configured.flatMap(({ id, name }) => {
-        const grant = grants?.get(id);
-        return grant ? [{ id, name, ...permissionScopes(grant) }] : [];
-      }),
-    ),
-  );
+  const candidates = [];
+  for (const { id, name } of configured) {
+    const grant = grants?.get(id);
+    if (!grant) continue;
+    const contact = await readContact(storePath, id);
+    candidates.push({ id, name, ...permissionScopes(grant), ...contact });
+  }
+  const lines = firstHandoffLines(planFirstHandoff(candidates));
   if (lines.length > 0)
     stdout.write(`\nTry your first handoff:\n${lines.join("\n")}\n`);
   return failed ? 1 : 0;

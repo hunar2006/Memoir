@@ -717,18 +717,12 @@ export interface FirstHandoffView {
   readonly steps: FirstHandoffStep[];
 }
 
-/** D-125 contact times. Optional here so rows without them still plan. */
-type ContactRow = ToolRow & {
-  readonly lastUsedAt?: string | null;
-  readonly pluginUsedAt?: string | null;
-};
-
 /**
  * Set up and allowed apps, in setup's order, with the scopes permissions.yaml grants
  * (write_projects included), so Home and setup plan the same way.
  */
 export function handoffCandidates(
-  tools: Pick<ToolsInfo, "error"> & { readonly rows: readonly ContactRow[] },
+  tools: ToolsInfo,
   policy: PermissionsPolicy | null,
 ): HandoffCandidate[] {
   if (tools.error || !policy) return [];
