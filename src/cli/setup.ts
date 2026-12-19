@@ -15,6 +15,15 @@ import { CLAUDE_PLUGIN_REUPLOAD, saveClaudePlugin } from "./claude-plugin.js";
 import readline from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
+  formatConfigObject,
+  hasManagedServerValues,
+  isJsonObject,
+  parseConfigObject,
+  readConfigText,
+  writeConfigText,
+} from "./config-json.js";
+import { formatTomlConfig, readTomlConfig } from "./config-toml.js";
+import {
   parsePermissions,
   permissionsFilePath,
   type ClientPermission,
@@ -59,10 +68,12 @@ async function readSessionStartChoice(
   platform: NodeJS.Platform,
 ): Promise<boolean | undefined> {
   try {
-    const raw = JSON.parse(
-      await fs.readFile(setupChoicePath(env, homeDir, platform), "utf8"),
-    ) as { sessionStart?: unknown };
-    return typeof raw.sessionStart === "boolean" ? raw.sessionStart : undefined;
+    const raw = parseConfigObject(
+      await readConfigText(setupChoicePath(env, homeDir, platform)),
+    );
+    return typeof raw?.sessionStart === "boolean"
+      ? raw.sessionStart
+      : undefined;
   } catch {
     return undefined;
   }
@@ -73,13 +84,22 @@ async function saveSessionStartChoice(
   env: Readonly<Record<string, string | undefined>>,
   homeDir: string,
   platform: NodeJS.Platform,
-): Promise<void> {
+): Promise<boolean> {
   const file = setupChoicePath(env, homeDir, platform);
   try {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await writeFileAtomic(file, `${JSON.stringify({ sessionStart: value })}\n`);
+    const current = await readConfigText(file);
+    const config = parseConfigObject(current);
+    if (config === null) return false;
+    if (config.sessionStart !== value)
+      await writeConfigText(
+        file,
+        current,
+        formatConfigObject(current, { ...config, sessionStart: value }),
+      );
+    return true;
   } catch {
     // Remembering is a convenience; setup still works without it.
+    return false;
   }
 }
 
@@ -211,34 +231,11 @@ export async function readOptional(file: string): Promise<string | null> {
   }
 }
 
-/**
- * Parses an app's JSON settings. Windows editors often save a UTF-8 BOM, which
- * JSON.parse rejects, and some apps ship the file empty; both are fine here.
- */
-export function parseJsonSettings(text: string | null): unknown {
-  const body = (text ?? "").replace(/^\uFEFF/u, "");
-  return body.trim() === "" ? {} : (JSON.parse(body) as unknown);
-}
-
-function holdsMemoirEntry(text: string, format: "json" | "toml"): boolean {
-  if (format === "toml")
-    return stripMemoirToml(text).length !== text.split(/\r?\n/u).length;
-  try {
-    const servers = (parseJsonSettings(text) as { mcpServers?: unknown })
-      ?.mcpServers;
-    return (
-      typeof servers === "object" && servers !== null && "memoir" in servers
-    );
-  } catch {
-    return false;
-  }
-}
-
 function serverEntry(
   target: ClientTarget,
   launch: LaunchCommand,
   storePath: string,
-): Record<string, unknown> {
+) {
   return {
     ...(target.id === "claude-code" ? { type: "stdio" } : {}),
     command: launch.command,
@@ -257,154 +254,38 @@ export function memoirEntryEnv(
       ? { client, ...(typeof home === "string" ? { home } : {}) }
       : null;
   if (format === "json") {
-    try {
-      const env = (
-        JSON.parse(text.replace(/^\uFEFF/u, "")) as {
-          mcpServers?: { memoir?: { env?: Record<string, unknown> } };
-        }
-      )?.mcpServers?.memoir?.env;
-      return env ? pick(env.MEMOIR_CLIENT, env.MEMOIR_HOME) : null;
-    } catch {
-      return null;
-    }
+    const config = parseConfigObject(text, false);
+    const servers = config?.mcpServers;
+    const entry = isJsonObject(servers) ? servers.memoir : undefined;
+    const env = isJsonObject(entry) ? entry.env : undefined;
+    return isJsonObject(env) ? pick(env.MEMOIR_CLIENT, env.MEMOIR_HOME) : null;
   }
-  // Memoir's lines are the ones stripMemoirToml drops; kept lines are a subsequence.
-  const kept = stripMemoirToml(text);
-  const memoir: string[] = [];
-  let k = 0;
-  for (const line of text.split(/\r?\n/u)) {
-    if (k < kept.length && kept[k] === line) k += 1;
-    else memoir.push(line);
-  }
-  const value = (key: string): string | undefined => {
-    const m = new RegExp(
-      `\\b${key}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*"|'[^']*')`,
-      "u",
-    ).exec(memoir.join("\n"));
-    if (!m) return undefined;
-    try {
-      return m[1]!.startsWith('"')
-        ? (JSON.parse(m[1]!) as string)
-        : m[1]!.slice(1, -1);
-    } catch {
-      return undefined;
-    }
-  };
-  return pick(value("MEMOIR_CLIENT"), value("MEMOIR_HOME"));
+  const fields = readTomlConfig(text, "read")?.fields;
+  return pick(fields?.get("env.MEMOIR_CLIENT"), fields?.get("env.MEMOIR_HOME"));
 }
 
-/** Returns the new file text, or null when `current` can't be merged safely. */
+/** Update only the fields setup owns, even within the Memoir entry. */
 function mergeJson(
   current: string | null,
-  entry: Record<string, unknown>,
-): string | null {
-  let config: unknown;
-  try {
-    config = parseJsonSettings(current);
-  } catch {
-    return null;
-  }
-  if (typeof config !== "object" || config === null || Array.isArray(config)) {
-    return null;
-  }
-  const root = config as Record<string, unknown>;
-  const servers = root.mcpServers ?? {};
-  if (
-    typeof servers !== "object" ||
-    servers === null ||
-    Array.isArray(servers)
-  ) {
-    return null;
-  }
-  const merged = { ...root, mcpServers: { ...servers, memoir: entry } };
-  return `${JSON.stringify(merged, null, 2)}\n`;
-}
-
-function tomlString(value: string): string {
-  return !value.includes("'") && !/[\x00-\x1f\x7f]/u.test(value)
-    ? `'${value}'`
-    : JSON.stringify(value);
-}
-
-const MEMOIR_KEY = `(?:memoir|"memoir"|'memoir')`;
-const MEMOIR_TABLE_RE = new RegExp(
-  `^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${MEMOIR_KEY}\\s*(?:\\..*)?\\]\\s*(?:#.*)?$`,
-  "u",
-);
-// An inline (`memoir = { ... }`) or dotted (`memoir.command = ...`) key under
-// [mcp_servers], or a dotted `mcp_servers.memoir...` key before any table.
-const MEMOIR_INLINE_RE = new RegExp(`^\\s*${MEMOIR_KEY}\\s*[.=]`, "u");
-const ROOT_MEMOIR_RE = new RegExp(
-  `^\\s*mcp_servers\\s*\\.\\s*${MEMOIR_KEY}\\s*[.=]`,
-  "u",
-);
-const SERVERS_TABLE_RE = /^\s*\[\s*mcp_servers\s*\]\s*(?:#.*)?$/u;
-const ANY_TABLE_RE = /^\s*\[/u;
-
-/** Open minus closed brackets on a TOML line, outside strings and comments. */
-function bracketDepth(line: string): number {
-  let depth = 0;
-  let quote: string | null = null;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i]!;
-    if (quote !== null) {
-      if (quote === '"' && ch === "\\") i += 1;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === "#") break;
-    else if (ch === "[" || ch === "{") depth += 1;
-    else if (ch === "]" || ch === "}") depth -= 1;
-  }
-  return depth;
-}
-
-/** A Codex config's lines without Memoir's tables, inline entry or dotted keys. */
-export function stripMemoirToml(current: string): string[] {
-  const kept: string[] = [];
-  let inMemoir = false;
-  let inServers = false;
-  let inRoot = true;
-  let skipDepth = 0;
-  for (const line of current.split(/\r?\n/u)) {
-    // The rest of a multi line array or table that belongs to a dropped key.
-    if (skipDepth > 0) {
-      skipDepth += bracketDepth(line);
-      continue;
-    }
-    if (ANY_TABLE_RE.test(line)) {
-      inRoot = false;
-      inMemoir = MEMOIR_TABLE_RE.test(line);
-      inServers = SERVERS_TABLE_RE.test(line);
-    }
-    if (inMemoir) continue;
-    if (
-      (inServers && MEMOIR_INLINE_RE.test(line)) ||
-      (inRoot && ROOT_MEMOIR_RE.test(line))
-    ) {
-      skipDepth = Math.max(0, bracketDepth(line));
-      continue;
-    }
-    kept.push(line);
-  }
-  return kept;
-}
-
-/** Replaces Memoir's tables in a Codex config and keeps every other line. */
-function mergeToml(
-  current: string | null,
-  launch: LaunchCommand,
-  storePath: string,
-): string {
-  const body = stripMemoirToml(current ?? "")
-    .join("\n")
-    .trimEnd();
-  const block = [
-    "[mcp_servers.memoir]",
-    `command = ${tomlString(launch.command)}`,
-    `args = [${launch.args.map(tomlString).join(", ")}]`,
-    `env = { MEMOIR_CLIENT = "codex", MEMOIR_HOME = ${tomlString(storePath)} }`,
-  ].join("\n");
-  return `${body === "" ? "" : `${body}\n\n`}${block}\n`;
+  entry: ReturnType<typeof serverEntry>,
+): { next: string; hasEntry: boolean } | null {
+  const config = parseConfigObject(current);
+  if (config === null) return null;
+  const servers = config.mcpServers === undefined ? {} : config.mcpServers;
+  if (!isJsonObject(servers)) return null;
+  const existing = servers.memoir === undefined ? {} : servers.memoir;
+  if (!isJsonObject(existing) || !hasManagedServerValues(existing)) return null;
+  const env = existing.env === undefined ? {} : existing.env;
+  if (!isJsonObject(env)) return null;
+  const memoir = { ...existing, ...entry, env: { ...env, ...entry.env } };
+  const next =
+    current !== null && isDeepStrictEqual(memoir, servers.memoir)
+      ? current
+      : formatConfigObject(current, {
+          ...config,
+          mcpServers: { ...servers, memoir },
+        });
+  return { next, hasEntry: Object.hasOwn(servers, "memoir") };
 }
 
 async function configure(
@@ -413,37 +294,46 @@ async function configure(
   storePath: string,
   dryRun: boolean,
 ): Promise<{ outcome: Outcome; detail?: string }> {
-  const current = await readOptional(target.configFile);
-  const next =
-    target.format === "toml"
-      ? mergeToml(current, launch, storePath)
-      : mergeJson(current, serverEntry(target, launch, storePath));
+  let current: string | null;
+  let next: string | null;
+  let hasEntry: boolean;
+  try {
+    current = await readConfigText(target.configFile);
+    if (target.format === "toml") {
+      const config = readTomlConfig(current ?? "");
+      next =
+        config === null
+          ? null
+          : formatTomlConfig(config.kept, launch, storePath, current ?? "");
+      hasEntry = config?.hasEntry ?? false;
+    } else {
+      const config = mergeJson(current, serverEntry(target, launch, storePath));
+      next = config?.next ?? null;
+      hasEntry = config?.hasEntry ?? false;
+    }
+  } catch {
+    current = null;
+    next = null;
+    hasEntry = false;
+  }
   if (next === null) {
+    const entry =
+      target.format === "toml" ? "[mcp_servers.memoir]" : "mcpServers.memoir";
     return {
       outcome: "skipped",
-      detail: "config is not a JSON object; left untouched",
+      detail:
+        "could not safely edit the config. It was left untouched. Add or update " +
+        entry +
+        " manually.",
     };
   }
-  if (current !== null) {
-    const same =
-      target.format === "toml"
-        ? current.replace(/\r\n/gu, "\n") === next
-        : current.replace(/^\uFEFF/u, "").trim() !== "" &&
-          isDeepStrictEqual(parseJsonSettings(current), JSON.parse(next));
-    if (same) return { outcome: "unchanged" };
-  }
+  if (current === next) return { outcome: "unchanged" };
   if (!dryRun) {
-    await fs.mkdir(path.dirname(target.configFile), { recursive: true });
     const backup = `${target.configFile}.memoir-backup`;
-    // The backup is the file as it was before Memoir (docs/setup: restore it to
-    // undo), so a rerun that only updates Memoir's own entry keeps it.
-    if (
-      current !== null &&
-      (!(await exists(backup)) || !holdsMemoirEntry(current, target.format))
-    ) {
-      await fs.copyFile(target.configFile, backup);
-    }
-    await writeFileAtomic(target.configFile, next);
+    // Keep the original backup across updates to Memoir's own entry.
+    const makeBackup =
+      current !== null && (!(await exists(backup)) || !hasEntry);
+    await writeConfigText(target.configFile, current, next, makeBackup);
   }
   return { outcome: current === null ? "added" : "updated" };
 }
@@ -556,141 +446,156 @@ function sessionHookCommand(
     .join(" ");
 }
 
-function isMemoirHookEntry(value: unknown): boolean {
-  return JSON.stringify(value).includes('context\\" \\"--hook');
+type HookClient = "claude-code" | "cursor" | "codex";
+type HookOutcome = { outcome: Outcome; file: string; detail?: string };
+
+function hookEntry(client: HookClient, command: string) {
+  if (client === "cursor") return { command };
+  if (client === "codex")
+    return {
+      matcher: "startup|resume",
+      hooks: [{ type: "command", command, additionalContextLimit: 4000 }],
+    };
+  return { hooks: [{ type: "command", command }] };
 }
 
 type HookChange = "install" | "refresh" | "remove";
 
-export async function installNativeHook(
+function memoirHookCommand(
+  group: unknown,
+  client: HookClient,
+  current: string,
+) {
+  if (!isJsonObject(group)) return undefined;
+  const commands =
+    client === "cursor"
+      ? [group.command]
+      : Array.isArray(group.hooks)
+        ? group.hooks.flatMap((hook) =>
+            isJsonObject(hook) ? [hook.command] : [],
+          )
+        : [];
+  return commands.find((command): command is string => {
+    if (typeof command !== "string") return false;
+    if (command === current) return true;
+    const prefix = command.split(' "context" "--hook" "--home" "');
+    return (
+      prefix.length === 2 &&
+      /[\\/](?:main\.js|memoir(?:\.exe)?)"$/iu.test(prefix[0]!) &&
+      prefix[1]!.endsWith(`" "--client" "${client}"`)
+    );
+  });
+}
+
+async function editSessionHook(
+  file: string,
+  client: HookClient,
+  launch: LaunchCommand,
+  storePath: string,
+  dryRun: boolean,
+  change: HookChange,
+): Promise<HookOutcome> {
+  const remove = change === "remove";
+  const event = client === "cursor" ? "sessionStart" : "SessionStart";
+  const command = sessionHookCommand(launch, storePath, client);
+  const entry = hookEntry(client, command);
+  const skipped: HookOutcome = {
+    outcome: "skipped",
+    file,
+    detail:
+      "could not safely edit the settings. They were left untouched. " +
+      (remove
+        ? `Remove the Memoir hook manually from hooks.${event}.`
+        : `Add or update the Memoir hook manually in hooks.${event}.\n${JSON.stringify(entry)}`),
+  };
+  let current: string | null;
+  try {
+    current = await readConfigText(file);
+  } catch {
+    return skipped;
+  }
+  if (change !== "install" && current === null)
+    return { outcome: "unchanged", file };
+  const config = parseConfigObject(current);
+  if (config === null) return skipped;
+  const hooks = config.hooks === undefined ? {} : config.hooks;
+  if (!isJsonObject(hooks)) return skipped;
+  const groups = hooks[event] === undefined ? [] : hooks[event];
+  if (!Array.isArray(groups)) return skipped;
+  if (
+    client === "cursor" &&
+    config.version !== undefined &&
+    config.version !== 1
+  )
+    return skipped;
+
+  const nextGroups = [...groups];
+  let index = -1;
+  for (const [i, group] of groups.entries()) {
+    const oldCommand = memoirHookCommand(group, client, command);
+    if (oldCommand === undefined) continue;
+    // A group can contain custom metadata or additional commands. Only replace
+    // or remove a whole group when it matches exactly what setup wrote.
+    if (
+      index !== -1 ||
+      !isDeepStrictEqual(group, hookEntry(client, oldCommand))
+    )
+      return skipped;
+    index = i;
+  }
+  if (change === "refresh" && index === -1)
+    return { outcome: "unchanged", file };
+  if (remove ? index === -1 : isDeepStrictEqual(groups[index], entry))
+    return { outcome: "unchanged", file };
+  if (remove) nextGroups.splice(index, 1);
+  else if (index === -1) nextGroups.push(entry);
+  else nextGroups[index] = entry;
+
+  const next = {
+    ...config,
+    ...(client === "cursor" && !remove && config.version === undefined
+      ? { version: 1 }
+      : {}),
+    hooks: { ...hooks, [event]: nextGroups },
+  };
+  if (!dryRun) {
+    await writeConfigText(
+      file,
+      current,
+      formatConfigObject(current, next),
+      true,
+    );
+  }
+  return { outcome: current === null ? "added" : "updated", file };
+}
+
+export function installNativeHook(
   file: string,
   client: "cursor" | "codex",
   launch: LaunchCommand,
   storePath: string,
   dryRun: boolean,
   change: HookChange = "install",
-): Promise<{ outcome: Outcome; file: string; detail?: string }> {
-  const remove = change === "remove";
-  const command = sessionHookCommand(launch, storePath, client);
-  const current = await readOptional(file);
-  let config: Record<string, unknown>;
-  try {
-    const parsed: unknown = parseJsonSettings(current);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-      throw new Error();
-    config = parsed as Record<string, unknown>;
-  } catch {
-    return {
-      outcome: "skipped",
-      file,
-      detail: "settings are not a JSON object; left untouched",
-    };
-  }
-  const hooks = (config.hooks ?? {}) as Record<string, unknown>;
-  if (typeof hooks !== "object" || Array.isArray(hooks))
-    return {
-      outcome: "skipped",
-      file,
-      detail: "hooks is not an object; left untouched",
-    };
-  const event = client === "cursor" ? "sessionStart" : "SessionStart";
-  const groups = Array.isArray(hooks[event])
-    ? [...(hooks[event] as unknown[])]
-    : [];
-  const kept = groups.filter((group) => !isMemoirHookEntry(group));
-  const entry =
-    client === "cursor"
-      ? { command }
-      : {
-          matcher: "startup|resume",
-          hooks: [{ type: "command", command, additionalContextLimit: 4000 }],
-        };
-  if (change !== "install" && kept.length === groups.length)
-    return { outcome: "unchanged", file };
-  if (
-    !remove &&
-    kept.length !== groups.length &&
-    JSON.stringify(groups.find(isMemoirHookEntry)) === JSON.stringify(entry)
-  )
-    return { outcome: "unchanged", file };
-  const nextGroups = remove ? kept : [...kept, entry];
-  const nextConfig: Record<string, unknown> = {
-    ...config,
-    hooks: { ...hooks, [event]: nextGroups },
-  };
-  if (client === "cursor") nextConfig.version = 1;
-  if (!dryRun) {
-    if (current !== null)
-      await fs.copyFile(file, `${file}.memoir-backup`).catch(() => {});
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await writeFileAtomic(
-      file,
-      `${JSON.stringify(nextConfig, null, 2)}
-`,
-    );
-  }
-  return { outcome: current === null ? "added" : "updated", file };
+): Promise<HookOutcome> {
+  return editSessionHook(file, client, launch, storePath, dryRun, change);
 }
 
-export async function installHook(
+export function installHook(
   homeDir: string,
   launch: LaunchCommand,
   storePath: string,
   dryRun: boolean,
   change: HookChange = "install",
-): Promise<{ outcome: Outcome; file: string; detail?: string }> {
-  const remove = change === "remove";
+): Promise<HookOutcome> {
   const file = path.join(homeDir, ".claude", "settings.json");
-  const command = sessionHookCommand(launch, storePath, "claude-code");
-  const current = await readOptional(file);
-  let settings: Record<string, unknown>;
-  try {
-    const parsed: unknown = parseJsonSettings(current);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-      throw new Error();
-    settings = parsed as Record<string, unknown>;
-  } catch {
-    return {
-      outcome: "skipped",
-      file,
-      detail: "settings are not a JSON object; left untouched",
-    };
-  }
-  const hooks = (settings.hooks ?? {}) as Record<string, unknown>;
-  if (typeof hooks !== "object" || Array.isArray(hooks))
-    return {
-      outcome: "skipped",
-      file,
-      detail: "hooks is not an object; left untouched",
-    };
-  const groups = Array.isArray(hooks.SessionStart)
-    ? [...hooks.SessionStart]
-    : [];
-  // Our entry is the one whose command runs `context --hook`; replace it, keep the rest.
-  const ours = (group: unknown) =>
-    JSON.stringify(group).includes('context\\" \\"--hook');
-  const kept = groups.filter((g) => !ours(g));
-  const entry = { hooks: [{ type: "command", command }] };
-  if (change !== "install" && kept.length === groups.length)
-    return { outcome: "unchanged", file };
-  if (
-    !remove &&
-    kept.length !== groups.length &&
-    JSON.stringify(groups.find(ours)) === JSON.stringify(entry)
-  )
-    return { outcome: "unchanged", file };
-  const nextGroups = remove ? kept : [...kept, entry];
-  const next = JSON.stringify(
-    { ...settings, hooks: { ...hooks, SessionStart: nextGroups } },
-    null,
-    2,
+  return editSessionHook(
+    file,
+    "claude-code",
+    launch,
+    storePath,
+    dryRun,
+    change,
   );
-  if (!dryRun) {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    if (current !== null) await fs.copyFile(file, `${file}.memoir-backup`);
-    await writeFileAtomic(file, `${next}\n`);
-  }
-  return { outcome: current === null ? "added" : "updated", file };
 }
 
 export type VerifyResult =
@@ -876,6 +781,15 @@ export async function runSetup(
   let yes: boolean;
   let refresh: boolean;
   let explicitHooks: boolean | undefined;
+  const rememberHookChoice = async (choice: boolean) => {
+    if (!(await saveSessionStartChoice(choice, env, homeDir, platform))) {
+      stdout.write(
+        "Session start preference was kept untouched. To remember this choice, update sessionStart manually in " +
+          setupChoicePath(env, homeDir, platform) +
+          ".\n",
+      );
+    }
+  };
   try {
     const { values } = parseArgs({
       args: [...args],
@@ -1104,7 +1018,7 @@ export async function runSetup(
   }
 
   if (explicitHooks !== undefined && !dryRun)
-    await saveSessionStartChoice(explicitHooks, env, homeDir, platform);
+    await rememberHookChoice(explicitHooks);
 
   let failed = false;
   const restart: string[] = [];
@@ -1129,8 +1043,17 @@ export async function runSetup(
     stdout.write(
       `${target.name}: ${verb} (${target.configFile})${result.detail ? `: ${result.detail}` : ""}\n`,
     );
-    if (result.outcome === "skipped") failed = true;
-    else configured.push(target);
+    if (result.outcome === "skipped") {
+      failed = true;
+      const snippet =
+        target.format === "toml"
+          ? formatTomlConfig("", launch, storePath)
+          : formatConfigObject(null, {
+              mcpServers: { memoir: serverEntry(target, launch, storePath) },
+            });
+      if (snippet !== null)
+        stdout.write(`Merge this entry into the existing config.\n${snippet}`);
+    } else configured.push(target);
     if (result.outcome === "added" || result.outcome === "updated")
       restart.push(target.name);
   }
@@ -1196,6 +1119,7 @@ export async function runSetup(
           String.fromCharCode(10),
       );
   } else {
+    let skipped = false;
     const supported = found.filter((t) =>
       ["claude-code", "cursor", "codex"].includes(t.id),
     );
@@ -1217,13 +1141,24 @@ export async function runSetup(
               dryRun,
               "remove",
             )
-      ).catch(() => ({ outcome: "skipped" as const, file }));
+      ).catch(() => ({
+        outcome: "skipped" as const,
+        file,
+        detail: "could not edit the settings. Remove the Memoir hook manually.",
+      }));
       if (hook.outcome === "updated" || hook.outcome === "added")
         stdout.write(
-          `Session hook (${target.id}): removed` + String.fromCharCode(10),
+          `Session hook (${target.id}): ${dryRun ? "would remove" : "removed"}\n`,
         );
+      if (hook.outcome === "skipped") {
+        skipped = true;
+        failed = true;
+        stdout.write(
+          `Session hook (${target.id}): skipped (${hook.file}): ${hook.detail}\n`,
+        );
+      }
     }
-    stdout.write("Session hook: off" + String.fromCharCode(10));
+    if (!skipped) stdout.write("Session hook: off\n");
   }
   if (platform === "win32") {
     const lnks = shortcutPaths(homeDir, env);

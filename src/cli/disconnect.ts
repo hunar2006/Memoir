@@ -5,16 +5,23 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { resolveStorePath, writeFileAtomic } from "../store/index.js";
+import { resolveStorePath } from "../store/index.js";
+import {
+  formatConfigObject,
+  hasManagedServerValues,
+  isJsonObject,
+  parseConfigObject,
+  readConfigText,
+  writeConfigText,
+} from "./config-json.js";
+import { readTomlConfig } from "./config-toml.js";
 import { launcherRemovals } from "./shortcut.js";
 import {
   clientTargets,
-  parseJsonSettings,
   installHook,
   installNativeHook,
   readOptional,
   SKILL_SOURCE,
-  stripMemoirToml,
   type SetupOptions,
 } from "./setup.js";
 
@@ -25,27 +32,28 @@ const NO_LAUNCH = { command: "", args: [] };
 
 /** Remove only `mcpServers.memoir` from a JSON config. */
 function stripJson(current: string): string | null | "unchanged" {
-  // Antigravity ships its config file empty: nothing of ours to remove.
-  if (current.replace(/^\uFEFF/u, "").trim() === "") return "unchanged";
-  let config: unknown;
-  try {
-    config = parseJsonSettings(current);
-  } catch {
-    return null;
-  }
-  if (typeof config !== "object" || config === null || Array.isArray(config))
-    return null;
-  const servers = (config as Record<string, unknown>).mcpServers;
+  const config = parseConfigObject(current);
+  if (config === null) return null;
+  const servers = config.mcpServers;
+  if (servers === undefined) return "unchanged";
+  if (!isJsonObject(servers)) return null;
+  if (!Object.hasOwn(servers, "memoir")) return "unchanged";
+  const entry = servers.memoir;
   if (
-    typeof servers !== "object" ||
-    servers === null ||
-    Array.isArray(servers) ||
-    !Object.hasOwn(servers, "memoir")
+    !isJsonObject(entry) ||
+    !hasManagedServerValues(entry) ||
+    Object.keys(entry).some(
+      (key) => !["command", "args", "type", "env"].includes(key),
+    ) ||
+    (isJsonObject(entry.env) &&
+      Object.keys(entry.env).some(
+        (key) => !["MEMOIR_CLIENT", "MEMOIR_HOME"].includes(key),
+      ))
   )
-    return "unchanged";
-  const rest = { ...(servers as Record<string, unknown>) };
+    return null;
+  const rest = { ...servers };
   delete rest.memoir;
-  return `${JSON.stringify({ ...config, mcpServers: rest }, null, 2)}\n`;
+  return formatConfigObject(current, { ...config, mcpServers: rest });
 }
 
 async function disconnectConfig(
@@ -53,27 +61,33 @@ async function disconnectConfig(
   format: "json" | "toml",
   dryRun: boolean,
 ): Promise<Step> {
-  const current = await readOptional(file);
+  const entry =
+    format === "toml" ? "[mcp_servers.memoir]" : "mcpServers.memoir";
+  const skipped: Step = {
+    outcome: "skipped",
+    detail:
+      "could not safely edit the config. It was left untouched. Remove " +
+      entry +
+      " manually.",
+  };
+  let current: string | null;
+  try {
+    current = await readConfigText(file);
+  } catch {
+    return skipped;
+  }
   if (current === null) return { outcome: "unchanged" };
   let next: string | null | "unchanged";
   if (format === "toml") {
-    const kept = stripMemoirToml(current);
-    next =
-      kept.length === current.split(/\r?\n/u).length
-        ? "unchanged"
-        : `${kept.join("\n").trimEnd()}\n`;
+    const config = readTomlConfig(current);
+    next = config === null ? null : config.hasEntry ? config.kept : "unchanged";
   } else {
     next = stripJson(current);
   }
-  if (next === null)
-    return {
-      outcome: "skipped",
-      detail: "config is not a JSON object; left untouched",
-    };
+  if (next === null) return skipped;
   if (next === "unchanged") return { outcome: "unchanged" };
   if (!dryRun) {
-    await fs.copyFile(file, `${file}.memoir-backup`);
-    await writeFileAtomic(file, next);
+    await writeConfigText(file, current, next, true);
   }
   return { outcome: "removed" };
 }
@@ -189,18 +203,6 @@ export async function runDisconnect(
                 "hooks.json",
               )
             : path.join(homeDir, `.${client}`, "hooks.json");
-      // A missing settings file has no Memoir hook to remove; an unreadable one is skipped.
-      let hookRaw: string | null;
-      try {
-        hookRaw = await readOptional(file);
-      } catch {
-        report(`Session hook (${client})`, file, {
-          outcome: "skipped",
-          detail: "could not read or write the settings",
-        });
-        continue;
-      }
-      if (hookRaw === null) continue;
       const hook = await (
         client === "claude-code"
           ? installHook(homeDir, NO_LAUNCH, storePath, dryRun, "remove")
