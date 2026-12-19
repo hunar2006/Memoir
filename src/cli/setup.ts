@@ -5,7 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultAskConfigPath } from "../ui/ask/settings.js";
-import { firstHandoffLines } from "../ui/first-handoff.js";
+import {
+  firstHandoffLines,
+  permissionScopes,
+  planFirstHandoff,
+} from "../ui/first-handoff.js";
 import { claudePluginBytes, claudePluginPath } from "./claude-plugin.js";
 import readline from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
@@ -963,15 +967,8 @@ export async function runSetup(
 
   let failed = false;
   const restart: string[] = [];
-  // Apps that can both save and read a project note, for the first handoff prompts.
-  const handoffApps: string[] = [];
-  const canHandoff = (id: string): boolean => {
-    if (permText === null)
-      return access.fullAccess !== false || access.project !== undefined;
-    if (!existingPolicy?.clients.has(id)) return false;
-    const permission = resolveClientPermission(existingPolicy, id);
-    return permission.read && permission.write;
-  };
+  // Apps set up here, for the first handoff prompts.
+  const configured: ClientTarget[] = [];
   for (const target of found) {
     let result: { outcome: Outcome; detail?: string };
     try {
@@ -992,7 +989,7 @@ export async function runSetup(
       `${target.name}: ${verb} (${target.configFile})${result.detail ? `: ${result.detail}` : ""}\n`,
     );
     if (result.outcome === "skipped") failed = true;
-    else if (canHandoff(target.id)) handoffApps.push(target.name);
+    else configured.push(target);
     if (result.outcome === "added" || result.outcome === "updated")
       restart.push(target.name);
   }
@@ -1141,8 +1138,26 @@ export async function runSetup(
       failed = true;
     }
   }
-  const lines = firstHandoffLines(handoffApps);
-  if (!dryRun && lines.length > 0)
+  // Read permissions.yaml again: init may have just written it. Contact times (D-125)
+  // are unknown here, so Claude Desktop, which needs its plugin, is never suggested.
+  const policyText = dryRun
+    ? null
+    : await readOptional(permPath).catch(() => null);
+  const parsedPolicy =
+    policyText === null ? null : parsePermissions(policyText);
+  const policy = parsedPolicy?.ok ? parsedPolicy.policy : null;
+  const lines = firstHandoffLines(
+    planFirstHandoff(
+      configured
+        .filter((t) => policy?.clients.has(t.id))
+        .map((t) => ({
+          id: t.id,
+          name: t.name,
+          ...permissionScopes(resolveClientPermission(policy!, t.id)),
+        })),
+    ),
+  );
+  if (lines.length > 0)
     stdout.write(`\nTry your first handoff:\n${lines.join("\n")}\n`);
   return failed ? 1 : 0;
 }
