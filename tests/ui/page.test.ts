@@ -49,6 +49,7 @@ interface Page {
   readonly storage: Map<string, string>;
   /** Waits for every request the page started, and each one those start, then disarms its timers. */
   settle(): Promise<void>;
+  failures: string[];
 }
 
 type Request = typeof forward;
@@ -100,6 +101,7 @@ function openPage(
   const location = { hash: new URL(url).hash, pathname: "/" };
   const storage = new Map<string, string>();
   const requests = new Set<Promise<unknown>>();
+  const failures: string[] = [];
   const timers = new Set<NodeJS.Timeout>();
   const context: Record<string, unknown> = {
     document: doc,
@@ -139,7 +141,16 @@ function openPage(
     const pending = fetchPage(...args);
     const done = () => requests.delete(pending);
     requests.add(pending);
-    pending.then(done, done);
+    pending.then(
+      (response) => {
+        if (!response.ok) failures.push(`${args[0]} ${response.status}`);
+        done();
+      },
+      () => {
+        failures.push(`${args[0]} offline`);
+        done();
+      },
+    );
     return pending;
   };
   vm.runInNewContext(APP, context, { filename: "app.js" });
@@ -148,13 +159,13 @@ function openPage(
       // A timer that has not fired is work the test no longer wants (a search, an announcement).
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
-      if (requests.size === 0) return;
       await Promise.allSettled(requests);
       // Microtasks run before setImmediate, so any follow-on request has started by now.
       await new Promise((resolve) => setImmediate(resolve));
+      if (!requests.size && !timers.size) return;
     }
   }
-  const page = { doc, location, storage, settle };
+  const page = { doc, location, storage, settle, failures };
   pages.push(page);
   return page;
 }
@@ -233,7 +244,10 @@ afterEach(async () => {
     retryDelay: 100,
   });
   // A stub DOM gap or a page bug shows only as this notice, so fail on it here.
-  for (const page of open) expect(pageText(page)).not.toContain("(INTERNAL)");
+  for (const page of open) {
+    expect(page.failures).toEqual([]);
+    expect(pageText(page)).not.toContain("(INTERNAL)");
+  }
 });
 
 describe("Memoir updates in Settings", () => {
@@ -251,16 +265,23 @@ describe("Memoir updates in Settings", () => {
   it("shows the version, checks on request, and keeps the installation receipt across views", async () => {
     const updateRequests: unknown[] = [];
     const page = openPage(server.url, forward, (context) => {
-      context.fetch = async (url: string, init: Parameters<typeof forward>[1]) => {
+      context.fetch = async (
+        url: string,
+        init: Parameters<typeof forward>[1],
+      ) => {
         if (url === "/api/update") {
           const body: unknown = JSON.parse(init.body);
           updateRequests.push(body);
-          return Response.json(updateRequests.length === 1 ? status : {
-            ...status,
-            latest: "0.4.5",
-            available: true,
-            checkedAt: "2026-12-18T00:00:00.000Z",
-          });
+          return Response.json(
+            updateRequests.length === 1
+              ? status
+              : {
+                  ...status,
+                  latest: "0.4.5",
+                  available: true,
+                  checkedAt: "2026-12-18T00:00:00.000Z",
+                },
+          );
         }
         if (url === "/api/update/install")
           return Response.json({
@@ -281,7 +302,9 @@ describe("Memoir updates in Settings", () => {
     expect(pageText(page)).toContain("Last checked ");
     button(page, "Update now")!.click();
     await until(() => pageText(page).includes(reopen));
-    expect(pageText(page)).toContain("Upload the Memoir plugin in Claude again.");
+    expect(pageText(page)).toContain(
+      "Upload the Memoir plugin in Claude again.",
+    );
     expect(button(page, "Update now")).toBeUndefined();
     button(page, "Notes")!.click();
     await until(() => byClass(page, "pane-title")?.textContent === "Notes");
@@ -297,7 +320,8 @@ describe("Memoir updates in Settings", () => {
     let diskVersion: string | null = null;
     const page = openPage(server.url, forward, (context, doc) => {
       Object.assign(doc, { visibilityState: "visible" });
-      context.addEventListener = (name: string, fn: () => void) => listeners.set(name, fn);
+      context.addEventListener = (name: string, fn: () => void) =>
+        listeners.set(name, fn);
       const schedule = context.setTimeout as typeof setTimeout;
       const cancel = context.clearTimeout as typeof clearTimeout;
       context.setTimeout = (fn: () => Promise<void>, ms: number) => {
@@ -305,14 +329,19 @@ describe("Memoir updates in Settings", () => {
         check = fn;
         return "version";
       };
-      context.clearTimeout = (timer: NodeJS.Timeout | "version" | undefined) => {
+      context.clearTimeout = (
+        timer: NodeJS.Timeout | "version" | undefined,
+      ) => {
         if (timer === "version") check = undefined;
         else cancel(timer);
       };
       context.fetch = (url: string, init: Parameters<typeof forward>[1]) => {
-        if (url === "/api/update") return Promise.resolve(Response.json(status));
+        if (url === "/api/update")
+          return Promise.resolve(Response.json(status));
         if (url === "/api/update/version")
-          return Promise.resolve(Response.json({ installedVersion: diskVersion }));
+          return Promise.resolve(
+            Response.json({ installedVersion: diskVersion }),
+          );
         return forward(url, init);
       };
     });
@@ -457,6 +486,7 @@ describe("memoir ui page: decisions", () => {
     const again = openPage();
     await until(() => pageText(again).includes("This page is closed"));
     expect(pageText(again)).toContain("This link was already used.");
+    expect(again.failures.splice(0)).toEqual(["/api/session 403"]);
   });
 
   it("opens a dialog on a key, starts on Cancel, and approves only on the dialog's button", async () => {
@@ -570,6 +600,10 @@ describe("memoir ui page: Memories and Tools", () => {
       return { ok: false, status: 500, json: async () => ({}) };
     });
     await until(() => checked);
+    await page.settle();
+    expect(new Set(page.failures.splice(0))).toEqual(
+      new Set(["/api/waiting 500"]),
+    );
     expect(byClass(page, "badge")?.textContent).not.toBe("1");
   });
 
@@ -649,6 +683,7 @@ describe("memoir ui page: Memories and Tools", () => {
         .click();
       if (retry) {
         const more = await until(() => button(page, "Load more flagged notes"));
+        expect(page.failures.splice(0)).toEqual(["/api/memories 500"]);
         expect(pageText(page)).toContain("First flag");
         more.click();
       }
@@ -814,30 +849,29 @@ describe("memoir ui page: Memories and Tools", () => {
     expect(pageText(page)).not.toContain(`save(cursor): ${id}`);
   });
 
-  it("waits at teardown for the update check and follow-on Review requests", async () => {
+  it("waits at teardown for requests started after session creation", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const asked: string[] = [];
+    let completed = 0;
     const page = openPage(server.url, async (url, init) => {
       asked.push(url);
-      if (url === "/api/update" || url === "/api/held") await gate;
-      return forward(url, init);
+      if (url === "/api/session") await gate;
+      const response = await forward(url, init);
+      completed++;
+      return response;
     });
-    await until(() => byClass(page, "facts")?.textContent);
-    all(page)
-      .find((e) => hasClass(e, "tab") && e.textContent === "Settings")!
-      .click();
-    await until(() => pageText(page).includes("Updates"));
-    expect(asked.filter((url) => url === "/api/activity")).toHaveLength(1);
-    all(page).find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!.click();
-    await until(() => asked.includes("/api/held"));
-    expect(asked).not.toContain("/api/quality");
-    const settled = page.settle();
-    release();
+    let settled;
+    try {
+      await until(() => asked.includes("/api/session"));
+      settled = page.settle();
+    } finally {
+      release();
+    }
     await settled;
-    expect(asked.filter((url) => url === "/api/activity")).toHaveLength(1);
-    expect(asked).toContain("/api/quality");
-    expect(pageText(page)).toContain("All quality suggestions");
+    expect(asked).toContain("/api/overview");
+    expect(asked).toContain("/api/update");
+    expect(completed).toBe(asked.length);
   });
 
   it("lists, searches and deletes a memory through the dialog", async () => {
@@ -902,7 +936,9 @@ describe("memoir ui page: Memories and Tools", () => {
     button(page, "Apps")!.click();
     await until(() => pageText(page).includes("does not parse"));
     expect(pageText(page)).toMatch(/line \d+/u);
-    expect(pageText(page)).toContain("Until it is fixed, every app is refused.");
+    expect(pageText(page)).toContain(
+      "Until it is fixed, every app is refused.",
+    );
     expect(pageText(page)).not.toContain("Connected");
     const box = all(page).find((e) => hasClass(e, "path-box"))!;
     expect(box.hidden).toBe(true);
