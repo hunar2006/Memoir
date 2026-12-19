@@ -637,8 +637,12 @@ describe("memoir ui page: Memories and Tools", () => {
           return reply({ outcome: "fine" });
         }
         if (url !== "/api/memories") return forward(url, init);
-        const more =
-          (JSON.parse(init.body) as { cursor?: string }).cursor === "second";
+        const query = JSON.parse(init.body) as {
+          status?: string;
+          cursor?: string;
+        };
+        if (query.status !== "flagged") return forward(url, init);
+        const more = query.cursor === "second";
         if (retry && more && reviewed && !failed) {
           failed = true;
           return { ...reply({}), ok: false, status: 500 };
@@ -665,7 +669,8 @@ describe("memoir ui page: Memories and Tools", () => {
           }),
         };
       });
-      await until(() => byClass(page, "facts")?.textContent);
+      await page.settle();
+      expect(pageText(page)).not.toContain("(INTERNAL)");
       all(page)
         .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
         .click();
