@@ -472,74 +472,89 @@ describe("memoir ui page: Memories and Tools", () => {
     expect(byClass(page, "badge")?.textContent).not.toBe("1");
   });
 
-  it("makes flagged notes beyond the first page reachable in Review", async () => {
-    let reviewed = false;
-    const reply = (data: unknown) => ({
-      ok: true,
-      status: 200,
-      json: async () => data,
-    });
-    const page = openPage(server.url, async (url, init) => {
-      if (url === "/api/memories/get")
-        return reply({
-          id: "later",
-          writer: "cursor",
-          project: "garden",
-          reviewHash: "stub",
-          body: [{ text: "Later flag" }],
-        });
-      if (url === "/api/fine") {
-        reviewed = true;
-        return reply({ outcome: "fine" });
-      }
-      if (url !== "/api/memories") return forward(url, init);
-      const more =
-        (JSON.parse(init.body) as { cursor?: string }).cursor === "second";
-      const text = more
-        ? reviewed
-          ? "Remaining flag"
-          : "Later flag"
-        : "First flag";
-      return {
+  it.each([false, true])(
+    "keeps later flagged notes reachable (retry: %s)",
+    async (retry) => {
+      let reviewed = false;
+      let failed = false;
+      const reply = (data: unknown) => ({
         ok: true,
         status: 200,
-        json: async () => ({
-          items: [
-            {
-              id: generateId(),
-              project: "garden",
-              writer: "cursor",
-              created: "2026-12-03T10:00:00Z",
-              firstLine: [{ text }],
-            },
-          ],
-          nextCursor: more ? null : "second",
-        }),
-      };
-    });
-    await until(() => byClass(page, "facts")?.textContent);
-    all(page)
-      .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
-      .click();
-    await until(() => pageText(page).includes("First flag"));
-    button(page, "Load more flagged notes")!.click();
-    await until(() => pageText(page).includes("Later flag"));
-    expect(pageText(page)).toContain("First flag");
-    expect(button(page, "Load more flagged notes")).toBeUndefined();
-    all(page)
-      .filter(
-        (e) => e.tagName === "BUTTON" && e.textContent === "Mark as fine",
-      )[1]!
-      .click();
-    const dialog = await until(() =>
-      all(page).find((e) => e.tagName === "DIALOG" && e.open),
-    );
-    elements(dialog)
-      .find((e) => e.tagName === "BUTTON" && e.textContent === "Mark as fine")!
-      .click();
-    await until(() => pageText(page).includes("Remaining flag"));
-    expect(pageText(page)).toContain("First flag");
-  });
+        json: async () => data,
+      });
+      const page = openPage(server.url, async (url, init) => {
+        if (url === "/api/memories/get")
+          return reply({
+            id: "later",
+            writer: "cursor",
+            project: "garden",
+            reviewHash: "stub",
+            body: [{ text: "Later flag" }],
+          });
+        if (url === "/api/fine") {
+          reviewed = true;
+          return reply({ outcome: "fine" });
+        }
+        if (url !== "/api/memories") return forward(url, init);
+        const more =
+          (JSON.parse(init.body) as { cursor?: string }).cursor === "second";
+        if (retry && more && reviewed && !failed) {
+          failed = true;
+          return { ...reply({}), ok: false, status: 500 };
+        }
+        const text = more
+          ? reviewed
+            ? "Remaining flag"
+            : "Later flag"
+          : "First flag";
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [
+              {
+                id: generateId(),
+                project: "garden",
+                writer: "cursor",
+                created: "2026-12-03T10:00:00Z",
+                firstLine: [{ text }],
+              },
+            ],
+            nextCursor: more ? null : "second",
+          }),
+        };
+      });
+      await until(() => byClass(page, "facts")?.textContent);
+      all(page)
+        .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
+        .click();
+      await until(() => pageText(page).includes("First flag"));
+      button(page, "Load more flagged notes")!.click();
+      await until(() => pageText(page).includes("Later flag"));
+      expect(pageText(page)).toContain("First flag");
+      expect(button(page, "Load more flagged notes")).toBeUndefined();
+      all(page)
+        .filter(
+          (e) => e.tagName === "BUTTON" && e.textContent === "Mark as fine",
+        )[1]!
+        .click();
+      const dialog = await until(() =>
+        all(page).find((e) => e.tagName === "DIALOG" && e.open),
+      );
+      elements(dialog)
+        .find(
+          (e) => e.tagName === "BUTTON" && e.textContent === "Mark as fine",
+        )!
+        .click();
+      if (retry) {
+        const more = await until(() => button(page, "Load more flagged notes"));
+        expect(pageText(page)).toContain("First flag");
+        more.click();
+      }
+      await until(() => pageText(page).includes("Remaining flag"));
+      expect(pageText(page)).toContain("First flag");
+    },
+  );
 
   it("keeps hostile text inert in Review's flagged, rule and Housekeeping items", async () => {
     const hostile =
