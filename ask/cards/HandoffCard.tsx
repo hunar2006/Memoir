@@ -14,7 +14,7 @@ import {
   WriterBadge,
   When,
 } from "./shared";
-import type { HandoffCardProps, IndexState } from "./types";
+import type { HandoffCardProps, HandoffResponse, IndexState } from "./types";
 
 interface SelectedHandoff {
   readonly id: string;
@@ -28,27 +28,7 @@ interface SelectedHandoff {
   readonly otherBranch: boolean;
 }
 
-interface HandoffResponse {
-  readonly index?: IndexState;
-  readonly handoff: {
-    readonly id: string;
-    readonly project: string;
-    readonly writer: string;
-    readonly created: string;
-    readonly status: string;
-    readonly content: string;
-    readonly git_branch?: string;
-    readonly git_commit?: string;
-    readonly otherBranch: boolean;
-  } | null;
-}
-
-export function HandoffCard({
-  project,
-  branch,
-  hideWhenEmpty = false,
-  copyOnly = false,
-}: HandoffCardProps & { copyOnly?: boolean }) {
+export function HandoffCard({ project, branch }: HandoffCardProps) {
   const { api, open, version } = useAsk();
   const [handoff, setHandoff] = useState<SelectedHandoff | null | undefined>(
     undefined,
@@ -154,9 +134,6 @@ export function HandoffCard({
       </section>
     );
   }
-
-  if (hideWhenEmpty && !loading && indexState === "ready" && handoff === null)
-    return null;
 
   return (
     <article
@@ -363,23 +340,6 @@ export function HandoffCard({
               <PlainTextWithHidden text={handoff.content} />
             </pre>
           )}
-          {copyOnly ? (
-            <div className="ask-actions ask-copy-only">
-              <button
-                type="button"
-                className="ask-btn ask-btn-sm"
-                onClick={() => void copy("handoff", handoff.content)}
-              >
-                <Icon
-                  name={copiedKey === "handoff" ? "check" : "copy"}
-                  size="sm"
-                />
-                <span>
-                  {copiedKey === "handoff" ? "Copied" : "Copy for another app"}
-                </span>
-              </button>
-            </div>
-          ) : null}
         </>
       )}
     </article>

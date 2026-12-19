@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { IndexedMemory, MemoryIndex } from "../../src/index/index.js";
-import { previousHandoff, selectHandoff } from "../../src/tools/handoffs.js";
+import {
+  previousHandoff,
+  selectHandoff,
+  selectLatestHandoff,
+} from "../../src/tools/handoffs.js";
 
 // Newest first in pages of `limit`, with a numeric cursor, like the real index.
 function fakeIndex(notes: Partial<IndexedMemory>[]): MemoryIndex {
@@ -24,6 +28,16 @@ it("finds the current branch's handoff past the first page", () => {
     handoff: expect.objectContaining({ id: "mine" }),
     otherBranch: false,
   });
+});
+
+it("finds the latest eligible handoff even when newer outside edits fill a page", () => {
+  const outside = Array.from({ length: 51 }, () => ({ writer: "external" }));
+  const latest = { id: "latest", project: "orchard", status: "flagged" } as const;
+  const older = { id: "older", project: "garden", status: "active" } as const;
+  expect(selectLatestHandoff(fakeIndex([...outside, latest, older]))).toEqual(
+    latest,
+  );
+  expect(selectLatestHandoff(fakeIndex(outside))).toBeUndefined();
 });
 
 describe("one handoff lookup for every surface", () => {
