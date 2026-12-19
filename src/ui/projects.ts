@@ -80,13 +80,12 @@ export async function listProjectPage(
       const all = withGlobal(listed);
       const items = all.slice(offset, end).map((project): ProjectRow => {
         if (!listed.includes(project)) return emptyRow(project);
-        const summary = index.getProjectSummary(project, [project]);
         const newest = index.list({ project, limit: 1 }).items[0];
         const brief = trustedBrief(index, project);
         return {
           project,
           ...index.uiCounts(project),
-          writers: summary?.writers ?? [],
+          writers: index.listWriters(project),
           lastWrite: newest?.created ?? null,
           brief: brief?.content ?? null,
           briefFlagged:
