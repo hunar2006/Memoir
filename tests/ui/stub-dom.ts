@@ -32,6 +32,13 @@ export class StubElement {
   parentNode: StubElement | null = null;
   childNodes: StubNode[] = [];
   className = "";
+  // Only add: app.js marks the first view "arrived" for its one fade in.
+  readonly classList = {
+    add: (...names: string[]): void => {
+      const now = this.className.split(/\s+/u).filter(Boolean);
+      this.className = [...new Set([...now, ...names])].join(" ");
+    },
+  };
   value = "";
   open = false;
   private readonly attributes = new Map<string, string>();

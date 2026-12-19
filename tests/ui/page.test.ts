@@ -41,12 +41,17 @@ const HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-�
 
 let store: string;
 let server: UiServer;
+let pages: Page[] = [];
 
 interface Page {
   readonly doc: StubDocument;
   readonly location: { hash: string; pathname: string };
   readonly storage: Map<string, string>;
+  /** Waits for every request the page started, and each one those start, then disarms its timers. */
+  settle(): Promise<void>;
 }
+
+type Request = typeof forward;
 
 /** Forwards the page's fetch to the server the way a browser at this origin would. */
 function forward(
@@ -86,10 +91,12 @@ function forward(
   });
 }
 
-function openPage(url = server.url, request = forward): Page {
+function openPage(url = server.url, request: Request = forward): Page {
   const doc = new StubDocument();
   const location = { hash: new URL(url).hash, pathname: "/" };
   const storage = new Map<string, string>();
+  const requests = new Set<Promise<unknown>>();
+  const timers = new Set<NodeJS.Timeout>();
   const context: Record<string, unknown> = {
     document: doc,
     location,
@@ -106,14 +113,43 @@ function openPage(url = server.url, request = forward): Page {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
     },
-    fetch: request,
-    setTimeout,
-    clearTimeout,
+    fetch: (...args: Parameters<Request>) => {
+      const pending = request(...args);
+      const done = () => requests.delete(pending);
+      requests.add(pending);
+      pending.then(done, done);
+      return pending;
+    },
+    setTimeout: (run: () => void, ms?: number) => {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        run();
+      }, ms);
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout: (timer: NodeJS.Timeout) => {
+      timers.delete(timer);
+      clearTimeout(timer);
+    },
     console,
   };
   context.window = context;
   vm.runInNewContext(APP, context, { filename: "app.js" });
-  return { doc, location, storage };
+  async function settle(): Promise<void> {
+    for (;;) {
+      // A timer that has not fired is work the test no longer wants (a search, an announcement).
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      if (requests.size === 0) return;
+      await Promise.allSettled(requests);
+      // Microtasks run before setImmediate, so any follow-on request has started by now.
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+  const page = { doc, location, storage, settle };
+  pages.push(page);
+  return page;
 }
 
 async function until<T>(read: () => T | null | undefined | false): Promise<T> {
@@ -176,15 +212,21 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  const open = pages;
+  pages = [];
+  // Review, the badge, the update check and history load in the background; let them answer
+  // before the server closes, so none fails as OFFLINE or writes into a deleted store.
+  for (const page of open) await page.settle();
   server.close();
   await server.closed;
-  // A request the page started may still be finishing (Review and the badge load in the background).
   await fs.rm(store, {
     recursive: true,
     force: true,
     maxRetries: 10,
     retryDelay: 100,
   });
+  // A stub DOM gap or a page bug shows only as this notice, so fail on it here.
+  for (const page of open) expect(pageText(page)).not.toContain("(INTERNAL)");
 });
 
 describe("memoir ui page: hostile note", () => {
@@ -619,6 +661,28 @@ describe("memoir ui page: Memories and Tools", () => {
       pageText(page).includes("Grok Build saved a note in garden"),
     );
     expect(pageText(page)).not.toContain(`save(cursor): ${id}`);
+  });
+
+  it("waits at teardown for the update check and the history it reloads", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const asked: string[] = [];
+    const page = openPage(server.url, async (url, init) => {
+      asked.push(url);
+      if (url === "/api/update") await gate;
+      return forward(url, init);
+    });
+    await until(() => byClass(page, "facts")?.textContent);
+    all(page)
+      .find((e) => hasClass(e, "tab") && e.textContent === "Settings")!
+      .click();
+    await until(() => pageText(page).includes("Updates"));
+    expect(asked.filter((url) => url === "/api/activity")).toHaveLength(1);
+    // The update check answers only now, on Settings, so it reloads history: a second request.
+    const settled = page.settle();
+    release();
+    await settled;
+    expect(asked.filter((url) => url === "/api/activity")).toHaveLength(2);
   });
 
   it("lists, searches and deletes a memory through the dialog", async () => {
