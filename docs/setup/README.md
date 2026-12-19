@@ -11,6 +11,8 @@ Memoir stores your notes on this computer. When a connected app reads a note, th
 
 ## 2. Install
 
+For a checksum-verified upgrade from v0.4.4, use the v0.4.5 installer below once the release assets are available. The v0.4.4 updater and Update now do not verify this first upgrade.
+
 ```powershell
 irm https://github.com/hunar2006/Memoir/releases/download/v0.4.5/install.ps1 | iex
 ```

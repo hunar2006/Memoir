@@ -6,6 +6,8 @@ Stop in one AI tool and keep going in another. Memoir is one memory, kept as pla
 
 You need Node 22.13 or newer. Git is optional; with it, every save becomes a commit you can see and undo.
 
+Upgrading from v0.4.4? Once the v0.4.5 release assets are available, use the versioned installer below instead of Update now or `memoir update`. The old updater does not verify the package checksum.
+
 One line installs Memoir and asks which apps to connect:
 
 ```powershell

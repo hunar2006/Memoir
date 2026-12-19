@@ -60,8 +60,8 @@ jobs:
         run: |
           version="$(node -p "require('./package.json').version")"
           for f in install.ps1 install.sh; do
-            sed "s/__MEMOIR_VERSION__/${version}/" "scripts/$f" > "$f"
-            grep -q "\"${version}\"" "$f" || { echo "$f is not pinned to ${version}"; exit 1; }
+            sed "/# filled in by the release workflow/s/__MEMOIR_VERSION__/${version}/" "scripts/$f" > "$f"
+            grep -Fq "\"${version}\"" "$f" || { echo "$f is not pinned to ${version}"; exit 1; }
           done
           (sha256sum memoir.tgz install.ps1 install.sh && cd out && sha256sum *.tgz) > SHA256SUMS
           cat SHA256SUMS

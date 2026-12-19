@@ -6,8 +6,8 @@
 set -eu
 MEMOIR_VERSION="__MEMOIR_VERSION__" # filled in by the release workflow
 case "$MEMOIR_VERSION" in
-  [0-9]*.[0-9]*.[0-9]*) base="https://github.com/hunar2006/Memoir/releases/download/v$MEMOIR_VERSION" ;;
-  *) base="https://github.com/hunar2006/Memoir/releases/latest/download" ;;
+  __MEMOIR_VERSION__) base="https://github.com/hunar2006/Memoir/releases/latest/download" ;;
+  *) base="https://github.com/hunar2006/Memoir/releases/download/v$MEMOIR_VERSION" ;;
 esac
 
 case "$#:${1-}" in

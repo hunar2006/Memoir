@@ -672,7 +672,7 @@ const GIT_COMMIT_PATTERN = /^[0-9a-f]{7,64}$/u;
 // Branch names: printable, no spaces or control characters, as git allows in practice.
 // Printable ASCII only: a branch name is printed in Memoir's own voice, and others
 // can choose it (gh pr checkout), so no look alike spaces, bidi or hidden characters.
-const GIT_BRANCH_PATTERN = /^[\x21-\x7e]{1,200}$/u;
+export const GIT_BRANCH_PATTERN = /^[\x21-\x7e]{1,200}$/u;
 
 /** D-78, D-79: optional fields; an invalid value is dropped, never trusted. */
 function optionalFields(
