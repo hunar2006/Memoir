@@ -45,7 +45,7 @@ Setup also copies the Memoir skill, which explains to an agent how to use Memoir
 
 ## update
 
-`memoir update` checks GitHub for the latest release, installs it the same way the installer does, then runs `memoir setup` again so every app keeps working. `memoir update --check` only says whether a newer release exists. `memoir ui` also checks at most once a day and shows "Memoir x.y.z is available" in the sidebar and in Settings, where Update now does the same as `memoir update`. The check asks GitHub for the latest release number and sends nothing else; turn it off in Settings or set `MEMOIR_NO_UPDATE_CHECK=1`.
+`memoir update` checks GitHub for the latest release, downloads its `memoir.tgz`, installs it only if it matches the release's `SHA256SUMS`, then runs `memoir setup` again so every app keeps working. `memoir update --check` only says whether a newer release exists. `memoir ui` also checks at most once a day and shows "Memoir x.y.z is available" in the sidebar and in Settings, where Update now does the same as `memoir update`. The check asks GitHub for the latest release number and sends nothing else; turn it off in Settings or set `MEMOIR_NO_UPDATE_CHECK=1`.
 
 ## disconnect
 

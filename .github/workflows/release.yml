@@ -1,8 +1,9 @@
 name: Release
 
 # When a GitHub release is published, run every check, build the package and
-# attach it to the release as memoir.tgz. Users install from
-# releases/latest/download/memoir.tgz (D-67). Nothing is published to npm.
+# attach it to the release as memoir.tgz, with install.ps1 and install.sh pinned to
+# this version and SHA256SUMS. The installers and `memoir update` refuse a memoir.tgz
+# that does not match SHA256SUMS (D-67). Nothing is published to npm.
 on:
   release:
     types: [published]
@@ -55,8 +56,18 @@ jobs:
           dir="$(mktemp -d)"
           npm install -g --prefix "$dir" ./memoir.tgz --no-audit --no-fund
           HOME="$dir/home" MEMOIR_HOME="$dir/home/store" "$dir/bin/memoir" --version
+      - name: Versioned installers and checksums
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          for f in install.ps1 install.sh; do
+            sed "/# filled in by the release workflow/s/__MEMOIR_VERSION__/${version}/" "scripts/$f" > "$f"
+            grep -Fq "\"${version}\"" "$f" || { echo "$f is not pinned to ${version}"; exit 1; }
+          done
+          (sha256sum memoir.tgz install.ps1 install.sh && cd out && sha256sum *.tgz) > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" memoir.tgz out/*.tgz --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" memoir.tgz out/*.tgz install.ps1 install.sh SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
