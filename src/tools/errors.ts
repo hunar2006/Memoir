@@ -19,6 +19,21 @@ const messages = {
 
 type ToolErrorCode = keyof typeof messages;
 
+// D-128: the first line of a failed save_memory reply. Never quotes the refused content.
+export const saveFailureReceipts: Record<ToolErrorCode, string> = {
+  INVALID_INPUT: "Not saved: the arguments were not valid",
+  CLIENT_UNIDENTIFIED: "Not saved: this app is not identified",
+  PERMISSION_DENIED: "Not saved: this app may not write there",
+  NOT_FOUND: "Not saved: project not found",
+  CONTENT_TOO_LARGE: "Not saved: the note is too long",
+  SECRET_DETECTED: "Not saved: this looks like a secret",
+  STORE_UNAVAILABLE: "Not saved: the memory store is unavailable",
+  LOCK_TIMEOUT: "Not saved: the store was busy, try again",
+  GIT_FAILED: "Not saved: the git commit failed",
+  INDEX_FAILED: "Not saved: the index is unavailable",
+  INTERNAL: "Save may not have completed: an internal error occurred",
+};
+
 export class ToolError extends Error {
   readonly code: ToolErrorCode;
   readonly secretLabels?: readonly string[];
@@ -38,6 +53,12 @@ export class ToolError extends Error {
   }
 }
 
+export class UnknownCommitOutcome extends ToolError {
+  constructor() {
+    super("GIT_FAILED");
+  }
+}
+
 function failureMessage(code: ToolErrorCode, secretLabels?: readonly string[]) {
   return code === "SECRET_DETECTED" && secretLabels?.length
     ? `${messages[code]} ${secretLabels.join(", ")}`
@@ -48,12 +69,18 @@ export function toolFailure(
   code: ToolErrorCode,
   secretLabels?: readonly string[],
   detail?: string,
+  receipt?: string,
 ) {
   const message = detail ?? failureMessage(code, secretLabels);
   if (code !== "SECRET_DETECTED") process.stderr.write(`[memoir] ${code}\n`);
   return {
     isError: true,
-    content: [{ type: "text" as const, text: message }],
+    content: [
+      {
+        type: "text" as const,
+        text: receipt ? `${receipt}\n${message}` : message,
+      },
+    ],
     structuredContent: { error: { code, message } },
   };
 }

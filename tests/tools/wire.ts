@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { expect } from "vitest";
 import type { IndexedMemory } from "../../src/index/index.js";
+import { saveFailureReceipts } from "../../src/tools/errors.js";
 
 const sourceProgram = new URL("../../src/cli/main.ts", import.meta.url);
 const program = fileURLToPath(sourceProgram);
@@ -228,7 +229,14 @@ export class Rpc extends Child {
       "tools/call",
       { name, arguments: args },
     );
-    if (!result.isError) {
+    if (result.isError) {
+      const { error } = result.structuredContent as unknown as {
+        error: { code: keyof typeof saveFailureReceipts; message: string };
+      };
+      const prefix =
+        name === "save_memory" ? `${saveFailureReceipts[error.code]}\n` : "";
+      expect(result.content[0].text).toBe(prefix + error.message);
+    } else {
       const validate = this.validators.get(name)!;
       expect(
         validate(result.structuredContent),
@@ -261,7 +269,9 @@ export function expectError(
   response: CallResult<unknown>,
   code: string,
 ): string {
-  const message = response.content[0].text;
+  const { message } = (
+    response.structuredContent as { error: { message: string } }
+  ).error;
   expect(response).toEqual({
     isError: true,
     content: [{ type: "text", text: expect.any(String) }],

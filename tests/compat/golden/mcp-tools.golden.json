@@ -2028,7 +2028,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Saved memory <ULID_1> in alpha."
+        "text": "Saved to alpha\nMemory <ULID_1> in alpha."
       }
     ],
     "structuredContent": {
@@ -2044,7 +2044,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Already saved memory <ULID_1> in alpha. DUPLICATE."
+        "text": "Already saved, no duplicate created\nMemory <ULID_1> in alpha. DUPLICATE."
       }
     ],
     "structuredContent": {
@@ -2062,7 +2062,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Saved memory <ULID_1> in alpha."
+        "text": "Saved to alpha with a warning, visible to your apps\nMemory <ULID_1> in alpha."
       }
     ],
     "structuredContent": {
@@ -2082,7 +2082,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Memory contains a potential secret. secret:github"
+        "text": "Not saved: this looks like a secret\nMemory contains a potential secret. secret:github"
       }
     ],
     "structuredContent": {
@@ -2097,7 +2097,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Permission denied. Check permissions.yaml or run memoir init."
+        "text": "Not saved: this app may not write there\nPermission denied. Check permissions.yaml or run memoir init."
       }
     ],
     "structuredContent": {
@@ -2112,7 +2112,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Permission denied. Check permissions.yaml or run memoir init."
+        "text": "Not saved: this app may not write there\nPermission denied. Check permissions.yaml or run memoir init."
       }
     ],
     "structuredContent": {
@@ -2127,7 +2127,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Agents may not write instructions to the global project. The user can add one with memoir instruct or memoir ui."
+        "text": "Not saved: this app may not write there\nAgents may not write instructions to the global project. The user can add one with memoir instruct or memoir ui."
       }
     ],
     "structuredContent": {
@@ -2142,7 +2142,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Agents may not replace a user-written or user-promoted instruction or brief."
+        "text": "Not saved: this app may not write there\nAgents may not replace a user-written or user-promoted instruction or brief."
       }
     ],
     "structuredContent": {
@@ -2157,7 +2157,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Memory content exceeds 8,000 Unicode code points."
+        "text": "Not saved: the note is too long\nMemory content exceeds 8,000 Unicode code points."
       }
     ],
     "structuredContent": {
@@ -2172,7 +2172,7 @@
     "content": [
       {
         "type": "text",
-        "text": "A project brief is at most 1,500 characters."
+        "text": "Not saved: the note is too long\nA project brief is at most 1,500 characters."
       }
     ],
     "structuredContent": {
@@ -2187,7 +2187,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Set MEMOIR_CLIENT to a valid, non-reserved client id."
+        "text": "Not saved: this app is not identified\nSet MEMOIR_CLIENT to a valid, non-reserved client id."
       }
     ],
     "structuredContent": {
@@ -2202,7 +2202,7 @@
     "content": [
       {
         "type": "text",
-        "text": "Invalid tool arguments."
+        "text": "Not saved: the arguments were not valid\nInvalid tool arguments."
       }
     ],
     "structuredContent": {

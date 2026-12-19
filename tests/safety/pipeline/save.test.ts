@@ -71,6 +71,9 @@ it("refuses hyphenated AI provider keys but not ordinary sk- words", async () =>
     });
     expect(result).toMatchObject({ isError: true });
     expect(JSON.stringify(result)).not.toContain(body);
+    expect((result.content as { text: string }[])[0]!.text.split("\n")[0]).toBe(
+      "Not saved: this looks like a secret",
+    );
   }
   expect(
     await save("We use sk-learn-style pipelines in the notebook."),
@@ -197,7 +200,12 @@ it("refuses secrets before a tier or lock and leaves disk, SQLite and stderr unt
     JSON.stringify(result) ===
       JSON.stringify({
         isError: true,
-        content: [{ type: "text", text: message }],
+        content: [
+          {
+            type: "text",
+            text: `Not saved: this looks like a secret\n${message}`,
+          },
+        ],
         structuredContent: { error: { code: "SECRET_DETECTED", message } },
       }),
   ).toBe(true);
@@ -396,8 +404,11 @@ it("says a flagged note was saved", async () => {
   });
   const text = (result: typeof held) =>
     (result.content as { text: string }[])[0]!.text;
-  expect(text(held)).toMatch(/^Saved memory \S+ in garden\.$/u);
-  expect(text(kept)).toMatch(/^Saved memory \S+ in garden\.$/u);
+  expect(text(held)).toMatch(
+    /^Saved to garden with a warning, visible to your apps\nMemory \S+ in garden\.$/u,
+  );
+  expect(text(held)).not.toContain("held-reply-canary");
+  expect(text(kept)).toMatch(/^Saved to garden\nMemory \S+ in garden\.$/u);
 });
 
 it("saves a near duplicate anyway and points at the close notes (D-73)", async () => {

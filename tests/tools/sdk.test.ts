@@ -32,13 +32,15 @@ function transport(entry: string, store: string, identity?: string) {
 function expectError(
   result: Awaited<ReturnType<Client["callTool"]>>,
   code: string,
+  receipt?: string,
 ) {
   expect(result).toMatchObject({
     isError: true,
     structuredContent: { error: { code, message: expect.any(String) } },
   });
   const { error } = result.structuredContent as { error: { message: string } };
-  expect(result.content).toEqual([{ type: "text", text: error.message }]);
+  const [{ text }] = result.content as [{ type: "text"; text: string }];
+  expect(text).toBe(receipt ? `${receipt}\n${error.message}` : error.message);
 }
 
 it("checks built CLI results over SDK stdio", async (test) => {
@@ -114,6 +116,7 @@ it("checks built CLI results over SDK stdio", async (test) => {
     expectError(
       await call("save_memory", { project, content: "x".repeat(8_001) }),
       "CONTENT_TOO_LARGE",
+      "Not saved: the note is too long",
     );
     const syntheticSecret = [
       "sk",
@@ -132,7 +135,12 @@ it("checks built CLI results over SDK stdio", async (test) => {
     expect(
       JSON.stringify(refusal) ===
         JSON.stringify({
-          content: [{ type: "text", text: message }],
+          content: [
+            {
+              type: "text",
+              text: `Not saved: this looks like a secret\n${message}`,
+            },
+          ],
           structuredContent: { error: { code: "SECRET_DETECTED", message } },
           isError: true,
         }),
