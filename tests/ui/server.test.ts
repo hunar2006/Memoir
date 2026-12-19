@@ -15,6 +15,7 @@ import {
   type MemoryFile,
 } from "../../src/store/index.js";
 import { CSP, startUiServer, type UiServer } from "../../src/ui/server.js";
+import { defaultAskConfigPath } from "../../src/ui/ask/settings.js";
 
 // UI-01b "Every request": each check has its own test here.
 
@@ -728,6 +729,44 @@ describe("Connect apps", () => {
     } finally {
       vi.unstubAllEnvs();
       await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Save Claude plugin", () => {
+  it("serves repeated saves from an isolated home and keeps the digest outside Downloads", async () => {
+    const home = path.join(store, "home");
+    const downloads = path.join(home, "Downloads");
+    await fs.mkdir(downloads, { recursive: true });
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    vi.stubEnv("LOCALAPPDATA", path.join(home, "AppData"));
+    vi.stubEnv("XDG_CONFIG_HOME", path.join(home, ".config"));
+    try {
+      const file = path.join(downloads, "memoir.plugin");
+      const digestFile = path.join(
+        path.dirname(defaultAskConfigPath()),
+        "claude-plugin.sha256",
+      );
+      const saves = await Promise.all([
+        api("/api/claude-plugin"),
+        api("/api/claude-plugin"),
+      ]);
+      for (const reply of saves) {
+        expect(reply.status).toBe(200);
+        expect(json(reply)).toEqual({ path: file });
+      }
+      const original = await fs.readFile(file);
+      const digest = await fs.readFile(digestFile, "utf8");
+      expect(digest).toMatch(/^[0-9a-f]{64}\n$/u);
+      await fs.unlink(file);
+
+      const reply = await api("/api/claude-plugin");
+      expect(reply.status).toBe(200);
+      expect(await fs.readFile(file)).toEqual(original);
+      expect(await fs.readFile(digestFile, "utf8")).toBe(digest);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 });

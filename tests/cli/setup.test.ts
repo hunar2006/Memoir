@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { claudePluginBytes } from "../../src/cli/claude-plugin.js";
 import {
   memoirEntryEnv,
   runSetup,
@@ -736,6 +737,122 @@ describe("clientTargets on Windows", () => {
 });
 
 describe("the Claude plugin", () => {
+  const reupload = "You may need to upload the plugin again";
+
+  async function windowsSetup(
+    pluginLaunch = launch,
+    pluginStore = store,
+    args: string[] = [],
+  ) {
+    const roaming = path.join(home, "AppData", "Roaming");
+    await fs.mkdir(path.join(roaming, "Claude"), { recursive: true });
+    out = "";
+    err = "";
+    return runSetup(["--yes", ...args], {
+      env: {
+        APPDATA: roaming,
+        LOCALAPPDATA: path.join(home, "AppData", "Local"),
+        MEMOIR_HOME: pluginStore,
+      },
+      homeDir: home,
+      platform: "win32",
+      launch: pluginLaunch,
+      runScript: async () => {},
+      stdout: { write: (line) => (out += line) },
+      stderr: { write: (line) => (err += line) },
+    });
+  }
+
+  it("reports only changed contents, even after the previous download is deleted", async () => {
+    const downloads = path.join(home, "Downloads");
+    await fs.mkdir(downloads);
+    const plugin = path.join(downloads, "memoir.plugin");
+    const digestFile = path.join(
+      home,
+      "AppData",
+      "Local",
+      "Memoir",
+      "claude-plugin.sha256",
+    );
+    const readDigest = () => fs.readFile(digestFile, "utf8");
+
+    expect(await windowsSetup()).toBe(0);
+    expect(out).toContain("Upload plugin");
+    expect(out).not.toContain(reupload);
+    const digest = await readDigest();
+    expect(digest).toMatch(/^[a-f0-9]{64}\n$/u);
+    const initial = await fs.readFile(plugin);
+
+    expect(await windowsSetup()).toBe(0);
+    expect(out).toContain("Claude plugin: already up to date");
+    expect(out).not.toContain(reupload);
+    await fs.unlink(plugin);
+    expect(await windowsSetup()).toBe(0);
+    expect(out).toContain("Claude plugin: written");
+    expect(out).not.toContain(reupload);
+    expect(await fs.readFile(plugin)).toEqual(initial);
+    expect(await readDigest()).toBe(digest);
+
+    await fs.unlink(plugin);
+    await fs.rmdir(downloads);
+    const movedLaunch = {
+      command: path.join(home, "New node", "node.exe"),
+      args: [path.join(home, "New Memoir", "dist", "cli", "main.js")],
+    };
+    expect(await windowsSetup(movedLaunch, store, ["--dry-run"])).toBe(0);
+    expect(out).not.toContain(reupload);
+    await expect(fs.access(path.join(home, "memoir.plugin"))).rejects.toThrow();
+    expect(await readDigest()).toBe(digest);
+
+    expect(await windowsSetup(movedLaunch)).toBe(0);
+    expect(out.split(/\r?\n/u)).toContain(reupload);
+    expect(await fs.readFile(path.join(home, "memoir.plugin"))).toEqual(
+      await claudePluginBytes(movedLaunch, store),
+    );
+    const movedDigest = await readDigest();
+    expect(movedDigest).not.toBe(digest);
+
+    await fs.mkdir(downloads);
+    expect(await windowsSetup(movedLaunch)).toBe(0);
+    expect(out).not.toContain(reupload);
+    expect(await readDigest()).toBe(movedDigest);
+
+    const movedStore = path.join(root, "New store");
+    expect(await windowsSetup(movedLaunch, movedStore)).toBe(0);
+    expect(out.split(/\r?\n/u)).toContain(reupload);
+    expect(await readDigest()).not.toBe(movedDigest);
+    expect(await fs.readFile(plugin)).toEqual(
+      await claudePluginBytes(movedLaunch, movedStore),
+    );
+  });
+
+  it("detects a changed legacy archive when the digest has yet to be recorded", async () => {
+    const file = path.join(home, "memoir.plugin");
+    await fs.writeFile(
+      file,
+      await claudePluginBytes({ ...launch, args: ["/old/main.js"] }, store),
+    );
+    expect(await windowsSetup()).toBe(0);
+    expect(out.split(/\r?\n/u)).toContain(reupload);
+    expect(await windowsSetup()).toBe(0);
+    expect(out).not.toContain(reupload);
+  });
+
+  it("keeps the previous digest when writing the replacement fails", async () => {
+    expect(await windowsSetup()).toBe(0);
+    const file = path.join(home, "memoir.plugin");
+    await fs.unlink(file);
+    await fs.mkdir(file);
+    const movedLaunch = { ...launch, command: path.join(home, "node.exe") };
+    expect(await windowsSetup(movedLaunch)).toBe(0);
+    expect(out).toContain("Claude plugin: could not complete the save");
+    expect(out).not.toContain(reupload);
+
+    await fs.rmdir(file);
+    expect(await windowsSetup(movedLaunch)).toBe(0);
+    expect(out.split(/\r?\n/u)).toContain(reupload);
+  });
+
   it("is written with this computer's paths and the skill, and is stable across runs", async () => {
     const { claudePluginFiles, zipStored } =
       await import("../../src/cli/claude-plugin.js");

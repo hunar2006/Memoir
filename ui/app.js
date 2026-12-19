@@ -1446,6 +1446,34 @@
     );
   }
 
+  function claudePluginStep() {
+    return h(
+      "div",
+      { class: "app-note" },
+      h("strong", null, "One more step for Claude Desktop"),
+      lastOverview?.demo
+        ? null
+        : h(
+            "button",
+            {
+              type: "button",
+              class: "btn small",
+              onclick: () =>
+                void savePlugin().catch((error) =>
+                  say(errorText(error), "error"),
+                ),
+            },
+            icon("download"),
+            "Save plugin to Downloads",
+          ),
+      h(
+        "p",
+        { class: "muted" },
+        "In Claude Desktop, open Settings > Plugins > Add > Upload plugin and pick memoir.plugin. Then quit Claude completely, reopen it, and try using Memoir in a chat.",
+      ),
+    );
+  }
+
   function allowButton(row, after) {
     const button = h(
       "button",
@@ -2877,34 +2905,10 @@
         ? note("Last used ", when(r.lastUsedAt))
         : r.status === "not-used"
           ? note(`Restart ${r.name} to start using Memoir.`)
-          : r.status === "finish-setup" && r.id !== "claude-desktop"
-            ? note(`Use Connect apps to set up ${r.name}.`)
-          : // D-121: newer Claude apps start Memoir only from the uploaded plugin.
-            r.status === "finish-setup"
-            ? h(
-                "div",
-                { class: "app-note" },
-                h(
-                  "p",
-                  { class: "muted" },
-                  "Newer Claude apps need one more step: save the plugin to your Downloads, then in Claude open Settings > Plugins > Add > Upload plugin and pick it.",
-                ),
-                lastOverview?.demo
-                  ? null
-                  : h(
-                      "button",
-                      {
-                        type: "button",
-                        class: "btn small",
-                        onclick: () =>
-                          void savePlugin().catch((error) =>
-                            say(errorText(error), "error"),
-                          ),
-                      },
-                      icon("download"),
-                      "Save plugin to Downloads",
-                    ),
-              )
+          : r.status === "finish-setup"
+            ? r.id === "claude-desktop"
+              ? claudePluginStep()
+              : note(`Use Connect apps to set up ${r.name}.`)
             : null;
     const rows = t.rows.map((r) =>
       h(

@@ -1713,6 +1713,9 @@ kbd {
   gap: 8px 16px;
   align-items: center;
 }
+.app-note strong {
+  flex-basis: 100%;
+}
 .app-note p {
   margin: 0;
 }
