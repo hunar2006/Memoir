@@ -19,7 +19,7 @@ afterEach(() => fs.rm(home, { recursive: true, force: true }));
 
 const setup = (args: string[], scripts: string[]) => {
   let out = "";
-  return runSetup(args, {
+  return runSetup(["--yes", ...args], {
     env: { MEMOIR_HOME: store, APPDATA: path.join(home, "AppData") },
     homeDir: home,
     platform: "win32",

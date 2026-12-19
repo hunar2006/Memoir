@@ -6,7 +6,7 @@ const USAGE = "usage: memoir update [--check]";
 
 /**
  * `memoir update` installs the latest release the same way the installer does, then runs
- * setup again so every app keeps pointing at the new copy. `--check` only reports.
+ * setup to refresh existing connections. `--check` only reports.
  */
 export async function runUpdateCommand(
   argv: readonly string[],
@@ -63,9 +63,11 @@ export async function runUpdateCommand(
     return 1;
   }
   stdout.write("Reconnecting your apps…\n");
-  const setup = spawnSync(process.execPath, [process.argv[1]!, "setup"], {
-    stdio: "inherit",
-  });
+  const setup = spawnSync(
+    process.execPath,
+    [process.argv[1]!, "setup", "--refresh"],
+    { stdio: "inherit" },
+  );
   if (setup.status === 0)
     stdout.write("Done. Restart your apps to use the new version.\n");
   return setup.status ?? 1;

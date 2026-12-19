@@ -689,17 +689,35 @@ describe("memoir ui server: writes go through the library under the lock", () =>
 });
 
 describe("Connect apps", () => {
-  it("runs setup against this store and writes the found app's config", async () => {
+  it("requires an existing policy, then connects the app for approval without granting access", async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-home-"));
     await fs.mkdir(path.join(home, ".cursor"));
     // os.homedir() reads HOME on Linux and macOS, USERPROFILE on Windows.
     vi.stubEnv("HOME", home);
     vi.stubEnv("USERPROFILE", home);
+    vi.stubEnv("APPDATA", path.join(home, "roaming"));
+    vi.stubEnv("LOCALAPPDATA", path.join(home, "local"));
+    vi.stubEnv("XDG_CONFIG_HOME", path.join(home, "xdg"));
+    vi.stubEnv("CODEX_HOME", path.join(home, ".codex"));
     try {
+      const file = path.join(store, "permissions.yaml");
+      const denied = await api("/api/connect");
+      expect(json(denied).ok).toBe(false);
+      expect(await exists(file)).toBe(false);
+      expect(await exists(path.join(home, ".cursor", "mcp.json"))).toBe(false);
+
+      const policy =
+        "version: 1\ndefaults: { read: false, write: false, projects: [] }\nclients: {}\n";
+      await fs.writeFile(file, policy);
       const reply = await api("/api/connect");
       expect(reply.status).toBe(200);
       const body = json(reply) as { ok: boolean; lines: string[] };
+      expect(body.ok).toBe(true);
       expect(body.lines.join("\n")).toContain("Grok Build: added");
+      expect(body.lines.join("\n")).toContain(
+        "needs your approval in Memoir Review",
+      );
+      expect(await fs.readFile(file, "utf8")).toBe(policy);
       const config = JSON.parse(
         await fs.readFile(path.join(home, ".cursor", "mcp.json"), "utf8"),
       ) as { mcpServers: { memoir: { env: Record<string, string> } } };

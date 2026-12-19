@@ -24,18 +24,20 @@ memoir setup --dry-run
 memoir setup
 ```
 
-The dry run shows what would change, including what each connected app may read and write. Then `setup`:
+The dry run shows what would change, including what each app may read and write. Setup names the apps it found and asks before writing anything. Press Enter to connect them all, C to choose per app, or Q to cancel.
 
-1. Creates the store, a `Memoir` folder in your home directory, with a `permissions.yaml` that lets every tool it found read and write every project, and prints that access first. Use `memoir setup --scoped` to limit new tools to the current project plus reading `global`, or edit `permissions.yaml` later. Set `MEMOIR_HOME` first to put it elsewhere.
-2. Finds Claude Desktop, Claude Code, Grok Build (formerly Cursor) and Codex by their config folders. The ChatGPT desktop app shares Codex's config, so its Codex threads are covered too.
-3. Adds Memoir to each one's config, keeping your other settings, and saves the previous file as `<file>.memoir-backup`.
-4. On Windows, adds a Memoir icon to the Start menu and desktop. Click it to open Memoir's page in your browser, no PowerShell needed.
+1. For a new store, setup creates a `Memoir` folder in your home directory. Each app you selected can read and save notes in all projects by default. Use `memoir setup --scoped` to limit access to the current project plus reading `global`, or edit `permissions.yaml` later. Set `MEMOIR_HOME` first to put the store elsewhere.
+2. For an existing store, setup keeps its permissions. Open Memoir's Review page and click Allow to grant access to a newly configured app.
+3. Setup adds Memoir to the selected apps' configs, keeps your other settings, and saves each previous file as `<file>.memoir-backup`.
+4. On Windows, setup adds a Memoir icon to the Start menu and desktop. Click it to open Memoir's page in your browser.
+
+Use `memoir setup --yes` for unattended setup. For downloaded installers, use `.\install.ps1 -Yes` on Windows or `sh install.sh --yes` on macOS and Linux. With no terminal for consent and no explicit opt-in, the installers install the package and print how to run setup.
 
 **Keep the store outside every folder an AI coding tool works in**, such as a repo you open in Claude Code, Grok Build or Codex. A tool that can edit files there can bypass Memoir's checks by writing memory files directly.
 
 ## Session-start rules
 
-Setup asks whether your global rules should load when a session starts and defaults to yes. Use `memoir setup --no-session-start` to turn this off; run setup again to turn it back on. Claude Code, Grok Build and Codex support the needed hook. The Claude desktop app does not, so nothing is installed for it. The loaded block holds only global rules you wrote or promoted. Project briefs, handoffs, tool written suggestions, ordinary notes and flagged content never load on their own; a tool reads them when you ask, for example "continue from the last handoff".
+Setup shows whether global rules will load when a session starts. Use `memoir setup --no-session-start` to turn this off or `memoir setup --hooks` to turn it back on. Setup remembers that choice. Claude Code, Grok Build and Codex support the hook. The loaded block holds only global rules you wrote or promoted. Ask an app directly for project briefs, handoffs and notes, for example "continue from the last handoff".
 
 ## 4. Restart
 
