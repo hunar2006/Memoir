@@ -86,7 +86,7 @@ function forward(
   });
 }
 
-function openPage(url = server.url): Page {
+function openPage(url = server.url, request = forward): Page {
   const doc = new StubDocument();
   const location = { hash: new URL(url).hash, pathname: "/" };
   const storage = new Map<string, string>();
@@ -106,7 +106,7 @@ function openPage(url = server.url): Page {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
     },
-    fetch: forward,
+    fetch: request,
     setTimeout,
     clearTimeout,
     console,
@@ -416,6 +416,52 @@ describe("memoir ui page: Memories and Tools", () => {
       pageText(page).includes("Show permissions file location"),
     );
     expect(pageText(page)).not.toMatch(/null|undefined/u);
+  });
+
+  it("does not substitute held notes when the decision count fails", async () => {
+    await holdHostile();
+    let checked = false;
+    const page = openPage(server.url, async (url, init) => {
+      if (url !== "/api/waiting") return forward(url, init);
+      checked = true;
+      return { ok: false, status: 500, json: async () => ({}) };
+    });
+    await until(() => checked);
+    expect(byClass(page, "badge")?.textContent).not.toBe("1");
+  });
+
+  it("makes flagged notes beyond the first page reachable in Review", async () => {
+    const page = openPage(server.url, async (url, init) => {
+      if (url !== "/api/memories") return forward(url, init);
+      const more =
+        (JSON.parse(init.body) as { cursor?: string }).cursor === "second";
+      const text = more ? "Later flag" : "First flag";
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          items: [
+            {
+              id: generateId(),
+              project: "garden",
+              writer: "cursor",
+              created: "2026-12-03T10:00:00Z",
+              firstLine: [{ text }],
+            },
+          ],
+          nextCursor: more ? null : "second",
+        }),
+      };
+    });
+    await until(() => byClass(page, "facts")?.textContent);
+    all(page)
+      .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
+      .click();
+    await until(() => pageText(page).includes("First flag"));
+    button(page, "Load more flagged notes")!.click();
+    await until(() => pageText(page).includes("Later flag"));
+    expect(pageText(page)).toContain("First flag");
+    expect(button(page, "Load more flagged notes")).toBeUndefined();
   });
 
   it("keeps hostile text inert in Review's flagged, rule and Housekeeping items", async () => {
