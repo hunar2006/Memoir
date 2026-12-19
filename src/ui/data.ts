@@ -34,6 +34,7 @@ import {
 } from "../tools/render-memory.js";
 import { analyzeIndexedProject, type QualityReport } from "../quality/index.js";
 import { sha256Text } from "../index/hash.js";
+import { readContact } from "../store/contacts.js";
 import { pairKey, readKeptPairs } from "../store/kept-pairs.js";
 import {
   readTimeline,
@@ -529,11 +530,27 @@ export async function timelineView(
   }
 }
 
+/** D-125, in the order checked by `appStatus`: pending and absent outrank contact. */
+export type AppStatus =
+  | "needs-ok" // set up here, not in permissions.yaml yet
+  | "absent" // Not on this computer: no app folder and no Memoir entry
+  | "connected" // made an allowed tool call; Claude Desktop only through its plugin
+  | "finish-setup" // Claude Desktop before its first call through the plugin
+  | "not-used" // set up and listed, no call yet: restart the app
+  | "not-connected"; // on this computer, not set up
+
 export interface ToolRow {
   readonly id: string;
   readonly name: string;
+  /** The app's own folder exists on this computer. */
+  readonly installed: boolean;
   readonly configFound: boolean;
   readonly listed: boolean;
+  /** Last tool call from this app id, from <store>/.contacts/ (D-125). */
+  readonly lastUsedAt: string | null;
+  /** Last call through the uploaded Claude plugin (claude-desktop only). */
+  readonly pluginUsedAt: string | null;
+  readonly status: AppStatus;
   readonly read: boolean;
   readonly write: boolean;
   readonly projects: readonly string[];
@@ -547,6 +564,17 @@ export interface ToolsInfo {
     readonly column?: number;
   } | null;
   readonly rows: ToolRow[];
+}
+
+export function appStatus(row: Omit<ToolRow, "status">): AppStatus {
+  const contact =
+    row.id === "claude-desktop" ? row.pluginUsedAt : row.lastUsedAt;
+  if (row.configFound && !row.listed) return "needs-ok";
+  if (!row.installed && !row.configFound) return "absent";
+  if (row.listed && contact !== null) return "connected";
+  if (row.id === "claude-desktop" && (row.configFound || row.listed))
+    return "finish-setup";
+  return row.configFound && row.listed ? "not-used" : "not-connected";
 }
 
 export async function toolsInfo(
@@ -578,9 +606,18 @@ export async function toolsInfo(
   for (const id of ids) {
     const target = targets.find((t) => t.id === id);
     const permission = policy?.clients.get(id) ?? policy?.defaults;
-    rows.push({
+    const contact = await readContact(store, id);
+    const row: Omit<ToolRow, "status"> = {
       id,
       name: target?.name ?? id,
+      installed: target
+        ? await fs.stat(target.marker).then(
+            () => true,
+            () => false,
+          )
+        : false,
+      lastUsedAt: contact?.lastUsedAt ?? null,
+      pluginUsedAt: contact?.pluginUsedAt ?? null,
       // Set up means the app's config holds Memoir's entry for this app id and this
       // store (D-115), not just that the file exists or mentions MEMOIR_CLIENT.
       configFound: target
@@ -605,7 +642,8 @@ export async function toolsInfo(
       projects: permission?.wildcard
         ? ["*"]
         : [...(permission?.projects ?? [])].sort(),
-    });
+    };
+    rows.push({ ...row, status: appStatus(row) });
   }
   return {
     permissionsPath,
@@ -629,18 +667,34 @@ export async function toolsInfo(
 }
 
 /**
- * The demo's Apps rows: no real config is read, so two apps show as connected and one
- * as found but not allowed yet, to show every status.
+ * The demo's Apps rows: no real config is read and no app has called, so the fictional
+ * setup and last-use times below show every D-125 status.
  */
-export async function demoToolsInfo(store: string): Promise<ToolsInfo> {
-  const { DEMO_CONNECTED, DEMO_WAITING } = await import("./demo.js");
+export async function demoToolsInfo(
+  store: string,
+  now: Date = new Date(),
+): Promise<ToolsInfo> {
+  const { DEMO_SET_UP, DEMO_WAITING, DEMO_LAST_USED_MINUTES } =
+    await import("./demo.js");
   const info = await toolsInfo(store, store, {});
   return {
     ...info,
-    rows: info.rows.map((row) => ({
-      ...row,
-      configFound: DEMO_CONNECTED.includes(row.id) || row.id === DEMO_WAITING,
-    })),
+    rows: info.rows.map((r) => {
+      const configFound = DEMO_SET_UP.includes(r.id) || r.id === DEMO_WAITING;
+      const minutes = DEMO_LAST_USED_MINUTES[r.id];
+      const lastUsedAt =
+        minutes === undefined
+          ? null
+          : new Date(now.getTime() - minutes * 60_000).toISOString();
+      const row = {
+        ...r,
+        installed: configFound,
+        configFound,
+        lastUsedAt,
+        pluginUsedAt: null,
+      };
+      return { ...row, status: appStatus(row) };
+    }),
   };
 }
 
@@ -722,7 +776,7 @@ export async function waitingCount(
   ).length;
   const apps =
     tools && !tools.error
-      ? tools.rows.filter((r) => r.configFound && !r.listed).length
+      ? tools.rows.filter((r) => r.status === "needs-ok").length
       : 0;
   return {
     count: apps + (status.flagged ?? 0) + flaggedRules + suggested,

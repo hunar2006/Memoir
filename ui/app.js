@@ -2822,13 +2822,17 @@
       icon("file-cog"),
       "Show permissions file location",
     );
-    // One status per app (D-120): set up here and listed, set up but waiting, or not set up.
-    const appStatus = (r) =>
-      r.configFound && r.listed
-        ? status("on", "Connected")
-        : r.configFound
-          ? status("warn", "Needs your OK")
-          : status("off", "Not connected");
+    // One status per app (D-125), worked out by the server from setup, permissions.yaml
+    // and the time of the app's last tool call.
+    const STATUS = {
+      connected: ["on", "Connected"],
+      "needs-ok": ["warn", "Needs your OK"],
+      "finish-setup": ["warn", "Finish setup"],
+      "not-used": ["off", "Not used yet"],
+      "not-connected": ["off", "Not connected"],
+      absent: ["off", "Not on this computer"],
+    };
+    const appStatus = (r) => status(...STATUS[r.status]);
     const access = (r) => {
       if (!r.read && !r.write) return "No access";
       const verb =
@@ -2838,49 +2842,65 @@
         ? `${verb} all projects`
         : [`${verb} `, r.projects.map((p) => h("bdi", { class: "tag" }, p))];
     };
+    // Absent apps get no access line, even when permissions.yaml lists them.
+    const accessLine = (r) =>
+      r.status === "absent"
+        ? null
+        : h(
+            "span",
+            { class: "muted" },
+            r.status === "needs-ok" && !t.error
+              ? "Blocked until you allow it"
+              : access(r),
+          );
+    const note = (...text) =>
+      h("div", { class: "app-note" }, h("p", { class: "muted" }, ...text));
+    const detail = (r) =>
+      r.status === "connected"
+        ? note("Last used ", when(r.lastUsedAt))
+        : r.status === "not-used"
+          ? note(`Restart ${r.name} to start using Memoir.`)
+          : // D-121: newer Claude apps start Memoir only from the uploaded plugin.
+            r.status === "finish-setup"
+            ? h(
+                "div",
+                { class: "app-note" },
+                h(
+                  "p",
+                  { class: "muted" },
+                  "Newer Claude apps need one more step: save the plugin to your Downloads, then in Claude open Settings > Plugins > Add > Upload plugin and pick it.",
+                ),
+                lastOverview?.demo
+                  ? null
+                  : h(
+                      "button",
+                      {
+                        type: "button",
+                        class: "btn small",
+                        onclick: () =>
+                          void savePlugin().catch((error) =>
+                            say(errorText(error), "error"),
+                          ),
+                      },
+                      icon("download"),
+                      "Save plugin to Downloads",
+                    ),
+              )
+            : null;
     const rows = t.rows.map((r) =>
       h(
         "li",
         { class: "app-card" },
-        h("span", { class: "who app-name" }, appMark(r.id), h("bdi", null, r.name)),
-        appStatus(r),
         h(
           "span",
-          { class: "muted" },
-          r.listed || t.error
-            ? access(r)
-            : r.configFound
-              ? "Blocked until you allow it"
-              : "Not on this computer",
+          { class: "who app-name" },
+          appMark(r.id),
+          h("bdi", null, r.name),
         ),
+        appStatus(r),
+        accessLine(r),
         waitingApps(t).includes(r) ? allowButton(r, loadTools) : null,
-        // D-121: newer Claude apps start Memoir only from the uploaded plugin.
-        r.id === "claude-desktop" && r.configFound
-          ? h(
-              "div",
-              { class: "app-note" },
-              h(
-                "p",
-                { class: "muted" },
-                "Newer Claude apps need one more step: save the plugin to your Downloads, then in Claude open Settings > Plugins > Add > Upload plugin and pick it.",
-              ),
-              lastOverview?.demo
-                ? null
-                : h(
-                    "button",
-                    {
-                      type: "button",
-                      class: "btn small",
-                      onclick: () =>
-                        void savePlugin().catch((error) =>
-                          say(errorText(error), "error"),
-                        ),
-                    },
-                    icon("download"),
-                    "Save plugin to Downloads",
-                  ),
-            )
-          : null,
+        detail(r),
       ),
     );
     const demo = lastOverview?.demo === true;

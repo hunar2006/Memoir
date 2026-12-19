@@ -33,9 +33,21 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // Apps the demo lists in permissions.yaml. Antigravity is left out on purpose: it is the
 // demo's app waiting for Allow in Review and Apps.
 const CLIENTS = ["claude-code", "claude-desktop", "codex", "cursor"];
-/** Demo apps shown as set up on this computer (D-120). */
-export const DEMO_CONNECTED: readonly string[] = ["claude-code", "codex"];
+/**
+ * Demo apps shown as set up on this computer. With the times below they show every
+ * D-125 status: Claude Code connected, Codex not used yet, Claude Desktop waiting for
+ * its plugin, Antigravity waiting for Allow and Grok Build not on this computer.
+ */
+export const DEMO_SET_UP: readonly string[] = [
+  "claude-code",
+  "codex",
+  "claude-desktop",
+];
 export const DEMO_WAITING = "antigravity";
+/** Minutes since each demo app's fictional last tool call. */
+export const DEMO_LAST_USED_MINUTES: Readonly<Record<string, number>> = {
+  "claude-code": 95,
+};
 
 interface SeedExtra {
   readonly tags?: readonly string[];

@@ -189,14 +189,22 @@ describe("memoir ui demo seed", { timeout: 60_000 }, () => {
       expect(row).toMatchObject({
         listed: row.id !== "antigravity",
         configFound: false,
+        lastUsedAt: null,
       });
       if (row.listed) expect(row.projects).toEqual(["*"]);
     }
-    // The page's demo rows show every status: connected, waiting and not connected.
+    // The page's demo rows show every D-125 status.
     const shown = (await demoToolsInfo(demo.store)).rows;
-    expect(shown.filter((r) => r.configFound && r.listed)).toHaveLength(2);
-    expect(shown.filter((r) => r.configFound && !r.listed)).toHaveLength(1);
-    expect(shown.filter((r) => !r.configFound)).toHaveLength(2);
+    expect(Object.fromEntries(shown.map((r) => [r.id, r.status]))).toEqual({
+      "claude-code": "connected",
+      codex: "not-used",
+      "claude-desktop": "finish-setup",
+      antigravity: "needs-ok",
+      cursor: "absent",
+    });
+    expect(shown.find((r) => r.id === "claude-code")?.lastUsedAt).toEqual(
+      expect.any(String),
+    );
 
     const hasGitHistory = await fs
       .stat(path.join(demo.store, ".git"))

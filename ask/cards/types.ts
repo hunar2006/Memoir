@@ -197,8 +197,18 @@ export interface QualityResponse {
 export interface ToolRow {
   readonly id: string;
   readonly name: string;
+  readonly installed: boolean;
   readonly configFound: boolean;
   readonly listed: boolean;
+  readonly lastUsedAt: string | null;
+  readonly pluginUsedAt: string | null;
+  readonly status:
+    | "needs-ok"
+    | "absent"
+    | "connected"
+    | "finish-setup"
+    | "not-used"
+    | "not-connected";
   readonly read: boolean;
   readonly write: boolean;
   readonly projects: readonly string[];

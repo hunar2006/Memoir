@@ -751,7 +751,11 @@ describe("the Claude plugin", () => {
         memoir: {
           command: "node",
           args: ["/x/main.js"],
-          env: { MEMOIR_CLIENT: "claude-desktop", MEMOIR_HOME: "/store" },
+          env: {
+            MEMOIR_CLIENT: "claude-desktop",
+            MEMOIR_HOME: "/store",
+            MEMOIR_LAUNCHER: "claude-plugin",
+          },
         },
       },
     });

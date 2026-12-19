@@ -14,6 +14,18 @@ import type { ToolsResponse, ToolStatusProps } from "./types";
 
 const SETUP_COMMAND = "memoir setup";
 
+const STATUS: Record<
+  ToolsResponse["rows"][number]["status"],
+  ["on" | "warn" | "off", string]
+> = {
+  connected: ["on", "Connected"],
+  "needs-ok": ["warn", "Needs your OK"],
+  "finish-setup": ["warn", "Finish setup"],
+  "not-used": ["off", "Not used yet"],
+  "not-connected": ["off", "Not connected"],
+  absent: ["off", "Not on this computer"],
+};
+
 function permissionsErrorText(
   err: NonNullable<ToolsResponse["error"]>,
 ): string {
@@ -82,16 +94,12 @@ export function ToolStatus(props: ToolStatusProps = {}) {
   }
 
   const rows = data?.rows ?? [];
-  const connected = rows.filter((r) => r.configFound && r.listed).length;
-  // One status per app, the same three words as the Apps page (D-120).
-  const statusOf = (r: (typeof rows)[number]) =>
-    r.configFound && r.listed ? (
-      <StatusBadge kind="on" label="Connected" />
-    ) : r.configFound ? (
-      <StatusBadge kind="warn" label="Needs your OK" />
-    ) : (
-      <StatusBadge kind="off" label="Not connected" />
-    );
+  const connected = rows.filter((r) => r.status === "connected").length;
+  // One status per app, the same words as the Apps page (D-125).
+  const statusOf = (r: (typeof rows)[number]) => {
+    const [kind, label] = STATUS[r.status];
+    return <StatusBadge kind={kind} label={label} />;
+  };
 
   return (
     <section className="ask ask-card ask-tools" aria-label="App status">
