@@ -741,6 +741,12 @@ describe("Allow a new app", () => {
 });
 
 describe("Review badge (D-127)", () => {
+  it("keeps legacy holds available for review without counting them", async () => {
+    const id = await held();
+    expect(json(await api("/api/waiting"))).toEqual({ count: 0 });
+    expect((await api("/api/held/get", { id })).status).toBe(200);
+  });
+
   it("counts flagged notes and rules and suggested rules once, and no housekeeping", async () => {
     const note = (
       body: string,

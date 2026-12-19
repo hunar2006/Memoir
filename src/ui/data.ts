@@ -659,7 +659,6 @@ export async function waitingCount(
       ? tools.rows.filter((r) => r.configFound && !r.listed).length
       : 0;
   return {
-    count:
-      apps + status.held + (status.flagged ?? 0) + flaggedRules + suggested,
+    count: apps + (status.flagged ?? 0) + flaggedRules + suggested,
   };
 }
