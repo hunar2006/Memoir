@@ -60,7 +60,7 @@ function runPrompt(answers: string[], args: string[] = []) {
   return run(args, current, {}, { input, output });
 }
 const readJson = async (file: string) =>
-  JSON.parse(await fs.readFile(file, "utf8")) as {
+  JSON.parse((await fs.readFile(file, "utf8")).replace(/^\uFEFF/u, "")) as {
     [key: string]: unknown;
     mcpServers: Record<
       string,
@@ -328,6 +328,9 @@ describe("memoir setup", () => {
     expect(await run(["--yes", "--hooks"])).toBe(0);
 
     const cursor = await readJson(path.join(home, ".cursor", "mcp.json"));
+    expect(
+      await fs.readFile(path.join(home, ".cursor", "mcp.json"), "utf8"),
+    ).toMatch(/^\uFEFF/u);
     expect(cursor.mcpServers.other).toEqual({ command: "y" });
     expect(cursor.mcpServers.memoir!.env.MEMOIR_CLIENT).toBe("cursor");
     const settings = JSON.parse(
@@ -377,7 +380,7 @@ describe("memoir setup", () => {
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(
       path.join(dir, "config.toml"),
-      'model = "x"\n\n[mcp_servers.memoir]\ncommand = "old"\n\n[mcp_servers.memoir.env]\nA = "1"\n\n[mcp_servers.other]\ncommand = "y"\n',
+      'model = "x"\n\n[mcp_servers.memoir]\ncommand = "old"\n\n[mcp_servers.memoir.env]\nMEMOIR_CLIENT = "codex"\n\n[mcp_servers.other]\ncommand = "y"\n',
     );
 
     expect(await run()).toBe(0);
@@ -396,7 +399,7 @@ describe("memoir setup", () => {
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(
       path.join(dir, "config.toml"),
-      '[mcp_servers]\nmemoir = { command = "old1" }\nother = { command = "y" }\n\n[mcp_servers."memoir".env]\nA = "old2"\n',
+      '[mcp_servers]\n"memoir" = { command = "old1", env = { MEMOIR_CLIENT = "old2" } }\nother = { command = "y" }\n',
     );
 
     expect(await run()).toBe(0);
@@ -416,15 +419,14 @@ describe("memoir setup", () => {
     await fs.writeFile(
       path.join(dir, "config.toml"),
       [
-        'mcp_servers.memoir.command = "old1"',
         'model = "x"',
         "",
         "[mcp_servers]",
-        'memoir.command = "old2"',
+        'memoir.command = "old1"',
         "memoir.args = [",
-        '  "old3",',
+        '  "old2",',
         "]",
-        '"memoir".env.MEMOIR_CLIENT = "old4"',
+        '"memoir".env.MEMOIR_CLIENT = "old3"',
         'other.command = "y"',
         "",
       ].join("\n"),
@@ -435,7 +437,7 @@ describe("memoir setup", () => {
     const toml = await fs.readFile(path.join(dir, "config.toml"), "utf8");
     expect(toml).toContain('model = "x"');
     expect(toml).toContain('other.command = "y"');
-    expect(toml).not.toMatch(/old[1-4]/u);
+    expect(toml).not.toMatch(/old[1-3]/u);
     expect(toml).not.toMatch(/^\s*\]\s*$/mu);
     expect(toml.match(/\[mcp_servers\.memoir\]/gu)).toHaveLength(1);
   });
