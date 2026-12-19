@@ -207,8 +207,7 @@ export interface ToolRow {
     | "absent"
     | "connected"
     | "finish-setup"
-    | "not-used"
-    | "not-connected";
+    | "not-used";
   readonly read: boolean;
   readonly write: boolean;
   readonly projects: readonly string[];

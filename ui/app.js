@@ -2829,7 +2829,6 @@
       "needs-ok": ["warn", "Needs your OK"],
       "finish-setup": ["warn", "Finish setup"],
       "not-used": ["off", "Not used yet"],
-      "not-connected": ["off", "Not connected"],
       absent: ["off", "Not on this computer"],
     };
     const appStatus = (r) => status(...STATUS[r.status]);
@@ -2860,6 +2859,8 @@
         ? note("Last used ", when(r.lastUsedAt))
         : r.status === "not-used"
           ? note(`Restart ${r.name} to start using Memoir.`)
+          : r.status === "finish-setup" && r.id !== "claude-desktop"
+            ? note(`Use Connect apps to set up ${r.name}.`)
           : // D-121: newer Claude apps start Memoir only from the uploaded plugin.
             r.status === "finish-setup"
             ? h(

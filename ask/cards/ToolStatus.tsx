@@ -22,7 +22,6 @@ const STATUS: Record<
   "needs-ok": ["warn", "Needs your OK"],
   "finish-setup": ["warn", "Finish setup"],
   "not-used": ["off", "Not used yet"],
-  "not-connected": ["off", "Not connected"],
   absent: ["off", "Not on this computer"],
 };
 

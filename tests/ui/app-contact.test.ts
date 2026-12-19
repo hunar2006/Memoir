@@ -174,10 +174,10 @@ describe("app status", () => {
       "absent",
     ],
     [
-      "not connected when installed but not set up",
+      "finish setup when installed but not configured",
       { configFound: false, listed: false },
       null,
-      "not-connected",
+      "finish-setup",
     ],
     [
       "Claude Desktop: finish setup until a plugin call",
@@ -213,7 +213,7 @@ describe("toolsInfo", () => {
     expect(by.codex).toMatchObject({
       installed: true,
       configFound: false,
-      status: "not-connected",
+      status: "finish-setup",
     });
     // Listed in permissions.yaml but its folder is missing.
     expect(by.cursor).toMatchObject({

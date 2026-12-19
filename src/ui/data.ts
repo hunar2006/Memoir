@@ -535,9 +535,8 @@ export type AppStatus =
   | "needs-ok" // set up here, not in permissions.yaml yet
   | "absent" // Not on this computer: no app folder and no Memoir entry
   | "connected" // made an allowed tool call; Claude Desktop only through its plugin
-  | "finish-setup" // Claude Desktop before its first call through the plugin
-  | "not-used" // set up and listed, no call yet: restart the app
-  | "not-connected"; // on this computer, not set up
+  | "finish-setup" // missing configuration or awaiting Claude plugin contact
+  | "not-used"; // set up and listed, no call yet: restart the app
 
 export interface ToolRow {
   readonly id: string;
@@ -574,7 +573,7 @@ export function appStatus(row: Omit<ToolRow, "status">): AppStatus {
   if (row.listed && contact !== null) return "connected";
   if (row.id === "claude-desktop" && (row.configFound || row.listed))
     return "finish-setup";
-  return row.configFound && row.listed ? "not-used" : "not-connected";
+  return row.configFound && row.listed ? "not-used" : "finish-setup";
 }
 
 export async function toolsInfo(
