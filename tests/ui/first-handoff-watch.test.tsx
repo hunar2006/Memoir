@@ -55,20 +55,31 @@ describe("watching for the first handoff", () => {
     expect(arrive).toHaveBeenCalledWith("orchard");
   });
 
-  it.each([
-    ["the guide was dismissed", { ...guide, dismissed: true }],
-    ["no app can save", { ...guide, steps: [] }],
-  ])("shows nothing and stops when %s", async (_name, reply) => {
+  it("waits for plugin contact when no app is ready yet", async () => {
     vi.useFakeTimers();
-    const { api, calls } = fakeApi(reply);
+    const { api } = fakeApi({ ...guide, steps: [] }, guide, arrived);
     const show = vi.fn();
     const arrive = vi.fn();
     watchFirstHandoff(api, show, arrive);
-    await vi.advanceTimersByTimeAsync(POLL_MS * 5);
-    expect(calls).toHaveBeenCalledTimes(1);
-    expect(show).not.toHaveBeenCalled();
-    expect(arrive).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2);
+    expect(show).toHaveBeenCalledWith(guide);
+    expect(arrive).toHaveBeenCalledWith("orchard");
   });
+
+  it.each([["the guide was dismissed", { ...guide, dismissed: true }]])(
+    "shows nothing and stops when %s",
+    async (_name, reply) => {
+      vi.useFakeTimers();
+      const { api, calls } = fakeApi(reply);
+      const show = vi.fn();
+      const arrive = vi.fn();
+      watchFirstHandoff(api, show, arrive);
+      await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+      expect(calls).toHaveBeenCalledTimes(1);
+      expect(show).not.toHaveBeenCalled();
+      expect(arrive).not.toHaveBeenCalled();
+    },
+  );
 
   it("aborts the pending check and schedules no more once stopped", async () => {
     vi.useFakeTimers();
