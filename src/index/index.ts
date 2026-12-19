@@ -17,6 +17,7 @@ export {
   MemoryIndex,
   openIndex,
   rebuildIndex,
+  shareReadonlyIndex,
   startIndex,
   type StartIndexResult,
 } from "./memory-index.js";

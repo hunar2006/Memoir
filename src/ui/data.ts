@@ -50,6 +50,10 @@ import {
   type HandoffSelection,
 } from "../tools/handoffs.js";
 import {
+  isUserConfirmedInstruction,
+  trustedInstructions,
+} from "../tools/trusted.js";
+import {
   firstHandoffSteps,
   permissionScopes,
   planFirstHandoff,
@@ -287,14 +291,9 @@ export async function listMemories(
 ): Promise<MemoryList> {
   const { state, value } = await withIndex(store, (index) => {
     const projects = index.listProjects();
-    const writers = new Set<string>();
-    const tags = new Set<string>();
+    const writers = index.listWriters();
+    const tags = index.listTags();
     const counts = index.uiCounts();
-    for (const project of projects) {
-      const s = index.getProjectSummary(project);
-      s?.writers.forEach((w) => writers.add(w));
-      s?.tags.forEach((t) => tags.add(t));
-    }
     const filter = {
       uiStatus: true,
       since: query.since,
@@ -324,8 +323,8 @@ export async function listMemories(
       ),
       nextCursor: result.nextCursor,
       projects,
-      writers: [...writers].sort(),
-      tags: [...tags].sort(),
+      writers,
+      tags,
       total: counts.active + counts.flagged,
     };
   });
@@ -550,14 +549,10 @@ export async function timelineView(
   try {
     const { state, value } = await withIndex(store, (index) => {
       const page = readTimeline(index, options);
-      const writers = new Set<string>();
-      for (const project of index.listProjects())
-        index
-          .getProjectSummary(project)
-          ?.writers.forEach((w) => writers.add(w));
+      const writers = index.listWriters();
       return {
         ...page,
-        writers: [...writers].sort(),
+        writers,
         entries: page.entries.map((entry) =>
           entry.status === "flagged" && index.uiReviewed(entry.id)
             ? { ...entry, status: "active" as const, flags: [] }
@@ -838,27 +833,30 @@ export async function waitingCount(
   store: string,
   demo: boolean,
 ): Promise<{ count: number }> {
-  const [{ readStoreStatus }, { listProjectPage }] = await Promise.all([
-    import("../cli/status.js"),
-    import("./projects.js"),
-  ]);
-  const [status, projects, tools] = await Promise.all([
-    readStoreStatus(store, undefined, true),
-    listProjectPage(store),
+  const [indexCounts, tools] = await Promise.all([
+    withIndex(store, (index) => {
+      const flagged = index.uiCounts().flagged;
+      let flaggedRules = 0;
+      let suggested = 0;
+      // Rules stay out of the note counts (D-83), so flagged rules are added here. A flagged
+      // suggestion is listed under Flagged until marked fine, so it is not counted twice.
+      for (const project of index.listProjects()) {
+        for (const rule of trustedInstructions(index, project, false)) {
+          const isFlagged =
+            rule.status === "flagged" && !index.uiReviewed(rule.id);
+          if (isFlagged) flaggedRules += 1;
+          else if (!isUserConfirmedInstruction(rule)) suggested += 1;
+        }
+      }
+      return flagged + flaggedRules + suggested;
+    }),
     (demo ? demoToolsInfo(store) : toolsInfo(store)).catch(() => null),
   ]);
-  // Rules stay out of the note counts (D-83), so flagged rules are added here. A flagged
-  // suggestion is listed under Flagged until marked fine, so it is not counted twice.
-  const rules = projects.items.flatMap((p) => p.instructions);
-  const flaggedRules = rules.filter((rule) => rule.flagged).length;
-  const suggested = rules.filter(
-    (rule) => !rule.confirmed && !rule.flagged && rule.writer !== "user",
-  ).length;
   const apps =
     tools && !tools.error
       ? tools.rows.filter((r) => r.status === "needs-ok").length
       : 0;
   return {
-    count: apps + (status.flagged ?? 0) + flaggedRules + suggested,
+    count: apps + (indexCounts.value ?? 0),
   };
 }
