@@ -4,6 +4,8 @@ Memoir runs on your machine. Each AI tool starts it as an MCP server and they al
 
 Memoir stores your notes on this computer. When a connected app reads a note, that app may send it to its model provider.
 
+[Getting started](../getting-started.md) walks through setup, your first handoff and updates.
+
 ## 1. Requirements
 
 1. Node 22.13 or newer: `node --version`
@@ -94,7 +96,7 @@ memoir import claude --file .\claude-memory.txt --project global --dry-run
 
 ## Telling your AI when to use memory
 
-Memoir acts only when you ask, for example "use Memoir and check the fec project". `memoir setup` installs a Memoir skill that explains this to Claude Code, Codex and Grok Build; for the Claude desktop app, add the skill folder setup prints.
+Memoir acts only when you ask, for example "use Memoir and check the fec project". `memoir setup` installs a Memoir skill that explains this to Claude Code, Codex and Grok Build. For Claude Desktop, [upload the plugin](../getting-started.md#upload-the-claude-desktop-plugin), which includes the skill and the local server configuration.
 
 ## Other ways
 
@@ -104,11 +106,7 @@ Memoir acts only when you ask, for example "use Memoir and check the fec project
 
 ## Uninstall
 
-1. `memoir disconnect --dry-run` shows what it would remove; `memoir disconnect` removes Memoir's entry, session hook and skill from every tool and, on Windows, the desktop and Start menu icons. It keeps your notes.
-2. `npm uninstall -g @hunar2006/memoir`
-3. Your notes stay in the store folder (`Memoir` in your home folder, or `MEMOIR_HOME`) until you delete it.
-
-To undo by hand instead, remove the `memoir` entry from each tool's config or restore its `.memoir-backup` file.
+See [Disconnect or uninstall](../getting-started.md#disconnect-or-uninstall) for the commands, Claude Desktop plugin removal and optional store deletion. To remove a manual MCP configuration, remove its `memoir` entry or restore the app's `.memoir-backup` file.
 
 ## If something goes wrong
 

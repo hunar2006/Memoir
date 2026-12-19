@@ -1,10 +1,10 @@
 # Claude Desktop
 
-`memoir setup` adds Memoir here for you ([Setup](README.md)). Use this page to check it loaded, or to add it by hand.
+If you select Claude Desktop in `memoir setup`, [upload the generated Memoir plugin](../getting-started.md#upload-the-claude-desktop-plugin) to complete setup.
 
-Newer versions of the Claude app (19.x on Windows) ignore `claude_desktop_config.json` and start only local servers that come from an uploaded plugin. So setup also writes `memoir.plugin` to your Downloads folder, with this computer's paths and the Memoir skill inside; the Apps page in `memoir ui` has a Save plugin to Downloads button that writes the same file. Upload it once: in Claude, Settings > Plugins > Add > Upload plugin, pick `memoir.plugin`, then quit Claude from the tray and reopen it. Memoir then shows under Plugins as a "Local MCP server". A new chat may need to be linked to your computer before it can use Memoir.
+Claude Desktop versions such as 19.x on Windows use the uploaded plugin to start the local server. Setup also writes `claude_desktop_config.json` for older versions that still use it.
 
-## Add Memoir by hand
+## Add Memoir by hand on older versions
 
 1. In Claude Desktop, open Settings > Developer > Edit Config. This opens `claude_desktop_config.json`:
 
@@ -37,7 +37,7 @@ In JSON every backslash is doubled. `init` already does this for you.
 
 ## Check
 
-Open the tools menu in a chat and look for `memoir` with four tools: `save_memory`, `search_memory`, `get_project`, `list_memories`. Then try [step 5](README.md#5-check-it-works).
+In a session with local server access, open the tools menu and look for `memoir` with four tools (`save_memory`, `search_memory`, `get_project`, `list_memories`). Then [try a handoff](../getting-started.md#try-your-first-handoff).
 
 If `memoir` is missing, read the logs:
 
@@ -48,6 +48,8 @@ If `memoir` is missing, read the logs:
 
 ## Remove
 
-Delete the `memoir` entry from the config, or restore `claude_desktop_config.json.memoir-backup`, and restart. Your store is untouched.
+Run `memoir disconnect` to remove the generated plugin file and the Memoir entry in Claude's config. If you uploaded `memoir.plugin`, open **Plugins** in Claude Desktop, select **Memoir** and remove the plugin there. Fully quit Claude and reopen it. On Windows, use the tray menu to quit. On macOS, use **Claude → Quit Claude**. On Linux, use **Quit** in the app or its tray menu if it is running there.
+
+If you added the legacy config by hand, you can remove the `memoir` entry or restore `claude_desktop_config.json.memoir-backup`. Your store stays in place.
 
 Source: [Connect to local MCP servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers), read 2026-12-03.

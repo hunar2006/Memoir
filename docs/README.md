@@ -2,6 +2,7 @@
 
 ## Using Memoir
 
+- [Getting started](getting-started.md) covers install, setup, your first handoff, updates and uninstalling.
 - [Setup](setup/README.md): install, connect each app, control access, uninstall. Per app pages for [Claude Desktop](setup/claude-desktop.md), [Claude Code](setup/claude-code.md), [Cursor](setup/cursor.md), [Codex](setup/codex.md) and [other apps](setup/other-apps.md).
 - [How Memoir works](how-it-works.md): the four tools, handoffs across apps, rules and notes, the permissions file.
 - [Commands](cli.md): every `memoir` command.

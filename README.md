@@ -99,6 +99,8 @@ The pattern checks catch only some attacks, and we publish the numbers. [Securit
 
 ## Documentation
 
+[Getting started](docs/getting-started.md) walks through choosing your apps, uploading the Claude Desktop plugin, trying a first handoff, updating and uninstalling.
+
 [docs/README.md](docs/README.md) lists every guide, split into using Memoir and working on it.
 
 ## License
