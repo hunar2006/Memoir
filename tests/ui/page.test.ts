@@ -49,6 +49,7 @@ interface Page {
   readonly storage: Map<string, string>;
   /** Waits for every request the page started, and each one those start, then disarms its timers. */
   settle(): Promise<void>;
+  failures: string[];
 }
 
 type Request = typeof forward;
@@ -96,6 +97,7 @@ function openPage(url = server.url, request: Request = forward): Page {
   const location = { hash: new URL(url).hash, pathname: "/" };
   const storage = new Map<string, string>();
   const requests = new Set<Promise<unknown>>();
+  const failures: string[] = [];
   const timers = new Set<NodeJS.Timeout>();
   const context: Record<string, unknown> = {
     document: doc,
@@ -117,7 +119,16 @@ function openPage(url = server.url, request: Request = forward): Page {
       const pending = request(...args);
       const done = () => requests.delete(pending);
       requests.add(pending);
-      pending.then(done, done);
+      pending.then(
+        (response) => {
+          if (!response.ok) failures.push(`${args[0]} ${response.status}`);
+          done();
+        },
+        () => {
+          failures.push(`${args[0]} offline`);
+          done();
+        },
+      );
       return pending;
     },
     setTimeout: (run: () => void, ms?: number) => {
@@ -141,13 +152,13 @@ function openPage(url = server.url, request: Request = forward): Page {
       // A timer that has not fired is work the test no longer wants (a search, an announcement).
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
-      if (requests.size === 0) return;
       await Promise.allSettled(requests);
       // Microtasks run before setImmediate, so any follow-on request has started by now.
       await new Promise((resolve) => setImmediate(resolve));
+      if (!requests.size && !timers.size) return;
     }
   }
-  const page = { doc, location, storage, settle };
+  const page = { doc, location, storage, settle, failures };
   pages.push(page);
   return page;
 }
@@ -226,7 +237,10 @@ afterEach(async () => {
     retryDelay: 100,
   });
   // A stub DOM gap or a page bug shows only as this notice, so fail on it here.
-  for (const page of open) expect(pageText(page)).not.toContain("(INTERNAL)");
+  for (const page of open) {
+    expect(page.failures).toEqual([]);
+    expect(pageText(page)).not.toContain("(INTERNAL)");
+  }
 });
 
 describe("memoir ui page: hostile note", () => {
@@ -356,6 +370,7 @@ describe("memoir ui page: decisions", () => {
     const again = openPage();
     await until(() => pageText(again).includes("This page is closed"));
     expect(pageText(again)).toContain("This link was already used.");
+    expect(again.failures.splice(0)).toEqual(["/api/session 403"]);
   });
 
   it("opens a dialog on a key, starts on Cancel, and approves only on the dialog's button", async () => {
@@ -469,6 +484,10 @@ describe("memoir ui page: Memories and Tools", () => {
       return { ok: false, status: 500, json: async () => ({}) };
     });
     await until(() => checked);
+    await page.settle();
+    expect(new Set(page.failures.splice(0))).toEqual(
+      new Set(["/api/waiting 500"]),
+    );
     expect(byClass(page, "badge")?.textContent).not.toBe("1");
   });
 
@@ -548,6 +567,7 @@ describe("memoir ui page: Memories and Tools", () => {
         .click();
       if (retry) {
         const more = await until(() => button(page, "Load more flagged notes"));
+        expect(page.failures.splice(0)).toEqual(["/api/memories 500"]);
         expect(pageText(page)).toContain("First flag");
         more.click();
       }
@@ -717,22 +737,27 @@ describe("memoir ui page: Memories and Tools", () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const asked: string[] = [];
+    let completed = 0;
     const page = openPage(server.url, async (url, init) => {
       asked.push(url);
       if (url === "/api/update") await gate;
-      return forward(url, init);
+      const response = await forward(url, init);
+      if (url === "/api/activity") completed++;
+      return response;
     });
-    await until(() => byClass(page, "facts")?.textContent);
-    all(page)
-      .find((e) => hasClass(e, "tab") && e.textContent === "Settings")!
-      .click();
-    await until(() => pageText(page).includes("Updates"));
-    expect(asked.filter((url) => url === "/api/activity")).toHaveLength(1);
-    // The update check answers only now, on Settings, so it reloads history: a second request.
-    const settled = page.settle();
-    release();
+    let settled;
+    try {
+      await until(() => byClass(page, "facts")?.textContent);
+      button(page, "Settings")!.click();
+      await until(() => pageText(page).includes("Updates"));
+      expect(asked.filter((url) => url === "/api/activity")).toHaveLength(1);
+      settled = page.settle();
+    } finally {
+      release();
+    }
     await settled;
     expect(asked.filter((url) => url === "/api/activity")).toHaveLength(2);
+    expect(completed).toBe(2);
   });
 
   it("lists, searches and deletes a memory through the dialog", async () => {
@@ -797,7 +822,9 @@ describe("memoir ui page: Memories and Tools", () => {
     button(page, "Apps")!.click();
     await until(() => pageText(page).includes("does not parse"));
     expect(pageText(page)).toMatch(/line \d+/u);
-    expect(pageText(page)).toContain("Until it is fixed, every app is refused.");
+    expect(pageText(page)).toContain(
+      "Until it is fixed, every app is refused.",
+    );
     expect(pageText(page)).not.toContain("Connected");
     const box = all(page).find((e) => hasClass(e, "path-box"))!;
     expect(box.hidden).toBe(true);
