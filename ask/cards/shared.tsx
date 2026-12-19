@@ -24,8 +24,35 @@ export function formatDateTime(iso: string): string {
   })}, ${time}`;
 }
 
-/** A short date with the full one on hover. */
-export function When({ iso }: { iso: string }) {
+const ageUnits = [
+  [365 * 86400, "year"],
+  [30 * 86400, "month"],
+  [86400, "day"],
+  [3600, "hour"],
+  [60, "minute"],
+  [1, "second"],
+] as const;
+
+function formatAge(date: Date): string {
+  const seconds = (date.getTime() - Date.now()) / 1000;
+  const [size, unit] = ageUnits.find(([n]) => Math.abs(seconds) >= n) ?? [
+    1,
+    "second",
+  ];
+  return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(
+    Math.trunc(seconds / size),
+    unit,
+  );
+}
+
+/** A short date or relative age with the full date on hover. */
+export function When({
+  iso,
+  relative = false,
+}: {
+  iso: string;
+  relative?: boolean;
+}) {
   const date = new Date(iso);
   return (
     <time
@@ -39,7 +66,9 @@ export function When({ iso }: { iso: string }) {
             })
       }
     >
-      {formatDateTime(iso)}
+      {relative && !Number.isNaN(date.getTime())
+        ? formatAge(date)
+        : formatDateTime(iso)}
     </time>
   );
 }

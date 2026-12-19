@@ -262,8 +262,23 @@ export interface DuplicatePairsProps {
 export interface HandoffCardProps {
   project: string;
   branch?: string;
-  /** Home screen: render nothing when the project has no handoff. */
-  hideWhenEmpty?: boolean;
+}
+
+export interface HandoffNote {
+  readonly id: string;
+  readonly project: string;
+  readonly writer: string;
+  readonly created: string;
+  readonly status: string;
+  readonly content: string;
+  readonly git_branch?: string;
+  readonly git_commit?: string;
+  readonly otherBranch: boolean;
+}
+
+export interface HandoffResponse {
+  readonly index: IndexState;
+  readonly handoff: HandoffNote | null;
 }
 
 export type ToolStatusProps = Record<string, never>;

@@ -168,24 +168,43 @@
   margin-top: 36px;
   overflow-wrap: anywhere;
 }
-.ask-home {
-  display: grid;
-  grid-template-columns: 1.1fr 1fr;
-  align-items: start;
-  gap: 32px 48px;
-}
-.ask-home > section {
+.ask-home-section {
   min-width: 0;
   border-top: 1px solid var(--line-strong);
   padding-top: 16px;
 }
-.ask-home > section > h2 {
+.ask-home-section > h2 {
   font-size: 22px;
   line-height: 1.3;
   letter-spacing: -0.015em;
 }
-.ask-collection {
-  grid-column: 1/-1;
+.ask-home-section + .ask-home-section,
+.ask-home-section + .ask-search {
+  margin-top: 32px;
+}
+.ask-latest-handoff {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+}
+.ask-handoff-preview {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--sunken);
+}
+.ask-latest-handoff .ask-branch {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.ask-latest-handoff .ask-row-meta {
+  overflow-wrap: anywhere;
 }
 .ask-home .ask-card {
   border: 0;
@@ -395,9 +414,9 @@
   }
 }
 @media (max-width: 880px) {
-  .ask-home {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
+  .ask-home-section + .ask-home-section,
+  .ask-home-section + .ask-search {
+    margin-top: 24px;
   }
   .ask-home .ask-project-grid {
     grid-template-columns: 1fr;
@@ -523,30 +542,6 @@
   font-size: 13px;
 }
 
-/* Home: what needs you sits top right, above the week; one column puts it first. */
-.ask-home {
-  grid-template-areas:
-    "continue checks"
-    "continue recent"
-    "collection collection";
-}
-.ask-home > .ask-continue {
-  grid-area: continue;
-}
-.ask-home > .ask-checks {
-  grid-area: checks;
-}
-.ask-home > .ask-recent {
-  grid-area: recent;
-}
-.ask-home > .ask-collection {
-  grid-area: collection;
-}
-.ask-home:not(:has(> .ask-continue)) {
-  grid-template-areas:
-    "checks recent"
-    "collection collection";
-}
 .ask-review-reason-title {
   display: flex;
   gap: 8px;
@@ -561,16 +556,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.ask-copy-only {
-  margin-top: 12px;
-}
-@media (max-width: 880px) {
-  .ask-home,
-  .ask-home:not(:has(> .ask-continue)) {
-    grid-template-areas: "checks" "continue" "recent" "collection";
-  }
-}
-
 .ask-global-rules {
   all: unset;
   display: flex;
