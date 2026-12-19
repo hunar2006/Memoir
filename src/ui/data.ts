@@ -480,7 +480,9 @@ export async function timelineView(
       const page = readTimeline(index, options);
       const writers = new Set<string>();
       for (const project of index.listProjects())
-        index.getProjectSummary(project)?.writers.forEach((w) => writers.add(w));
+        index
+          .getProjectSummary(project)
+          ?.writers.forEach((w) => writers.add(w));
       return {
         ...page,
         writers: [...writers].sort(),
@@ -627,8 +629,10 @@ export async function demoToolsInfo(store: string): Promise<ToolsInfo> {
 }
 
 /**
- * How many things Review lists: new apps, held and flagged notes, suggested rules and
- * duplicate pairs. "Worth a look" findings are not counted; they never need you.
+ * The Review badge (D-127): new apps awaiting approval, flagged notes and rules, and
+ * suggested rules. Held notes count as flagged notes: they are the stronger safety outcome.
+ * Housekeeping (duplicates, old handoffs, quality findings) never counts, so no quality
+ * scan runs here.
  */
 export async function waitingCount(
   store: string,
@@ -638,24 +642,24 @@ export async function waitingCount(
     import("../cli/status.js"),
     import("./projects.js"),
   ]);
-  const [status, projects, quality, tools] = await Promise.all([
+  const [status, projects, tools] = await Promise.all([
     readStoreStatus(store, undefined, true),
     listProjectPage(store),
-    qualityView(store),
     (demo ? demoToolsInfo(store) : toolsInfo(store)).catch(() => null),
   ]);
-  const suggested = projects.items
-    .flatMap((p) => p.instructions)
-    .filter((rule) => !rule.confirmed && rule.writer !== "user").length;
-  const pairs = quality.reports
-    .flatMap((r) => r.duplicates)
-    .reduce((n, c) => n + c.suggestedSupersedeIds.length, 0);
+  // Rules stay out of the note counts (D-83), so flagged rules are added here. A flagged
+  // suggestion is listed under Flagged until marked fine, so it is not counted twice.
+  const rules = projects.items.flatMap((p) => p.instructions);
+  const flaggedRules = rules.filter((rule) => rule.flagged).length;
+  const suggested = rules.filter(
+    (rule) => !rule.confirmed && !rule.flagged && rule.writer !== "user",
+  ).length;
   const apps =
     tools && !tools.error
       ? tools.rows.filter((r) => r.configFound && !r.listed).length
       : 0;
   return {
     count:
-      apps + (status.held ?? 0) + (status.flagged ?? 0) + suggested + pairs,
+      apps + status.held + (status.flagged ?? 0) + flaggedRules + suggested,
   };
 }

@@ -49,7 +49,7 @@ Show app names, never ids (`cursor` is Grok Build). Ids may appear in tooltips a
 Five tabs in a left sidebar, plus Settings at the bottom:
 
 1. Home: the question box and home cards.
-2. Review: everything waiting for you (new apps, flagged notes, suggested rules, duplicates, things worth a look).
+2. Review: everything waiting for you (new apps, flagged notes and rules, suggested rules), then Housekeeping (duplicates, old handoffs, quality findings) with its own count. The badge counts only what is waiting (D-127).
 3. Notes: all notes, as a list or by date.
 4. Projects: projects and their rules.
 5. Apps: connected apps and what they can access.

@@ -1183,6 +1183,7 @@
     for (const stale of report.stale)
       looks.push({
         id: stale.id,
+        handoff: stale.reason === "stale_handoff",
         title:
           stale.reason === "stale_handoff"
             ? "An old handoff"
@@ -1543,7 +1544,8 @@
       "Suggested rules",
       "An app proposed these. They apply only once you make them rules.",
       review.rules
-        .filter((rule) => !rule.confirmed && rule.writer !== "user")
+        // A flagged suggestion shows under Flagged until marked fine (D-127: count once).
+        .filter((rule) => !rule.confirmed && !rule.flagged && rule.writer !== "user")
         .map((rule) =>
           reviewItem(
             rule.project === "global" ? "For every project" : ["For", h("bdi", null, rule.project)],
@@ -1580,52 +1582,51 @@
     );
   }
 
-  function duplicatesSection() {
-    return reviewSection(
-      "dupes-title",
-      "Duplicates",
-      "Words only one of the two notes has are marked.",
-      review.pairs.map(({ project, a, b }) => {
-        const [older, newer] = a.created <= b.created ? [a, b] : [b, a];
-        return h(
-          "li",
-          { class: "review-item" },
-          h("p", { class: "review-item-title" }, "Two notes say almost the same thing in", h("bdi", null, project)),
-          [newer, older].map((note, i) =>
-            h(
-              "div",
-              { class: "review-pair" },
-              h("div", { class: "row-meta" }, who(note.writer), h("span", null, when(note.created)), i === 0 ? h("span", null, "Newer") : null),
-              h("div", { class: "body review-text" }, markDiff(note.body, (i === 0 ? older : newer).body)),
-            ),
-          ),
+  /** Duplicate pairs; words only one of the two notes has are marked. */
+  function duplicateItems() {
+    return review.pairs.map(({ project, a, b }) => {
+      const [older, newer] = a.created <= b.created ? [a, b] : [b, a];
+      return h(
+        "li",
+        { class: "review-item" },
+        h("p", { class: "review-item-title" }, "Two notes say almost the same thing in", h("bdi", null, project)),
+        [newer, older].map((note, i) =>
           h(
             "div",
-            { class: "row-actions" },
-            actionButton("Keep the newer one", () => askAction("delete", { id: older.id }), "check", true),
-            actionButton("Merge", () => askAction("merge", { id: newer.id, otherId: older.id })),
-            actionButton("Keep both", async () => {
-              await call("/api/keep-both", {
-                id: a.id,
-                bodySha256: a.bodySha256,
-                otherId: b.id,
-                otherSha256: b.bodySha256,
-              });
-              say("Kept both notes.", "done");
-              await loadReview(false);
-            }),
+            { class: "review-pair" },
+            h("div", { class: "row-meta" }, who(note.writer), h("span", null, when(note.created)), i === 0 ? h("span", null, "Newer") : null),
+            h("div", { class: "body review-text" }, markDiff(note.body, (i === 0 ? older : newer).body)),
           ),
-        );
-      }),
-    );
+        ),
+        h(
+          "div",
+          { class: "row-actions" },
+          actionButton("Keep the newer one", () => askAction("delete", { id: older.id }), "check", true),
+          actionButton("Merge", () => askAction("merge", { id: newer.id, otherId: older.id })),
+          actionButton("Keep both", async () => {
+            await call("/api/keep-both", {
+              id: a.id,
+              bodySha256: a.bodySha256,
+              otherId: b.id,
+              otherSha256: b.bodySha256,
+            });
+            say("Kept both notes.", "done");
+            await loadReview(false);
+          }),
+        ),
+      );
+    });
   }
 
-  function looksSection() {
-    return reviewSection(
-      "looks-title",
-      "Worth a look",
-      "Nothing here needs you. All suggestions are under Quality.",
-      review.looks.map((look) =>
+  /**
+   * Housekeeping (D-127): duplicates, old handoffs and other quality findings. Its count
+   * is its own and never joins the Review badge.
+   */
+  function housekeepingSection() {
+    // Old handoffs first, then the other findings.
+    const looks = [...review.looks]
+      .sort((x, y) => Number(!x.handoff) - Number(!y.handoff))
+      .map((look) =>
         reviewItem(look.title, null, look.text, [
           actionButton("Open", async () => {
             if (look.id) {
@@ -1636,7 +1637,12 @@
             }
           }),
         ]),
-      ),
+      );
+    return reviewSection(
+      "housekeeping-title",
+      "Housekeeping",
+      "Tidying that can wait. Not counted in the Review badge.",
+      [...duplicateItems(), ...looks],
     );
   }
 
@@ -1650,11 +1656,10 @@
       newAppsSection(),
       flaggedSection(),
       suggestedSection(),
-      duplicatesSection(),
-      looksSection(),
+      housekeepingSection(),
     ].filter(Boolean);
     const waiting = sections.some(
-      (section) => section.getAttribute("aria-labelledby") !== "looks-title",
+      (section) => section.getAttribute("aria-labelledby") !== "housekeeping-title",
     );
     const listPane = [
       h("h1", { class: "pane-title" }, "Review"),
