@@ -644,7 +644,7 @@ export async function demoToolsInfo(store: string): Promise<ToolsInfo> {
 
 /**
  * The Review badge (D-127): new apps awaiting approval, flagged notes and rules, and
- * suggested rules. Held notes count as flagged notes: they are the stronger safety outcome.
+ * suggested rules. Legacy holds remain available separately.
  * Housekeeping (duplicates, old handoffs, quality findings) never counts, so no quality
  * scan runs here.
  */
