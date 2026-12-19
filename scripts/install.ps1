@@ -28,7 +28,18 @@ try {
   # Fail closed: install nothing unless memoir.tgz matches its one line in SHA256SUMS.
   $expected = @(Get-Content -LiteralPath $sums | ForEach-Object { if ($_.Trim() -cmatch '^([0-9a-f]{64}) [ *]memoir\.tgz$') { $Matches[1] } })
   if ($expected.Count -ne 1) { throw "The release SHA256SUMS has no single entry for memoir.tgz. Nothing was installed." }
-  $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $tgz).Hash.ToLowerInvariant()
+  # Use .NET directly: Get-FileHash is not available in every PowerShell host.
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [IO.File]::OpenRead($tgz)
+    try {
+      $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "").ToLowerInvariant()
+    } finally {
+      $stream.Dispose()
+    }
+  } finally {
+    $sha.Dispose()
+  }
   if ($actual -cne $expected[0]) { throw "The downloaded memoir.tgz does not match the release checksum. Nothing was installed." }
   & $npm.Source install -g $tgz
   if ($LASTEXITCODE -ne 0) { throw "npm install failed." }
