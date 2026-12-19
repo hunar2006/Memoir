@@ -9,6 +9,7 @@ import { PLUGIN_LAUNCHER, recordContact } from "../store/contacts.js";
 import { assertStoreAvailable, type ToolContext } from "./context.js";
 import {
   failureCode,
+  isNoAccess,
   ToolError,
   toolFailure,
   type toolSuccess,
@@ -73,13 +74,15 @@ export async function dispatchToolCall<Name extends ToolName>(
 
       const result = await handlers[name](context, client, input);
       validateToolSuccess(name, result.structuredContent);
-      // D-125: only a call this app was allowed to make counts as contact, so a refused
-      // or broken call never shows an app as Connected. Losing the time never fails it.
-      await recordContact(
-        context.storePath,
-        client,
-        process.env.MEMOIR_LAUNCHER === PLUGIN_LAUNCHER,
-      ).catch(() => undefined);
+      // D-125: only a call this app was allowed to make counts as contact, so a refused,
+      // broken or nothing-readable call never shows an app as Connected. Losing the time
+      // never fails the call.
+      if (!isNoAccess(result))
+        await recordContact(
+          context.storePath,
+          client,
+          process.env.MEMOIR_LAUNCHER === PLUGIN_LAUNCHER,
+        ).catch(() => undefined);
       return result;
     });
   } catch (error) {
