@@ -553,7 +553,7 @@ export interface ToolRow {
   readonly installed: boolean;
   readonly configFound: boolean;
   readonly listed: boolean;
-  /** Last tool call from this app id, from <store>/.contacts/ (D-125). */
+  /** Last tool call from this app id, from <store>/.index/contacts/ (D-125). */
   readonly lastUsedAt: string | null;
   /** Last call through the uploaded Claude plugin (claude-desktop only). */
   readonly pluginUsedAt: string | null;
@@ -578,7 +578,9 @@ export function appStatus(row: Omit<ToolRow, "status">): AppStatus {
     row.id === "claude-desktop" ? row.pluginUsedAt : row.lastUsedAt;
   if (row.configFound && !row.listed) return "needs-ok";
   if (!row.installed && !row.configFound) return "absent";
-  if (row.listed && contact !== null) return "connected";
+  // Contact counts only while the app's config still holds Memoir's entry, so a
+  // disconnected app is never shown Connected from an old call.
+  if (row.configFound && row.listed && contact !== null) return "connected";
   if (row.id === "claude-desktop" && (row.configFound || row.listed))
     return "finish-setup";
   return row.configFound && row.listed ? "not-used" : "finish-setup";
