@@ -338,6 +338,8 @@ describe("Memoir updates in Settings", () => {
       context.fetch = (url: string, init: Parameters<typeof forward>[1]) => {
         if (url === "/api/update")
           return Promise.resolve(Response.json(status));
+        if (url === "/api/update/version" && !diskVersion)
+          return Promise.resolve(Response.json({}, { status: 503 }));
         if (url === "/api/update/version")
           return Promise.resolve(
             Response.json({ installedVersion: diskVersion }),
@@ -349,8 +351,12 @@ describe("Memoir updates in Settings", () => {
     button(page, "Settings")!.click();
     const poll = await until(() => check);
     await until(() => pageText(page).includes("Running Memoir 0.4.4."));
-    diskVersion = "0.4.5";
+    check = undefined;
     await poll();
+    expect(page.failures.splice(0)).toEqual(["/api/update/version 503"]);
+    expect(check).toBeDefined();
+    diskVersion = "0.4.5";
+    await (await until(() => check))();
     expect(pageText(page)).toContain(reopen);
     expect(pageText(page)).not.toContain("Upload the Memoir plugin");
     expect(check).toBeDefined();
