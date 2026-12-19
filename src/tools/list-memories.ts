@@ -5,7 +5,7 @@ import {
   type ReadScope,
 } from "../permissions/index.js";
 import type { ListCursorBinding, ToolContext } from "./context.js";
-import { ToolError, toolSuccess } from "./errors.js";
+import { noAccessSuccess, ToolError, toolSuccess } from "./errors.js";
 import {
   MEMORY_NOTICE,
   memoryDisplayPreview,
@@ -94,7 +94,7 @@ export async function listMemories(
     if (input.cursor !== undefined) {
       throw new ToolError("INVALID_INPUT");
     }
-    return formatListResult([], [], null);
+    return noAccessSuccess(formatListResult([], [], null));
   }
 
   const innerCursor =
