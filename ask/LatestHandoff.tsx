@@ -5,6 +5,7 @@ import {
   EmptyBlock,
   ErrorBlock,
   errorMessage,
+  PlainTextWithHidden,
   SkeletonBlock,
   StatusBadge,
   useCopyState,
@@ -39,6 +40,14 @@ export function LatestHandoffCard({ handoff }: { handoff: HandoffNote }) {
           This handoff matched a safety check. Inspect it before acting on it.
         </p>
       )}
+      <div
+        className="ask-note-body ask-handoff-preview"
+        role="region"
+        aria-label="Handoff text"
+        tabIndex={0}
+      >
+        <PlainTextWithHidden text={handoff.content} />
+      </div>
       <div className="ask-actions">
         <button
           type="button"
