@@ -641,7 +641,10 @@
               say(errorText(error), "error"),
             ),
         });
-      } else if (name === "review") await loadReview();
+      } else if (name === "review") {
+        review.flaggedPages = 1;
+        await loadReview();
+      }
       else if (name === "memories") await loadMemories(false);
       else if (name === "timeline") await loadTimeline(false);
       else if (name === "quality") await loadQuality();
@@ -1114,6 +1117,7 @@
     detail: null,
     flagged: [],
     flaggedNext: null,
+    flaggedPages: 1,
     rules: [],
     pairs: [],
     looks: [],
@@ -1132,6 +1136,19 @@
     );
   }
 
+  async function loadFlagged(pages) {
+    // Actions can change cursor boundaries. Replay only the pages already opened.
+    const items = [];
+    let cursor;
+    for (let i = 0; i < pages; i++) {
+      const page = await call("/api/memories", { status: "flagged", cursor });
+      items.push(...page.items);
+      cursor = page.nextCursor;
+      if (!cursor) break;
+    }
+    return { items, nextCursor: cursor };
+  }
+
   async function loadReview(more) {
     const data = await call("/api/held", {
       limit: 50,
@@ -1147,7 +1164,7 @@
       : null;
     const [tools, flagged, projects, quality] = await Promise.all([
       call("/api/tools").catch(() => null),
-      call("/api/memories", { status: "flagged" }).catch(() => ({ items: [] })),
+      loadFlagged(review.flaggedPages).catch(() => ({ items: [] })),
       call("/api/projects").catch(() => ({ items: [] })),
       call("/api/quality").catch(() => ({ reports: [] })),
     ]);
@@ -1552,6 +1569,7 @@
           const page = await call("/api/memories", { status: "flagged", cursor });
           if (view !== "review" || review.flaggedNext !== cursor) return;
           review.flagged.push(...page.items);
+          review.flaggedPages++;
           review.flaggedNext = page.nextCursor;
           drawReview();
         } finally {
