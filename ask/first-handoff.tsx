@@ -18,8 +18,9 @@ export const POLL_MS = 5000;
 
 /**
  * Asks until there is nothing left to show: a handoff exists, the guide was dismissed,
- * or no app can save. Shows the guide, then reports a handoff arriving while it was
- * shown. The returned stop aborts the request in flight and the next check.
+ * or no app can save. Shows the guide, and reports any handoff it finds, even one saved
+ * before the guide showed, so Home can load it. The returned stop aborts the request in
+ * flight and the next check.
  */
 export function watchFirstHandoff(
   api: Api,
@@ -28,7 +29,6 @@ export function watchFirstHandoff(
 ): () => void {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let shown = false;
   const check = async () => {
     try {
       const next = await api<FirstHandoffView>(
@@ -37,13 +37,11 @@ export function watchFirstHandoff(
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      // Only a guide the person saw turns into an arrival notice.
       if (next.handoff) {
-        if (shown) arrive(next.handoff.project);
+        arrive(next.handoff.project);
         return;
       }
       if (next.dismissed || next.steps.length === 0) return;
-      shown = true;
       show(next);
     } catch {
       if (controller.signal.aborted) return;
@@ -59,23 +57,34 @@ export function watchFirstHandoff(
 
 /**
  * D-126: before the store holds any handoff, Home offers the same two prompts setup
- * printed. It checks again while shown, and says so when the first handoff arrives.
+ * printed. It checks again while shown, says so when the first handoff arrives (the
+ * second prompt stays to copy), and asks Home to load it.
  */
 export function FirstHandoffGuide({
   api,
   openProject,
+  refresh,
 }: {
   api: Api;
   openProject: (project: string) => void;
+  refresh: () => void;
 }) {
   const [view, setView] = useState<FirstHandoffView | null>(null);
   const [arrived, setArrived] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
+  const [dismissError, setDismissError] = useState<string | null>(null);
   const { copiedKey, copyError, copy } = useCopyState();
 
   useEffect(
-    () => (hidden ? undefined : watchFirstHandoff(api, setView, setArrived)),
-    [api, hidden],
+    () =>
+      hidden || arrived
+        ? undefined
+        : watchFirstHandoff(api, setView, (project) => {
+            setArrived(project);
+            refresh();
+          }),
+    // refresh is a new function each render; the watch must not restart for it.
+    [api, hidden, arrived],
   );
 
   if (hidden) return null;
@@ -113,6 +122,7 @@ export function FirstHandoffGuide({
         ),
       )}
       {copyError && <p role="alert">{copyError}</p>}
+      {dismissError && <p role="alert">{dismissError}</p>}
       <div className="ask-first-handoff-actions">
         {arrived ? (
           <>
@@ -126,16 +136,25 @@ export function FirstHandoffGuide({
             {hide}
           </>
         ) : (
-          <button
-            type="button"
-            className="ask-link"
-            onClick={() => {
-              setHidden(true);
-              void api("/api/first-handoff/dismiss").catch(() => undefined);
-            }}
-          >
-            Don&apos;t show this again
-          </button>
+          <>
+            <button
+              type="button"
+              className="ask-link"
+              onClick={() => {
+                setDismissError(null);
+                api("/api/first-handoff/dismiss").then(
+                  () => setHidden(true),
+                  () =>
+                    setDismissError(
+                      "Memoir could not save this choice, so the guide will show again next time. Use Hide to close it for now.",
+                    ),
+                );
+              }}
+            >
+              Don&apos;t show this again
+            </button>
+            {dismissError && hide}
+          </>
         )}
       </div>
     </section>

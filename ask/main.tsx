@@ -466,14 +466,15 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
           {showHome && (
             <Boundary>
               <LatestHandoff
-                empty={
+                empty={(refresh) => (
                   <FirstHandoffGuide
                     api={api}
+                    refresh={refresh}
                     openProject={(project) =>
                       open("ProjectOverview", { project })
                     }
                   />
-                }
+                )}
               />
               <section className="ask-home-section">
                 <h2>Needs your attention</h2>
