@@ -252,7 +252,7 @@ afterEach(async () => {
 
 describe("Memoir updates in Settings", () => {
   const status = {
-    current: "0.4.4",
+    current: "0.4.5",
     latest: null,
     checkedAt: null,
     available: false,
@@ -294,7 +294,7 @@ describe("Memoir updates in Settings", () => {
     });
     await until(() => byClass(page, "facts")?.textContent);
     button(page, "Settings")!.click();
-    await until(() => pageText(page).includes("Running Memoir 0.4.4."));
+    await until(() => pageText(page).includes("Running Memoir 0.4.5."));
     expect(pageText(page)).toContain("Never checked for updates.");
     button(page, "Check now")!.click();
     await until(() => button(page, "Update now"));
@@ -311,7 +311,7 @@ describe("Memoir updates in Settings", () => {
     button(page, "Reopen Memoir")!.click();
     await until(() => byClass(page, "pane-title")?.textContent === "Settings");
     expect(pageText(page)).toContain(reopen);
-    expect(pageText(page)).toContain("Running Memoir 0.4.4.");
+    expect(pageText(page)).toContain("Running Memoir 0.4.5.");
   });
 
   it("detects a newer version while open and clears the scheduled check on page hide", async () => {
@@ -350,7 +350,7 @@ describe("Memoir updates in Settings", () => {
     await until(() => byClass(page, "facts")?.textContent);
     button(page, "Settings")!.click();
     const poll = await until(() => check);
-    await until(() => pageText(page).includes("Running Memoir 0.4.4."));
+    await until(() => pageText(page).includes("Running Memoir 0.4.5."));
     check = undefined;
     await poll();
     expect(page.failures.splice(0)).toEqual(["/api/update/version 503"]);
