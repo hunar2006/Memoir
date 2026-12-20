@@ -1,5 +1,7 @@
-# Installs Memoir and connects it to every supported app on this computer.
+# Installs Memoir and asks which apps to connect.
 # Usage: irm https://raw.githubusercontent.com/hunar2006/Memoir/main/scripts/install.ps1 | iex
+# Unattended from a downloaded copy: .\install.ps1 -Yes
+param([switch]$Yes)
 $ErrorActionPreference = "Stop"
 
 $node = Get-Command node -ErrorAction SilentlyContinue
@@ -16,4 +18,12 @@ if ($LASTEXITCODE -ne 0) { throw "npm install failed." }
 
 $memoir = Join-Path (& $npm.Source prefix -g).Trim() "memoir.cmd"
 if (-not (Test-Path -LiteralPath $memoir)) { throw "Memoir installed, but $memoir is missing. Open a new terminal and run: memoir setup" }
-& $memoir setup
+if ($Yes) {
+    & $memoir setup --yes
+} elseif (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+    & $memoir setup
+} else {
+    Write-Output 'Memoir installed. Run memoir setup in a terminal to connect apps, or memoir setup --yes for unattended setup.'
+    return
+}
+if ($LASTEXITCODE -ne 0) { throw 'Memoir setup did not complete. Run memoir setup to try again.' }

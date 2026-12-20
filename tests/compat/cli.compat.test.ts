@@ -44,6 +44,24 @@ async function tempDir(prefix: string): Promise<string> {
   return dir;
 }
 
+it("does not accept a piped Enter as setup consent", async () => {
+  const { home, store } = await freshStore();
+  const claude = path.join(home, ".claude");
+  await fs.mkdir(claude);
+  const file = path.join(store, "permissions.yaml");
+  const policy = await fs.readFile(file, "utf8");
+
+  const result = await runCli(["setup"], { home, store, input: "\n" });
+
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("pass --yes for unattended setup");
+  await expect(fs.stat(path.join(home, ".claude.json"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(fs.readdir(claude)).resolves.toEqual([]);
+  await expect(fs.readFile(file, "utf8")).resolves.toBe(policy);
+});
+
 it("matches the v0.2.3 golden snapshots", async () => {
   const golden = new Golden("cli.golden.json");
 

@@ -6,7 +6,7 @@ Stop in one AI tool and keep going in another. Memoir is one memory, kept as pla
 
 You need Node 22.13 or newer. Git is optional; with it, every save becomes a commit you can see and undo.
 
-One line installs Memoir and connects every supported app it finds:
+One line installs Memoir and asks which apps to connect:
 
 ```powershell
 irm https://raw.githubusercontent.com/hunar2006/Memoir/main/scripts/install.ps1 | iex
@@ -19,7 +19,7 @@ npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memo
 memoir setup
 ```
 
-`memoir setup` creates your store (a `Memoir` folder in your home directory), finds the apps above and adds Memoir to each one's config, backing up the old file first. Run `memoir setup --dry-run` first to see what it would change. It also adds a Memoir icon: in the Start menu on Windows, in Applications on macOS, and in the app menu on Linux. Then restart those apps.
+`memoir setup` names the apps it found and shows their access. With a new store, the apps you connect can read and save notes in all projects by default. Press Enter to connect them all, or C to choose per app. Use `memoir setup --dry-run` to preview or `memoir setup --yes` for unattended setup. Setup backs up app configs and adds a Memoir icon to the Start menu on Windows, Applications on macOS, or the app menu on Linux. Then restart the apps you connected.
 
 Installed a new app later? Open `memoir ui`, go to Apps and click Connect apps, or run `memoir setup` again. When a new release is out, the page tells you and Update now in Settings installs it (or run `memoir update`). `memoir disconnect` removes Memoir from every app and keeps your notes. [docs/setup](docs/setup/README.md) covers other tools, access control and uninstalling.
 
