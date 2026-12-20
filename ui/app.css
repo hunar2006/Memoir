@@ -1719,12 +1719,11 @@ kbd {
 .app-note p {
   margin: 0;
 }
-.update-now {
+.update-actions {
   margin-top: 12px;
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 8px;
-  align-items: flex-start;
 }
 .update-out pre {
   max-height: 200px;

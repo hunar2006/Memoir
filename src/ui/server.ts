@@ -15,10 +15,10 @@ import {
 import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
 import { writeFileAtomic } from "../store/files.js";
 import { recordKeptPair } from "../store/kept-pairs.js";
-import { checkForUpdate, setUpdateCheck } from "../update.js";
+import { checkForUpdate, isNewer, setUpdateCheck } from "../update.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { saveClaudePlugin } from "../cli/claude-plugin.js";
+import { CLAUDE_PLUGIN_REUPLOAD, saveClaudePlugin } from "../cli/claude-plugin.js";
 import { currentLaunchCommand } from "../cli/init.js";
 import { packageVersion } from "../version.js";
 import { withWriteLock } from "../store/lock.js";
@@ -92,6 +92,7 @@ const STATIC_FILES: Readonly<Record<string, readonly [string, string]>> = {
 export const IDLE_MS = 15 * 60 * 1000;
 const MAX_BODY_BYTES = 64 * 1024;
 const HASH = /^[0-9a-f]{64}$/u;
+const UPDATE_VERSION_ROUTE = "/api/update/version";
 
 export interface UiServerOptions {
   readonly askConfigPath?: string;
@@ -262,6 +263,9 @@ export async function startUiServer(
   options: UiServerOptions,
 ): Promise<UiServer> {
   const { store } = options;
+  const launchVersion = packageVersion();
+  const installedUpdate = (version = packageVersion()) =>
+    !options.demo && isNewer(version, launchVersion) ? version : null;
   const git = options.git ?? createStoreGit();
   const staticDir = options.staticDir ?? new URL("../../ui/", import.meta.url);
   const files = new Map<string, Buffer>();
@@ -527,15 +531,28 @@ export async function startUiServer(
     // Everything Review lists, for the sidebar badge. /api/overview stays as pinned.
     "/api/waiting": () => waitingCount(store, options.demo === true),
     // D-122: the server asks GitHub (at most daily); the page itself never goes online.
-    "/api/update": async () =>
-      options.demo
-        ? {
-            current: packageVersion(),
-            latest: null,
-            available: false,
-            enabled: false,
-          }
-        : checkForUpdate(),
+    "/api/update": async (b) => {
+      if (options.demo)
+        return {
+          current: launchVersion,
+          latest: null,
+          available: false,
+          enabled: false,
+          canCheck: false,
+          checkedAt: null,
+          installedVersion: null,
+        };
+      const explicit = b.checkNow === true;
+      const status = await checkForUpdate({ force: explicit, explicit });
+      return {
+        ...status,
+        current: launchVersion,
+        installedVersion: installedUpdate(status.current),
+      };
+    },
+    [UPDATE_VERSION_ROUTE]: async () => ({
+      installedVersion: installedUpdate(),
+    }),
     // Update now, from the page: runs `memoir update` (install, then setup) and waits.
     "/api/update/install": async () => {
       if (options.demo) throw new HttpError(400, "DEMO");
@@ -549,7 +566,14 @@ export async function startUiServer(
           maxBuffer: 4 * 1024 * 1024,
           windowsHide: true,
         });
-        return { ok: true, log: stdout.slice(-2000) };
+        return {
+          ok: true,
+          installedVersion: installedUpdate(),
+          uploadClaudePlugin: stdout
+            .split(/\r?\n/u)
+            .includes(CLAUDE_PLUGIN_REUPLOAD),
+          log: stdout.slice(-2000),
+        };
       } catch (error) {
         const e = error as { code?: unknown; stdout?: string; stderr?: string };
         return {
@@ -569,7 +593,12 @@ export async function startUiServer(
       if (options.demo) throw new HttpError(400, "DEMO");
       if (typeof b.enabled !== "boolean")
         throw new HttpError(400, "INVALID_INPUT");
-      return setUpdateCheck(b.enabled);
+      const status = await setUpdateCheck(b.enabled);
+      return {
+        ...status,
+        current: launchVersion,
+        installedVersion: installedUpdate(status.current),
+      };
     },
     "/api/pin": (b) =>
       pinNote(
@@ -626,7 +655,8 @@ export async function startUiServer(
     if (!sameSecret(req.headers["x-memoir-session"], session))
       throw new HttpError(401, "NO_SESSION");
     // Only the page's own authenticated calls count as use; any website can reach 127.0.0.1.
-    if (pathname !== "/api/first-handoff") touch();
+    if (pathname !== UPDATE_VERSION_ROUTE && pathname !== "/api/first-handoff")
+      touch();
     if (pathname === "/api/ask")
       return ask.stream((await readJson(req)) as Body, res);
     const route = routes[pathname];

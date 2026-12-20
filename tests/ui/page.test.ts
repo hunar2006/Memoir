@@ -92,7 +92,11 @@ function forward(
   });
 }
 
-function openPage(url = server.url, request: Request = forward): Page {
+function openPage(
+  url = server.url,
+  request: Request = forward,
+  configure?: (context: Record<string, unknown>, doc: StubDocument) => void,
+): Page {
   const doc = new StubDocument();
   const location = { hash: new URL(url).hash, pathname: "/" };
   const storage = new Map<string, string>();
@@ -115,22 +119,7 @@ function openPage(url = server.url, request: Request = forward): Page {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
     },
-    fetch: (...args: Parameters<Request>) => {
-      const pending = request(...args);
-      const done = () => requests.delete(pending);
-      requests.add(pending);
-      pending.then(
-        (response) => {
-          if (!response.ok) failures.push(`${args[0]} ${response.status}`);
-          done();
-        },
-        () => {
-          failures.push(`${args[0]} offline`);
-          done();
-        },
-      );
-      return pending;
-    },
+    fetch: request,
     setTimeout: (run: () => void, ms?: number) => {
       const timer = setTimeout(() => {
         timers.delete(timer);
@@ -146,6 +135,24 @@ function openPage(url = server.url, request: Request = forward): Page {
     console,
   };
   context.window = context;
+  configure?.(context, doc);
+  const fetchPage = context.fetch as Request;
+  context.fetch = (...args: Parameters<Request>) => {
+    const pending = fetchPage(...args);
+    const done = () => requests.delete(pending);
+    requests.add(pending);
+    pending.then(
+      (response) => {
+        if (!response.ok) failures.push(`${args[0]} ${response.status}`);
+        done();
+      },
+      () => {
+        failures.push(`${args[0]} offline`);
+        done();
+      },
+    );
+    return pending;
+  };
   vm.runInNewContext(APP, context, { filename: "app.js" });
   async function settle(): Promise<void> {
     for (;;) {
@@ -241,6 +248,121 @@ afterEach(async () => {
     expect(page.failures).toEqual([]);
     expect(pageText(page)).not.toContain("(INTERNAL)");
   }
+});
+
+describe("Memoir updates in Settings", () => {
+  const status = {
+    current: "0.4.4",
+    latest: null,
+    checkedAt: null,
+    available: false,
+    enabled: false,
+    canCheck: true,
+    installedVersion: null,
+  };
+  const reopen = "Memoir 0.4.5 is installed. Reopen Memoir to use it.";
+
+  it("shows the version, checks on request, and keeps the installation receipt across views", async () => {
+    const updateRequests: unknown[] = [];
+    const page = openPage(server.url, forward, (context) => {
+      context.fetch = async (
+        url: string,
+        init: Parameters<typeof forward>[1],
+      ) => {
+        if (url === "/api/update") {
+          const body: unknown = JSON.parse(init.body);
+          updateRequests.push(body);
+          return Response.json(
+            updateRequests.length === 1
+              ? status
+              : {
+                  ...status,
+                  latest: "0.4.5",
+                  available: true,
+                  checkedAt: "2026-12-18T00:00:00.000Z",
+                },
+          );
+        }
+        if (url === "/api/update/install")
+          return Response.json({
+            ok: true,
+            installedVersion: "0.4.5",
+            uploadClaudePlugin: true,
+          });
+        return forward(url, init);
+      };
+    });
+    await until(() => byClass(page, "facts")?.textContent);
+    button(page, "Settings")!.click();
+    await until(() => pageText(page).includes("Running Memoir 0.4.4."));
+    expect(pageText(page)).toContain("Never checked for updates.");
+    button(page, "Check now")!.click();
+    await until(() => button(page, "Update now"));
+    expect(updateRequests).toEqual([{}, { checkNow: true }]);
+    expect(pageText(page)).toContain("Last checked ");
+    button(page, "Update now")!.click();
+    await until(() => pageText(page).includes(reopen));
+    expect(pageText(page)).toContain(
+      "Upload the Memoir plugin in Claude again.",
+    );
+    expect(button(page, "Update now")).toBeUndefined();
+    button(page, "Notes")!.click();
+    await until(() => byClass(page, "pane-title")?.textContent === "Notes");
+    button(page, "Reopen Memoir")!.click();
+    await until(() => byClass(page, "pane-title")?.textContent === "Settings");
+    expect(pageText(page)).toContain(reopen);
+    expect(pageText(page)).toContain("Running Memoir 0.4.4.");
+  });
+
+  it("detects a newer version while open and clears the scheduled check on page hide", async () => {
+    const listeners = new Map<string, () => void>();
+    let check: (() => Promise<void>) | undefined;
+    let diskVersion: string | null = null;
+    const page = openPage(server.url, forward, (context, doc) => {
+      Object.assign(doc, { visibilityState: "visible" });
+      context.addEventListener = (name: string, fn: () => void) =>
+        listeners.set(name, fn);
+      const schedule = context.setTimeout as typeof setTimeout;
+      const cancel = context.clearTimeout as typeof clearTimeout;
+      context.setTimeout = (fn: () => Promise<void>, ms: number) => {
+        if (ms !== 10_000) return schedule(fn, ms);
+        check = fn;
+        return "version";
+      };
+      context.clearTimeout = (
+        timer: NodeJS.Timeout | "version" | undefined,
+      ) => {
+        if (timer === "version") check = undefined;
+        else cancel(timer);
+      };
+      context.fetch = (url: string, init: Parameters<typeof forward>[1]) => {
+        if (url === "/api/update")
+          return Promise.resolve(Response.json(status));
+        if (url === "/api/update/version" && !diskVersion)
+          return Promise.resolve(Response.json({}, { status: 503 }));
+        if (url === "/api/update/version")
+          return Promise.resolve(
+            Response.json({ installedVersion: diskVersion }),
+          );
+        return forward(url, init);
+      };
+    });
+    await until(() => byClass(page, "facts")?.textContent);
+    button(page, "Settings")!.click();
+    const poll = await until(() => check);
+    await until(() => pageText(page).includes("Running Memoir 0.4.4."));
+    check = undefined;
+    await poll();
+    expect(page.failures.splice(0)).toEqual(["/api/update/version 503"]);
+    expect(check).toBeDefined();
+    diskVersion = "0.4.5";
+    await (await until(() => check))();
+    expect(pageText(page)).toContain(reopen);
+    expect(pageText(page)).not.toContain("Upload the Memoir plugin");
+    expect(check).toBeDefined();
+    listeners.get("pagehide")!();
+    expect(check).toBeUndefined();
+  });
 });
 
 describe("memoir ui page: hostile note", () => {
@@ -738,31 +860,29 @@ describe("memoir ui page: Memories and Tools", () => {
     expect(pageText(page)).not.toContain(`save(cursor): ${id}`);
   });
 
-  it("waits at teardown for the update check and the history it reloads", async () => {
+  it("waits at teardown for requests started after session creation", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const asked: string[] = [];
     let completed = 0;
     const page = openPage(server.url, async (url, init) => {
       asked.push(url);
-      if (url === "/api/update") await gate;
+      if (url === "/api/session") await gate;
       const response = await forward(url, init);
-      if (url === "/api/activity") completed++;
+      completed++;
       return response;
     });
     let settled;
     try {
-      await until(() => byClass(page, "facts")?.textContent);
-      button(page, "Settings")!.click();
-      await until(() => pageText(page).includes("Updates"));
-      expect(asked.filter((url) => url === "/api/activity")).toHaveLength(1);
+      await until(() => asked.includes("/api/session"));
       settled = page.settle();
     } finally {
       release();
     }
     await settled;
-    expect(asked.filter((url) => url === "/api/activity")).toHaveLength(2);
-    expect(completed).toBe(2);
+    expect(asked).toContain("/api/overview");
+    expect(asked).toContain("/api/update");
+    expect(completed).toBe(asked.length);
   });
 
   it("lists, searches and deletes a memory through the dialog", async () => {
