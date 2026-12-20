@@ -17,9 +17,8 @@ import { writeFileAtomic } from "../store/files.js";
 import { recordKeptPair } from "../store/kept-pairs.js";
 import { checkForUpdate, setUpdateCheck } from "../update.js";
 import { execFile } from "node:child_process";
-import os from "node:os";
 import { promisify } from "node:util";
-import { claudePluginBytes, claudePluginPath } from "../cli/claude-plugin.js";
+import { saveClaudePlugin } from "../cli/claude-plugin.js";
 import { currentLaunchCommand } from "../cli/init.js";
 import { packageVersion } from "../version.js";
 import { withWriteLock } from "../store/lock.js";
@@ -563,12 +562,8 @@ export async function startUiServer(
     // Save the Claude plugin to Downloads (as setup does) so the page needs no download link.
     "/api/claude-plugin": async () => {
       if (options.demo) throw new HttpError(400, "DEMO");
-      const file = claudePluginPath(os.homedir());
-      await writeFileAtomic(
-        file,
-        await claudePluginBytes(currentLaunchCommand(), store),
-      );
-      return { path: file };
+      const plugin = await saveClaudePlugin(currentLaunchCommand(), store);
+      return { path: plugin.path };
     },
     "/api/update/settings": async (b) => {
       if (options.demo) throw new HttpError(400, "DEMO");

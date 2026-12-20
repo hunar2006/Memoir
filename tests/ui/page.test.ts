@@ -842,6 +842,63 @@ describe("memoir ui page: Memories and Tools", () => {
   });
 });
 
+describe("Claude Desktop setup card", () => {
+  it("stays after saving and disappears once the plugin has contacted Memoir", async () => {
+    const plugin = path.join(store, "Downloads", "memoir.plugin");
+    let pluginUsedAt: string | undefined = undefined;
+    const response = (body: unknown) => ({
+      ok: true,
+      status: 200,
+      json: async () => body,
+    });
+    const page = openPage(server.url, async (url, init) => {
+      if (url === "/api/waiting") return response({ count: 0 });
+      if (url === "/api/update") return response({ available: false });
+      if (url === "/api/claude-plugin") return response({ path: plugin });
+      if (url === "/api/tools")
+        return response({
+          permissionsPath: path.join(store, "permissions.yaml"),
+          error: null,
+          rows: [
+            {
+              id: "claude-desktop",
+              name: "Claude Desktop",
+              configFound: true,
+              listed: true,
+              status: pluginUsedAt === undefined ? "finish-setup" : "connected",
+              read: true,
+              write: true,
+              projects: ["*"],
+              lastUsedAt: "2026-12-18T11:00:00Z",
+              ...(pluginUsedAt === undefined ? {} : { pluginUsedAt }),
+            },
+          ],
+        });
+      return forward(url, init);
+    });
+    await until(() => byClass(page, "facts")?.textContent);
+    button(page, "Apps")!.click();
+    const card = await until(() => byClass(page, "app-note"));
+    expect(card.textContent).toContain("One more step for Claude Desktop");
+    expect(card.textContent).toContain(
+      "Settings > Plugins > Add > Upload plugin",
+    );
+    button(page, "Save plugin to Downloads")!.click();
+    await until(() => pageText(page).includes(`Saved ${plugin}`));
+    expect(byClass(page, "app-note")).toBe(card);
+
+    pluginUsedAt = "2026-12-18T12:00:00Z";
+    const row = byClass(page, "app-card");
+    button(page, "Apps")!.click();
+    await until(() => {
+      const current = byClass(page, "app-card");
+      return current && current !== row;
+    });
+    expect(pageText(page)).not.toContain("One more step for Claude Desktop");
+    expect(button(page, "Save plugin to Downloads")).toBeUndefined();
+  });
+});
+
 describe("ui/app.js source", () => {
   it("uses no HTML sink, eval or link from memory text", () => {
     for (const pattern of [
