@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
+import path from "node:path";
 import { clientTargets, memoirEntryEnv } from "../cli/setup.js";
 import {
   indexFilePath,
@@ -14,6 +15,8 @@ import {
   MAX_PERMISSIONS_FILE_BYTES,
   parsePermissions,
   permissionsFilePath,
+  resolveClientPermission,
+  type PermissionsPolicy,
 } from "../permissions/index.js";
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
 import { scoreMemory } from "../safety/pipeline.js";
@@ -45,6 +48,13 @@ import {
   selectLatestHandoff,
   type HandoffSelection,
 } from "../tools/handoffs.js";
+import {
+  firstHandoffSteps,
+  permissionScopes,
+  planFirstHandoff,
+  type FirstHandoffStep,
+  type HandoffCandidate,
+} from "./first-handoff.js";
 
 // Read side of `memoir ui`. Everything returned here is attacker text except Memoir's own
 // words; the page draws it with textContent only.
@@ -640,6 +650,86 @@ export async function demoToolsInfo(store: string): Promise<ToolsInfo> {
       configFound: DEMO_CONNECTED.includes(row.id) || row.id === DEMO_WAITING,
     })),
   };
+}
+
+// The port changes between launches, so the choice lives beside ui-visit, not in the page.
+const dismissedFile = (store: string) =>
+  path.join(store, ".index", "ui-first-handoff-dismissed");
+
+export interface FirstHandoffView {
+  /** The newest handoff anywhere in the store, or null before the first one. */
+  readonly handoff: { readonly project: string } | null;
+  readonly dismissed: boolean;
+  /** Empty when no app can save a note another app (or itself) can read. */
+  readonly steps: FirstHandoffStep[];
+}
+
+/** D-125 contact times. Optional here so rows without them still plan. */
+type ContactRow = ToolRow & {
+  readonly lastUsedAt?: string | null;
+  readonly pluginUsedAt?: string | null;
+};
+
+/**
+ * Set up and allowed apps, in setup's order, with the scopes permissions.yaml grants
+ * (write_projects included), so Home and setup plan the same way.
+ */
+export function handoffCandidates(
+  tools: Pick<ToolsInfo, "error"> & { readonly rows: readonly ContactRow[] },
+  policy: PermissionsPolicy | null,
+): HandoffCandidate[] {
+  if (tools.error || !policy) return [];
+  return tools.rows
+    .filter((r) => r.configFound && r.listed)
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      ...permissionScopes(resolveClientPermission(policy, r.id)),
+      lastUsedAt: r.lastUsedAt ?? null,
+      pluginUsedAt: r.pluginUsedAt ?? null,
+    }));
+}
+
+export async function readPolicy(
+  store: string,
+): Promise<PermissionsPolicy | null> {
+  const raw = await fs
+    .readFile(permissionsFilePath(store), "utf8")
+    .catch(() => null);
+  const parsed = raw === null ? null : parsePermissions(raw);
+  return parsed?.ok ? parsed.policy : null;
+}
+
+/** D-126: what Home needs to offer, then retire, the first handoff guide. */
+export async function firstHandoffView(
+  store: string,
+  demo: boolean,
+): Promise<FirstHandoffView> {
+  const { value } = await withIndex(store, selectLatestHandoff);
+  const dismissed = await fs.lstat(dismissedFile(store)).then(
+    () => true,
+    () => false,
+  );
+  const [tools, policy] = await Promise.all([
+    (demo ? demoToolsInfo(store) : toolsInfo(store)).catch(() => null),
+    readPolicy(store),
+  ]);
+  return {
+    handoff: value ? { project: value.project } : null,
+    dismissed,
+    steps: firstHandoffSteps(
+      tools ? planFirstHandoff(handoffCandidates(tools, policy)) : null,
+    ),
+  };
+}
+
+/** Throws when the choice cannot be saved, so the page can say so. */
+export async function dismissFirstHandoff(
+  store: string,
+): Promise<{ dismissed: true }> {
+  await fs.mkdir(path.dirname(dismissedFile(store)), { recursive: true });
+  await fs.writeFile(dismissedFile(store), "");
+  return { dismissed: true };
 }
 
 /**

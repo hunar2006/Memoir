@@ -22,6 +22,7 @@ import {
   type Settings,
 } from "./settings";
 import * as Cards from "./components";
+import { FirstHandoffGuide } from "./first-handoff";
 import { Icon, type IconName } from "./cards/icons";
 import { LatestHandoff } from "./LatestHandoff";
 import "./ask.css";
@@ -103,7 +104,11 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
   // the map. Settings and mutations are deliberately never memoized.
   const api = useMemo(() => {
     const cache = new Map<string, Promise<unknown>>();
-    return function read<T>(path: string, body?: Props): Promise<T> {
+    return function read<T>(
+      path: string,
+      body?: Props,
+      signal?: AbortSignal,
+    ): Promise<T> {
       if (
         ![
           "/api/projects",
@@ -115,7 +120,7 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
           "/api/memories/get",
         ].includes(path)
       )
-        return bridge.api<T>(path, body);
+        return bridge.api<T>(path, body, signal);
       const key = path + JSON.stringify(body ?? {});
       if (!cache.has(key))
         cache.set(
@@ -460,7 +465,17 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
           )}
           {showHome && (
             <Boundary>
-              <LatestHandoff />
+              <LatestHandoff
+                empty={(refresh) => (
+                  <FirstHandoffGuide
+                    api={api}
+                    refresh={refresh}
+                    openProject={(project) =>
+                      open("ProjectOverview", { project })
+                    }
+                  />
+                )}
+              />
               <section className="ask-home-section">
                 <h2>Needs your attention</h2>
                 <Cards.ReviewQueue />

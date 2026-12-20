@@ -19,7 +19,11 @@ export interface Target {
   text?: string;
 }
 export interface Bridge {
-  api: <T = unknown>(path: string, body?: Props) => Promise<T>;
+  api: <T = unknown>(
+    path: string,
+    body?: Props,
+    signal?: AbortSignal,
+  ) => Promise<T>;
   action: (kind: Action, args: Target) => void;
   stream: (body: Props, signal: AbortSignal) => Promise<Response>;
   demo: boolean;
