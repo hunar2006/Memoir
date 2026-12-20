@@ -116,7 +116,7 @@ See [Disconnect or uninstall](../getting-started.md#disconnect-or-uninstall) for
 | `PERMISSION_DENIED` or empty results | The tool's id is not in `permissions.yaml`, or lacks read, write or the project. |
 | `SECRET_DETECTED` | The note contains something that looks like a key or password, so it was not saved. Remove the secret and save again. |
 | `STORE_UNAVAILABLE` | The store folder is missing or unwritable. Run `memoir setup` again. |
-| Tool not listed at all | Restart it fully. If `setup` said \"skipped\", its config file has a syntax error: fix it and run `setup` again. |
+| Tool not listed at all | Restart it fully. If setup skipped its config, use the printed entry to add Memoir in the app's config editor. Setup leaves files alone when it cannot safely preserve the existing settings. |
 
 
 ## Checked so far
