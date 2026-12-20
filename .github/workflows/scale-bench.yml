@@ -1,0 +1,64 @@
+name: Scale benchmark
+
+# 5,000 synthetic notes: Home and Review in headless Chrome, /api/waiting and get_project,
+# cold and warm. Runs only for pull requests that touch what it measures, or by hand.
+# Numbers go to the job summary and the log; going over the 1 s budget does not fail the job.
+on:
+  pull_request:
+    paths:
+      - "src/ui/**"
+      - "ui/**"
+      - "ask/**"
+      - "src/index/**"
+      - "src/store/**"
+      - "src/quality/**"
+      - "src/tools/**"
+      - "src/server/**"
+      - "src/cli/status.ts"
+      - "src/cli/ui.ts"
+      - "src/timeline/**"
+      - "src/permissions/**"
+      - "scripts/bench-scale.mjs"
+      - ".github/workflows/scale-bench.yml"
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Synthetic notes to seed
+        default: "5000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scale-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: scale benchmark (ubuntu, 5,000 notes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # Google Chrome ships on the GitHub Ubuntu image; no browser download.
+      - name: Benchmark
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          NOTES: ${{ inputs.notes || '5000' }}
+        run: node scripts/bench-scale.mjs --notes "$NOTES" --runs 5 --drop-caches --out bench-scale.md --json bench-scale.json
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f bench-scale.md ]; then cat bench-scale.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f bench-scale.json ]; then echo "Full results:"; cat bench-scale.json; fi
