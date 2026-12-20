@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.4.5 (2026-12-19)
+
+- Setup shows which apps get full access and asks once before connecting. `memoir setup --yes` and the installers' `--yes` skip the question for unattended installs.
+- Apps shows Connected only after an app has really used Memoir, with when it last did. Claude Desktop shows Finish setup until its plugin is uploaded, and warns when the plugin needs uploading again.
+- Home leads with the latest handoff across all projects, and setup ends with a first handoff to try.
+- save_memory replies start with a plain line saying what happened, such as Saved to lantern or Not saved: this looks like a secret.
+- Settings has Check now for updates, and an open page asks you to reopen it after an update.
+- Setup and disconnect leave app configs alone when they can't be read safely (duplicate keys, odd numbers, bad text) instead of rewriting them.
+- Home and Review load much faster on big stores: Review went from about 14 s to under 1 s at 5,000 notes.
 
 - Each release now carries its own `install.ps1` and `install.sh`, pinned to that version, plus `SHA256SUMS`. The installers, `memoir update` and Update now download `memoir.tgz`, check it against `SHA256SUMS` and install nothing if it does not match.
 - The Review badge counts only new apps, flagged notes and rules, and suggested rules. Duplicates, old handoffs and quality findings move to a Housekeeping group with its own count, and opening the app no longer runs a quality scan just for the badge.
