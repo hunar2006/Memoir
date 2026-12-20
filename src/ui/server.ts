@@ -7,7 +7,7 @@ import { runSetup } from "../cli/setup.js";
 import { readStoreStatus } from "../cli/status.js";
 import { resolveTimeArg } from "../cli/timeline.js";
 import { createStoreGit, type StoreGit } from "../git/index.js";
-import { rebuildIndex } from "../index/index.js";
+import { rebuildIndex, shareReadonlyIndex } from "../index/index.js";
 import {
   addClientWithFullAccess,
   permissionsFilePath,
@@ -18,7 +18,10 @@ import { recordKeptPair } from "../store/kept-pairs.js";
 import { checkForUpdate, isNewer, setUpdateCheck } from "../update.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { CLAUDE_PLUGIN_REUPLOAD, saveClaudePlugin } from "../cli/claude-plugin.js";
+import {
+  CLAUDE_PLUGIN_REUPLOAD,
+  saveClaudePlugin,
+} from "../cli/claude-plugin.js";
 import { currentLaunchCommand } from "../cli/init.js";
 import { packageVersion } from "../version.js";
 import { withWriteLock } from "../store/lock.js";
@@ -281,6 +284,8 @@ export async function startUiServer(
     ),
   });
   let lastVisit: ReturnType<typeof visit> | undefined;
+  // The page's parallel reads share one checked index connection (see shareReadonlyIndex).
+  const unshareIndex = await shareReadonlyIndex(store);
 
   let urlToken: string | null = newSecret();
   let session: string | null = null;
@@ -729,6 +734,7 @@ export async function startUiServer(
   const closed = new Promise<void>((resolve) => (resolveClosed = resolve));
   const close = (): void => {
     clearTimeout(idle);
+    unshareIndex();
     server.close(() => resolveClosed());
     server.closeAllConnections();
   };
@@ -740,6 +746,9 @@ export async function startUiServer(
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve());
+  }).catch((error: unknown) => {
+    unshareIndex();
+    throw error;
   });
   const address = server.address();
   if (address === null || typeof address === "string")

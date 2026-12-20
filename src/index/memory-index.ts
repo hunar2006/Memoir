@@ -331,8 +331,10 @@ function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
   };
 }
 
-const UI_STATUS =
-  "CASE WHEN json_extract(m.extra, '$.reviewed') = 1 THEN 'active' ELSE m.status END";
+const UI_FLAGGED =
+  "m.status = 'flagged' AND json_extract(m.extra, '$.reviewed') IS NOT 1";
+const UI_ACTIVE =
+  "(m.status = 'active' OR (m.status = 'flagged' AND json_extract(m.extra, '$.reviewed') = 1))";
 
 function appendFilterClauses(
   filter: NormalizedFilter,
@@ -348,10 +350,20 @@ function appendFilterClauses(
   }
 
   if (filter.tags !== null && filter.tags.length > 0) {
-    clauses.push(
-      "(SELECT COUNT(DISTINCT jt.value) FROM json_each(m.tags) jt WHERE jt.value IN (SELECT value FROM json_each(?))) = ?",
-    );
-    params.push(JSON.stringify(filter.tags), filter.tags.length);
+    if (filter.tags.includes("instruction")) {
+      clauses.push("m.is_instruction = 1");
+    }
+    if (filter.tags.length === 1) {
+      clauses.push(
+        "m.tags != '[]' AND EXISTS (SELECT 1 FROM json_each(m.tags) jt WHERE jt.value = ?)",
+      );
+      params.push(filter.tags[0]!);
+    } else {
+      clauses.push(
+        "m.tags != '[]' AND (SELECT COUNT(DISTINCT jt.value) FROM json_each(m.tags) jt WHERE jt.value IN (SELECT value FROM json_each(?))) = ?",
+      );
+      params.push(JSON.stringify(filter.tags), filter.tags.length);
+    }
   }
 
   if (filter.writer !== null) {
@@ -360,8 +372,12 @@ function appendFilterClauses(
   }
 
   if (filter.status !== null) {
-    clauses.push(filter.uiStatus ? UI_STATUS + " = ?" : "m.status = ?");
-    params.push(filter.status);
+    if (filter.uiStatus) {
+      clauses.push(filter.status === "flagged" ? UI_FLAGGED : UI_ACTIVE);
+    } else {
+      clauses.push("m.status = ?");
+      params.push(filter.status);
+    }
   }
 
   if (filter.branch !== null) {
@@ -805,6 +821,8 @@ async function recreateIndexFile(
   config: ResolvedIndexConfig,
   canOpen = () => {},
 ): Promise<{ db: DatabaseSync; stats: IndexSyncStats }> {
+  const shared = sharedReaders.get(targetPath);
+  if (shared) retireReader(targetPath, shared);
   // A live SQLite connection on Windows blocks removal of the main file.
   // Try it first so a blocked removal leaves both sidecars intact.
   for (const filename of [
@@ -915,6 +933,7 @@ export class MemoryIndex {
   private readonly readOnly: boolean;
   private db: DatabaseSync | null;
   private closed = false;
+  private readonly release: (db: DatabaseSync | null) => void;
 
   /** @internal Use startIndex or openIndex to construct a MemoryIndex. */
   constructor(
@@ -922,11 +941,13 @@ export class MemoryIndex {
     db: DatabaseSync,
     config: ResolvedIndexConfig,
     readOnly = false,
+    release: (db: DatabaseSync | null) => void = closeDbQuietly,
   ) {
     this.storePath = storePath;
     this.db = db;
     this.config = config;
     this.readOnly = readOnly;
+    this.release = release;
   }
 
   get isClosed(): boolean {
@@ -938,10 +959,11 @@ export class MemoryIndex {
   }
 
   close(): void {
+    if (this.closed) return;
     this.closed = true;
     const db = this.db;
     this.db = null;
-    closeDbQuietly(db);
+    this.release(db);
   }
 
   [Symbol.dispose](): void {
@@ -1505,10 +1527,58 @@ export class MemoryIndex {
       const row = prepareCached(
         this.requireDb(),
         `SELECT COUNT(*) AS total,
-      COUNT(*) FILTER (WHERE ${UI_STATUS} = 'flagged') AS flagged
+      COUNT(*) FILTER (WHERE ${UI_FLAGGED}) AS flagged
       FROM memories m WHERE ${clauses.join(" AND ")}`,
       ).get(...params) as { total: number; flagged: number };
       return { active: row.total - row.flagged, flagged: row.flagged };
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
+  listWriters(project?: string): string[] {
+    const db = this.requireDb();
+    if (project !== undefined && typeof project !== "string") {
+      throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
+    }
+    try {
+      const rows =
+        project !== undefined
+          ? prepareCached(db, PROJECT_WRITERS_SQL).all(project)
+          : prepareCached(db, ALL_WRITERS_SQL).all();
+      const writers = new Set<string>();
+      for (const row of rows) {
+        const writer = decodeSqliteUtf8Blob(row.writer);
+        if (writer === null)
+          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+        writers.add(writer);
+      }
+      return [...writers].sort(compareCodeUnitOrder);
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
+  listTags(project?: string): string[] {
+    const db = this.requireDb();
+    if (project !== undefined && typeof project !== "string") {
+      throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
+    }
+    try {
+      const rows =
+        project !== undefined
+          ? prepareCached(db, PROJECT_TAG_SETS_SQL).all(project)
+          : prepareCached(db, ALL_TAG_SETS_SQL).all();
+      const tags = new Set<string>();
+      for (const row of rows) {
+        const tagsRaw = decodeSqliteUtf8Blob(row.tags);
+        if (tagsRaw === null)
+          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+        for (const tag of parseJsonStringArray(tagsRaw)) {
+          tags.add(tag);
+        }
+      }
+      return [...tags].sort(compareCodeUnitOrder);
     } catch (error) {
       throw toIndexError(error);
     }
@@ -1880,8 +1950,10 @@ const PROJECT_COUNTS_SQL = `
          COALESCE(SUM(status = 'flagged'), 0) AS flagged
   FROM memories WHERE project = ?`;
 const PROJECT_WRITERS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("writer", "writer")} FROM memories WHERE project = ?`;
+const ALL_WRITERS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("writer", "writer")} FROM memories`;
 // Distinct tag sets, not rows: each set is still parsed and validated in JS.
 const PROJECT_TAG_SETS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("tags", "tags")} FROM memories WHERE project = ?`;
+const ALL_TAG_SETS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("tags", "tags")} FROM memories`;
 
 function readProjectSummary(
   db: DatabaseSync,
@@ -2002,19 +2074,13 @@ export function startIndex(
   return syncIndex(storePath, options, false);
 }
 
-export async function openIndex(
+function openUnsharedReadonly(
   storePath: string,
-  options?: OpenIndexOptions,
-): Promise<MemoryIndex> {
+  targetPath: string,
+  config: ResolvedIndexConfig,
+): MemoryIndex {
   let db: DatabaseSync | undefined;
   try {
-    const mode = options?.mode ?? "start";
-    if (mode === "start") return (await startIndex(storePath, options)).index;
-    if (mode !== "readonly")
-      throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
-
-    const config = resolveIndexConfig(options);
-    const { targetPath } = await resolveIndexTarget(storePath, false);
     const connection = connectIndex(targetPath, config, true);
     db = connection;
     const usable = retrySqliteLocked(config.busyTimeoutMs, () =>
@@ -2033,6 +2099,261 @@ export async function openIndex(
     closeDbQuietly(db);
     throw toIndexError(error);
   }
+}
+
+export async function openIndex(
+  storePath: string,
+  options?: OpenIndexOptions,
+): Promise<MemoryIndex> {
+  try {
+    const mode = options?.mode ?? "start";
+    if (mode === "start") return (await startIndex(storePath, options)).index;
+    if (mode !== "readonly")
+      throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
+
+    const config = resolveIndexConfig(options);
+    const { targetPath } = await resolveIndexTarget(storePath, false);
+    if (sharedStores.has(targetPath))
+      return await openSharedReader(storePath, targetPath, config);
+    return openUnsharedReadonly(storePath, targetPath, config);
+  } catch (error) {
+    throw toIndexError(error);
+  }
+}
+
+// While `memoir ui` runs it keeps one read only connection per store, so the page's
+// parallel reads do not each repeat the full check above. The check runs again before a
+// reuse whenever SQLite reports a commit by any connection (data_version) or the index
+// files' identity, size or modification time differ from the checked state. A replaced
+// main file gets a new connection. Idle connections close soon, since on Windows an open
+// connection blocks replacing a corrupt index file.
+// Another process cannot retire our reader. Leave room in its 375 ms unlink retry window.
+const SHARED_IDLE_MS = process.platform === "win32" ? 100 : 5_000;
+
+interface SharedReader {
+  readonly db: DatabaseSync;
+  readonly identity: string;
+  readonly safetyRulesVersion: string;
+  readonly busyTimeoutMs: number;
+  /** Files stamp and data_version of the last state that passed the check. */
+  checked: string | null;
+  users: number;
+  retired: boolean;
+  idle?: NodeJS.Timeout;
+}
+
+const sharedStores = new Map<string, number>();
+const sharedReaders = new Map<string, SharedReader>();
+const sharedLocks = new Map<string, Promise<void>>();
+
+async function withSharedLock<T>(
+  key: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const prev = sharedLocks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prev.then(() => next);
+  sharedLocks.set(key, tail);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (sharedLocks.get(key) === tail) sharedLocks.delete(key);
+  }
+}
+
+async function readFileStamp(
+  filename: string,
+): Promise<{ identity: string; full: string }> {
+  try {
+    const s = await fs.lstat(filename, { bigint: true });
+    if (!s.isFile()) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    const identity = `${s.dev}:${s.ino}`;
+    return {
+      identity,
+      full: `${identity}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`,
+    };
+  } catch (error) {
+    if (getOsCode(error) === "ENOENT") {
+      return { identity: "none", full: "none" };
+    }
+    throw error;
+  }
+}
+
+function retireReader(targetPath: string, reader: SharedReader): void {
+  reader.retired = true;
+  clearTimeout(reader.idle);
+  if (sharedReaders.get(targetPath) === reader)
+    sharedReaders.delete(targetPath);
+  if (reader.users === 0) closeDbQuietly(reader.db);
+}
+
+async function openSharedReader(
+  storePath: string,
+  targetPath: string,
+  config: ResolvedIndexConfig,
+): Promise<MemoryIndex> {
+  return withSharedLock(targetPath, async () => {
+    if (!sharedStores.has(targetPath)) {
+      return openUnsharedReadonly(storePath, targetPath, config);
+    }
+
+    const [main, wal] = await Promise.all([
+      readFileStamp(targetPath),
+      readFileStamp(`${targetPath}-wal`),
+    ]);
+    if (main.identity === "none") {
+      const stale = sharedReaders.get(targetPath);
+      if (stale) retireReader(targetPath, stale);
+      throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    }
+
+    let reader = sharedReaders.get(targetPath);
+    if (
+      reader &&
+      (reader.retired ||
+        reader.identity !== main.identity ||
+        reader.safetyRulesVersion !== config.safetyRulesVersion ||
+        reader.busyTimeoutMs !== config.busyTimeoutMs)
+    ) {
+      retireReader(targetPath, reader);
+      reader = undefined;
+    }
+
+    const dataVersion = (db: DatabaseSync) =>
+      String(db.prepare("PRAGMA data_version").get()?.data_version);
+
+    // Replace the connection on any commit or file change so SQLite's FTS5
+    // virtual-table cache cannot disagree with PRAGMA quick_check.
+    if (reader) {
+      const files = `${main.full}|${wal.full}`;
+      let match = false;
+      try {
+        const version = retrySqliteLocked(config.busyTimeoutMs, () =>
+          dataVersion(reader!.db),
+        );
+        match = reader.checked === `${files}|${version}`;
+      } catch {
+        match = false;
+      }
+      if (!match) {
+        retireReader(targetPath, reader);
+        reader = undefined;
+      }
+    }
+
+    if (!reader) {
+      const db = connectIndex(targetPath, config, true);
+      let checkedFiles: string;
+      try {
+        // The connection must hold the file the path names now.
+        const [afterMain, afterWal] = await Promise.all([
+          readFileStamp(targetPath),
+          readFileStamp(`${targetPath}-wal`),
+        ]);
+        if (afterMain.identity !== main.identity) {
+          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+        }
+        checkedFiles = `${afterMain.full}|${afterWal.full}`;
+      } catch (error) {
+        closeDbQuietly(db);
+        throw error;
+      }
+      // Synchronous from here: unshareIndex cannot interleave before the lease is taken.
+      if (!sharedStores.has(targetPath)) {
+        closeDbQuietly(db);
+        return openUnsharedReadonly(storePath, targetPath, config);
+      }
+      let checked: string | null;
+      try {
+        checked = retrySqliteLocked(config.busyTimeoutMs, () =>
+          runReadSnapshot(db, () =>
+            isDatabaseUsable(
+              db,
+              INDEX_SCHEMA_VERSION,
+              config.safetyRulesVersion,
+              true,
+            )
+              ? dataVersion(db)
+              : null,
+          ),
+        );
+        if (checked === null) {
+          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+        }
+      } catch (error) {
+        closeDbQuietly(db);
+        throw error;
+      }
+      const raced = sharedReaders.get(targetPath);
+      if (raced) retireReader(targetPath, raced);
+      reader = {
+        db,
+        identity: main.identity,
+        safetyRulesVersion: config.safetyRulesVersion,
+        busyTimeoutMs: config.busyTimeoutMs,
+        // Files read before the check: a later change makes the next open check again.
+        checked: `${checkedFiles}|${checked}`,
+        users: 0,
+        retired: false,
+      };
+      sharedReaders.set(targetPath, reader);
+    }
+
+    const shared = reader;
+    shared.users += 1;
+    clearTimeout(shared.idle);
+    let released = false;
+    return new MemoryIndex(storePath, shared.db, config, true, () => {
+      if (released) return;
+      released = true;
+      shared.users -= 1;
+      if (shared.users > 0) return;
+      if (shared.retired || !sharedStores.has(targetPath)) {
+        if (sharedReaders.get(targetPath) === shared) {
+          sharedReaders.delete(targetPath);
+        }
+        closeDbQuietly(shared.db);
+        return;
+      }
+      shared.idle = setTimeout(
+        () => retireReader(targetPath, shared),
+        SHARED_IDLE_MS,
+      );
+      shared.idle.unref();
+    });
+  });
+}
+
+/**
+ * Lets read only opens of this store share one checked connection until the returned
+ * function is called. Used by `memoir ui`; a store that cannot be resolved is not shared.
+ */
+export async function shareReadonlyIndex(
+  storePath: string,
+): Promise<() => void> {
+  let targetPath: string;
+  try {
+    targetPath = indexFilePath(await fs.realpath(storePath));
+  } catch {
+    return () => {};
+  }
+  sharedStores.set(targetPath, (sharedStores.get(targetPath) ?? 0) + 1);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const left = (sharedStores.get(targetPath) ?? 1) - 1;
+    if (left > 0) return void sharedStores.set(targetPath, left);
+    sharedStores.delete(targetPath);
+    const reader = sharedReaders.get(targetPath);
+    if (reader) retireReader(targetPath, reader);
+  };
 }
 
 export async function rebuildIndex(
