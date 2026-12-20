@@ -810,8 +810,12 @@ describe("Index and lock lifecycle", () => {
     sql(
       "CREATE TRIGGER injected_failure BEFORE INSERT ON memories BEGIN SELECT RAISE(ABORT, 'synthetic-index-message'); END;",
     );
-    const saved = success(await rpc.call("save_memory", requests.save_memory));
+    const reply = await rpc.call("save_memory", requests.save_memory);
+    const saved = success(reply);
     expect(saved.warnings).toEqual(["INDEX_STALE"]);
+    expect(reply.content[0].text.split("\n")[0]).toBe(
+      "Saved to garden; search will show it after the index is rebuilt",
+    );
     expect(
       await fs.readFile(memoryFilePath(store, "garden", saved.id), "utf8"),
     ).toContain(requests.save_memory.content);
