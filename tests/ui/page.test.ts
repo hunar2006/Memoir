@@ -41,12 +41,18 @@ const HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-�
 
 let store: string;
 let server: UiServer;
+let pages: Page[] = [];
 
 interface Page {
   readonly doc: StubDocument;
   readonly location: { hash: string; pathname: string };
   readonly storage: Map<string, string>;
+  /** Waits for every request the page started, and each one those start, then disarms its timers. */
+  settle(): Promise<void>;
+  failures: string[];
 }
+
+type Request = typeof forward;
 
 /** Forwards the page's fetch to the server the way a browser at this origin would. */
 function forward(
@@ -86,10 +92,13 @@ function forward(
   });
 }
 
-function openPage(url = server.url, request = forward): Page {
+function openPage(url = server.url, request: Request = forward): Page {
   const doc = new StubDocument();
   const location = { hash: new URL(url).hash, pathname: "/" };
   const storage = new Map<string, string>();
+  const requests = new Set<Promise<unknown>>();
+  const failures: string[] = [];
+  const timers = new Set<NodeJS.Timeout>();
   const context: Record<string, unknown> = {
     document: doc,
     location,
@@ -106,14 +115,52 @@ function openPage(url = server.url, request = forward): Page {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
     },
-    fetch: request,
-    setTimeout,
-    clearTimeout,
+    fetch: (...args: Parameters<Request>) => {
+      const pending = request(...args);
+      const done = () => requests.delete(pending);
+      requests.add(pending);
+      pending.then(
+        (response) => {
+          if (!response.ok) failures.push(`${args[0]} ${response.status}`);
+          done();
+        },
+        () => {
+          failures.push(`${args[0]} offline`);
+          done();
+        },
+      );
+      return pending;
+    },
+    setTimeout: (run: () => void, ms?: number) => {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        run();
+      }, ms);
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout: (timer: NodeJS.Timeout) => {
+      timers.delete(timer);
+      clearTimeout(timer);
+    },
     console,
   };
   context.window = context;
   vm.runInNewContext(APP, context, { filename: "app.js" });
-  return { doc, location, storage };
+  async function settle(): Promise<void> {
+    for (;;) {
+      // A timer that has not fired is work the test no longer wants (a search, an announcement).
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      await Promise.allSettled(requests);
+      // Microtasks run before setImmediate, so any follow-on request has started by now.
+      await new Promise((resolve) => setImmediate(resolve));
+      if (!requests.size && !timers.size) return;
+    }
+  }
+  const page = { doc, location, storage, settle, failures };
+  pages.push(page);
+  return page;
 }
 
 async function until<T>(read: () => T | null | undefined | false): Promise<T> {
@@ -176,15 +223,24 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  const open = pages;
+  pages = [];
+  // Review, the badge, the update check and history load in the background; let them answer
+  // before the server closes, so none fails as OFFLINE or writes into a deleted store.
+  for (const page of open) await page.settle();
   server.close();
   await server.closed;
-  // A request the page started may still be finishing (Review and the badge load in the background).
   await fs.rm(store, {
     recursive: true,
     force: true,
     maxRetries: 10,
     retryDelay: 100,
   });
+  // A stub DOM gap or a page bug shows only as this notice, so fail on it here.
+  for (const page of open) {
+    expect(page.failures).toEqual([]);
+    expect(pageText(page)).not.toContain("(INTERNAL)");
+  }
 });
 
 describe("memoir ui page: hostile note", () => {
@@ -314,6 +370,7 @@ describe("memoir ui page: decisions", () => {
     const again = openPage();
     await until(() => pageText(again).includes("This page is closed"));
     expect(pageText(again)).toContain("This link was already used.");
+    expect(again.failures.splice(0)).toEqual(["/api/session 403"]);
   });
 
   it("opens a dialog on a key, starts on Cancel, and approves only on the dialog's button", async () => {
@@ -427,6 +484,10 @@ describe("memoir ui page: Memories and Tools", () => {
       return { ok: false, status: 500, json: async () => ({}) };
     });
     await until(() => checked);
+    await page.settle();
+    expect(new Set(page.failures.splice(0))).toEqual(
+      new Set(["/api/waiting 500"]),
+    );
     expect(byClass(page, "badge")?.textContent).not.toBe("1");
   });
 
@@ -454,8 +515,12 @@ describe("memoir ui page: Memories and Tools", () => {
           return reply({ outcome: "fine" });
         }
         if (url !== "/api/memories") return forward(url, init);
-        const more =
-          (JSON.parse(init.body) as { cursor?: string }).cursor === "second";
+        const query = JSON.parse(init.body) as {
+          status?: string;
+          cursor?: string;
+        };
+        if (query.status !== "flagged") return forward(url, init);
+        const more = query.cursor === "second";
         if (retry && more && reviewed && !failed) {
           failed = true;
           return { ...reply({}), ok: false, status: 500 };
@@ -482,7 +547,8 @@ describe("memoir ui page: Memories and Tools", () => {
           }),
         };
       });
-      await until(() => byClass(page, "facts")?.textContent);
+      await page.settle();
+      expect(pageText(page)).not.toContain("(INTERNAL)");
       all(page)
         .find((e) => hasClass(e, "tab") && e.textContent.startsWith("Review"))!
         .click();
@@ -506,6 +572,7 @@ describe("memoir ui page: Memories and Tools", () => {
         .click();
       if (retry) {
         const more = await until(() => button(page, "Load more flagged notes"));
+        expect(page.failures.splice(0)).toEqual(["/api/memories 500"]);
         expect(pageText(page)).toContain("First flag");
         more.click();
       }
@@ -671,6 +738,33 @@ describe("memoir ui page: Memories and Tools", () => {
     expect(pageText(page)).not.toContain(`save(cursor): ${id}`);
   });
 
+  it("waits at teardown for the update check and the history it reloads", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const asked: string[] = [];
+    let completed = 0;
+    const page = openPage(server.url, async (url, init) => {
+      asked.push(url);
+      if (url === "/api/update") await gate;
+      const response = await forward(url, init);
+      if (url === "/api/activity") completed++;
+      return response;
+    });
+    let settled;
+    try {
+      await until(() => byClass(page, "facts")?.textContent);
+      button(page, "Settings")!.click();
+      await until(() => pageText(page).includes("Updates"));
+      expect(asked.filter((url) => url === "/api/activity")).toHaveLength(1);
+      settled = page.settle();
+    } finally {
+      release();
+    }
+    await settled;
+    expect(asked.filter((url) => url === "/api/activity")).toHaveLength(2);
+    expect(completed).toBe(2);
+  });
+
   it("lists, searches and deletes a memory through the dialog", async () => {
     const id = generateId();
     await writeMemoryFile(store, {
@@ -733,7 +827,9 @@ describe("memoir ui page: Memories and Tools", () => {
     button(page, "Apps")!.click();
     await until(() => pageText(page).includes("does not parse"));
     expect(pageText(page)).toMatch(/line \d+/u);
-    expect(pageText(page)).toContain("Until it is fixed, every app is refused.");
+    expect(pageText(page)).toContain(
+      "Until it is fixed, every app is refused.",
+    );
     expect(pageText(page)).not.toContain("Connected");
     const box = all(page).find((e) => hasClass(e, "path-box"))!;
     expect(box.hidden).toBe(true);
