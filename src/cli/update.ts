@@ -1,6 +1,13 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { parseArgs } from "node:util";
-import { checkForUpdate, LATEST_TGZ } from "../update.js";
+import {
+  checkForUpdate,
+  downloadVerifiedPackage,
+  RELEASE_DOWNLOAD,
+} from "../update.js";
 
 const USAGE = "usage: memoir update [--check]";
 
@@ -49,18 +56,42 @@ export async function runUpdateCommand(
     return 3;
   }
   const windows = process.platform === "win32";
-  stdout.write("Installing the latest release…\n");
-  const install = spawnSync(
-    windows ? "npm.cmd" : "npm",
-    ["install", "-g", LATEST_TGZ],
-    // .cmd files need a shell on Windows; the arguments are fixed, not user input.
-    { stdio: "inherit", shell: windows },
-  );
-  if (install.status !== 0) {
-    stderr.write(
-      `[memoir] Update failed. Run the installer again instead:\n  ${windows ? "irm https://raw.githubusercontent.com/hunar2006/Memoir/main/scripts/install.ps1 | iex" : "curl -fsSL https://raw.githubusercontent.com/hunar2006/Memoir/main/scripts/install.sh | sh"}\n`,
+  const installer = `${RELEASE_DOWNLOAD}/v${status.latest}/${windows ? "install.ps1" : "install.sh"}`;
+  const retry = windows
+    ? `irm ${installer} | iex`
+    : `curl -fsSL ${installer} | sh`;
+  stdout.write("Downloading and checking the latest release…\n");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-update-"));
+  try {
+    let file: string;
+    try {
+      file = await downloadVerifiedPackage(status.latest, dir);
+      // cmd.exe would expand % and a " would end the quoting: refuse such a temp path.
+      if (windows && /["%]/u.test(file))
+        throw new Error(`unsafe temp path ${file}`);
+    } catch (error) {
+      // Fail closed: a package that does not match the release checksum is never installed.
+      stderr.write(
+        `[memoir] Update stopped, nothing was installed: ${(error as Error).message}.\n  Try again later, or run the installer:\n  ${retry}\n`,
+      );
+      return 1;
+    }
+    stdout.write("Installing the latest release…\n");
+    const install = spawnSync(
+      windows ? "npm.cmd" : "npm",
+      ["install", "-g", windows ? `"${file}"` : file],
+      // .cmd files need a shell on Windows; the only variable argument is the checked
+      // package's temp path, quoted above.
+      { stdio: "inherit", shell: windows },
     );
-    return 1;
+    if (install.status !== 0) {
+      stderr.write(
+        `[memoir] Update failed. Run the installer again instead:\n  ${retry}\n`,
+      );
+      return 1;
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
   stdout.write("Reconnecting your apps…\n");
   const setup = spawnSync(

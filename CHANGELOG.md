@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Each release now carries its own `install.ps1` and `install.sh`, pinned to that version, plus `SHA256SUMS`. The installers, `memoir update` and Update now download `memoir.tgz`, check it against `SHA256SUMS` and install nothing if it does not match.
 - The Review badge counts only new apps, flagged notes and rules, and suggested rules. Duplicates, old handoffs and quality findings move to a Housekeeping group with its own count, and opening the app no longer runs a quality scan just for the badge.
 - Update now hides itself once the update is done, so a second click can't show a confusing "already latest" next to the old version number.
 

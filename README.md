@@ -6,18 +6,27 @@ Stop in one AI tool and keep going in another. Memoir is one memory, kept as pla
 
 You need Node 22.13 or newer. Git is optional; with it, every save becomes a commit you can see and undo.
 
+Upgrading from v0.4.4? Once the v0.4.5 release assets are available, use the versioned installer below instead of Update now or `memoir update`. The old updater does not verify the package checksum.
+
 One line installs Memoir and asks which apps to connect:
 
 ```powershell
-irm https://raw.githubusercontent.com/hunar2006/Memoir/main/scripts/install.ps1 | iex
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.5/install.ps1 | iex
 ```
 
-On macOS or Linux: `curl -fsSL https://raw.githubusercontent.com/hunar2006/Memoir/main/scripts/install.sh | sh`. Or run the two steps yourself:
+On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.4.5/install.sh | sh`. The installer comes from the release itself and installs that release. It checks the package against the release's `SHA256SUMS` and installs nothing if they differ. Or run the steps yourself:
 
 ```powershell
-npm install -g https://github.com/hunar2006/Memoir/releases/latest/download/memoir.tgz
-memoir setup
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.5/SHA256SUMS -OutFile SHA256SUMS
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.5/memoir.tgz -OutFile memoir.tgz
+$expected = @(Get-Content SHA256SUMS | ForEach-Object { if ($_ -cmatch '^([0-9a-f]{64})  memoir\.tgz$') { $Matches[1] } })
+if ($expected.Count -eq 1 -and (Get-FileHash memoir.tgz).Hash -eq $expected[0]) {
+    npm.cmd install -g .\memoir.tgz
+    if ($LASTEXITCODE -eq 0) { memoir.cmd setup }
+} else { throw "Checksum verification failed" }
 ```
+
+On macOS or Linux, compare `shasum -a 256 memoir.tgz` (or `sha256sum`) with the same line before installing.
 
 `memoir setup` names the apps it found and shows their access. With a new store, the apps you connect can read and save notes in all projects by default. Press Enter to connect them all, or C to choose per app. Use `memoir setup --dry-run` to preview or `memoir setup --yes` for unattended setup. Setup backs up app configs and adds a Memoir icon to the Start menu on Windows, Applications on macOS, or the app menu on Linux. Then restart the apps you connected.
 
