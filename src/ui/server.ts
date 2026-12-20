@@ -35,6 +35,7 @@ import {
   heldDetail,
   decisionHistory,
   handoffView,
+  latestHandoffView,
   listHeld,
   listLeftInPlace,
   listMemories,
@@ -291,6 +292,7 @@ export async function startUiServer(
     "/api/ask/settings": () => ask.settings(),
     "/api/ask/configure": (body) => ask.configure(body),
     "/api/ask/preview": (body) => ask.preview(body),
+    "/api/handoff/latest": () => latestHandoffView(store),
     "/api/handoff": (b) =>
       handoffView(
         store,

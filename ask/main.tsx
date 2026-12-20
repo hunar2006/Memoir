@@ -23,6 +23,7 @@ import {
 } from "./settings";
 import * as Cards from "./components";
 import { Icon, type IconName } from "./cards/icons";
+import { LatestHandoff } from "./LatestHandoff";
 import "./ask.css";
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -36,7 +37,6 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
 }
 
 type Project = { project: string; lastWrite: string | null };
-type Visit = { since: string; returning: boolean };
 const choices = [
   "What changed this week?",
   "What needs review?",
@@ -65,14 +65,13 @@ function Chips({ items, run }: { items: string[]; run: (q: string) => void }) {
     </div>
   );
 }
-function App({ bridge, version }: { bridge: Bridge; version: number }) {
+export function App({ bridge, version }: { bridge: Bridge; version: number }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [config, setConfig] = useState(false);
   const openSettings = () =>
     bridge.openSettings ? bridge.openSettings() : setConfig(true);
   const [projects, setProjects] = useState<Project[] | null>(null);
-  const [visit, setVisit] = useState<Visit | null>(null);
-  // Always the last seven days; "since your last visit" was often empty.
+  // The week is always the last seven days.
   const [weekAgo] = useState(() =>
     new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
   );
@@ -139,12 +138,6 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
       .catch(() => {
         if (alive) setConfig(true);
       });
-    void bridge
-      .api<Visit>("/api/ask/visit")
-      .then((v) => {
-        if (alive) setVisit(v);
-      })
-      .catch(() => setVisit({ since: "7d", returning: false }));
     return () => {
       alive = false;
       request.current?.abort();
@@ -388,6 +381,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
       ]
     : choices;
   const onProjects = bridge.screen === "projects";
+  const showHome = atHome && !onProjects;
   if (bridge.screen === "settings")
     return (
       <Context.Provider
@@ -405,7 +399,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
       value={{ ...bridge, api, version, open, follow: ask, renderCard }}
     >
       <div
-        className="ask-workspace"
+        className={showHome ? "ask-workspace ask-home" : "ask-workspace"}
         ref={area}
         onKeyDown={(event) => {
           if (event.key === "Escape" && config) {
@@ -430,7 +424,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
           if (event.key === "j" || event.key === "k") {
             const buttons = [
               ...event.currentTarget.querySelectorAll<HTMLElement>(
-                ".ask-results button:enabled,.ask-results summary",
+                ".ask-home-section button:enabled,.ask-home-section summary,.ask-results button:enabled,.ask-results summary",
               ),
             ].filter((b) => b.getClientRects().length);
             const i = buttons.indexOf(document.activeElement as HTMLElement);
@@ -443,17 +437,17 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
           }
         }}
       >
-        <header className="ask-intro">
-          <div className="ask-heading">
+        <div className="ask-intro">
+          <header className="ask-heading">
             {atHome ? (
-              <h1>{onProjects ? "Projects" : "Ask your memory"}</h1>
+              <h1>{onProjects ? "Projects" : "Home"}</h1>
             ) : (
               <button type="button" className="ask-link" onClick={() => home()}>
                 {onProjects ? "← Back to projects" : "← Back to home"}
               </button>
             )}
             {bridge.demo && <span className="ask-demo">Fictional demo</span>}
-          </div>
+          </header>
           {config && (
             <SettingsPanel
               current={settings}
@@ -463,6 +457,15 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
               }}
               close={() => setConfig(false)}
             />
+          )}
+          {showHome && (
+            <Boundary>
+              <LatestHandoff />
+              <section className="ask-home-section">
+                <h2>Needs your attention</h2>
+                <Cards.ReviewQueue />
+              </section>
+            </Boundary>
           )}
           {!onProjects && (
             <form
@@ -510,7 +513,7 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
           {!onProjects && atHome && !config && (
             <Chips items={suggestions} run={(q) => void ask(q, true)} />
           )}
-        </header>
+        </div>
         <div className="ask-results" key={sequence}>
           <Boundary>
             {atHome && onProjects && (
@@ -518,32 +521,17 @@ function App({ bridge, version }: { bridge: Bridge; version: number }) {
                 <Cards.Projects />
               </div>
             )}
-            {atHome && !onProjects && visit && (
-              <div className="ask-home">
-                {/* The day starts with where you left off, before anything else. */}
-                <section className="ask-checks">
-                  <h2>Needs your attention</h2>
-                  <Cards.ReviewQueue />
-                </section>
-                {recentProject && (
-                  <section className="ask-continue">
-                    <h2>Continue {recentProject}</h2>
-                    <Cards.HandoffCard
-                      project={recentProject}
-                      hideWhenEmpty
-                      copyOnly
-                    />
-                  </section>
-                )}
-                <section className="ask-recent">
+            {showHome && (
+              <>
+                <section className="ask-home-section">
                   <h2>This week</h2>
                   <Cards.ChangesSince since={weekAgo} compact />
                 </section>
-                <section className="ask-collection">
+                <section className="ask-home-section">
                   <h2>Your projects</h2>
                   <Cards.Projects />
                 </section>
-              </div>
+              </>
             )}
             {loading && (
               <div className="ask-progress" role="status" hidden={!!response}>

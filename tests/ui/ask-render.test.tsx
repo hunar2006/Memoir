@@ -5,6 +5,74 @@ import { Context } from "../../ask/context";
 import { library, parseScreen } from "../../ask/library";
 import { intent } from "../../ask/intents";
 import { PlainTextWithHidden } from "../../ask/cards/shared";
+import { App } from "../../ask/main";
+import { LatestHandoffCard } from "../../ask/LatestHandoff";
+
+const bridge = {
+  action: vi.fn(),
+  api: vi.fn(),
+  stream: vi.fn(),
+  demo: true,
+};
+
+it("puts the Home sections and question box in reading order", () => {
+  const html = renderToStaticMarkup(<App bridge={bridge} version={1} />);
+  const sections = [
+    "<h2 id=\"ask-latest-heading\">Latest handoff</h2>",
+    "<h2>Needs your attention</h2>",
+    'aria-label="Ask your memory"',
+    "<h2>This week</h2>",
+    "<h2>Your projects</h2>",
+  ].map((label) => html.indexOf(label));
+  expect(sections.every((position) => position >= 0)).toBe(true);
+  expect(sections).toEqual([...sections].sort((a, b) => a - b));
+  expect(bridge.stream).not.toHaveBeenCalled();
+});
+
+it("shows the latest project's branch, age, app and first copy action", () => {
+  const created = new Date(
+    Date.now() - 2 * 60 * 60 * 1000 - 1000,
+  ).toISOString();
+  const html = renderToStaticMarkup(
+    <Context.Provider
+      value={{
+        ...bridge,
+        open: vi.fn(),
+        follow: vi.fn(),
+        renderCard: vi.fn(),
+        version: 1,
+      }}
+    >
+      <LatestHandoffCard
+        handoff={{
+          id: "handoff",
+          project: "orchard",
+          git_branch: "feature/irrigation",
+          created,
+          writer: "codex",
+          content: "Check irrigation.\u202e",
+          status: "flagged",
+          otherBranch: false,
+        }}
+      />
+    </Context.Provider>,
+  );
+  expect(html).toContain("<bdi>orchard</bdi>");
+  expect(html).toContain("<bdi>feature/irrigation</bdi>");
+  expect(html).toContain(`dateTime="${created}"`);
+  expect(html).toContain(new Intl.RelativeTimeFormat().format(-2, "hour"));
+  expect(html).toContain("<bdi>Codex</bdi>");
+  expect(html).toContain("Flagged");
+  expect(html).toContain("Check irrigation.");
+  expect(html).not.toContain("\u202e");
+  expect(html.indexOf("Check irrigation.")).toBeLessThan(
+    html.indexOf("Copy for another app"),
+  );
+  expect(html.indexOf("Copy for another app")).toBeGreaterThan(0);
+  expect(html.indexOf("Open note")).toBeGreaterThan(
+    html.indexOf("Copy for another app"),
+  );
+});
 
 describe("Ask uses inert references and text", () => {
   it.each([

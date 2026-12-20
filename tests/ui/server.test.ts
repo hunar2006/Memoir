@@ -12,6 +12,7 @@ import {
   memoryFilePath,
   reviewFilePath,
   writeMemoryFile,
+  type MemoryFile,
 } from "../../src/store/index.js";
 import { CSP, startUiServer, type UiServer } from "../../src/ui/server.js";
 
@@ -201,6 +202,7 @@ describe("memoir ui server: every request", () => {
       "/api/ask/configure",
       "/api/ask/settings",
       "/api/ask/visit",
+      "/api/handoff/latest",
       "/api/merge",
       "/api/fine",
     ]) {
@@ -213,6 +215,73 @@ describe("memoir ui server: every request", () => {
       expect((await api(route, {}, { host: "localhost" })).status).toBe(403);
       expect((await send({ path: route })).status).toBe(405);
     }
+  });
+
+  it("shows Home's latest handoff across projects and keeps Ask branch-aware", async () => {
+    expect(json(await api("/api/handoff/latest"))).toEqual({
+      index: "missing",
+      handoff: null,
+    });
+    await rebuildIndex(store);
+    expect(json(await api("/api/handoff/latest"))).toEqual({
+      index: "ready",
+      handoff: null,
+    });
+
+    async function note(data: Partial<MemoryFile>): Promise<string> {
+      const id = generateId();
+      await writeMemoryFile(store, {
+        id,
+        project: "orchard",
+        tags: ["handoff"],
+        writer: "codex",
+        created: "2026-12-03T10:00:00Z",
+        status: "active",
+        body: "Next: check the orchard irrigation schedule.",
+        ...data,
+      });
+      return id;
+    }
+    const main = await note({ git_branch: "main" });
+    const latest = await note({
+      created: "2026-12-04T10:00:00Z",
+      git_branch: "feature/irrigation",
+    });
+    const replaced = await note({
+      project: "garden",
+      created: "2026-12-05T10:00:00Z",
+    });
+    await note({
+      project: "garden",
+      created: "2026-12-06T10:00:00Z",
+      writer: "external",
+    });
+    await note({
+      project: "garden",
+      created: "2026-12-07T10:00:00Z",
+      tags: [],
+      supersedes: [replaced],
+    });
+    await rebuildIndex(store);
+
+    const reply = await api("/api/handoff/latest");
+    expect(reply.status).toBe(200);
+    expect(json(reply)).toEqual({
+      index: "ready",
+      handoff: {
+        id: latest,
+        project: "orchard",
+        writer: "codex",
+        created: "2026-12-04T10:00:00Z",
+        status: "active",
+        content: "Next: check the orchard irrigation schedule.",
+        git_branch: "feature/irrigation",
+        otherBranch: false,
+      },
+    });
+    expect(
+      json(await api("/api/handoff", { project: "orchard", branch: "main" })),
+    ).toMatchObject({ handoff: { id: main, otherBranch: false } });
   });
 
   it("binds the visible provider to the request and streams through the guarded route", async () => {

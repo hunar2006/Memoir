@@ -40,7 +40,11 @@ import {
   type TimelineResult,
 } from "../timeline/index.js";
 import { REVIEW_FIX, secretFix, whyHeld } from "./labels.js";
-import { selectHandoff } from "../tools/handoffs.js";
+import {
+  selectHandoff,
+  selectLatestHandoff,
+  type HandoffSelection,
+} from "../tools/handoffs.js";
 
 // Read side of `memoir ui`. Everything returned here is attacker text except Memoir's own
 // words; the page draws it with textContent only.
@@ -361,16 +365,12 @@ export async function memoryDetail(
     : { ...shown, reviewHash };
 }
 
-/** The handoff Ask shows, chosen by the same lookup every other surface uses. */
-export async function handoffView(
+async function readHandoffView(
   store: string,
-  project: string,
-  branch?: string,
+  select: (index: MemoryIndex) => HandoffSelection,
 ) {
   const { state, value } = await withIndex(store, (index) => {
-    const { handoff, otherBranch } = selectHandoff(index, project, branch, {
-      includeFlagged: true,
-    });
+    const { handoff, otherBranch } = select(index);
     return handoff
       ? {
           handoff: {
@@ -391,6 +391,20 @@ export async function handoffView(
       : { handoff: null };
   });
   return { index: state, ...(value ?? { handoff: null }) };
+}
+
+/** The branch-aware handoff shown when Ask opens a specific project. */
+export function handoffView(store: string, project: string, branch?: string) {
+  return readHandoffView(store, (index) =>
+    selectHandoff(index, project, branch, { includeFlagged: true }),
+  );
+}
+
+export function latestHandoffView(store: string) {
+  return readHandoffView(store, (index) => ({
+    handoff: selectLatestHandoff(index),
+    otherBranch: false,
+  }));
 }
 
 export async function decisionHistory(

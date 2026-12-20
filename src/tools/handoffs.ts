@@ -54,6 +54,20 @@ export function selectHandoff(
     : { otherBranch: false };
 }
 
+/** Home follows save time across projects, without D-113's branch preference. */
+export function selectLatestHandoff(
+  index: MemoryIndex,
+): IndexedMemory | undefined {
+  let cursor: string | undefined;
+  do {
+    const page = index.list({ tags: ["handoff"], limit: 50, cursor });
+    const handoff = page.items.find(isTrusted);
+    if (handoff) return handoff;
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return undefined;
+}
+
 /** The active handoff a new one on `branch` replaces (D-87): same branch only, never a fallback. */
 export function previousHandoff(
   index: MemoryIndex,
