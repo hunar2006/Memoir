@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Review badge counts only new apps, flagged notes and rules, and suggested rules. Duplicates, old handoffs and quality findings move to a Housekeeping group with its own count, and opening the app no longer runs a quality scan just for the badge.
 - Update now hides itself once the update is done, so a second click can't show a confusing "already latest" next to the old version number.
 
 ## 0.4.4 (2026-12-17)
