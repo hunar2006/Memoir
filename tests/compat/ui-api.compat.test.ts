@@ -33,6 +33,7 @@ function isolateHome(home: string): void {
     "HOME",
     "USERPROFILE",
     "APPDATA",
+    "LOCALAPPDATA",
     "XDG_CONFIG_HOME",
     "CODEX_HOME",
   ]) {
@@ -41,6 +42,7 @@ function isolateHome(home: string): void {
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   process.env.APPDATA = path.join(home, "AppData", "Roaming");
+  process.env.LOCALAPPDATA = path.join(home, "AppData", "Local");
   process.env.XDG_CONFIG_HOME = path.join(home, ".config");
   process.env.CODEX_HOME = path.join(home, ".codex");
 }
