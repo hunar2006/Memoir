@@ -35,7 +35,7 @@ The first app should report that it saved a handoff. Check that the next chat pi
 
 ## Check for updates and reopen Memoir
 
-Still on v0.4.4? Use the [versioned v0.4.5 installer](../README.md#install) for this upgrade. The older updater does not verify the package checksum.
+On 0.4.4 or older, or on 0.4.5 on macOS or Linux? Run the [installer](../README.md#install) once for this update instead of the steps below.
 
 1. In Memoir, open **Settings** and click **Check now** to check for a new release.
 2. If one is available, click **Update now**. Wait for Memoir to report that the update finished.
