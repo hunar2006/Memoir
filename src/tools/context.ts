@@ -136,6 +136,8 @@ export class ToolContext {
   private identity: string | null = null;
   private pending: Promise<unknown> = Promise.resolve();
   private stopped = false;
+  private waiting = 0;
+  private readonly startup = new AbortController();
   private readonly cursorKey: Buffer = randomBytes(32);
   readonly storePath: string;
   readonly safety: SaveSafetyConfig;
@@ -207,9 +209,12 @@ export class ToolContext {
     try {
       await assertStoreAvailable(this.storePath);
       await this.git.probe().catch(() => {});
-      await withWriteLock(this.storePath, (lock) => this.writableIndex(lock));
+      await withWriteLock(this.storePath, (lock) =>
+        this.writableIndex(lock, this.startup.signal),
+      );
     } catch (error) {
       this.invalidateIndex();
+      if (this.startup.signal.aborted) return;
       const unavailable =
         errorCode(error) === "STORE_UNAVAILABLE" || storeUnavailable(error);
       process.stderr.write(
@@ -220,8 +225,10 @@ export class ToolContext {
 
   run<T>(operation: () => Promise<T>): Promise<T> {
     // Serialize operations sharing the same SQLite handle, including across awaits.
+    if (this.stopped) return Promise.reject(new ToolError("INTERNAL"));
+    this.waiting += 1;
     const result = this.pending.then(() => {
-      if (this.stopped) throw new ToolError("INTERNAL");
+      this.waiting -= 1;
       return operation();
     });
     this.pending = result.catch(() => {});
@@ -230,6 +237,9 @@ export class ToolContext {
 
   async close(): Promise<void> {
     this.stopped = true;
+    // An app that quits during the startup check may kill us within 2 seconds, which would
+    // leave the write lock behind. Stop the check, unless a call it already sent waits for it.
+    if (this.waiting === 0) this.startup.abort();
     await this.pending;
     this.invalidateIndex();
   }
@@ -253,13 +263,17 @@ export class ToolContext {
     return null;
   }
 
-  private async openForWrite(lock: WriteLock): Promise<MemoryIndex> {
+  private async openForWrite(
+    lock: WriteLock,
+    signal?: AbortSignal,
+  ): Promise<MemoryIndex> {
     this.invalidateIndex();
     await lock.assertHeld();
     const { index, stats } = await startIndex(this.storePath, {
       safety: this.safety,
       assertWriteLock: () => lock.assertHeld(),
       git: this.git,
+      signal,
     });
     this.index = index;
     this.identity = await indexIdentity(this.storePath);
@@ -269,13 +283,16 @@ export class ToolContext {
     return index;
   }
 
-  async writableIndex(lock: WriteLock): Promise<MemoryIndex> {
+  async writableIndex(
+    lock: WriteLock,
+    signal?: AbortSignal,
+  ): Promise<MemoryIndex> {
     try {
       if (this.index && !this.index.isReadOnly) {
         const index = this.currentIndex(await indexIdentity(this.storePath));
         if (index) return index;
       }
-      return await this.openForWrite(lock);
+      return await this.openForWrite(lock, signal);
     } catch (error) {
       return classifyIndexFailure(this.storePath, error);
     }

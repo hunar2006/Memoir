@@ -752,3 +752,56 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     );
   });
 });
+
+describe("closing during the startup check", () => {
+  // The check waits for the git probe first, so holding the probe pauses it at a known point.
+  async function closeDuringStartup(queue?: (ctx: ToolContext) => unknown) {
+    await fs.mkdir(projectDir(store, "garden"), { recursive: true });
+    await writeMemoryFile(store, {
+      id: generateId(),
+      project: "garden",
+      tags: [],
+      writer: "workbench",
+      created: "2026-12-03T06:20:57Z",
+      status: "active",
+      body: "An existing note.",
+    });
+    const git = createStoreGit({ stderr: () => {} });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const probe = git.probe.bind(git);
+    vi.spyOn(git, "probe").mockImplementationOnce(async () => {
+      await held;
+      return probe();
+    });
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const ctx = new ToolContext(store, undefined, git);
+    const started = ctx.run(() => ctx.start());
+    await vi.waitFor(() => expect(git.probe).toHaveBeenCalled());
+    const queued = queue?.(ctx);
+    const closed = ctx.close();
+    release();
+    await Promise.all([started, closed]);
+    await expect(
+      fs.stat(path.join(store, ".write.lock")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    return { queued, log: stderr.mock.calls.join("") };
+  }
+
+  it("stops the check quietly and releases the write lock", async () => {
+    expect((await closeDuringStartup()).log).toBe("");
+  });
+
+  it("still finishes a save the app sent before it quit", async () => {
+    vi.stubEnv("MEMOIR_CLIENT", "workbench");
+    const { queued } = await closeDuringStartup((ctx) =>
+      dispatchToolCall(ctx, "save_memory", {
+        project: "garden",
+        content: "Sent just before quitting.",
+      }),
+    );
+    expect(await queued).toMatchObject({
+      structuredContent: { project: "garden", status: "active" },
+    });
+  });
+});

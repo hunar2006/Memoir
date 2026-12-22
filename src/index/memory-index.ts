@@ -99,6 +99,7 @@ interface ResolvedIndexConfig {
   readonly safety: ScanSafety;
   readonly busyTimeoutMs: number;
   readonly logger: IndexLogger;
+  readonly signal?: AbortSignal;
 }
 
 interface RawMemoryRow {
@@ -195,6 +196,7 @@ function resolveIndexConfig(options?: IndexOptions): ResolvedIndexConfig {
     ...resolveIndexSafety(options?.safety ?? PACKAGE_SAFETY_CONFIG),
     busyTimeoutMs,
     logger,
+    signal: options?.signal,
   };
 }
 
@@ -1092,6 +1094,7 @@ export class MemoryIndex {
         this.config.logger,
         assertWriteLock,
         gitScan,
+        this.config.signal,
       );
 
       // Recheck lifecycle after async scan; closed is terminal.
@@ -1176,6 +1179,7 @@ export class MemoryIndex {
         this.config.logger,
         gitScan ? assertWriteLock : undefined,
         gitScan,
+        this.config.signal,
       );
       await assertWriteLock?.();
       const db = this.requireWritableDb();
@@ -2039,6 +2043,7 @@ async function syncIndex(
         config.logger,
         gitScan ? options?.assertWriteLock : undefined,
         gitScan,
+        config.signal,
       );
       const replacement = await recreateIndexFile(targetPath, scan, config);
       return {
