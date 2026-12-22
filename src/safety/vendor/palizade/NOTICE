@@ -76,6 +76,7 @@ changing code tokens, regexes, weights, labels, or scoring.
      unused `_ctx` parameter without altering the upstream method signature.
    - Retained all secret rules, base64/URL secret scanners, entropy/placeholder
      helpers, secret label helpers, and masking helpers unchanged in behavior.
+   - Added a secret:private-key rule for keys pasted without their END line.
    - Formatted with Prettier.
 
 5. tests/safety/vendor/heuristic.test.ts
