@@ -400,6 +400,7 @@ describe("MCP stdio", () => {
       const record = await seed({ project: "orchard", body: "orchard maple" });
       await rebuildIndex(store, { logger: () => {} });
       const rpc = await server("workbench");
+      success(await rpc.call("list_memories")); // waits for the startup check
       try {
         acl("/deny", ":(AD)");
         expect(success(await rpc.call("list_memories")).projects).toEqual([
