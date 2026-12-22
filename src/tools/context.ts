@@ -19,7 +19,11 @@ import {
   PACKAGE_SAFETY_CONFIG,
   type SaveSafetyConfig,
 } from "../safety/config.js";
-import { withWriteLock, type WriteLock } from "../store/lock.js";
+import {
+  LOCK_TIMEOUT_CODE,
+  withWriteLock,
+  type WriteLock,
+} from "../store/lock.js";
 import { errorCode, storeUnavailable, ToolError } from "./errors.js";
 
 const LIST_CURSOR_MAC_VERSION = 1;
@@ -206,20 +210,36 @@ export class ToolContext {
   }
 
   async start(): Promise<void> {
-    try {
-      await assertStoreAvailable(this.storePath);
-      await this.git.probe().catch(() => {});
-      await withWriteLock(this.storePath, (lock) =>
-        this.writableIndex(lock, this.startup.signal),
-      );
-    } catch (error) {
-      this.invalidateIndex();
-      if (this.startup.signal.aborted) return;
-      const unavailable =
-        errorCode(error) === "STORE_UNAVAILABLE" || storeUnavailable(error);
-      process.stderr.write(
-        `[memoir] ${unavailable ? "STORE_UNAVAILABLE" : "INDEX_FAILED"}\n`,
-      );
+    const { signal } = this.startup;
+    for (let attempt = 1; !signal.aborted; attempt++) {
+      try {
+        await assertStoreAvailable(this.storePath);
+        await this.git.probe().catch(() => {});
+        await withWriteLock(this.storePath, (lock) =>
+          this.writableIndex(lock, signal),
+        );
+        return;
+      } catch (error) {
+        this.invalidateIndex();
+        if (signal.aborted) return;
+        // Another app may be building the index, as happens right after an update. Wait for
+        // it (30 s at most) rather than answer reads with an error; a usable index is enough.
+        if (
+          errorCode(error) === LOCK_TIMEOUT_CODE &&
+          attempt < 6 &&
+          !(await this.readIndex().then(
+            () => true,
+            () => false,
+          ))
+        )
+          continue;
+        const unavailable =
+          errorCode(error) === "STORE_UNAVAILABLE" || storeUnavailable(error);
+        process.stderr.write(
+          `[memoir] ${unavailable ? "STORE_UNAVAILABLE" : "INDEX_FAILED"}\n`,
+        );
+        return;
+      }
     }
   }
 

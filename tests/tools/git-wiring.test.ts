@@ -25,6 +25,7 @@ import {
   writeMemoryFile,
   type MemoryFile,
 } from "../../src/store/index.js";
+import { withWriteLock } from "../../src/store/lock.js";
 import { ToolContext } from "../../src/tools/context.js";
 import { dispatchToolCall } from "../../src/tools/dispatch.js";
 import * as stamps from "../../src/tools/git-stamp.js";
@@ -805,3 +806,24 @@ describe("closing during the startup check", () => {
     });
   });
 });
+
+it("waits for another app that is still building the index", async () => {
+  vi.stubEnv("MEMOIR_CLIENT", "workbench");
+  vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const git = createStoreGit({ stderr: () => {} });
+  let locked!: () => void;
+  const ready = new Promise<void>((resolve) => (locked = resolve));
+  // Longer than one 5 second wait for the lock.
+  const otherApp = withWriteLock(store, async (lock) => {
+    locked();
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await rebuildIndex(store, { assertWriteLock: () => lock.assertHeld() });
+  });
+  await ready;
+  const ctx = new ToolContext(store, undefined, git);
+  contexts.push(ctx);
+  void ctx.run(() => ctx.start());
+  const listed = await dispatchToolCall(ctx, "list_memories", {});
+  await otherApp;
+  expect(listed).toMatchObject({ structuredContent: { items: [] } });
+}, 30_000);
