@@ -626,6 +626,7 @@ export async function scanStoreForIndex(
   logger: IndexLogger,
   assertWriteLock?: () => Promise<void>,
   gitScan?: GitScanContext,
+  signal?: AbortSignal,
 ): Promise<StoreScanResult> {
   const recordsToUpsert: ScannedMemoryRecord[] = [];
   const keptPaths = new Set<string>();
@@ -667,6 +668,7 @@ export async function scanStoreForIndex(
     }
 
     for (const filename of files.names) {
+      signal?.throwIfAborted();
       if (!filename.endsWith(".md")) continue;
       const id = filename.slice(0, -3);
       const candidate = await readMemoryCandidate(projects, project, id, files);

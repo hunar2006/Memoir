@@ -25,6 +25,7 @@ import {
   writeMemoryFile,
   type MemoryFile,
 } from "../../src/store/index.js";
+import { withWriteLock } from "../../src/store/lock.js";
 import { ToolContext } from "../../src/tools/context.js";
 import { dispatchToolCall } from "../../src/tools/dispatch.js";
 import * as stamps from "../../src/tools/git-stamp.js";
@@ -752,3 +753,86 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     );
   });
 });
+
+describe("closing during the startup check", () => {
+  // The check waits for the git probe first, so holding the probe pauses it at a known point.
+  async function closeDuringStartup(queue?: (ctx: ToolContext) => unknown) {
+    await fs.mkdir(projectDir(store, "garden"), { recursive: true });
+    await writeMemoryFile(store, {
+      id: generateId(),
+      project: "garden",
+      tags: [],
+      writer: "workbench",
+      created: "2026-12-03T06:20:57Z",
+      status: "active",
+      body: "An existing note.",
+    });
+    const git = createStoreGit({ stderr: () => {} });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const probe = git.probe.bind(git);
+    vi.spyOn(git, "probe").mockImplementationOnce(async () => {
+      await held;
+      return probe();
+    });
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const ctx = new ToolContext(store, undefined, git);
+    const started = ctx.run(() => ctx.start());
+    await vi.waitFor(() => expect(git.probe).toHaveBeenCalled());
+    const queued = queue?.(ctx);
+    const closed = ctx.close();
+    release();
+    await Promise.all([started, closed]);
+    await expect(
+      fs.stat(path.join(store, ".write.lock")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    return { queued, log: stderr.mock.calls.join("") };
+  }
+
+  it("stops the check quietly and releases the write lock", async () => {
+    expect((await closeDuringStartup()).log).toBe("");
+  });
+
+  it("drops a read the app sent before it quit", async () => {
+    vi.stubEnv("MEMOIR_CLIENT", "workbench");
+    const { queued, log } = await closeDuringStartup((ctx) =>
+      dispatchToolCall(ctx, "list_memories", {}),
+    );
+    expect(await queued).toMatchObject({ isError: true });
+    expect(log).not.toContain("indexed=");
+  });
+
+  it("still finishes a save the app sent before it quit", async () => {
+    vi.stubEnv("MEMOIR_CLIENT", "workbench");
+    const { queued } = await closeDuringStartup((ctx) =>
+      dispatchToolCall(ctx, "save_memory", {
+        project: "garden",
+        content: "Sent just before quitting.",
+      }),
+    );
+    expect(await queued).toMatchObject({
+      structuredContent: { project: "garden", status: "active" },
+    });
+  });
+});
+
+it("waits for another app that is still building the index", async () => {
+  vi.stubEnv("MEMOIR_CLIENT", "workbench");
+  vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const git = createStoreGit({ stderr: () => {} });
+  let locked!: () => void;
+  const ready = new Promise<void>((resolve) => (locked = resolve));
+  // Longer than one 5 second wait for the lock.
+  const otherApp = withWriteLock(store, async (lock) => {
+    locked();
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await rebuildIndex(store, { assertWriteLock: () => lock.assertHeld() });
+  });
+  await ready;
+  const ctx = new ToolContext(store, undefined, git);
+  contexts.push(ctx);
+  void ctx.run(() => ctx.start());
+  const listed = await dispatchToolCall(ctx, "list_memories", {});
+  await otherApp;
+  expect(listed).toMatchObject({ structuredContent: { items: [] } });
+}, 30_000);

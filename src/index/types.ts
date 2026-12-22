@@ -40,6 +40,8 @@ export interface IndexOptions {
   git?: StoreGit;
   busyTimeoutMs?: number;
   logger?: IndexLogger;
+  /** Stops a check or rebuild between two notes; the index keeps its last good state. */
+  signal?: AbortSignal;
 }
 
 export interface OpenIndexOptions extends IndexOptions {

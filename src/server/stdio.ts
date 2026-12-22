@@ -23,7 +23,9 @@ export async function serve(storePath: string): Promise<void> {
   process.once("SIGTERM", stop);
 
   try {
-    await context.start();
+    // Checking every note takes seconds in a big store. Answer the app at once; tool
+    // calls queue behind the check because the context runs one operation at a time.
+    void context.run(() => context.start()).catch(() => {});
     if (!stopping) await server.connect(transport);
     if (process.stdin.readableEnded || process.stdin.destroyed) stop();
     await done;
