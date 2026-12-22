@@ -793,6 +793,15 @@ describe("closing during the startup check", () => {
     expect((await closeDuringStartup()).log).toBe("");
   });
 
+  it("drops a read the app sent before it quit", async () => {
+    vi.stubEnv("MEMOIR_CLIENT", "workbench");
+    const { queued, log } = await closeDuringStartup((ctx) =>
+      dispatchToolCall(ctx, "list_memories", {}),
+    );
+    expect(await queued).toMatchObject({ isError: true });
+    expect(log).not.toContain("indexed=");
+  });
+
   it("still finishes a save the app sent before it quit", async () => {
     vi.stubEnv("MEMOIR_CLIENT", "workbench");
     const { queued } = await closeDuringStartup((ctx) =>

@@ -86,7 +86,7 @@ export async function dispatchToolCall<Name extends ToolName>(
           process.env.MEMOIR_LAUNCHER === PLUGIN_LAUNCHER,
         ).catch(() => undefined);
       return result;
-    });
+    }, name === "save_memory");
   } catch (error) {
     const code = failureCode(error);
     return toolFailure(

@@ -140,7 +140,7 @@ export class ToolContext {
   private identity: string | null = null;
   private pending: Promise<unknown> = Promise.resolve();
   private stopped = false;
-  private waiting = 0;
+  private waitingSaves = 0;
   private readonly startup = new AbortController();
   private readonly cursorKey: Buffer = randomBytes(32);
   readonly storePath: string;
@@ -243,12 +243,14 @@ export class ToolContext {
     }
   }
 
-  run<T>(operation: () => Promise<T>): Promise<T> {
+  /** `finishOnClose`: still run a waiting operation after the app quits, for saves. */
+  run<T>(operation: () => Promise<T>, finishOnClose = false): Promise<T> {
     // Serialize operations sharing the same SQLite handle, including across awaits.
     if (this.stopped) return Promise.reject(new ToolError("INTERNAL"));
-    this.waiting += 1;
+    if (finishOnClose) this.waitingSaves += 1;
     const result = this.pending.then(() => {
-      this.waiting -= 1;
+      if (finishOnClose) this.waitingSaves -= 1;
+      else if (this.stopped) throw new ToolError("INTERNAL");
       return operation();
     });
     this.pending = result.catch(() => {});
@@ -258,8 +260,8 @@ export class ToolContext {
   async close(): Promise<void> {
     this.stopped = true;
     // An app that quits during the startup check may kill us within 2 seconds, which would
-    // leave the write lock behind. Stop the check, unless a call it already sent waits for it.
-    if (this.waiting === 0) this.startup.abort();
+    // leave the write lock behind. Stop the check, unless a save it already sent waits for it.
+    if (this.waitingSaves === 0) this.startup.abort();
     await this.pending;
     this.invalidateIndex();
   }
