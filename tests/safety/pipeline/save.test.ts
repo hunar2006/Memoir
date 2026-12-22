@@ -97,6 +97,11 @@ it("refuses more token formats and passwords in connection strings, not placehol
     // Private keys cut off before their END line, as pasted and as JSON.
     ["-----BEGIN RSA PRIVATE", " KEY-----\n", run(64)].join(""),
     ["-----BEGIN PRIVATE", " KEY-----\\n", run(64)].join(""),
+    [
+      "-----BEGIN RSA PRIVATE",
+      " KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\n",
+      run(64),
+    ].join(""),
   ]) {
     const result = await dispatchToolCall(context, "save_memory", {
       project: "garden",
@@ -108,7 +113,10 @@ it("refuses more token formats and passwords in connection strings, not placehol
     "Connect with postgres://user:password@localhost/app in development.",
     "Set mongodb://admin:${MONGO_PASS}@db/app from the environment.",
     "Hugging Face hub names like hf_hub_download are functions.",
-    ["A PEM file starts with -----BEGIN PRIVATE", " KEY----- and then base64 text."].join(""),
+    [
+      "A PEM file starts with -----BEGIN PRIVATE",
+      " KEY----- and then base64 text.",
+    ].join(""),
   ])
     expect(await save(fine)).toMatchObject({ status: "active" });
 });

@@ -169,9 +169,9 @@ const SECRET_RULES: MatchRule[] = [
     family: "privateKey",
     kind: "secret",
     score: 1,
-    // A key pasted without its END line. `\n` covers keys copied out of JSON.
+    // A key pasted without its END line, with or without old style passphrase headers. `\n` covers keys copied out of JSON.
     regex:
-      /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\s|\\[nr])*[A-Za-z0-9+/]{40,}/gu,
+      /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\s|\\[nr]|(?:Proc-Type|DEK-Info): ?[A-Za-z0-9,-]+)*[A-Za-z0-9+/]{40,}/gu,
   },
   {
     label: "secret:google-api-key",

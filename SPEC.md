@@ -478,7 +478,7 @@ Construct the detector with secrets enabled (Palizade defaults every family to d
 | `secret:github` | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` + 30 or more chars |
 | `secret:slack` | `xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`, `xoxs-` + 20 or more chars |
 | `secret:jwt` | three part `eyJ...` token, bare or after `Bearer` |
-| `secret:private-key` | `-----BEGIN ... PRIVATE KEY-----` block |
+| `secret:private-key` | `-----BEGIN ... PRIVATE KEY-----` block, or its BEGIN line followed by 40 or more key characters (after any PEM headers) |
 | `secret:google-api-key` | `AIza` + 35 chars |
 | `secret:stripe` | `sk_live_`, `sk_test_`, `pk_live_`, `pk_test_` + 16 or more chars |
 | `secret:assignment` | `password=`, `api_key:`, `token=` etc. with a 12+ char value, Shannon entropy ≥ 3.2, not a placeholder (`your-key`, `example`, `redacted`, `process.env`, ...) |
