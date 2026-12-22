@@ -563,6 +563,27 @@ describe("ask provider retrieval, privacy, and streaming", () => {
     }
   });
 
+  it("waits longer for a local model to load than for a remote provider", async () => {
+    const ask = createAsk({
+      store: storeDir,
+      configPath,
+      libraryPrompt: "Spec",
+      fetch: async () => sseResponse(["data: [DONE]\n\n"]),
+    });
+    const delays = async (provider: string, apiKey?: string) => {
+      const { revision } = await ask.configure({ provider, apiKey });
+      const timers = vi.spyOn(globalThis, "setTimeout");
+      try {
+        await runViaHttp(ask, { question: "test", revision });
+        return timers.mock.calls.map(([, ms]) => ms);
+      } finally {
+        timers.mockRestore();
+      }
+    };
+    expect(await delays("ollama")).toContain(90_000);
+    expect(await delays("openai", "fake-key")).toContain(15_000);
+  });
+
   it("handles malformed SSE, truncated EOF, mid-stream error frames, idle timeout, and byte caps cleanly", async () => {
     // 1. Malformed + truncated EOF without [DONE]
     const askMalformed = createAsk({
