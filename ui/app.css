@@ -613,6 +613,7 @@ code {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
 }
@@ -1098,7 +1099,8 @@ kbd {
 
 /* ---------- narrower screens ---------- */
 
-@media (max-width: 1100px) {
+/* Beside the note list, facts on the right leave the note text readable only past this width. */
+@media (max-width: 1540px) {
   .detail {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1106,6 +1108,7 @@ kbd {
   .detail > .side {
     grid-column: 1;
     grid-row: auto;
+    order: 1;
     position: static;
   }
 
@@ -1114,8 +1117,11 @@ kbd {
     flex-wrap: wrap;
     gap: 8px 32px;
   }
+}
 
+@media (max-width: 1100px) {
   .split {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     gap: 0 40px;
   }
 }
