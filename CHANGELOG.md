@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.6 (2026-12-22)
+
+- `memoir update` works on macOS and Linux. It used to stop with "This copy runs from a source folder". If you have 0.4.5 there, run the installer once to get this fix.
+- If an update installs but an app can't be reconnected, Memoir says that instead of "The update didn't finish".
+- Opening a note on a laptop sized window shows its text at a readable width, with the details below it.
+- Apps no longer wait for Memoir to check every note before it starts. With 5,000 notes the wait went from about 3 s to under half a second.
+- The first question on Home no longer fails while Ollama is still loading the model.
+- Private keys pasted without their last line are refused, like complete ones. Notes already in your store are checked again after the update.
+
 ## 0.4.5 (2026-12-19)
 
 - Setup shows which apps get full access and asks once before connecting. `memoir setup --yes` and the installers' `--yes` skip the question for unattended installs.

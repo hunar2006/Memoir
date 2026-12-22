@@ -6,19 +6,19 @@ Stop in one AI tool and keep going in another. Memoir is one memory, kept as pla
 
 You need Node 22.13 or newer. Git is optional; with it, every save becomes a commit you can see and undo.
 
-Upgrading from v0.4.4? Once the v0.4.5 release assets are available, use the versioned installer below instead of Update now or `memoir update`. The old updater does not verify the package checksum.
+Updating from 0.4.4 or older, or from 0.4.5 on macOS or Linux? Run the installer below once instead of `memoir update`. Before 0.4.5 the updater did not check the package, and in 0.4.5 `memoir update` stops on macOS and Linux. After that, updates work from the page or with `memoir update`.
 
 One line installs Memoir and asks which apps to connect:
 
 ```powershell
-irm https://github.com/hunar2006/Memoir/releases/download/v0.4.5/install.ps1 | iex
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.6/install.ps1 | iex
 ```
 
-On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.4.5/install.sh | sh`. The installer comes from the release itself and installs that release. It checks the package against the release's `SHA256SUMS` and installs nothing if they differ. Or run the steps yourself:
+On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.4.6/install.sh | sh`. The installer comes from the release itself and installs that release. It checks the package against the release's `SHA256SUMS` and installs nothing if they differ. Or run the steps yourself:
 
 ```powershell
-irm https://github.com/hunar2006/Memoir/releases/download/v0.4.5/SHA256SUMS -OutFile SHA256SUMS
-irm https://github.com/hunar2006/Memoir/releases/download/v0.4.5/memoir.tgz -OutFile memoir.tgz
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.6/SHA256SUMS -OutFile SHA256SUMS
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.6/memoir.tgz -OutFile memoir.tgz
 $expected = @(Get-Content SHA256SUMS | ForEach-Object { if ($_ -cmatch '^([0-9a-f]{64})  memoir\.tgz$') { $Matches[1] } })
 if ($expected.Count -eq 1 -and (Get-FileHash memoir.tgz).Hash -eq $expected[0]) {
     npm.cmd install -g .\memoir.tgz
