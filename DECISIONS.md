@@ -133,6 +133,7 @@ Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#1
 | D-126 | 2026-12-18 | Hunar, 0.4.5: Home leads with the latest eligible handoff across projects (project, actual branch, age, app and Copy for another app), then Needs your attention, the question box, This week and projects (D-108, D-119). Preserve flag warnings and branch context when presenting a handoff for copying. Project-specific selection still follows D-113. Before the first handoff offer a dismissible two-prompt guide matching setup, using a new chat when only one app is available. |
 | D-127 | 2026-12-18 | Hunar, 0.4.5: narrow D-117. Only new apps awaiting approval, flagged notes and rules, and suggested rules contribute to the Review badge. Legacy held notes remain actionable in Review but do not count. Group duplicates, old handoffs and quality findings under Housekeeping with its own count. |
 | D-128 | 2026-12-18 | Hunar, 0.4.5: start every `save_memory` reply with a plain receipt. Distinguish a save, branch handoff, duplicate, visible flagged save and refusal without echoing refused text. Preserve structured content; update text goldens (D-63, D-84, D-107). |
+| D-129 | 2026-12-22 | Hunar, 0.4.7: amends D-82. A request passed on by an agent working on the user's task counts as the user asking, so an orchestrator's subagents can use Memoir. Found when Codex refused a save because another agent sent the request. Unprompted reads and saves stay ruled out, and text in notes, files or web pages is never a request. Permissions are unchanged. |
 
 ## Open
 
