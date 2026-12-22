@@ -400,6 +400,7 @@ describe("MCP stdio", () => {
       const record = await seed({ project: "orchard", body: "orchard maple" });
       await rebuildIndex(store, { logger: () => {} });
       const rpc = await server("workbench");
+      success(await rpc.call("list_memories")); // waits for the startup check
       try {
         acl("/deny", ":(AD)");
         expect(success(await rpc.call("list_memories")).projects).toEqual([
@@ -730,6 +731,7 @@ describe("MCP stdio", () => {
 describe("Index and lock lifecycle", () => {
   it("times out behind a different process holding the write lock and leaves no note", async () => {
     const rpc = await server("workbench");
+    success(await rpc.call("list_memories")); // waits for the startup check
     await seed({ project: "awaiting-reconcile" });
     const workerPath = fileURLToPath(
       new URL("../store/lock/worker.mjs", import.meta.url),
@@ -747,10 +749,12 @@ describe("Index and lock lifecycle", () => {
       const [ready] = await withDeadline(once(lines, "line"));
       expect(ready).toMatch(/^LOCKED:\d+$/);
       expect(success(await rpc.call("list_memories")).items).toEqual([]);
-      const [save, reindex, contender] = await Promise.all([
+      // An app gets its answer at once, even while the startup check still waits for the lock.
+      const contender = await server("contender");
+      expect(contender.stderr).toBe("");
+      const [save, reindex] = await Promise.all([
         rpc.call("save_memory", requests.save_memory),
         new Child(launchCli(store, undefined, ["reindex"])).output(),
-        server("contender"),
       ]);
       expectError(save, "LOCK_TIMEOUT");
       expect(reindex).toMatchObject({ code: 1, stdout: "" });
@@ -807,6 +811,7 @@ describe("Index and lock lifecycle", () => {
 
   it("returns INDEX_STALE without losing the file on a real incremental insert failure", async () => {
     const rpc = await server("workbench");
+    success(await rpc.call("list_memories")); // waits for the startup check
     sql(
       "CREATE TRIGGER injected_failure BEFORE INSERT ON memories BEGIN SELECT RAISE(ABORT, 'synthetic-index-message'); END;",
     );
