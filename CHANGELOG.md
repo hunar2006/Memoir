@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.7 (2026-12-22)
+
+- Agents working for you, such as subagents started by an orchestrator, may now use Memoir for your request. Memoir used to tell apps to act only when you asked them yourself, so some refused. It still reads and saves nothing on its own, and each app keeps the access you gave it.
+
 ## 0.4.6 (2026-12-22)
 
 - `memoir update` works on macOS and Linux. It used to stop with "This copy runs from a source folder". If you have 0.4.5 there, run the installer once to get this fix.
@@ -7,7 +11,7 @@
 - Opening a note on a laptop sized window shows its text at a readable width, with the details below it.
 - Apps no longer wait for Memoir to check every note before it starts. With 5,000 notes the wait went from about 3 s to under half a second.
 - The first question on Home no longer fails while Ollama is still loading the model.
-- Private keys pasted without their last line are refused, like complete ones. Notes already in your store are checked again after the update.
+- Private keys pasted without their last line are refused, like complete ones. After the update, a note that holds one is no longer shown to your apps, but its file and Git history stay: delete the note and replace that key.
 
 ## 0.4.5 (2026-12-19)
 
