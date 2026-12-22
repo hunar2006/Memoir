@@ -184,11 +184,16 @@ export async function streamChatCompletion(
     }, idleMs);
   };
 
-  try {
+  const resetTotalTimer = () => {
+    clearTimeout(totalTimer);
     totalTimer = setTimeout(() => {
       streamAbortedReason = "total";
       cancelAll();
     }, totalMs);
+  };
+
+  try {
+    resetTotalTimer();
 
     connectTimer = setTimeout(() => {
       connectTimedOut = true;
@@ -291,6 +296,8 @@ export async function streamChatCompletion(
     });
     res.flushHeaders?.();
 
+    // Time spent loading a model does not count against the answer.
+    resetTotalTimer();
     reader = upstream.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: false });
 

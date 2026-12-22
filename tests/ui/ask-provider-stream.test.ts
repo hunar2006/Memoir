@@ -584,6 +584,36 @@ describe("ask provider retrieval, privacy, and streaming", () => {
     expect(await delays("openai", "fake-key")).toContain(15_000);
   });
 
+  it("does not cut an answer short because the model was slow to load", async () => {
+    const ask = createAsk({
+      store: storeDir,
+      configPath,
+      libraryPrompt: "Spec",
+      timeouts: { connectMs: 5000, idleMs: 5000, totalMs: 1000 },
+      fetch: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            controller.enqueue(
+              new TextEncoder().encode(
+                'data: {"choices":[{"delta":{"content":"whole answer"}}]}\n\n',
+              ),
+            );
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    });
+    const { revision } = await ask.configure({ provider: "ollama" });
+    expect((await runViaHttp(ask, { question: "slow", revision })).body).toBe(
+      "whole answer",
+    );
+  });
+
   it("handles malformed SSE, truncated EOF, mid-stream error frames, idle timeout, and byte caps cleanly", async () => {
     // 1. Malformed + truncated EOF without [DONE]
     const askMalformed = createAsk({
