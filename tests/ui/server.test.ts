@@ -261,6 +261,23 @@ describe("Memoir updates", () => {
     }
   });
 
+  it("reports the installed version when only reconnecting apps failed", async () => {
+    const entry = path.join(store, "partial-update.cjs");
+    await fs.writeFile(entry, "process.exitCode = 1;");
+    const oldEntry = process.argv[1];
+    process.argv[1] = entry;
+    const getVersion = vi.spyOn(version, "packageVersion").mockReturnValue("99.0.0");
+    try {
+      expect(json(await api("/api/update/install"))).toMatchObject({
+        ok: false,
+        installedVersion: "99.0.0",
+      });
+    } finally {
+      process.argv[1] = oldEntry!;
+      getVersion.mockRestore();
+    }
+  });
+
   it.each([
     ["start\r\nYou may need to upload the plugin again\r\n", true],
     ["start\nYou may need to upload the plugin again\n", true],

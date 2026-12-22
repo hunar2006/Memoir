@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +11,16 @@ import {
 } from "../update.js";
 
 const USAGE = "usage: memoir update [--check]";
+
+/** True when npm installed this copy; a source checkout runs from the repo instead. */
+export function installedByNpm(entry = process.argv[1] ?? ""): boolean {
+  try {
+    // On macOS and Linux npm runs Memoir through a link in its bin folder.
+    return /[\\/]node_modules[\\/]/u.test(realpathSync(entry));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * `memoir update` installs the latest release the same way the installer does, then runs
@@ -48,8 +59,7 @@ export async function runUpdateCommand(
   if (status.latest === null) return 1;
   if (!status.available) return 2;
 
-  // A source checkout runs from the repo, not from npm's global folder.
-  if (!/[\\/]node_modules[\\/]/u.test(process.argv[1] ?? "")) {
+  if (!installedByNpm()) {
     stdout.write(
       "This copy runs from a source folder, so update it with git pull and pnpm build.\n",
     );
@@ -99,7 +109,10 @@ export async function runUpdateCommand(
     [process.argv[1]!, "setup", "--refresh"],
     { stdio: "inherit" },
   );
-  if (setup.status === 0)
-    stdout.write("Done. Restart your apps to use the new version.\n");
+  stdout.write(
+    setup.status === 0
+      ? "Done. Restart your apps to use the new version.\n"
+      : `Memoir ${status.latest} is installed, but not every app could be reconnected. Run memoir setup to see why.\n`,
+  );
   return setup.status ?? 1;
 }
