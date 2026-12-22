@@ -2529,15 +2529,22 @@
             updateInfo = { ...updateInfo, available: false };
             updateFeedback.textContent = "You already have the latest version.";
           } else {
+            noteInstalledVersion(result.installedVersion);
             fill(
               updateFeedback,
-              h(
-                "p",
-                null,
-                "The update didn't finish. Run ",
-                h("code", null, "memoir update"),
-                " in a terminal instead.",
-              ),
+              result.installedVersion
+                ? h(
+                    "p",
+                    null,
+                    "Not every app could be reconnected. Reopen Memoir, go to Apps and click Connect apps to see why.",
+                  )
+                : h(
+                    "p",
+                    null,
+                    "The update didn't finish. Run ",
+                    h("code", null, "memoir update"),
+                    " in a terminal instead.",
+                  ),
               result.log ? h("pre", { class: "body" }, result.log) : null,
             );
           }

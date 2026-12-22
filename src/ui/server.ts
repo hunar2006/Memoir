@@ -595,6 +595,8 @@ export async function startUiServer(
         return {
           ok: false,
           upToDate: e.code === 2,
+          // Set when the package installed but setup could not reconnect every app.
+          installedVersion: installedUpdate(),
           log: `${e.stdout ?? ""}${e.stderr ?? ""}`.slice(-2000),
         };
       }
