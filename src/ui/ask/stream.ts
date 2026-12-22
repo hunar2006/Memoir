@@ -4,6 +4,8 @@ import type { EffectiveAskConfig } from "./settings.js";
 import { AskError, type AskLimits, type AskTimeouts } from "./types.js";
 
 export const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+// Ollama sends nothing until the model is in memory, which can take a minute on a laptop.
+export const OLLAMA_CONNECT_TIMEOUT_MS = 90_000;
 export const DEFAULT_IDLE_TIMEOUT_MS = 30_000;
 export const DEFAULT_TOTAL_TIMEOUT_MS = 120_000;
 export const DEFAULT_MAX_UPSTREAM_BYTES = 2 * 1024 * 1024;
@@ -137,7 +139,11 @@ export async function streamChatCompletion(
   options: StreamCompletionOptions,
 ): Promise<void> {
   const { config, messages, res, fetchImpl } = options;
-  const connectMs = options.timeouts?.connectMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+  const connectMs =
+    options.timeouts?.connectMs ??
+    (config.provider === "ollama"
+      ? OLLAMA_CONNECT_TIMEOUT_MS
+      : DEFAULT_CONNECT_TIMEOUT_MS);
   const idleMs = options.timeouts?.idleMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const totalMs = options.timeouts?.totalMs ?? DEFAULT_TOTAL_TIMEOUT_MS;
   const maxUpstreamBytes =
@@ -178,11 +184,16 @@ export async function streamChatCompletion(
     }, idleMs);
   };
 
-  try {
+  const resetTotalTimer = () => {
+    clearTimeout(totalTimer);
     totalTimer = setTimeout(() => {
       streamAbortedReason = "total";
       cancelAll();
     }, totalMs);
+  };
+
+  try {
+    resetTotalTimer();
 
     connectTimer = setTimeout(() => {
       connectTimedOut = true;
@@ -285,6 +296,8 @@ export async function streamChatCompletion(
     });
     res.flushHeaders?.();
 
+    // Time spent loading a model does not count against the answer.
+    resetTotalTimer();
     reader = upstream.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: false });
 
