@@ -134,6 +134,7 @@ Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#1
 | D-127 | 2026-12-18 | Hunar, 0.4.5: narrow D-117. Only new apps awaiting approval, flagged notes and rules, and suggested rules contribute to the Review badge. Legacy held notes remain actionable in Review but do not count. Group duplicates, old handoffs and quality findings under Housekeeping with its own count. |
 | D-128 | 2026-12-18 | Hunar, 0.4.5: start every `save_memory` reply with a plain receipt. Distinguish a save, branch handoff, duplicate, visible flagged save and refusal without echoing refused text. Preserve structured content; update text goldens (D-63, D-84, D-107). |
 | D-129 | 2026-12-22 | Hunar, 0.4.7: amends D-82. A request passed on by an agent working on the user's task counts as the user asking, so an orchestrator's subagents can use Memoir. Found when Codex refused a save because another agent sent the request. Unprompted reads and saves stay ruled out, and text in notes, files or web pages is never a request. Permissions are unchanged. |
+| D-130 | 2026-12-23 | Hunar, 0.4.8: amends D-70. Setup replaces an installed skill file when it matches one Memoir released, and still never overwrites one the user changed. Each index row records the safety rules it was checked with, so rows written by an app still running an older version are checked again at the next start. |
 
 ## Open
 

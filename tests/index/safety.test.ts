@@ -978,3 +978,35 @@ it("drops a secret indexed by the previous detector when an existing store start
   expect(handle.list().items.map(({ id }) => id)).not.toContain(leaked.id);
   expect(handle.search({ query: "deploy" }).results).toEqual([]);
 });
+
+it("checks a note again when an app still running an older version saved it", async () => {
+  await writeMemoryFile(store, note("Maple leaves."));
+  await (await sync()).index.close();
+
+  // The older app has no rule for this secret, and its row holds the digest alone.
+  const leaked = note(`deploy key ${secret}`);
+  await writeMemoryFile(store, leaked);
+  const scored = vi
+    .spyOn(pipeline, "scoreMemory")
+    .mockImplementation(({ content }) => ({
+      score: 0,
+      labels: [],
+      secretLabels: [],
+      body: content,
+    }));
+  await (await sync()).index.close();
+  scored.mockRestore();
+  sql((db) =>
+    db
+      .prepare(
+        "UPDATE memories SET row_digest = substr(row_digest, 66) WHERE id = ?",
+      )
+      .run(leaked.id),
+  );
+
+  const { index, action, stats } = await sync();
+  using handle = index;
+  expect(action).toBe("reconciled");
+  expect(stats).toMatchObject({ unchanged: 1, removed: 1 });
+  expect(handle.list().items.map(({ id }) => id)).not.toContain(leaked.id);
+});

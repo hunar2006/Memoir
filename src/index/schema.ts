@@ -456,7 +456,7 @@ export function isDatabaseUsable(
           hash,
           bodyHash,
           extra,
-        ]) !== digest
+        ]) !== digest.replace(/^[a-f0-9]{64}:/u, "")
       ) {
         return false;
       }

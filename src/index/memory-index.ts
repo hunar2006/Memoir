@@ -647,7 +647,10 @@ function connectIndex(
   }
 }
 
-function memoryValues(record: ScannedMemoryRecord): SQLInputValue[] {
+function memoryValues(
+  record: ScannedMemoryRecord,
+  rulesVersion: string,
+): SQLInputValue[] {
   const values = [
     record.id,
     record.project,
@@ -662,7 +665,8 @@ function memoryValues(record: ScannedMemoryRecord): SQLInputValue[] {
     record.bodyHash,
     record.extra,
   ];
-  return [...values, rowDigest(values)];
+  // The rules version shows which rows an app still running an older Memoir wrote.
+  return [...values, `${rulesVersion}:${rowDigest(values)}`];
 }
 
 const INSERT_FTS =
@@ -686,9 +690,13 @@ function deleteMemoryRow(db: DatabaseSync, rowid: number | bigint): void {
   prepareCached(db, "DELETE FROM memories WHERE rowid = ?").run(rowid);
 }
 
-function insertMemoryRow(db: DatabaseSync, record: ScannedMemoryRecord): void {
+function insertMemoryRow(
+  db: DatabaseSync,
+  record: ScannedMemoryRecord,
+  rulesVersion: string,
+): void {
   const inserted = prepareCached(db, INSERT_MEMORY).run(
-    ...memoryValues(record),
+    ...memoryValues(record, rulesVersion),
   );
   prepareCached(db, INSERT_FTS).run(
     inserted.lastInsertRowid,
@@ -702,12 +710,13 @@ function insertMemoryRow(db: DatabaseSync, record: ScannedMemoryRecord): void {
 function insertRecordsIntoFreshTables(
   db: DatabaseSync,
   records: readonly ScannedMemoryRecord[],
+  rulesVersion: string,
 ): void {
   const insertMemory = db.prepare(INSERT_MEMORY);
   const insertFts = db.prepare(INSERT_FTS);
 
   for (const record of records) {
-    const result = insertMemory.run(...memoryValues(record));
+    const result = insertMemory.run(...memoryValues(record, rulesVersion));
     insertFts.run(result.lastInsertRowid, ...ftsValues(record));
   }
   db.exec(INSERT_SUPERSEDES_EDGES);
@@ -716,6 +725,7 @@ function insertRecordsIntoFreshTables(
 function upsertSingleRecordInTransaction(
   db: DatabaseSync,
   record: ScannedMemoryRecord,
+  rulesVersion: string,
 ): void {
   const findById = prepareCached(db, "SELECT rowid FROM memories WHERE id = ?");
   const findByPath = prepareCached(
@@ -740,7 +750,7 @@ function upsertSingleRecordInTransaction(
     deleteMemoryRow(db, rowid);
   }
 
-  insertMemoryRow(db, record);
+  insertMemoryRow(db, record, rulesVersion);
 }
 
 function runWriteTransaction<T>(db: DatabaseSync, fn: () => T): T {
@@ -804,7 +814,11 @@ function rebuildInPlace(
       statementCache.delete(db);
       dropSchema(db);
       createSchema(db, INDEX_SCHEMA_VERSION, config.safetyRulesVersion);
-      insertRecordsIntoFreshTables(db, scan.recordsToUpsert);
+      insertRecordsIntoFreshTables(
+        db,
+        scan.recordsToUpsert,
+        config.safetyRulesVersion,
+      );
     }),
   );
   return {
@@ -1048,14 +1062,15 @@ export class MemoryIndex {
         () =>
           db
             .prepare(
-              `SELECT ${selectSqliteTextAsBlob("id", "id")}, ${selectSqliteTextAsBlob("path", "path")}, ${selectSqliteTextAsBlob("writer", "writer")}, mtime, ${selectSqliteTextAsBlob("hash", "hash")} FROM memories`,
+              `SELECT ${selectSqliteTextAsBlob("id", "id")}, ${selectSqliteTextAsBlob("path", "path")}, ${selectSqliteTextAsBlob("writer", "writer")}, mtime, ${selectSqliteTextAsBlob("hash", "hash")}, instr(row_digest, ?) = 1 AS checked FROM memories`,
             )
-            .all() as {
+            .all(`${this.config.safetyRulesVersion}:`) as {
             id: unknown;
             path: unknown;
             writer: unknown;
             mtime: unknown;
             hash: unknown;
+            checked: unknown;
           }[],
       );
       const existingRows: ExistingRowMeta[] = rawExistingRows.map((row) => {
@@ -1072,7 +1087,9 @@ export class MemoryIndex {
         ) {
           throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
         }
-        return { id, path: filePath, writer, mtime: row.mtime, hash };
+        // -1 never matches a file, so a note checked by other rules is checked again.
+        const mtime = row.checked === 1 ? row.mtime : -1;
+        return { id, path: filePath, writer, mtime, hash };
       });
 
       const existingByPath = new Map<string, ExistingRowMeta>();
@@ -1137,7 +1154,11 @@ export class MemoryIndex {
             }
 
             for (const record of scan.recordsToUpsert) {
-              upsertSingleRecordInTransaction(activeDb, record);
+              upsertSingleRecordInTransaction(
+                activeDb,
+                record,
+                this.config.safetyRulesVersion,
+              );
             }
           }),
         );
@@ -1266,7 +1287,11 @@ export class MemoryIndex {
             }
             previousProject = decoded;
           }
-          upsertSingleRecordInTransaction(db, record);
+          upsertSingleRecordInTransaction(
+            db,
+            record,
+            this.config.safetyRulesVersion,
+          );
           return previousProject !== undefined &&
             previousProject > project &&
             validateSlug(previousProject) === null

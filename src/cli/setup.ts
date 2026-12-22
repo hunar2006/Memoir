@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sha256Text } from "../index/hash.js";
 import { readContact } from "../store/contacts.js";
 import { defaultAskConfigPath } from "../ui/ask/settings.js";
 import {
@@ -344,7 +345,22 @@ export const SKILL_SOURCE = new URL(
   import.meta.url,
 );
 
-/** D-70: copy the Memoir skill where skill reading tools look; never overwrite a different file. */
+// Every skill file Memoir has released, so an update can replace it. Add the new hash when it changes.
+const RELEASED_SKILLS = new Set([
+  "2f53766409569cc80ed0d6e339891e86f4d4888c8b51e1796a340a566429682e", // 0.2.0
+  "9d2102a87907c2841a4901dc70a0e6c668a649a921d69d6bda7a43a34c51f5dc", // 0.2.2
+  "605e2f0f63712eedf326c5160c6daecb2040bd97950302b8b4869bfabaef235c", // 0.2.3
+  "9b7215207fd0ff5a8213e4a422345d21a13f9d4e9330cd245a60b11f8453ed47", // 0.3.0
+  "e180c983091fc8a6ab336c4acf127495ecb5d78ac9348ff36c43b88cd29b2ad1", // 0.4.0
+  "8928b53b867ee9d60812a4ef40309fb88418e5c954dcfd3329cce22ceda33640", // 0.4.7
+]);
+
+/** False when the user changed the file: setup and disconnect leave those alone. */
+export function isReleasedSkill(text: string): boolean {
+  return RELEASED_SKILLS.has(sha256Text(text.replace(/\r\n/gu, "\n")));
+}
+
+/** D-70: copy the Memoir skill where skill reading tools look; never overwrite a file the user changed. */
 async function installSkill(
   homeDir: string,
   found: readonly ClientTarget[],
@@ -378,6 +394,9 @@ async function installSkill(
         verb = dryRun ? "would add" : "added";
       } else if (current.replace(/\r\n/gu, "\n") === text) {
         verb = "already set";
+      } else if (isReleasedSkill(current)) {
+        if (!dryRun) await writeFileAtomic(file, text);
+        verb = dryRun ? "would update" : "updated";
       } else {
         verb = "left as is, since it differs from Memoir's copy";
       }

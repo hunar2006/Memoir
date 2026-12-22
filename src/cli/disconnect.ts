@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import { claudePluginPath } from "./claude-plugin.js";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { resolveStorePath } from "../store/index.js";
 import {
@@ -21,7 +20,7 @@ import {
   installHook,
   installNativeHook,
   readOptional,
-  SKILL_SOURCE,
+  isReleasedSkill,
   type SetupOptions,
 } from "./setup.js";
 
@@ -92,10 +91,10 @@ async function disconnectConfig(
   return { outcome: "removed" };
 }
 
-async function removeSkill(file: string, shipped: string, dryRun: boolean) {
+async function removeSkill(file: string, dryRun: boolean) {
   const current = await readOptional(file);
   if (current === null) return { outcome: "unchanged" } as Step;
-  if (current.replace(/\r\n/gu, "\n") !== shipped)
+  if (!isReleasedSkill(current))
     return {
       outcome: "skipped",
       detail: "it differs from Memoir's copy, so it was kept",
@@ -171,24 +170,9 @@ export async function runDisconnect(
   }
 
   if (!values["keep-skills"]) {
-    const shipped = await readOptional(fileURLToPath(SKILL_SOURCE)).catch(
-      () => null,
-    );
     for (const folder of [".claude", ".agents"]) {
       const file = path.join(homeDir, folder, "skills", "memoir", "SKILL.md");
-      if (shipped === null) {
-        if (await readOptional(file).catch(() => null))
-          report("Skill", file, {
-            outcome: "skipped",
-            detail: "Memoir's copy is missing from this install",
-          });
-        continue;
-      }
-      report(
-        "Skill",
-        file,
-        await attempt(() => removeSkill(file, shipped, dryRun)),
-      );
+      report("Skill", file, await attempt(() => removeSkill(file, dryRun)));
     }
   }
 
@@ -206,7 +190,14 @@ export async function runDisconnect(
       const hook = await (
         client === "claude-code"
           ? installHook(homeDir, NO_LAUNCH, storePath, dryRun, "remove")
-          : installNativeHook(file, client, NO_LAUNCH, storePath, dryRun, "remove")
+          : installNativeHook(
+              file,
+              client,
+              NO_LAUNCH,
+              storePath,
+              dryRun,
+              "remove",
+            )
       ).catch(() => ({
         outcome: "skipped" as const,
         file,
