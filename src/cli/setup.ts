@@ -1,3 +1,4 @@
+import { readIndex } from "./context.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -1239,6 +1240,10 @@ export async function runSetup(
       failed = true;
     }
   }
+  // An update can outdate the index. Rebuild it now, or doctor and timeline stop until
+  // an app starts. Never a reason to call the update failed.
+  if (refresh && !dryRun)
+    await readIndex(storePath, null, () => null).catch(() => null);
   if (dryRun || refresh) return failed ? 1 : 0;
   // Init may have created the policy during this setup.
   const policyText = await readOptional(permPath).catch(() => null);

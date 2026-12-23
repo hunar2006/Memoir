@@ -15,6 +15,7 @@ import {
   type MemoryFile,
 } from "../store/index.js";
 import { withWriteLock } from "../store/lock.js";
+import { cliFailure } from "../tools/errors.js";
 
 export type ImporterWriter =
   "import-claude" | "import-chatgpt" | "import-repo" | "user";
@@ -58,7 +59,7 @@ export function importFailureLine(error: unknown): string {
   const code =
     error instanceof ImportError
       ? `${error.code}: ${error.message}`
-      : ((error as { code?: string }).code ?? "INTERNAL");
+      : cliFailure(error);
   return `[memoir] ${code}\n`;
 }
 
@@ -72,15 +73,16 @@ type Planned =
       readonly item: ImportItem;
     };
 
+const lengthLimit = (tags: readonly string[] = []): number =>
+  tags.includes("brief") || tags.includes("instruction")
+    ? MAX_BRIEF_CODE_POINTS
+    : MAX_BODY_CODE_POINTS;
+
 /** SPEC 12: every item goes through the save_memory pipeline (9.1 steps 3 to 8). */
 function plan(raw: string | ImportItem): Planned {
   const item = typeof raw === "string" ? { text: raw } : raw;
   const tags = [...(item.tags ?? [])];
-  const limit =
-    tags.includes("brief") || tags.includes("instruction")
-      ? MAX_BRIEF_CODE_POINTS
-      : MAX_BODY_CODE_POINTS;
-  if (countCodePoints(item.text) > limit)
+  if (countCodePoints(item.text) > lengthLimit(tags))
     return { tier: "refused", reason: "CONTENT_TOO_LARGE" };
   const scored = scoreMemory({
     content: item.text,
@@ -101,6 +103,16 @@ function plan(raw: string | ImportItem): Planned {
     labels: scored.labels,
     item,
   };
+}
+
+/** Why one text would be refused, in plain words. Never quotes the text. */
+export function refusalReason(item: ImportItem): string {
+  const planned = plan(item);
+  const reason = planned.tier === "refused" ? planned.reason : "";
+  if (reason === "EMPTY") return "it is empty";
+  if (reason === "CONTENT_TOO_LARGE")
+    return `it is ${countCodePoints(item.text).toLocaleString("en-US")} characters; the limit is ${lengthLimit(item.tags).toLocaleString("en-US")}`;
+  return "it looks like it holds a password or key";
 }
 
 /** Runs one import. Returns the summary counts; throws ImportError when the run aborts. */

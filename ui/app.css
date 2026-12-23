@@ -1035,6 +1035,16 @@ kbd {
   overflow-wrap: anywhere;
 }
 
+.dialog .dialog-problem {
+  margin: 0 0 12px;
+  color: inherit;
+  font-weight: 650;
+}
+
+.dialog .dialog-problem:empty {
+  display: none;
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -1163,6 +1173,13 @@ kbd {
 
   .detail-pane {
     padding: 24px 0 0;
+  }
+
+  /* The page scrolls here, not the pane, so the title must not cover the way back. */
+  .detail-head {
+    position: static;
+    margin-top: 0;
+    padding-top: 16px;
   }
 
   .actions {
@@ -1565,6 +1582,7 @@ kbd {
   font-size: 14px;
   margin: 16px 0 0;
   display: inline-block;
+  scroll-margin-top: 16px;
 }
 .back-link:focus-visible {
   outline: 2px solid var(--focus);

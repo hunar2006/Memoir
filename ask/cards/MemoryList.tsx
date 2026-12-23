@@ -47,15 +47,16 @@ export function MemoryList({
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState<number>(0);
   const [widened, setWidened] = useState<boolean>(false);
+  const [anyTag, setAnyTag] = useState<boolean>(false);
 
   const retry = useCallback(() => setRetryTick((n) => n + 1), []);
 
   const buildRequest = useCallback(
-    (cursor?: string, all = false): Record<string, unknown> => {
+    (cursor?: string, all = false, noTags = false): Record<string, unknown> => {
       const body: Record<string, unknown> = {};
       if (!all && query && query.trim() !== "") body.query = query.trim();
       if (project) body.project = project;
-      if (normalizedTags.length > 0) body.tags = normalizedTags;
+      if (!noTags && normalizedTags.length > 0) body.tags = normalizedTags;
       if (writer) body.writer = writer;
       if (status) body.status = status;
       if (since) body.since = since;
@@ -78,11 +79,25 @@ export function MemoryList({
     setLoading(true);
     setError(null);
     setWidened(false);
+    setAnyTag(false);
     const searched = Boolean(query && query.trim() !== "");
     api<MemoriesResponse>("/api/memories", buildRequest())
       .then(async (res) => {
         if (cancelled) return;
-        // Search matches whole words, so "pricing" misses "Price": fall back to the whole set.
+        // Apps rarely tag a decision, so look for its words in every note before giving up.
+        if (
+          widen &&
+          searched &&
+          normalizedTags.length > 0 &&
+          (res.items ?? []).length === 0
+        ) {
+          res = await api<MemoriesResponse>(
+            "/api/memories",
+            buildRequest(undefined, false, true),
+          );
+          if (cancelled) return;
+          if ((res.items ?? []).length > 0) setAnyTag(true);
+        }
         if (widen && searched && (res.items ?? []).length === 0) {
           res = await api<MemoriesResponse>(
             "/api/memories",
@@ -114,7 +129,16 @@ export function MemoryList({
     return () => {
       cancelled = true;
     };
-  }, [api, buildRequest, limit, version, retryTick, widen, query]);
+  }, [
+    api,
+    buildRequest,
+    limit,
+    version,
+    retryTick,
+    widen,
+    query,
+    normalizedTags,
+  ]);
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) return;
@@ -123,7 +147,7 @@ export function MemoryList({
     try {
       const res = await api<MemoriesResponse>(
         "/api/memories",
-        buildRequest(nextCursor, widened),
+        buildRequest(nextCursor, widened, anyTag),
       );
       setItems((prev) => [...(prev ?? []), ...(res.items ?? [])]);
       setNextCursor(res.nextCursor ?? null);
@@ -132,14 +156,14 @@ export function MemoryList({
     } finally {
       setLoadingMore(false);
     }
-  }, [api, buildRequest, loadingMore, nextCursor, widened]);
+  }, [api, buildRequest, loadingMore, nextCursor, widened, anyTag]);
 
   const activeFilters = useMemo(() => {
     const chips: { name: string; value: string }[] = [];
     if (query && query.trim() !== "")
       chips.push({ name: "Search", value: query.trim() });
     if (project) chips.push({ name: "Project", value: project });
-    if (normalizedTags.length > 0)
+    if (normalizedTags.length > 0 && !anyTag)
       chips.push({ name: "Tags", value: normalizedTags.join(", ") });
     if (writer) chips.push({ name: "Saved by", value: appName(writer) });
     if (status)
@@ -149,7 +173,7 @@ export function MemoryList({
       });
     if (since) chips.push({ name: "Since", value: formatSinceLabel(since) });
     return chips;
-  }, [query, project, normalizedTags, writer, status, since]);
+  }, [query, project, normalizedTags, anyTag, writer, status, since]);
 
   const isFiltered = activeFilters.length > 0;
 

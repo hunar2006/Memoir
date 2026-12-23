@@ -152,7 +152,7 @@ try {
     process.exitCode = 1;
   }
 } catch (error) {
-  const { errorCode, failureCode, storeUnavailable } =
+  const { cliFailure, errorCode, failureCode, storeUnavailable } =
     await import("../tools/errors.js");
   const code =
     errorCode(error) === "LOCK_TIMEOUT"
@@ -160,6 +160,6 @@ try {
       : storeUnavailable(error)
         ? "STORE_UNAVAILABLE"
         : failureCode(error);
-  process.stderr.write(`[memoir] ${code}\n`);
+  process.stderr.write(`[memoir] ${cliFailure({ code })}\n`);
   process.exitCode = 1;
 }

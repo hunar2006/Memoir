@@ -669,10 +669,22 @@ export function parseMemory(
 }
 
 const GIT_COMMIT_PATTERN = /^[0-9a-f]{7,64}$/u;
-// Branch names: printable, no spaces or control characters, as git allows in practice.
-// Printable ASCII only: a branch name is printed in Memoir's own voice, and others
-// can choose it (gh pr checkout), so no look alike spaces, bidi or hidden characters.
-export const GIT_BRANCH_PATTERN = /^[\x21-\x7e]{1,200}$/u;
+// Branch names: printable ASCII plus letters, marks and digits of any script. A branch
+// name is printed in Memoir's own voice, and others can choose it (gh pr checkout), so
+// no spaces, controls, bidi or hidden characters.
+export const GIT_BRANCH_PATTERN =
+  /^(?!.*\p{Default_Ignorable_Code_Point})[\x21-\x7e\p{L}\p{M}\p{N}]{1,200}$/u;
+
+/**
+ * The branch name as notes store and compare it: any other character is percent encoded,
+ * so two branches never share a stamp just because a name could not be stored.
+ */
+export function branchStamp(branch: string): string {
+  const safe = Array.from(branch, (char) =>
+    GIT_BRANCH_PATTERN.test(char) ? char : encodeURIComponent(char),
+  );
+  return Array.from(safe.join("")).slice(0, 200).join("");
+}
 
 /** D-78, D-79: optional fields; an invalid value is dropped, never trusted. */
 function optionalFields(

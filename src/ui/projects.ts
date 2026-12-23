@@ -8,7 +8,11 @@ import {
   readIndex,
 } from "../cli/context.js";
 import type { StoreGit } from "../git/index.js";
-import { MAX_BRIEF_CODE_POINTS, runImport } from "../importers/run.js";
+import {
+  MAX_BRIEF_CODE_POINTS,
+  refusalReason,
+  runImport,
+} from "../importers/run.js";
 import { countCodePoints } from "../store/index.js";
 import { sha256Text } from "../index/hash.js";
 import {
@@ -150,10 +154,7 @@ async function write(
   if (counts.active) return { outcome: "saved" };
   if (counts.flagged) return { outcome: "flagged" };
   if (counts.duplicate) return { outcome: "duplicate" };
-  throw new UserActionError(
-    "REFUSED",
-    "Not saved: it is empty, too long, or contains a secret.",
-  );
+  throw new UserActionError("REFUSED", `Not saved: ${refusalReason(item)}.`);
 }
 
 export const addInstruction = (

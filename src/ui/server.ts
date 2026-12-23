@@ -14,6 +14,7 @@ import {
 } from "../permissions/index.js";
 import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
 import { writeFileAtomic } from "../store/files.js";
+import { branchStamp } from "../store/format.js";
 import { recordKeptPair } from "../store/kept-pairs.js";
 import { checkForUpdate, isNewer, setUpdateCheck } from "../update.js";
 import { execFile } from "node:child_process";
@@ -383,7 +384,7 @@ export async function startUiServer(
         store,
         required(b, "id", isValidId),
         required(b, "bodySha256", (v) => HASH.test(v)),
-        { git },
+        { git, older: b.older === true },
       ),
     "/api/rebuild": () =>
       withWriteLock(store, async (lock) => {
@@ -457,7 +458,7 @@ export async function startUiServer(
       const cursor = field(b, "cursor", (v) => v.length <= 2000);
       const result = await timelineView(store, {
         ...(project !== undefined ? { project } : {}),
-        ...(branch !== undefined ? { branch } : {}),
+        ...(branch !== undefined ? { branch: branchStamp(branch) } : {}),
         ...(writer !== undefined ? { writer } : {}),
         ...(since !== undefined
           ? { since: resolveTimeArg(since, Date.now()) }
@@ -482,14 +483,14 @@ export async function startUiServer(
         store,
         git,
         required(b, "project", isValidSlug),
-        required(b, "text", (v) => v.length <= 8000),
+        required(b, "text", (v) => v.length <= 100_000),
       ),
     "/api/instruct": (b) =>
       addInstruction(
         store,
         git,
         required(b, "project", isValidSlug),
-        required(b, "text", (v) => v.length <= 1500),
+        required(b, "text", (v) => v.length <= 100_000),
       ),
     "/api/confirm-instruction": (b) =>
       confirmInstruction(
@@ -504,7 +505,7 @@ export async function startUiServer(
         git,
         required(b, "id", isValidId),
         required(b, "bodySha256", (v) => HASH.test(v)),
-        required(b, "text", (v) => v.length <= 8000),
+        required(b, "text", (v) => v.length <= 100_000),
       ),
     "/api/fine": (b) =>
       markFine(
@@ -521,7 +522,7 @@ export async function startUiServer(
         required(b, "bodySha256", (s) => HASH.test(s)),
         required(b, "otherId", isValidId),
         required(b, "otherSha256", (s) => HASH.test(s)),
-        required(b, "text", (s) => s.length <= 8000),
+        required(b, "text", (s) => s.length <= 100_000),
       ),
     // Keep both, in Review: remembered by the two texts, so an edit brings the pair back.
     "/api/keep-both": async (b) => {

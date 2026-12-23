@@ -172,7 +172,8 @@ export type GitReconciliationResult =
 export type SaveMemoryStatus = "active" | "flagged";
 
 export interface SaveCommitInput {
-  readonly markFine?: boolean;
+  /** The user decided this on the page, so the commit is theirs, not the writer's. */
+  readonly userDecision?: "fine" | "rule";
   readonly filePath: string;
   readonly writer: string;
   readonly id: string;

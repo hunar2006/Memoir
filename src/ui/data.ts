@@ -92,6 +92,8 @@ export interface NoteDetail extends Omit<NoteSummary, "firstLine" | "reason"> {
   readonly bytes: number;
   readonly lines: number;
   readonly bodySha256: string;
+  /** Older versions this note replaced that deleting only this note would bring back. */
+  readonly older?: number;
   /** What search_memory would return for this note, or null when it is not indexed. */
   readonly model: string | null;
 }
@@ -353,19 +355,23 @@ export async function memoryDetail(
       ? {
           ...record,
           reviewed: record.status === "flagged" && index.uiReviewed(id),
+          older: index.olderVersions(id).length,
         }
       : null;
   });
   const refreshed = reviewVersion(note.memory);
-  const shown = detail(
-    refreshed ? { ...note, memory: refreshed } : note,
-    refreshed?.flags ?? value?.flags ?? note.memory.flags ?? [],
-    value &&
-      value.superseded_by === undefined &&
-      !value.tags.includes("instruction")
-      ? modelView(value)
-      : null,
-  );
+  const shown = {
+    ...detail(
+      refreshed ? { ...note, memory: refreshed } : note,
+      refreshed?.flags ?? value?.flags ?? note.memory.flags ?? [],
+      value &&
+        value.superseded_by === undefined &&
+        !value.tags.includes("instruction")
+        ? modelView(value)
+        : null,
+    ),
+    ...(value?.older ? { older: value.older } : {}),
+  };
   if (!refreshed) return shown;
   const reviewHash = reviewDigest(refreshed);
   return value?.reviewed &&
@@ -495,11 +501,15 @@ export async function qualityView(
           : report.duplicates
               .map((cluster) => {
                 const keepHash =
-                  lookup(cluster.suggestedKeepId)?.hash ?? cluster.suggestedKeepId;
+                  lookup(cluster.suggestedKeepId)?.hash ??
+                  cluster.suggestedKeepId;
                 return {
                   ...cluster,
                   suggestedSupersedeIds: cluster.suggestedSupersedeIds.filter(
-                    (other) => !kept.has(pairKey(keepHash, lookup(other)?.hash ?? other)),
+                    (other) =>
+                      !kept.has(
+                        pairKey(keepHash, lookup(other)?.hash ?? other),
+                      ),
                   ),
                 };
               })
@@ -833,10 +843,10 @@ export async function dismissFirstHandoff(
 export async function waitingCount(
   store: string,
   demo: boolean,
-): Promise<{ count: number }> {
+): Promise<{ count: number; other: number }> {
   const [indexCounts, tools] = await Promise.all([
     // Use the same missing/outdated index recovery as the Review project list.
-    readIndex(store, 0, (index) => {
+    readIndex(store, { notes: 0, rules: 0 }, (index) => {
       const flagged = index.uiCounts().flagged;
       let flaggedRules = 0;
       let suggested = 0;
@@ -850,7 +860,7 @@ export async function waitingCount(
           else if (!isUserConfirmedInstruction(rule)) suggested += 1;
         }
       }
-      return flagged + flaggedRules + suggested;
+      return { notes: flagged, rules: flaggedRules + suggested };
     }),
     (demo ? demoToolsInfo(store) : toolsInfo(store)).catch(() => null),
   ]);
@@ -858,7 +868,7 @@ export async function waitingCount(
     tools && !tools.error
       ? tools.rows.filter((r) => r.status === "needs-ok").length
       : 0;
-  return {
-    count: apps + indexCounts,
-  };
+  // `other` is everything but flagged notes: rules and new apps, shown only on Review.
+  const other = apps + indexCounts.rules;
+  return { count: indexCounts.notes + other, other };
 }

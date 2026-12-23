@@ -37,6 +37,8 @@ export interface Bridge {
   openProject?: (project: string) => void;
   /** Opens the Apps page. */
   openApps?: () => void;
+  /** Opens the Review page, which lists everything waiting. */
+  openReview?: () => void;
 }
 export interface AskContext extends Bridge {
   open: (name: string, props: Props) => void;

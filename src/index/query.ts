@@ -146,10 +146,49 @@ function codeAwarePhrase(columns: string, text: string): string {
     : exact;
 }
 
+/** A plain English word's simple forms, without the word itself: photo gives photos. */
+export function wordForms(term: string): string[] {
+  const word = term.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/gu, "");
+  if (!/^[a-z]{3,}$/u.test(word)) return [];
+  const roots = new Set([word]);
+  if (/ies$|ied$/u.test(word)) roots.add(`${word.slice(0, -3)}y`);
+  if (/[^sui]s$/u.test(word)) roots.add(word.slice(0, -1));
+  if (/(?:[sxzo]|ch|sh)es$/u.test(word)) roots.add(word.slice(0, -2));
+  const base = /^(.*[aeiouy].*?)(?:ed|ing)$/u.exec(word)?.[1] ?? "";
+  if (base.length > 2) {
+    roots.add(base).add(`${base}e`);
+    if (/([bdgklmnprt])\1$/u.test(base)) roots.add(base.slice(0, -1));
+  }
+  const forms = new Set<string>();
+  for (const root of roots) {
+    const ends = root.endsWith("e")
+      ? [root, `${root}s`, `${root}d`, `${root.slice(0, -1)}ing`]
+      : [root, `${root}s`, `${root}es`, `${root}ed`, `${root}ing`];
+    if (/[^aeiou]y$/u.test(root))
+      ends.push(`${root.slice(0, -1)}ies`, `${root.slice(0, -1)}ied`);
+    if (/[^aeiou][aeiou][bdgklmnprt]$/u.test(root))
+      ends.push(`${root}${root.at(-1)}ed`, `${root}${root.at(-1)}ing`);
+    for (const form of ends) forms.add(form);
+  }
+  forms.delete(word);
+  return [...forms];
+}
+
+/** The term, or for a joined word (U+200C, U+200D) also the text older notes stored. */
+function anyForm(columns: string, term: string): string {
+  const joined = term.replace(/[\u200C\u200D]/gu, "");
+  const forms = wordForms(term);
+  if (joined !== term && joined !== "") forms.push(joined);
+  const exact = codeAwarePhrase(columns, term);
+  return forms.length > 0
+    ? `${exact} OR ${columns} : (${forms.map(quoteFtsTerm).join(" OR ")})`
+    : exact;
+}
+
 export interface TieredMatchExpressions {
   /** Exact text match over content and tags. Null when there is nothing to match. */
   readonly tier1: string | null;
-  /** Adds the code column and camelCase-split query terms. Null without free text. */
+  /** Adds the code column, camelCase-split query terms and word forms. Null without free text. */
   readonly tier2: string | null;
   /** OR fallback over free text, still requiring the must-contain operators. */
   readonly tier3: string | null;
@@ -176,10 +215,10 @@ export function buildTieredMatchExpressions(
   if (terms.length === 0) {
     return { tier1: and(must), tier2: null, tier3: null };
   }
-  const anyTerm = terms.map((t) => columnPhrase(ALL_COLUMNS, t)).join(" OR ");
+  const anyTerm = terms.map((t) => anyForm(ALL_COLUMNS, t)).join(" OR ");
   return {
     tier1: and([...terms.map((t) => columnPhrase(TEXT_COLUMNS, t)), ...must]),
-    tier2: and([...terms.map((t) => codeAwarePhrase(ALL_COLUMNS, t)), ...must]),
+    tier2: and([...terms.map((t) => anyForm(ALL_COLUMNS, t)), ...must]),
     tier3: terms.length > 1 ? and([anyTerm, ...must]) : null,
   };
 }

@@ -6,7 +6,7 @@
   },
   "version": {
     "code": 0,
-    "stdout": "0.4.8\n",
+    "stdout": "0.4.9\n",
     "stderr": ""
   },
   "unknown-command": {
@@ -51,7 +51,7 @@
   },
   "instruct-read": {
     "code": 0,
-    "stdout": "0000000000000000001JCV0237  (alpha) Consider structured logging for alpha index rebuilds.\n0000000000000000001JCV0236  (alpha) Prefer small, single-purpose modules in alpha.\n0000000000000000001JCV0235  (alpha) Always run the linter before committing alpha changes.\n0000000000000000001JCV023C  (global) Keep memory notes short; one fact per note.\nRemove one with memoir delete <id>.\n",
+    "stdout": "0000000000000000001JCV0237  (alpha) [suggested by cursor, not a rule yet] Consider structured logging for alpha index rebuilds.\n0000000000000000001JCV0236  (alpha) Prefer small, single-purpose modules in alpha.\n0000000000000000001JCV0235  (alpha) Always run the linter before committing alpha changes.\n0000000000000000001JCV023C  (global) Keep memory notes short; one fact per note.\nRemove one with memoir delete <id>.\n",
     "stderr": ""
   },
   "instruct-write": {

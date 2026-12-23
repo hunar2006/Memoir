@@ -2779,8 +2779,8 @@ export class StoreGit {
     input: SaveCommitInput,
   ): Promise<GitCommitResult> {
     const resolvedStore = await assertStoreDirectoryExists(storePath);
-    const message = input.markFine
-      ? `review(user): marked ${assertValidMemoryId(input.id)} in ${assertValidProject(input.project)} as fine`
+    const message = input.userDecision
+      ? `review(user): marked ${assertValidMemoryId(input.id)} in ${assertValidProject(input.project)} as ${input.userDecision === "rule" ? "a rule" : "fine"}`
       : formatSaveCommitMessage({
           writer: input.writer,
           id: input.id,
@@ -2788,14 +2788,14 @@ export class StoreGit {
           status: input.status,
           flags: input.flags,
         });
-    const identity = input.markFine
+    const identity = input.userDecision
       ? formatAuthorIdentity("user", { allowReserved: true })
       : formatAuthorIdentity(input.writer);
     const inspected = await inspectStoreFilePath(resolvedStore, input.filePath);
 
     const probeState = await this.probeOrFail();
     if (probeState.state === "unavailable") {
-      return input.markFine
+      return input.userDecision
         ? { status: "unavailable" }
         : this.handleSaveUnavailable();
     }

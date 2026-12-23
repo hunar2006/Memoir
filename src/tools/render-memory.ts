@@ -1,4 +1,5 @@
 import type { IndexedMemory } from "../index/index.js";
+import { wordJoiners } from "../safety/joiners.js";
 import {
   escapeNonPrinting,
   isHiddenCodePoint,
@@ -32,12 +33,9 @@ function formatHiddenCodePoint(char: string): string {
 }
 
 export function displayHiddenCodePoints(text: string): string {
-  let output = "";
-  for (const char of text) {
-    const cp = char.codePointAt(0)!;
-    output += isUnionHiddenCodePoint(cp) ? formatHiddenCodePoint(char) : char;
-  }
-  return output;
+  return splitHiddenCodePoints(text)
+    .map((part) => part.text)
+    .join("");
 }
 
 /** One stored entry as one line, escaped like a record body so it cannot fake a <memory> tag. */
@@ -59,8 +57,12 @@ export function splitHiddenCodePoints(
 ): { readonly text: string; readonly hidden: boolean }[] {
   const parts: { text: string; hidden: boolean }[] = [];
   let plain = "";
+  const joiners = wordJoiners(text);
+  let offset = 0;
   for (const char of text) {
-    if (!isUnionHiddenCodePoint(char.codePointAt(0)!)) {
+    const at = offset;
+    offset += char.length;
+    if (!isUnionHiddenCodePoint(char.codePointAt(0)!) || joiners.has(at)) {
       plain += char;
       continue;
     }

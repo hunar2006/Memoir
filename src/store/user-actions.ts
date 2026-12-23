@@ -286,7 +286,7 @@ export async function markFine(
     let result;
     try {
       result = await git.commitSave(storePath, {
-        markFine: true,
+        userDecision: "fine",
         filePath: note.filePath,
         id,
         writer: memory.writer,
@@ -494,6 +494,7 @@ export async function confirmInstruction(
     await lock.assertHeld();
     await writeMemoryFile(storePath, confirmed);
     const committed = await git.commitSave(storePath, {
+      userDecision: "rule",
       filePath: note.filePath,
       writer: memory.writer,
       id,
@@ -521,24 +522,57 @@ export async function confirmInstruction(
   });
 }
 
-/** Deletes an active or flagged note from projects/. Commit `delete(user): <id> from <project>`. */
+/**
+ * Deletes an active or flagged note from projects/. Commit `delete(user): <id> from <project>`.
+ * With `older`, the versions it replaced go too, so none of them comes back.
+ */
 export async function deleteMemory(
   storePath: string,
   id: string,
   expectedBodySha256: string,
-  options?: UserActionOptions,
+  options?: UserActionOptions & { readonly older?: boolean },
 ): Promise<UserActionResult> {
   assertId(id);
   const git = gitFor(options);
   return withWriteLock(storePath, async (lock) => {
     const note = await readStoredNote(storePath, id);
     assertSameBody(note, expectedBodySha256);
-    const commit = await removeAndCommit(storePath, note, "delete", git, () =>
-      lock.assertHeld(),
-    );
-    const indexStale = await updateIndex(storePath, git, () =>
-      lock.assertHeld(),
-    );
+    const assertHeld = () => lock.assertHeld();
+    let older: string[] = [];
+    if (options?.older) {
+      const index = await openIndex(storePath, {
+        git,
+        assertWriteLock: assertHeld,
+      });
+      try {
+        older = index.olderVersions(id);
+      } finally {
+        index.close();
+      }
+    }
+    let commit = "";
+    let indexStale = false;
+    try {
+      // Oldest first and `id` last: a failure part way leaves the rest hidden.
+      // shortcut: one commit per version, batch them if long chains get slow.
+      for (const old of older.reverse())
+        await removeAndCommit(
+          storePath,
+          await readStoredNote(storePath, old),
+          "delete",
+          git,
+          assertHeld,
+        );
+      commit = await removeAndCommit(
+        storePath,
+        note,
+        "delete",
+        git,
+        assertHeld,
+      );
+    } finally {
+      indexStale = await updateIndex(storePath, git, assertHeld);
+    }
     return { id, project: note.memory.project, commit, indexStale };
   });
 }

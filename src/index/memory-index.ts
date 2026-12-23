@@ -1534,6 +1534,41 @@ export class MemoryIndex {
     }
   }
 
+  /**
+   * The notes that only `id`, or a note it replaced, keeps hidden: deleting `id` alone
+   * would bring the first of them back. Nearest version first.
+   */
+  olderVersions(id: string): string[] {
+    try {
+      const db = this.requireDb();
+      const replaced = prepareCached(
+        db,
+        `SELECT s.superseded_id AS id FROM memory_supersedes s
+         JOIN memories m ON m.id = s.superseded_id AND m.project = s.project
+         WHERE s.superseder_id = ?`,
+      );
+      const hiddenBy = prepareCached(
+        db,
+        `SELECT s.superseder_id AS id FROM memory_supersedes s
+         JOIN memories m ON m.id = s.superseded_id AND m.project = s.project
+         WHERE s.superseded_id = ?`,
+      );
+      const gone = new Set([id]);
+      for (const current of gone)
+        for (const { id: older } of replaced.all(current) as { id: string }[])
+          if (
+            (hiddenBy.all(older) as { id: string }[]).every((n) =>
+              gone.has(n.id),
+            )
+          )
+            gone.add(older);
+      gone.delete(id);
+      return [...gone];
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
   // Keep UI state out of IndexedMemory. The MCP output schemas are closed.
   uiReviewed(id: string): boolean {
     try {

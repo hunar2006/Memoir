@@ -439,6 +439,9 @@ export function ProjectOverview({ project }: ProjectOverviewProps) {
                       </span>
                       <span className="ask-row-meta">
                         <WriterBadge writer={s.writer} />
+                        {s.flagged ? (
+                          <StatusBadge kind="flag" label="Flagged" />
+                        ) : null}
                         <button
                           type="button"
                           className="ask-btn ask-btn-sm"

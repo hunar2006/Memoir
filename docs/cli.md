@@ -181,9 +181,9 @@ If the note's text changed between being shown and your `y`, the command stops w
 
 1. `approve` moves `review/<id>.md` into its project with status `flagged`, keeps its flags and original writer, records the approval in `approvals.yaml`, and commits `approve(user): <id> to <project> [flagged]`. Approving a memory you did not read defeats the review step.
 2. `reject` deletes `review/<id>.md` and commits `reject(user): <id>`. It refuses ids that are not in `review/`.
-3. `delete` deletes `projects/<project>/<id>.md`, commits `delete(user): <id> from <project>`, then updates the index. It refuses held notes; use `reject` for those.
+3. `delete` deletes `projects/<project>/<id>.md`, commits `delete(user): <id> from <project>`, then updates the index. It refuses held notes; use `reject` for those. If the note replaced older versions, `y` deletes those too, and `only` deletes just this note, so the older one shows again.
 
-Git keeps rejected and deleted notes, so `git -C <store> log --diff-filter=D` finds them and `git -C <store> checkout <commit>^ -- <path>` brings one back. To remove one for good, rewrite history (for example `git filter-repo --path <note-path> --invert-paths`), expire reflogs and run garbage collection, or move the notes you want to keep into a fresh store; back up first because this is destructive. Because deletion is otherwise recoverable, `reject` and `delete` refuse when git is missing (`GIT_UNAVAILABLE`) or the note was never committed (`NOT_IN_HISTORY`).
+Git keeps rejected and deleted notes, so `git -C <store> log --diff-filter=D` finds them and `git -C <store> checkout <commit>^ -- <path>` brings one back. Commit it straight away with `git -C <store> commit -m "restore note"`, before an app starts, or Memoir treats it as a file changed outside Memoir and shows its writer as `external`. To remove one for good, rewrite history (for example `git filter-repo --path <note-path> --invert-paths`), expire reflogs and run garbage collection, or move the notes you want to keep into a fresh store; back up first because this is destructive. Because deletion is otherwise recoverable, `reject` and `delete` refuse when git is missing (`GIT_UNAVAILABLE`) or the note was never committed (`NOT_IN_HISTORY`).
 
 ## ui
 

@@ -7,7 +7,7 @@ The main protection is structural, and it does not depend on catching attacks:
 1. **Permissions** limit what each tool can read and write.
 2. **Writer tags** come from each tool's config, not from the AI.
 3. **Result marking** labels every note as stored data with its writer and status.
-4. **Flagged, not held:** notes that score as likely attacks are saved and marked flagged everywhere they appear, including instructions, so nothing waits on you. Only a note edited by hand outside Memoir that turns into a likely attack is held in a review folder.
+4. **Flagged, not held:** notes that score as likely attacks are saved and marked flagged everywhere they appear, including instructions, so nothing waits on you. A note file edited by hand outside Memoir so that it looks like a likely attack is left where it is, but apps can't read or search it. Review, Scan for skipped files lists it.
 5. **History** lets you see and undo any change.
 
 On top of that, every save runs pattern checks ported from [Palizade](https://github.com/hunar2006/palizade): instruction overrides, role and chat token spoofing, exfiltration phrasing, hidden Unicode, encoded blobs, and secrets such as API keys and private keys.

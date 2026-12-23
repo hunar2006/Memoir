@@ -27,10 +27,12 @@ interface QueueState {
   readonly flagged: readonly NoteSummary[];
   readonly flaggedNextCursor: string | null;
   readonly indexState: IndexState;
+  /** Suggested rules and new apps, which only the Review page lists. */
+  readonly other: number;
 }
 
 export function ReviewQueue({ project }: ReviewQueueProps) {
-  const { api, action, open, version } = useAsk();
+  const { api, action, open, openReview, version } = useAsk();
   const [queue, setQueue] = useState<QueueState | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMoreHeld, setLoadingMoreHeld] = useState<boolean>(false);
@@ -55,8 +57,9 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
     Promise.all([
       api<HeldResponse>("/api/held", { limit: 50, offset: 0 }),
       api<MemoriesResponse>("/api/memories", flaggedBody),
+      project ? null : api<{ other: number }>("/api/waiting"),
     ])
-      .then(([heldRes, flaggedRes]) => {
+      .then(([heldRes, flaggedRes, waiting]) => {
         if (cancelled) return;
         const rawHeld = heldRes.items ?? [];
         const held = project
@@ -68,6 +71,7 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
           flagged: flaggedRes.items ?? [],
           flaggedNextCursor: flaggedRes.nextCursor ?? null,
           indexState: flaggedRes.index ?? "ready",
+          other: waiting?.other ?? 0,
         });
         setLoading(false);
       })
@@ -157,6 +161,7 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
   const held = queue?.held ?? [];
   const flagged = queue?.flagged ?? [];
   const totalCount = held.length + flagged.length;
+  const other = queue?.other ?? 0;
 
   return (
     <section
@@ -199,7 +204,21 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
         </p>
       ) : null}
 
-      {totalCount === 0 ? (
+      {other > 0 ? (
+        <p className="ask-notice">
+          {formatCount(
+            other,
+            "suggested rule or new app needs",
+            "suggested rules or new apps need",
+          )}{" "}
+          your OK.{" "}
+          <button type="button" className="ask-link-btn" onClick={openReview}>
+            Open Review
+          </button>
+        </p>
+      ) : null}
+
+      {totalCount === 0 && other > 0 ? null : totalCount === 0 ? (
         <EmptyBlock
           title="Nothing to review"
           body={

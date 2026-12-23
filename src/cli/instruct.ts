@@ -1,10 +1,17 @@
 import { parseArgs } from "node:util";
 import { createStoreGit } from "../git/index.js";
-import { importFailureLine, runImport } from "../importers/run.js";
+import {
+  importFailureLine,
+  refusalReason,
+  runImport,
+} from "../importers/run.js";
 import { isValidSlug, resolveStorePath } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { displayHiddenCodePoints } from "../tools/render-memory.js";
-import { trustedInstructions } from "../tools/trusted.js";
+import {
+  isUserConfirmedInstruction,
+  trustedInstructions,
+} from "../tools/trusted.js";
 import { readIndex } from "./context.js";
 
 const USAGE = 'usage: memoir instruct --project <slug|global> ["<text>"]';
@@ -45,7 +52,7 @@ export async function runInstructCommand(
       if (list.length === 0) out(`No instructions for ${project} yet.\n`);
       for (const note of list)
         out(
-          `${note.id}  (${note.project}) ${displayHiddenCodePoints(note.content)}\n`,
+          `${note.id}  (${note.project}) ${isUserConfirmedInstruction(note) ? "" : `[suggested by ${note.writer}, not a rule yet] `}${note.status === "flagged" ? "[flagged] " : ""}${displayHiddenCodePoints(note.content)}\n`,
         );
       if (list.length) out("Remove one with memoir delete <id>.\n");
       return 0;
@@ -66,7 +73,7 @@ export async function runInstructCommand(
     else if (counts.duplicate) out("That instruction already exists.\n");
     else {
       err(
-        "[memoir] Not saved: it is empty, over 1,500 characters, or contains a secret.\n",
+        `[memoir] Not saved: ${refusalReason({ text, tags: ["instruction"] })}.\n`,
       );
       return 1;
     }
