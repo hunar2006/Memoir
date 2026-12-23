@@ -16,6 +16,7 @@ import { deleteMemory, readStoredNote } from "../src/store/user-actions.js";
 import { ToolContext } from "../src/tools/context.js";
 import { dispatchToolCall } from "../src/tools/dispatch.js";
 import { gitStateForFolder } from "../src/tools/git-stamp.js";
+import { excerpt } from "../src/tools/search-memory.js";
 import { displayHiddenCodePoints } from "../src/tools/render-memory.js";
 import { memoryDetail } from "../src/ui/data.js";
 import { addNote, editNote } from "../src/ui/projects.js";
@@ -51,7 +52,7 @@ async function save(content: string, extra: object = {}): Promise<string> {
     project: "garden",
     content,
     ...extra,
-  })) as { isError?: boolean; structuredContent: { id: string } };
+  })) as unknown as { isError?: boolean; structuredContent: { id: string } };
   expect(result.isError).toBeUndefined();
   return result.structuredContent.id;
 }
@@ -79,6 +80,32 @@ it("deletes the versions a note replaced, so none comes back", async () => {
   expect(await search("deploy")).toEqual([]);
   for (const id of [a, b, c])
     await expect(readStoredNote(store, id)).rejects.toThrow();
+});
+
+it("deletes a long chain in one commit, and all of it or none", async () => {
+  const ids: string[] = [];
+  for (let i = 0; i < 12; i += 1)
+    ids.push(
+      await save(`Handoff number ${i}`, {
+        ...(ids.length ? { supersedes: [ids.at(-1)] } : {}),
+      }),
+    );
+  const last = ids.at(-1)!;
+  const sha = (await readStoredNote(store, last)).bodySha256;
+  const files = () => fs.readdir(path.join(store, "projects", "garden"));
+  const broken = Object.assign(Object.create(git) as typeof git, {
+    commitRemove: async () => ({ status: "failed", error: {} }),
+  });
+  await expect(
+    deleteMemory(store, last, sha, { git: broken, older: true }),
+  ).rejects.toMatchObject({ code: "GIT_FAILED" });
+  expect(await files()).toHaveLength(12);
+  const commits = () =>
+    Number(execFileSync("git", ["-C", store, "rev-list", "--count", "HEAD"]));
+  const before = commits();
+  await deleteMemory(store, last, sha, { older: true });
+  expect(commits()).toBe(before + 1);
+  expect(await files().catch(() => [])).toEqual([]);
 });
 
 it("deletes only one note when asked, and the older one shows again", async () => {
@@ -156,6 +183,10 @@ it("finds a joined word by either spelling of the search", async () => {
   expect(
     await search("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"),
   ).toEqual([id]);
+  const joined = await save("\u0628\u06CC\u200C\u062E\u0648\u0627\u0628 night");
+  expect(await search("\u0628\u06CC\u062E\u0648\u0627\u0628")).toEqual([
+    joined,
+  ]);
 });
 
 it("keeps handoffs apart on branches in any script", async () => {
@@ -168,6 +199,12 @@ it("keeps handoffs apart on branches in any script", async () => {
   ];
   const stamps = names.map(branchStamp);
   expect(new Set(stamps).size).toBe(names.length);
+  // Neither a literal copy of a stamp nor a long shared start makes two branches one.
+  expect(branchStamp("fix/%F0%9F%8E%89")).not.toBe(stamps[2]);
+  const long = "x".repeat(230);
+  expect(branchStamp(`${long}a`)).not.toBe(branchStamp(`${long}b`));
+  expect(branchStamp(stamps[2]!)).toBe(stamps[2]);
+  expect(GIT_BRANCH_PATTERN.test(branchStamp("\ud800"))).toBe(true);
   expect(stamps.slice(0, 2)).toEqual(names.slice(0, 2));
   expect(stamps.every((s) => GIT_BRANCH_PATTERN.test(s))).toBe(true);
   expect(GIT_BRANCH_PATTERN.test(branchStamp("\u{1F389}".repeat(90)))).toBe(
@@ -195,12 +232,23 @@ it("finds simple word forms, exact words first", async () => {
   expect(wordForms("policies")).toContain("policy");
   expect(wordForms("stopped")).toContain("stop");
   expect(wordForms("notes")).not.toContain("not");
+  expect(wordForms("the")).toEqual([]);
   expect(wordForms("OAuth2")).toEqual([]);
   const plural = await save("Photos go in S3. Refunds take five days.");
   const exact = await save("One photo per refund request.");
   expect(await search("photo")).toEqual([exact, plural]);
   expect(await search("refund photo")).toEqual([exact, plural]);
-  expect((await search(Array(150).fill("photo").join(" "))).length).toBe(2);
+  const camel = await save("The photoUpload handler retries.");
+  await save("photos photos photos photos");
+  expect((await search("photo")).slice(0, 2).sort()).toEqual(
+    [exact, camel].sort(),
+  );
+  expect((await search(Array(150).fill("photo").join(" "))).length).toBe(4);
+});
+
+it("shows the passage around a word form", () => {
+  const content = `${"plain words here. ".repeat(100)}The cache is cleared nightly.${" more plain words.".repeat(100)}`;
+  expect(excerpt({ content } as never, "cached").content).toContain("cache is");
 });
 
 it("says why a note was refused", async () => {

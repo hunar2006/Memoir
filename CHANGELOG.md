@@ -6,7 +6,7 @@ Fixes from a first time user test of 0.4.8.
 
 - Deleting a note that replaced an older one no longer brings the old one back by surprise. You choose whether the older versions go too, on the page and in `memoir delete`.
 - When a note can't be saved, the window stays open with your text and says why.
-- Persian, Hindi, Punjabi, Bengali and related scripts keep the invisible joiners that are part of their words. They used to be removed. Notes saved before this update stay as they are.
+- Persian, Hindi, Punjabi, Bengali and related scripts keep the invisible joiners that are part of their words. They used to be removed. Notes saved before this update stay as they are. Restart your apps after updating: one still on 0.4.8 may hide such notes until you do.
 - Handoffs stay separate on branches with names in any language.
 - Search finds simple word forms, so `photo` finds photos and `cached` finds cache. Exact matches come first.
 - Home answers "Where did I leave off?" with your latest handoff, and "Why did we choose sqlite?" with the matching notes, even if no app tagged them as decisions.

@@ -229,7 +229,9 @@ export interface CatchupCommitInput {
 /** `memoir reject` (review/) or `memoir delete` (projects/): the file is already gone. */
 export interface RemoveCommitInput {
   readonly kind: "reject" | "delete";
-  readonly removedPath: string;
+  readonly removedPaths: readonly string[];
+  /** Versions the note replaced that are removed with it. */
+  readonly older?: readonly string[];
   readonly id: string;
   readonly project: string;
   readonly beforeCommit?: () => void | Promise<void>;

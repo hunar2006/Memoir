@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   Document,
   LineCounter,
@@ -676,14 +677,19 @@ export const GIT_BRANCH_PATTERN =
   /^(?!.*\p{Default_Ignorable_Code_Point})[\x21-\x7e\p{L}\p{M}\p{N}]{1,200}$/u;
 
 /**
- * The branch name as notes store and compare it: any other character is percent encoded,
- * so two branches never share a stamp just because a name could not be stored.
+ * The branch name as notes store and compare it. Any other character is percent encoded
+ * and a name past 200 characters is cut; both end in "~" and a hash of the real name.
+ * Git refuses "~" in branch names, so no other branch has that stamp.
  */
 export function branchStamp(branch: string): string {
-  const safe = Array.from(branch, (char) =>
+  if (GIT_BRANCH_PATTERN.test(branch)) return branch;
+  // A lone surrogate has no encoding; UTF-8 turns it into U+FFFD.
+  const name = Buffer.from(branch, "utf8").toString("utf8");
+  const safe = Array.from(name, (char) =>
     GIT_BRANCH_PATTERN.test(char) ? char : encodeURIComponent(char),
-  );
-  return Array.from(safe.join("")).slice(0, 200).join("");
+  ).join("");
+  const hash = createHash("sha256").update(name).digest("hex").slice(0, 12);
+  return `${Array.from(safe).slice(0, 187).join("")}~${hash}`;
 }
 
 /** D-78, D-79: optional fields; an invalid value is dropped, never trusted. */

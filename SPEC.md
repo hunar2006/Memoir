@@ -118,7 +118,7 @@ Prefers pnpm over npm in every repo.
 
 Body: the memory text after hidden Unicode stripping, CRLF converted to LF. Maximum size: 8,000 characters (D-30), counted in Unicode code points on the `content` argument as received. The limit is checked in code, not in the published schema, and a larger save returns `CONTENT_TOO_LARGE`. The same limit applies to each item in the importers (the item is refused and counted) and to the section 10.1 check (an oversized external file is skipped, logged and left untouched).
 
-Optional fields: `supersedes` (1 to 5 ids of older notes in the same project this note replaces, D-78), and `git_branch` and `git_commit` (the project folder's git state at save time, D-79). A new handoff supersedes only a previous handoff with the same branch stamp (D-87). `git_branch` holds printable ASCII and letters, marks and digits of any script; other characters are percent encoded (D-131).
+Optional fields: `supersedes` (1 to 5 ids of older notes in the same project this note replaces, D-78), and `git_branch` and `git_commit` (the project folder's git state at save time, D-79). A new handoff supersedes only a previous handoff with the same branch stamp (D-87). `git_branch` holds printable ASCII and letters, marks and digits of any script; a name with other characters, or past 200, is percent encoded or cut and ends in `~` and a hash of the name (D-131).
 
 Notes are never changed in place by the server: a newer note supersedes an older one instead (D-78). The user deletes with `memoir delete` or by hand. Files added or edited outside the server are checked before they are indexed (section 10.1).
 

@@ -306,12 +306,14 @@ export async function startUiServer(
     "/api/ask/configure": (body) => ask.configure(body),
     "/api/ask/preview": (body) => ask.preview(body),
     "/api/handoff/latest": () => latestHandoffView(store),
-    "/api/handoff": (b) =>
-      handoffView(
+    "/api/handoff": (b) => {
+      const branch = field(b, "branch", (v) => v.length > 0 && v.length <= 255);
+      return handoffView(
         store,
         required(b, "project", isValidSlug),
-        field(b, "branch", (v) => v.length > 0 && v.length <= 255),
-      ),
+        branch === undefined ? undefined : branchStamp(branch),
+      );
+    },
     "/api/decisions": (b) =>
       decisionHistory(store, required(b, "project", isValidSlug), sinceArg(b)),
     // Left in place scans every note, so Review asks for it only on request.

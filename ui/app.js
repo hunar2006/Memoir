@@ -391,6 +391,7 @@
 
   const ERRORS = {
     REFUSED: "Check the length and remove any secrets before saving.",
+    TOO_LARGE: "That text is far too long. A note holds 8,000 characters.",
     TOO_LONG: "Shorten the note before pinning it.",
     CHANGED: "The note changed. Open it again.",
     BODY_CHANGED:
@@ -907,8 +908,10 @@
         if (editor && !payload.text) return "Enter some text to save.";
         if (versions) Object.assign(payload, versions.older());
         busy = true;
+        let saved = false;
         try {
           const result = await call("/api/" + route, payload);
+          saved = true;
           await refreshOverview(false).catch(() => {});
           if (view === "ask" || view === "projects") island?.refresh();
           if (view === "review") await loadReview();
@@ -926,7 +929,8 @@
           );
         } catch (error) {
           if (closed) return;
-          if (editor) return errorText(error);
+          // Once saved, a failed refresh is not a reason to keep the text open.
+          if (editor && !saved) return errorText(error);
           say(errorText(error), "error");
         } finally {
           busy = false;

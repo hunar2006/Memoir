@@ -1,5 +1,5 @@
 import type { IndexedMemory } from "../index/index.js";
-import { parseSearchQuery } from "../index/query.js";
+import { parseSearchQuery, wordForms } from "../index/query.js";
 import { canReadProject, resolveReadScope } from "../permissions/index.js";
 import type { ToolContext } from "./context.js";
 import { noAccessSuccess, ToolError, toolSuccess } from "./errors.js";
@@ -15,7 +15,7 @@ const EXCERPT_LEAD_CHARS = 200;
 const BOUNDARY_SLACK = 40;
 const WORD = "[\\p{L}\\p{N}]";
 
-/** Where the first query word occurs: a whole word first, then any substring. */
+/** Where the first query word occurs: a whole word, then one of its forms, then any substring. */
 function firstMatch(content: string, query: string): number {
   const { terms, operators } = parseSearchQuery(query);
   const words = [
@@ -27,15 +27,22 @@ function firstMatch(content: string, query: string): number {
       .map(({ value }) => value),
   ].flatMap((term) => term.match(new RegExp(`${WORD}+`, "gu")) ?? []);
   const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const earliest = (pattern: (word: string) => string) =>
+  const earliest = (pattern: (word: string) => string, from = words) =>
     Math.min(
-      ...words.map((word) => {
+      ...from.map((word) => {
         const at = content.search(new RegExp(pattern(escape(word)), "iu"));
         return at < 0 ? Infinity : at;
       }),
     );
   const whole = earliest((w) => `(?<!${WORD})${w}(?!${WORD})`);
-  const any = whole === Infinity ? earliest((w) => w) : whole;
+  const form =
+    whole === Infinity
+      ? earliest(
+          (w) => `(?<!${WORD})${w}(?!${WORD})`,
+          words.flatMap((word) => wordForms(word)),
+        )
+      : whole;
+  const any = form === Infinity ? earliest((w) => w) : form;
   return any === Infinity ? 0 : any;
 }
 

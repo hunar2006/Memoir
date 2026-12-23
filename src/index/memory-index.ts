@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { GIT_FAILURE_REASONS, type StoreGit } from "../git/index.js";
 import { PACKAGE_SAFETY_CONFIG } from "../safety/config.js";
+import { branchStamp } from "../store/format.js";
 import { validateId, validateSlug } from "../store/index.js";
 import { buildCursorScopeKey, decodeCursor, encodeCursor } from "./cursor.js";
 import {
@@ -1406,7 +1407,7 @@ export class MemoryIndex {
     ];
     const inlineTags = inline("tag");
     const writers = inline("writer");
-    const branches = inline("branch");
+    const branches = [...new Set(inline("branch").map(branchStamp))];
 
     // tag: joins the tag filter before normalizeFilter, so the D-83
     // instruction gate in appendFilterClauses stays the only one.
@@ -1501,17 +1502,18 @@ export class MemoryIndex {
         if (scoped) fillScopedFts(db, filter);
         try {
           const tier1 = runTier(tiers.tier1!, cap);
-          let tier2: RankedRow[] = [];
-          if (tiers.tier2 !== null && tier1.length < cap) {
-            // Tier 2 matches everything tier 1 did; keep only new rows.
-            const seen = new Set(tier1.map((r) => r.memory.id));
-            tier2 = runTier(tiers.tier2, cap + tier1.length)
+          const found = [tier1];
+          const seen = new Set(tier1.map((r) => r.memory.id));
+          for (const wider of [tiers.tier2, tiers.forms]) {
+            if (wider === null || seen.size >= cap) continue;
+            // Each wider tier matches everything before it did; keep only new rows.
+            const added = runTier(wider, cap + seen.size)
               .filter((r) => !seen.has(r.memory.id))
-              .slice(0, cap - tier1.length);
+              .slice(0, cap - seen.size);
+            for (const r of added) seen.add(r.memory.id);
+            found.push(added);
           }
-          if (tier1.length > 0 || tier2.length > 0 || tiers.tier3 === null) {
-            return [tier1, tier2];
-          }
+          if (seen.size > 0 || tiers.tier3 === null) return found;
           return [runTier(tiers.tier3, cap)];
         } finally {
           if (scoped) db.exec("DELETE FROM temp.scoped_fts");

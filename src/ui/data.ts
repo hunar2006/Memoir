@@ -106,7 +106,11 @@ function firstLine(body: string): Segments {
   const points = [...line];
   const cut =
     points.length > FIRST_LINE_CODE_POINTS
-      ? `${points.slice(0, FIRST_LINE_CODE_POINTS).join("")}…`
+      ? `${points
+          .slice(0, FIRST_LINE_CODE_POINTS)
+          .join("")
+          // A joiner cut off from its next letter would show as a hidden character.
+          .replace(/[\u200C\u200D]$/u, "")}…`
       : line;
   return splitHiddenCodePoints(cut);
 }

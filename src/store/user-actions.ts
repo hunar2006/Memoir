@@ -404,8 +404,9 @@ export async function approveHeld(
 }
 
 /**
- * Removes one note file and commits the removal. Refuses when git cannot record it,
- * because the confirmation promises that git can restore the note.
+ * Removes a note's file, and those of the `older` versions it replaced, in one commit.
+ * Refuses when git cannot record it, because the confirmation promises that git can
+ * restore the note.
  */
 async function removeAndCommit(
   storePath: string,
@@ -413,25 +414,37 @@ async function removeAndCommit(
   kind: "reject" | "delete",
   git: StoreGit,
   assertHeld: () => Promise<void>,
+  older: readonly ShownNote[] = [],
 ): Promise<string> {
-  const bytes = await fs.readFile(note.filePath);
+  // The note itself goes last: until then it keeps the older versions hidden.
+  const files = await Promise.all(
+    [...older, note].map(async ({ filePath }) => ({
+      filePath,
+      bytes: await fs.readFile(filePath),
+    })),
+  );
+  const restore = async () => {
+    for (const { filePath, bytes } of [...files].reverse())
+      await fs.writeFile(filePath, bytes);
+  };
   await assertHeld();
-  await fs.rm(note.filePath);
   let committed: GitCommitResult;
   try {
+    for (const { filePath } of files) await fs.rm(filePath);
     committed = await git.commitRemove(storePath, {
       kind,
-      removedPath: note.filePath,
+      removedPaths: files.map((file) => file.filePath),
+      older: older.map((version) => version.memory.id),
       id: note.memory.id,
       project: note.memory.project,
       beforeCommit: assertHeld,
     });
   } catch (error) {
-    await fs.writeFile(note.filePath, bytes);
+    await restore();
     throw error;
   }
   if (committed.status === "committed") return committed.commit;
-  await fs.writeFile(note.filePath, bytes);
+  await restore();
   if (committed.status === "unavailable")
     throw new UserActionError(
       "GIT_UNAVAILABLE",
@@ -550,29 +563,15 @@ export async function deleteMemory(
         index.close();
       }
     }
-    let commit = "";
-    let indexStale = false;
-    try {
-      // Oldest first and `id` last: a failure part way leaves the rest hidden.
-      // shortcut: one commit per version, batch them if long chains get slow.
-      for (const old of older.reverse())
-        await removeAndCommit(
-          storePath,
-          await readStoredNote(storePath, old),
-          "delete",
-          git,
-          assertHeld,
-        );
-      commit = await removeAndCommit(
-        storePath,
-        note,
-        "delete",
-        git,
-        assertHeld,
-      );
-    } finally {
-      indexStale = await updateIndex(storePath, git, assertHeld);
-    }
+    const commit = await removeAndCommit(
+      storePath,
+      note,
+      "delete",
+      git,
+      assertHeld,
+      await Promise.all(older.map((old) => readStoredNote(storePath, old))),
+    );
+    const indexStale = await updateIndex(storePath, git, assertHeld);
     return { id, project: note.memory.project, commit, indexStale };
   });
 }
