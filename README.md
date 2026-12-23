@@ -11,14 +11,14 @@ Updating from 0.4.4 or older, or from 0.4.5 on macOS or Linux? Run the installer
 One line installs Memoir and asks which apps to connect:
 
 ```powershell
-irm https://github.com/hunar2006/Memoir/releases/download/v0.4.7/install.ps1 | iex
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.8/install.ps1 | iex
 ```
 
-On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.4.7/install.sh | sh`. The installer comes from the release itself and installs that release. It checks the package against the release's `SHA256SUMS` and installs nothing if they differ. Or run the steps yourself:
+On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.4.8/install.sh | sh`. The installer comes from the release itself and installs that release. It checks the package against the release's `SHA256SUMS` and installs nothing if they differ. Or run the steps yourself:
 
 ```powershell
-irm https://github.com/hunar2006/Memoir/releases/download/v0.4.7/SHA256SUMS -OutFile SHA256SUMS
-irm https://github.com/hunar2006/Memoir/releases/download/v0.4.7/memoir.tgz -OutFile memoir.tgz
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.8/SHA256SUMS -OutFile SHA256SUMS
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.8/memoir.tgz -OutFile memoir.tgz
 $expected = @(Get-Content SHA256SUMS | ForEach-Object { if ($_ -cmatch '^([0-9a-f]{64})  memoir\.tgz$') { $Matches[1] } })
 if ($expected.Count -eq 1 -and (Get-FileHash memoir.tgz).Hash -eq $expected[0]) {
     npm.cmd install -g .\memoir.tgz

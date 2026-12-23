@@ -8,6 +8,7 @@ import {
   memoirEntryEnv,
   runSetup,
   setupChoicePath,
+  isReleasedSkill,
 } from "../../src/cli/setup.js";
 import { SERVER_INSTRUCTIONS } from "../../src/server/instructions.js";
 
@@ -527,6 +528,29 @@ describe("memoir setup", () => {
       `Skill: left as is, since it differs from Memoir's copy (${agentsSkill})`,
     );
     expect(await fs.readFile(agentsSkill, "utf8")).toBe("my own notes\n");
+  });
+
+  it("replaces a skill file from an older release on update", async () => {
+    await fs.mkdir(path.join(home, ".codex"), { recursive: true });
+    const skill = path.join(home, ".agents", "skills", "memoir", "SKILL.md");
+    expect(await run()).toBe(0);
+    const text = await fs.readFile(skill, "utf8");
+    // Add the hash of a changed skill to RELEASED_SKILLS, or later updates will not replace it.
+    expect(isReleasedSkill(text)).toBe(true);
+
+    // The 0.4.0 to 0.4.6 file.
+    const old = text
+      .replaceAll(", directly or through an agent working on their request", "")
+      .replaceAll(
+        ", directly or through an agent working on the user's request",
+        "",
+      )
+      .replace(/\nA request passed on by an agent .*\n/u, "");
+    expect(old).not.toBe(text);
+    await fs.writeFile(skill, old.replaceAll("\n", "\r\n"));
+    expect(await run(["--refresh"])).toBe(0);
+    expect(out).toContain(`Skill: updated (${skill})`);
+    expect(await fs.readFile(skill, "utf8")).toBe(text);
   });
 
   it("writes a skill folder only for tools it found", async () => {

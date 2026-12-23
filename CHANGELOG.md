@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.8 (2026-12-23)
+
+- Updating Memoir now also updates the skill file your apps read. A skill file you changed yourself is left alone.
+- `memoir disconnect` also removes a skill file left by an older version.
+- After an update, notes saved by an app you hadn't restarted yet are checked with the new safety rules once an updated app starts.
+
 ## 0.4.7 (2026-12-22)
 
 - Agents working for you, such as subagents started by an orchestrator, may now use Memoir for your request. Memoir used to tell apps to act only when you asked them yourself, so some refused. It still reads and saves nothing on its own, and each app keeps the access you gave it.

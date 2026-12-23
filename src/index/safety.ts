@@ -9,7 +9,7 @@ import { sha256Text } from "./hash.js";
 export type ScanSafety = SaveSafetyConfig;
 
 // Bump when a change to the pipeline or stored-text rules affects index decisions.
-const RULES_REVISION = 7;
+const RULES_REVISION = 8;
 
 // D-76, D-83: held briefs and instructions carry their reason as a label.
 const storedFlagLabels = new Set<string>([

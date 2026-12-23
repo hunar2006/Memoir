@@ -16,10 +16,10 @@ Memoir stores your notes on this computer. When a connected app reads a note, th
 Updating from 0.4.4 or older, or from 0.4.5 on macOS or Linux? Run the installer below once instead of `memoir update`. Before 0.4.5 the updater did not check the package, and in 0.4.5 `memoir update` stops on macOS and Linux. After that, updates work from the page or with `memoir update`.
 
 ```powershell
-irm https://github.com/hunar2006/Memoir/releases/download/v0.4.7/install.ps1 | iex
+irm https://github.com/hunar2006/Memoir/releases/download/v0.4.8/install.ps1 | iex
 ```
 
-On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.4.7/install.sh | sh`. The installer downloads `memoir.tgz` from the same release, checks it against the release's `SHA256SUMS`, installs nothing if they differ, then puts a `memoir` command on your PATH and runs `memoir setup`. To update later, run `memoir update`, which checks the package the same way.
+On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.4.8/install.sh | sh`. The installer downloads `memoir.tgz` from the same release, checks it against the release's `SHA256SUMS`, installs nothing if they differ, then puts a `memoir` command on your PATH and runs `memoir setup`. To update later, run `memoir update`, which checks the package the same way.
 
 ## 3. Connect your tools
 
