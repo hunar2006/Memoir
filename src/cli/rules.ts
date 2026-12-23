@@ -11,6 +11,7 @@ import {
   writeFileAtomic,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
+import { cliFailure } from "../tools/errors.js";
 import { displayHiddenCodePoints } from "../tools/render-memory.js";
 import {
   isUserConfirmedInstruction,
@@ -209,7 +210,7 @@ export async function runExportCommand(
     out(`Wrote the Memoir block into ${file}.\n`);
     return 0;
   } catch (error) {
-    err(`[memoir] ${(error as { code?: string }).code ?? "INTERNAL"}\n`);
+    err(`[memoir] ${cliFailure(error)}\n`);
     return 1;
   }
 }

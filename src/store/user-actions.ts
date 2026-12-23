@@ -286,7 +286,7 @@ export async function markFine(
     let result;
     try {
       result = await git.commitSave(storePath, {
-        markFine: true,
+        userDecision: "fine",
         filePath: note.filePath,
         id,
         writer: memory.writer,
@@ -404,8 +404,9 @@ export async function approveHeld(
 }
 
 /**
- * Removes one note file and commits the removal. Refuses when git cannot record it,
- * because the confirmation promises that git can restore the note.
+ * Removes a note's file, and those of the `older` versions it replaced, in one commit.
+ * Refuses when git cannot record it, because the confirmation promises that git can
+ * restore the note.
  */
 async function removeAndCommit(
   storePath: string,
@@ -413,25 +414,37 @@ async function removeAndCommit(
   kind: "reject" | "delete",
   git: StoreGit,
   assertHeld: () => Promise<void>,
+  older: readonly ShownNote[] = [],
 ): Promise<string> {
-  const bytes = await fs.readFile(note.filePath);
+  // The note itself goes last: until then it keeps the older versions hidden.
+  const files = await Promise.all(
+    [...older, note].map(async ({ filePath }) => ({
+      filePath,
+      bytes: await fs.readFile(filePath),
+    })),
+  );
+  const restore = async () => {
+    for (const { filePath, bytes } of [...files].reverse())
+      await fs.writeFile(filePath, bytes);
+  };
   await assertHeld();
-  await fs.rm(note.filePath);
   let committed: GitCommitResult;
   try {
+    for (const { filePath } of files) await fs.rm(filePath);
     committed = await git.commitRemove(storePath, {
       kind,
-      removedPath: note.filePath,
+      removedPaths: files.map((file) => file.filePath),
+      older: older.map((version) => version.memory.id),
       id: note.memory.id,
       project: note.memory.project,
       beforeCommit: assertHeld,
     });
   } catch (error) {
-    await fs.writeFile(note.filePath, bytes);
+    await restore();
     throw error;
   }
   if (committed.status === "committed") return committed.commit;
-  await fs.writeFile(note.filePath, bytes);
+  await restore();
   if (committed.status === "unavailable")
     throw new UserActionError(
       "GIT_UNAVAILABLE",
@@ -494,6 +507,7 @@ export async function confirmInstruction(
     await lock.assertHeld();
     await writeMemoryFile(storePath, confirmed);
     const committed = await git.commitSave(storePath, {
+      userDecision: "rule",
       filePath: note.filePath,
       writer: memory.writer,
       id,
@@ -521,24 +535,43 @@ export async function confirmInstruction(
   });
 }
 
-/** Deletes an active or flagged note from projects/. Commit `delete(user): <id> from <project>`. */
+/**
+ * Deletes an active or flagged note from projects/. Commit `delete(user): <id> from <project>`.
+ * With `older`, the versions it replaced go too, so none of them comes back.
+ */
 export async function deleteMemory(
   storePath: string,
   id: string,
   expectedBodySha256: string,
-  options?: UserActionOptions,
+  options?: UserActionOptions & { readonly older?: boolean },
 ): Promise<UserActionResult> {
   assertId(id);
   const git = gitFor(options);
   return withWriteLock(storePath, async (lock) => {
     const note = await readStoredNote(storePath, id);
     assertSameBody(note, expectedBodySha256);
-    const commit = await removeAndCommit(storePath, note, "delete", git, () =>
-      lock.assertHeld(),
+    const assertHeld = () => lock.assertHeld();
+    let older: string[] = [];
+    if (options?.older) {
+      const index = await openIndex(storePath, {
+        git,
+        assertWriteLock: assertHeld,
+      });
+      try {
+        older = index.olderVersions(id);
+      } finally {
+        index.close();
+      }
+    }
+    const commit = await removeAndCommit(
+      storePath,
+      note,
+      "delete",
+      git,
+      assertHeld,
+      await Promise.all(older.map((old) => readStoredNote(storePath, old))),
     );
-    const indexStale = await updateIndex(storePath, git, () =>
-      lock.assertHeld(),
-    );
+    const indexStale = await updateIndex(storePath, git, assertHeld);
     return { id, project: note.memory.project, commit, indexStale };
   });
 }

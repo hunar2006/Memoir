@@ -19,6 +19,8 @@ import {
   samePath,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
+import { cliFailure } from "../tools/errors.js";
+import { gitStateForFolder } from "../tools/git-stamp.js";
 import { displayHiddenCodePoints } from "../tools/render-memory.js";
 
 const USAGE =
@@ -218,7 +220,10 @@ export async function runDoctorCommand(
             await analyzeIndexedProject(index, {
               project,
               ...(targets.length === 1 && repo !== undefined
-                ? { repoRoot: repo }
+                ? {
+                    repoRoot: repo,
+                    branch: (await gitStateForFolder(repo)).git_branch,
+                  }
                 : {}),
               ...(io.now !== undefined ? { now: io.now } : {}),
             }),
@@ -228,7 +233,7 @@ export async function runDoctorCommand(
       }
     }
   } catch (error) {
-    err(`[memoir] ${(error as { code?: string }).code ?? "INTERNAL"}\n`);
+    err(`[memoir] ${cliFailure(error)}\n`);
     return 1;
   }
 

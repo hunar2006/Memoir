@@ -28,7 +28,7 @@ export const saveFailureReceipts: Record<ToolErrorCode, string> = {
   CONTENT_TOO_LARGE: "Not saved: the note is too long",
   SECRET_DETECTED: "Not saved: this looks like a secret",
   STORE_UNAVAILABLE: "Not saved: the memory store is unavailable",
-  LOCK_TIMEOUT: "Not saved: the store was busy, try again",
+  LOCK_TIMEOUT: "Not saved: another app was saving, try again in a minute",
   GIT_FAILED: "Not saved: the git commit failed",
   INDEX_FAILED: "Not saved: the index is unavailable",
   INTERNAL: "Save may not have completed: an internal error occurred",
@@ -119,6 +119,19 @@ export function storeUnavailable(error: unknown): boolean {
     code !== undefined &&
     ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EROFS"].includes(code)
   );
+}
+
+const CLI_HINTS: Readonly<Record<string, string>> = {
+  STORE_UNAVAILABLE:
+    "no Memoir store here yet, or it can't be opened. Run memoir setup first.",
+  LOCK_TIMEOUT:
+    "another app is saving, or one closed during a save. Wait a minute and try again.",
+};
+
+/** What a command prints for an error: its code, then the next step when there is one. */
+export function cliFailure(error: unknown): string {
+  const code = errorCode(error) ?? "INTERNAL";
+  return CLI_HINTS[code] ? `${code}: ${CLI_HINTS[code]}` : code;
 }
 
 export function failureCode(error: unknown): ToolErrorCode {

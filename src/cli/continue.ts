@@ -1,3 +1,4 @@
+import { branchStamp } from "../store/format.js";
 import { selectHandoff } from "../tools/handoffs.js";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -10,6 +11,7 @@ import {
   resolveStorePath,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
+import { cliFailure } from "../tools/errors.js";
 import {
   AGENT_INSTRUCTIONS_NOTICE,
   instructionLine,
@@ -107,7 +109,7 @@ export async function gitHere(
   const [root, branch] = topAndBranch.split(/\r?\n/u);
   return {
     ...(root ? { root: path.resolve(root) } : {}),
-    ...(branch && branch !== "HEAD" ? { branch } : {}),
+    ...(branch && branch !== "HEAD" ? { branch: branchStamp(branch) } : {}),
     ...(COMMIT.test(head) ? { head } : {}),
   };
 }
@@ -192,7 +194,8 @@ export async function buildContinueBriefing(
     throw new ContinueError("INVALID_INPUT", "--project must be a valid slug");
   // Repo checks only make sense when the working folder is this project's repo.
   const git = found.ok && found.project === project ? here : {};
-  const branch = options.branch ?? git.branch;
+  const branch =
+    options.branch === undefined ? git.branch : branchStamp(options.branch);
 
   const loaded = await readIndex(options.store, null, (index) => {
     const instructions = trustedInstructions(index, project, true).filter(
@@ -424,7 +427,7 @@ export async function runContinueCommand(
     err(
       error instanceof ContinueError
         ? `[memoir] ${error.code}: ${error.message}\n`
-        : `[memoir] ${(error as { code?: string }).code ?? "INTERNAL"}\n`,
+        : `[memoir] ${cliFailure(error)}\n`,
     );
     return 1;
   }

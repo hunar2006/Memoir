@@ -1,3 +1,4 @@
+import { wordJoiners } from "../../src/safety/joiners";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon, type IconName, writerIconName } from "./icons";
 import type { TextSegment } from "./types";
@@ -187,9 +188,13 @@ function isHiddenCodePoint(cp: number): boolean {
 export function splitHiddenText(text: string): TextSegment[] {
   const parts: TextSegment[] = [];
   let plain = "";
+  const joiners = wordJoiners(text);
+  let offset = 0;
   for (const ch of text) {
+    const at = offset;
+    offset += ch.length;
     const cp = ch.codePointAt(0)!;
-    if (!isHiddenCodePoint(cp)) {
+    if (!isHiddenCodePoint(cp) || joiners.has(at)) {
       plain += ch;
       continue;
     }

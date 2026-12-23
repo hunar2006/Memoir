@@ -7,6 +7,7 @@ import {
   projectsDir,
   resolveStorePath,
 } from "../store/index.js";
+import { branchStamp } from "../store/format.js";
 import {
   formatTimelineText,
   MAX_TIMELINE_LIMIT,
@@ -133,7 +134,7 @@ export async function runTimeline(
   const store = resolveStorePath();
   if (!(await exists(store))) {
     err(
-      `[memoir] STORE_UNAVAILABLE: no store at ${store}. Run memoir init first.\n`,
+      `[memoir] STORE_UNAVAILABLE: no store at ${store}. Run memoir setup first.\n`,
     );
     return 1;
   }
@@ -154,7 +155,9 @@ export async function runTimeline(
 
   const options: TimelineOptions = {
     ...(project !== undefined ? { project } : {}),
-    ...(values.branch !== undefined ? { branch: values.branch } : {}),
+    ...(values.branch !== undefined
+      ? { branch: branchStamp(values.branch) }
+      : {}),
     ...(values.writer !== undefined ? { writer: values.writer } : {}),
     ...(since !== undefined ? { since } : {}),
     ...(until !== undefined ? { until } : {}),

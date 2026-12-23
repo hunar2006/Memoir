@@ -61,7 +61,7 @@ const files = (dir: string) => fs.readdir(dir).catch(() => [] as string[]);
 describe("memoir add", { timeout: 30_000 }, () => {
   it("saves a note as the user, skips an exact repeat, and refuses a secret", async () => {
     const saved = await add("The showcase is on December 7.");
-    expect(saved).toMatchObject({ code: 0, out: "Saved to fec.\n" });
+    expect(saved).toMatchObject({ code: 0, out: "Saved to fec. fec is a new project.\n" });
     const [file] = await files(projectDir(store, "fec"));
     const text = await fs.readFile(
       path.join(projectDir(store, "fec"), file!),

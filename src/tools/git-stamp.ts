@@ -1,4 +1,5 @@
 import { runGitRead } from "../git/runner.js";
+import { branchStamp } from "../store/format.js";
 import {
   detectProject,
   gitTopLevel,
@@ -21,7 +22,7 @@ export async function gitStateForFolder(
       : "";
     const commit = head?.trim() ?? "";
     return {
-      ...(branch ? { git_branch: branch } : {}),
+      ...(branch ? { git_branch: branchStamp(branch) } : {}),
       ...(/^[0-9a-f]{40,64}$/u.test(commit) ? { git_commit: commit } : {}),
     };
   } catch {

@@ -990,13 +990,13 @@ describe("Allow a new app", () => {
 describe("Review badge (D-127)", () => {
   it("keeps legacy holds available for review without counting them", async () => {
     const id = await held();
-    expect(json(await api("/api/waiting"))).toEqual({ count: 0 });
+    expect(json(await api("/api/waiting"))).toEqual({ count: 0, other: 0 });
     expect((await api("/api/held/get", { id })).status).toBe(200);
   });
 
   it("recovers suggested rules when the badge is the first index reader", async () => {
     await active(["instruction"]);
-    expect(json(await api("/api/waiting"))).toEqual({ count: 1 });
+    expect(json(await api("/api/waiting"))).toEqual({ count: 1, other: 1 });
     expect(json(await api("/api/projects"))).toMatchObject({
       items: expect.arrayContaining([
         expect.objectContaining({
@@ -1038,6 +1038,6 @@ describe("Review badge (D-127)", () => {
       reports: { duplicates: unknown[] }[];
     };
     expect(quality.reports.flatMap((r) => r.duplicates)).toHaveLength(1);
-    expect(json(await api("/api/waiting"))).toEqual({ count: 3 });
+    expect(json(await api("/api/waiting"))).toEqual({ count: 3, other: 2 });
   });
 });

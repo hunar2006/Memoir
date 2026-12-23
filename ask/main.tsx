@@ -13,7 +13,13 @@ import { createRoot } from "react-dom/client";
 import { Renderer } from "@openuidev/react-lang";
 import { Context, type Bridge, type Props } from "./context";
 import { library, Missing, parseScreen } from "./library";
-import { answersLocally, intent, type Destination } from "./intents";
+import {
+  answersLocally,
+  detectProject,
+  intent,
+  type Destination,
+} from "./intents";
+import type { HandoffResponse } from "./cards/types";
 import {
   Connect,
   Disclosure,
@@ -269,11 +275,22 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
     if (!text || text.length > 500) return;
     reset();
     setQuestion(text);
-    const fallback = intent(
-      text,
-      projects?.map((p) => p.project) ?? [],
-      recentProject,
-    );
+    const names = projects?.map((p) => p.project) ?? [];
+    let fallback = intent(text, names, recentProject);
+    // "Where did I leave off?" means the handoff Home shows, whichever project it is in.
+    if (fallback?.name === "HandoffCard" && !detectProject(text, names)) {
+      const latest = await bridge
+        .api<HandoffResponse>("/api/handoff/latest")
+        .catch(() => null);
+      if (latest?.handoff) {
+        const { project, git_branch: branch } = latest.handoff;
+        fallback = {
+          ...fallback,
+          title: "Continue " + project,
+          props: { project, ...(branch ? { branch } : {}) },
+        };
+      }
+    }
     // Shortcuts, and typed questions whose screen is unambiguous, never need a model.
     if (fallback && (local || answersLocally(fallback))) {
       setStatus("done");

@@ -1,6 +1,7 @@
 // Rule weights and scoring adapted from Palizade's Apache-2.0 heuristic.
 // Copyright 2026 Palizade contributors. See vendor/palizade/LICENSE.
 import type { MemoryProfile } from "./config.js";
+import { WORD_JOINER } from "./joiners.js";
 import { HeuristicDetector } from "./vendor/palizade/heuristic.js";
 import { isHiddenCodePoint } from "./vendor/palizade/metadata.js";
 import { clampScore } from "./vendor/palizade/types.js";
@@ -42,8 +43,8 @@ const VENDOR_HIDDEN =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
 // Node 22 supports Unicode string properties even though the TS target is ES2023.
-const EMOJI_OR_CODE_POINT = new RegExp(
-  String.raw`(\p{RGI_Emoji_Tag_Sequence}|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*|[0-9#*]\uFE0F\u20E3)|.`,
+const KEPT_OR_CODE_POINT = new RegExp(
+  String.raw`(\p{RGI_Emoji_Tag_Sequence}|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*|[0-9#*]\uFE0F\u20E3|${WORD_JOINER})|.`,
   "gsv",
 );
 
@@ -71,11 +72,11 @@ export function prepareHeuristicText(text: string) {
   let spacedText = "";
   let hiddenCount = 0;
 
-  // Recognize emoji in the original text, before stripping can bring characters together.
-  for (const [part, emoji] of text.matchAll(EMOJI_OR_CODE_POINT)) {
+  // Recognize emoji and word joiners in the original text, before stripping can bring characters together.
+  for (const [part, kept] of text.matchAll(KEPT_OR_CODE_POINT)) {
     for (const char of part) {
       if (isHiddenCodePoint(char.codePointAt(0)!) || CONTROL.test(char)) {
-        if (emoji) body += char;
+        if (kept) body += char;
         else hiddenCount++;
         spacedText += " ";
       } else {

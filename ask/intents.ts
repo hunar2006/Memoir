@@ -36,6 +36,10 @@ export function answersLocally(destination: Destination | null): boolean {
   return destination !== null && LOCAL_SCREENS.has(destination.name);
 }
 
+// Words that ask about a decision without naming its topic.
+const DECISION_WORDS =
+  /\b(?:why|what|which|when|how|who|did|do|does|have|has|was|were|is|are|we|i|you|us|our|my|the|a|an|to|use|using|made|make|all|any|show|list|me|find|decisions?|decide\w*|chose|choose|choices?)\b/gu;
+
 export function intent(
   question: string,
   projects: string[],
@@ -66,19 +70,18 @@ export function intent(
     return screen("ToolStatus", "Apps and access");
   if (/\b(decisions?|decide\w*|chose|choose|choices?)\b/.test(q)) {
     if (project) return screen("DecisionTimeline", "Decisions in " + project);
-    const query = q
-      .split(/\b(?:about|on|for)\b/)
-      .at(1)
-      ?.replace(/[?.!]+$/u, "")
-      .trim();
+    const query =
+      (q.split(/\b(?:about|on|for)\b/).at(1) ?? q.replace(DECISION_WORDS, " "))
+        .replace(/[?.!]+$/u, "")
+        .replace(/\s+/gu, " ")
+        .trim() || undefined;
     return screen("MemoryList", "Decisions", {
       tags: ["decision"],
       query,
       widen: true,
     });
   }
-  if (project && resuming)
-    return screen("HandoffCard", "Continue " + project);
+  if (project && resuming) return screen("HandoffCard", "Continue " + project);
   if (project && /\b(rules?|instructions?|suggestions?)\b/.test(q))
     return screen("InstructionList", "Rules in " + project);
   if (/\b(week|today|yesterday|recent\w*|changed|changes|updates?)\b/.test(q)) {

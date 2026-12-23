@@ -18,6 +18,7 @@ import {
 import { withWriteLock } from "../store/lock.js";
 import { isValidSlug, projectsDir, resolveStorePath } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
+import { cliFailure } from "../tools/errors.js";
 import { renderInstructionBlocks } from "../tools/get-project.js";
 import { gitStamp } from "../tools/git-stamp.js";
 import { selectHandoff } from "../tools/handoffs.js";
@@ -336,9 +337,14 @@ export async function runContextCommand(
     }
     await assertStoreAvailable(store);
     const stamp = await gitStamp(store, project);
-    const ctx = await readIndex(store, { notes: [] }, (index) =>
-      loadProjectContext(index, project, Date.now(), stamp.git_branch),
-    );
+    const ctx = await readIndex(store, { notes: [] }, (index) => {
+      const known = index.listProjects();
+      if (!known.includes(project))
+        err(
+          `[memoir] No notes in ${project} yet.${known.length ? ` Your projects: ${known.slice(0, 20).join(", ")}${known.length > 20 ? ` and ${known.length - 20} more` : ""}.` : ""}\n`,
+        );
+      return loadProjectContext(index, project, Date.now(), stamp.git_branch);
+    });
     out(
       formatContext(
         project,
@@ -348,7 +354,7 @@ export async function runContextCommand(
     );
     return 0;
   } catch (error) {
-    err(`[memoir] ${(error as { code?: string }).code ?? "INTERNAL"}\n`);
+    err(`[memoir] ${cliFailure(error)}\n`);
     return 1;
   }
 }

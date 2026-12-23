@@ -172,7 +172,8 @@ export type GitReconciliationResult =
 export type SaveMemoryStatus = "active" | "flagged";
 
 export interface SaveCommitInput {
-  readonly markFine?: boolean;
+  /** The user decided this on the page, so the commit is theirs, not the writer's. */
+  readonly userDecision?: "fine" | "rule";
   readonly filePath: string;
   readonly writer: string;
   readonly id: string;
@@ -228,7 +229,9 @@ export interface CatchupCommitInput {
 /** `memoir reject` (review/) or `memoir delete` (projects/): the file is already gone. */
 export interface RemoveCommitInput {
   readonly kind: "reject" | "delete";
-  readonly removedPath: string;
+  readonly removedPaths: readonly string[];
+  /** Versions the note replaced that are removed with it. */
+  readonly older?: readonly string[];
   readonly id: string;
   readonly project: string;
   readonly beforeCommit?: () => void | Promise<void>;

@@ -1,7 +1,12 @@
+import fs from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { createStoreGit } from "../git/index.js";
-import { importFailureLine, runImport } from "../importers/run.js";
-import { resolveStorePath } from "../store/index.js";
+import {
+  importFailureLine,
+  refusalReason,
+  runImport,
+} from "../importers/run.js";
+import { isValidSlug, projectDir, resolveStorePath } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
 
 const USAGE = 'usage: memoir add "<text>" --project <slug>';
@@ -34,6 +39,12 @@ export async function runAddCommand(
   try {
     const store = resolveStorePath();
     await assertStoreAvailable(store);
+    const isNew =
+      isValidSlug(project) &&
+      (await fs.stat(projectDir(store, project)).then(
+        () => false,
+        () => true,
+      ));
     const counts = await runImport({
       store,
       project,
@@ -45,13 +56,11 @@ export async function runAddCommand(
     });
     if (counts.active || counts.flagged)
       out(
-        `Saved to ${project}${counts.flagged ? " as flagged, since a safety check matched" : ""}.\n`,
+        `Saved to ${project}${counts.flagged ? " as flagged, since a safety check matched" : ""}.${isNew ? ` ${project} is a new project.` : ""}\n`,
       );
     else if (counts.duplicate) out(`Already saved in ${project}.\n`);
     else {
-      err(
-        "[memoir] Not saved: it is empty, over 8,000 characters, or contains a secret.\n",
-      );
+      err(`[memoir] Not saved: ${refusalReason({ text })}.\n`);
       return 1;
     }
     return 0;

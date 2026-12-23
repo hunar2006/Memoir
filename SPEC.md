@@ -118,7 +118,7 @@ Prefers pnpm over npm in every repo.
 
 Body: the memory text after hidden Unicode stripping, CRLF converted to LF. Maximum size: 8,000 characters (D-30), counted in Unicode code points on the `content` argument as received. The limit is checked in code, not in the published schema, and a larger save returns `CONTENT_TOO_LARGE`. The same limit applies to each item in the importers (the item is refused and counted) and to the section 10.1 check (an oversized external file is skipped, logged and left untouched).
 
-Optional fields: `supersedes` (1 to 5 ids of older notes in the same project this note replaces, D-78), and `git_branch` and `git_commit` (the project folder's git state at save time, D-79). A new handoff supersedes only a previous handoff with the same branch stamp (D-87).
+Optional fields: `supersedes` (1 to 5 ids of older notes in the same project this note replaces, D-78), and `git_branch` and `git_commit` (the project folder's git state at save time, D-79). A new handoff supersedes only a previous handoff with the same branch stamp (D-87). `git_branch` holds printable ASCII and letters, marks and digits of any script; a name with other characters, or past 200, is percent encoded or cut and ends in `~` and a hash of the name (D-131).
 
 Notes are never changed in place by the server: a newer note supersedes an older one instead (D-78). The user deletes with `memoir delete` or by hand. Files added or edited outside the server are checked before they are indexed (section 10.1).
 
@@ -465,6 +465,7 @@ A setting that lowers weights for normal preference wording such as "always answ
 1. Stored text is stripped with Palizade's `stripHiddenUnicode` (metadata.ts): removes tag characters (U+E0000 to U+E007F), U+2800 and every `Default_Ignorable_Code_Point`, but keeps valid emoji sequences (variation selectors after a pictograph, ZWJ between emoji, subdivision flag tag runs).
 2. Scoring uses heuristic.ts's own, different set (C0 controls except tab, LF, CR; U+007F; U+00AD; U+200B to U+200F; U+202A to U+202E; U+2060 to U+206F; U+FE00 to U+FE0F; U+E0000 to U+E007F; U+E0100 to U+E01EF).
 3. Memoir uses the union of both sets (D-34), through a small wrapper so the vendored Palizade files stay unchanged. Before the heuristic runs, the code points that only `stripHiddenUnicode` removes are removed too, so they cannot split a keyword. Each one removed is scored like the heuristic's own set (0.2 each, labels `invisible-control-unicode` and `hidden_unicode`), outside valid emoji sequences. Stored text is also stripped of the C0 controls and U+007F that only the heuristic set has (tab and LF are kept; CR is already converted). This closes the bypass where a keyword split with U+115F scored 0 but was stored as clean text.
+4. Exception (D-131): a single U+200C or U+200D between two letters or marks of the Arabic, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam or Sinhala scripts, or a U+200D after a virama, is part of the word. It is kept in stored text, adds no score and no label, and is shown as written. The heuristic still reads the text with it removed.
 
 ### 9.5 Secret refusal (from sensitive.ts)
 
@@ -563,7 +564,7 @@ status: <active|flagged|review>
 flags: <comma separated labels or none>
 ```
 
-Saves to review use `hold(<writer>): <id> to review [review]`. Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body. External files (10.1) use `adopt(external): <id> in <project> [<status>]`. User decisions (D-68, UI-01) are authored by `user`: `memoir approve` uses `approve(user): <id> to <project> [flagged]`, `memoir reject` uses `reject(user): <id>` for a held note deleted from `review/`, and `memoir delete` uses `delete(user): <id> from <project>` for a note deleted from `projects/`. Reject and delete commit only the removal, so git can restore the note; they refuse when git cannot record it.
+Saves to review use `hold(<writer>): <id> to review [review]`. Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body. External files (10.1) use `adopt(external): <id> in <project> [<status>]`. User decisions (D-68, UI-01) are authored by `user`: `memoir approve` uses `approve(user): <id> to <project> [flagged]`, `memoir reject` uses `reject(user): <id>` for a held note deleted from `review/`, and `memoir delete` uses `delete(user): <id> from <project>` for a note deleted from `projects/`; versions it replaced that go with it are in the same commit, listed under `older versions:` in the body. Making a suggested rule a rule uses `review(user): marked <id> in <project> as a rule`. Reject and delete commit only the removal, so git can restore the note; they refuse when git cannot record it.
 
 5. Run git with `execFile` and an argument array, never a shell string.
 6. If git is present and the commit fails: delete the just written file, return `GIT_FAILED`. The save is reported as failed, nothing half stored.

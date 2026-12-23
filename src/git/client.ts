@@ -1611,9 +1611,9 @@ export class StoreGit {
     snapshots: readonly TargetFileSnapshot[],
     headTreeEntries: ReadonlyMap<string, FullTreeEntry>,
     realIndexEntries: ReadonlyMap<string, TreeOrIndexEntry>,
-    optionalRemovedPath?: ResolvedStorePath,
+    removedPaths: readonly ResolvedStorePath[],
   ):
-    | { readonly ok: true; readonly shouldRemoveOptionalPath: boolean }
+    | { readonly ok: true; readonly removals: readonly ResolvedStorePath[] }
     | { readonly ok: false; readonly error: GitError } {
     for (const snap of snapshots) {
       const rel = snap.resolved.repoRelativePath;
@@ -1639,9 +1639,10 @@ export class StoreGit {
       }
     }
 
-    let shouldRemoveOptionalPath = false;
-    if (optionalRemovedPath !== undefined) {
-      const remRel = optionalRemovedPath.repoRelativePath;
+    // A path git never tracked has nothing to remove from the commit.
+    const removals: ResolvedStorePath[] = [];
+    for (const removed of removedPaths) {
+      const remRel = removed.repoRelativePath;
       const remHead = headTreeEntries.get(remRel);
       const remIdx = realIndexEntries.get(remRel);
 
@@ -1657,7 +1658,7 @@ export class StoreGit {
             }),
           };
         }
-        shouldRemoveOptionalPath = true;
+        removals.push(removed);
       } else if (remIdx !== undefined) {
         return {
           ok: false,
@@ -1671,7 +1672,7 @@ export class StoreGit {
       }
     }
 
-    return { ok: true, shouldRemoveOptionalPath };
+    return { ok: true, removals };
   }
 
   private async applyTargetUpdatesToIndex(
@@ -1680,8 +1681,7 @@ export class StoreGit {
     dynamicConfigOverrides: readonly string[],
     indexFile: string,
     snapshots: readonly TargetFileSnapshot[],
-    optionalRemovedPath: ResolvedStorePath | undefined,
-    shouldRemoveOptionalPath: boolean,
+    removals: readonly ResolvedStorePath[],
   ): Promise<GitError | null> {
     const cacheinfoSpecs = snapshots.map(
       (snap) =>
@@ -1715,16 +1715,17 @@ export class StoreGit {
       }
     }
 
-    if (shouldRemoveOptionalPath && optionalRemovedPath !== undefined) {
+    for (const chunk of chunkPathsForCommand(
+      removals.map((p) => p.repoRelativePath),
+      MAX_ARGV_PATH_CHARS - 1_500,
+      100,
+      0,
+      Number.MAX_SAFE_INTEGER,
+    )) {
       const removeRes = await this.runRepoGit(
         resolvedStore,
         workspace,
-        [
-          "update-index",
-          "--force-remove",
-          "--",
-          optionalRemovedPath.repoRelativePath,
-        ],
+        ["update-index", "--force-remove", "--", ...chunk],
         {
           indexFile,
           extraConfigOverrides: dynamicConfigOverrides,
@@ -1750,17 +1751,15 @@ export class StoreGit {
     dynamicConfigOverrides: readonly string[],
     indexFile: string | undefined,
     snapshots: readonly TargetFileSnapshot[],
-    optionalRemovedPath: ResolvedStorePath | undefined,
-    shouldRemoveOptionalPath: boolean,
+    removals: readonly ResolvedStorePath[],
     zeroOid: string,
   ): Promise<GitError | null> {
     const records: string[] = snapshots.map(
       (snap) =>
         `${snap.mode} ${snap.expectedBlobOid}\t${snap.resolved.repoRelativePath}\0`,
     );
-    if (shouldRemoveOptionalPath && optionalRemovedPath !== undefined) {
-      records.push(`0 ${zeroOid}\t${optionalRemovedPath.repoRelativePath}\0`);
-    }
+    for (const removed of removals)
+      records.push(`0 ${zeroOid}\t${removed.repoRelativePath}\0`);
     if (records.length === 0) {
       return null;
     }
@@ -1941,7 +1940,9 @@ export class StoreGit {
     workspace: TempGitWorkspace,
     options: {
       readonly expectedPresentPaths: readonly ResolvedStorePath[];
-      readonly optionalRemovedPath?: ResolvedStorePath;
+      readonly removedPaths?: readonly ResolvedStorePath[];
+      /** Fail unless git can restore every removed path. */
+      readonly requireTracked?: boolean;
       readonly identity: GitAuthorIdentity;
       readonly message: string;
       readonly beforeCommit?: () => void | Promise<void>;
@@ -1997,9 +1998,7 @@ export class StoreGit {
       // at, above (ancestor), below (descendant), or case-insensitive aliases before writing anything.
       const inspectPaths = [
         ...options.expectedPresentPaths.map((p) => p.repoRelativePath),
-        ...(options.optionalRemovedPath !== undefined
-          ? [options.optionalRemovedPath.repoRelativePath]
-          : []),
+        ...(options.removedPaths ?? []).map((p) => p.repoRelativePath),
       ];
       if (ignoreCase) {
         const seenLower = new Set<string>();
@@ -2110,14 +2109,22 @@ export class StoreGit {
         snapshots,
         headTreeEntries,
         realIndexInfo.entries,
-        options.optionalRemovedPath,
+        options.removedPaths ?? [],
       );
       if (!stagedCheck.ok) {
         return { status: "failed", error: stagedCheck.error };
       }
-      const { shouldRemoveOptionalPath } = stagedCheck;
+      const { removals } = stagedCheck;
+      if (
+        options.requireTracked &&
+        removals.length !== options.removedPaths?.length
+      )
+        return commitFailed(
+          GIT_FAILURE_REASONS.NOTHING_TO_COMMIT,
+          "A removed path is not in git history",
+        );
 
-      let expectedChangedCount = shouldRemoveOptionalPath ? 1 : 0;
+      let expectedChangedCount = removals.length;
       for (const snap of snapshots) {
         const headEntry = headTreeEntries.get(snap.resolved.repoRelativePath);
         if (
@@ -2216,8 +2223,7 @@ export class StoreGit {
         dynamicConfigOverrides,
         indexLockPath,
         snapshots,
-        options.optionalRemovedPath,
-        shouldRemoveOptionalPath,
+        removals,
       );
       if (lockUpdateErr !== null) {
         return { status: "failed", error: lockUpdateErr };
@@ -2268,8 +2274,7 @@ export class StoreGit {
           dynamicConfigOverrides,
           workspace.tempIndexFile,
           snapshots,
-          options.optionalRemovedPath,
-          shouldRemoveOptionalPath,
+          removals,
         );
         if (tempUpdateErr !== null) {
           return { status: "failed", error: tempUpdateErr };
@@ -2375,11 +2380,7 @@ export class StoreGit {
       }
 
       if (
-        shouldRemoveOptionalPath &&
-        options.optionalRemovedPath !== undefined &&
-        newTreeEntriesInfo.entries.has(
-          options.optionalRemovedPath.repoRelativePath,
-        )
+        removals.some((p) => newTreeEntriesInfo.entries.has(p.repoRelativePath))
       ) {
         return commitFailed(
           GIT_FAILURE_REASONS.COMMIT_FAILED,
@@ -2582,8 +2583,7 @@ export class StoreGit {
               dynamicConfigOverrides,
               undefined,
               snapshots,
-              options.optionalRemovedPath,
-              shouldRemoveOptionalPath,
+              removals,
               zeroOid,
             );
             if (fallbackErr !== null) {
@@ -2637,10 +2637,8 @@ export class StoreGit {
               }
             }
             if (
-              shouldRemoveOptionalPath &&
-              options.optionalRemovedPath !== undefined &&
-              postFallbackIndex.entries.has(
-                options.optionalRemovedPath.repoRelativePath,
+              removals.some((p) =>
+                postFallbackIndex.entries.has(p.repoRelativePath),
               )
             ) {
               return {
@@ -2779,8 +2777,8 @@ export class StoreGit {
     input: SaveCommitInput,
   ): Promise<GitCommitResult> {
     const resolvedStore = await assertStoreDirectoryExists(storePath);
-    const message = input.markFine
-      ? `review(user): marked ${assertValidMemoryId(input.id)} in ${assertValidProject(input.project)} as fine`
+    const message = input.userDecision
+      ? `review(user): marked ${assertValidMemoryId(input.id)} in ${assertValidProject(input.project)} as ${input.userDecision === "rule" ? "a rule" : "fine"}`
       : formatSaveCommitMessage({
           writer: input.writer,
           id: input.id,
@@ -2788,14 +2786,14 @@ export class StoreGit {
           status: input.status,
           flags: input.flags,
         });
-    const identity = input.markFine
+    const identity = input.userDecision
       ? formatAuthorIdentity("user", { allowReserved: true })
       : formatAuthorIdentity(input.writer);
     const inspected = await inspectStoreFilePath(resolvedStore, input.filePath);
 
     const probeState = await this.probeOrFail();
     if (probeState.state === "unavailable") {
-      return input.markFine
+      return input.userDecision
         ? { status: "unavailable" }
         : this.handleSaveUnavailable();
     }
@@ -3175,7 +3173,7 @@ export class StoreGit {
       (workspace) =>
         this.commitWithWorkspace(resolvedStore, workspace, {
           expectedPresentPaths: [inspectedTarget],
-          optionalRemovedPath,
+          removedPaths: optionalRemovedPath ? [optionalRemovedPath] : [],
           identity,
           message,
           beforeCommit: input.beforeCommit,
@@ -3183,7 +3181,7 @@ export class StoreGit {
     );
   }
 
-  /** Commits the removal of one tracked memory file, authored by `user`. */
+  /** One commit, authored by `user`, removing tracked memory files: all of them or none. */
   async commitRemove(
     storePath: string,
     input: RemoveCommitInput,
@@ -3192,13 +3190,16 @@ export class StoreGit {
     const message =
       input.kind === "reject"
         ? formatRejectCommitMessage(input.id)
-        : formatDeleteCommitMessage({ id: input.id, project: input.project });
+        : formatDeleteCommitMessage({
+            id: input.id,
+            project: input.project,
+            older: input.older,
+          });
     const identity = formatAuthorIdentity("user", { allowReserved: true });
-    const removed = await inspectStoreFilePath(
-      resolvedStore,
-      input.removedPath,
+    const removed = await Promise.all(
+      input.removedPaths.map((p) => inspectStoreFilePath(resolvedStore, p)),
     );
-    if (removed.exists) {
+    if (removed.some((p) => p.exists)) {
       throw new GitError({
         code: GIT_ERROR_CODES.INVALID_GIT_INPUT,
         reason: GIT_FAILURE_REASONS.INVALID_METADATA,
@@ -3219,7 +3220,8 @@ export class StoreGit {
       (workspace) =>
         this.commitWithWorkspace(resolvedStore, workspace, {
           expectedPresentPaths: [],
-          optionalRemovedPath: removed,
+          removedPaths: removed,
+          requireTracked: true,
           identity,
           message,
           beforeCommit: input.beforeCommit,

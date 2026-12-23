@@ -2,7 +2,11 @@ import { previousHandoff } from "../tools/handoffs.js";
 import { execFile } from "node:child_process";
 import { parseArgs, promisify } from "node:util";
 import { createStoreGit } from "../git/index.js";
-import { importFailureLine, runImport } from "../importers/run.js";
+import {
+  importFailureLine,
+  refusalReason,
+  runImport,
+} from "../importers/run.js";
 import {
   detectProject,
   isValidSlug,
@@ -142,7 +146,7 @@ export async function runHandoffCommand(
     else if (counts.duplicate)
       out(`That handoff is already saved in ${project}.\n`);
     else {
-      err("[memoir] Not saved: it is empty, too long, or contains a secret.\n");
+      err(`[memoir] Not saved: ${refusalReason({ text })}.\n`);
       return 1;
     }
     return 0;

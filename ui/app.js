@@ -351,9 +351,10 @@
   // ---------- server ----------
 
   class ApiError extends Error {
-    constructor(code) {
+    constructor(code, detail) {
       super(code);
       this.code = code;
+      this.detail = detail;
     }
   }
 
@@ -385,11 +386,12 @@
     const code = data?.error?.code ?? `HTTP_${response.status}`;
     if (response.status === 401 && !passive)
       stop("This page's session has ended.");
-    throw new ApiError(code);
+    throw new ApiError(code, data?.error?.message);
   }
 
   const ERRORS = {
     REFUSED: "Check the length and remove any secrets before saving.",
+    TOO_LARGE: "That text is far too long. A note holds 8,000 characters.",
     TOO_LONG: "Shorten the note before pinning it.",
     CHANGED: "The note changed. Open it again.",
     BODY_CHANGED:
@@ -404,13 +406,16 @@
     GIT_FAILED: "The commit failed, so nothing changed.",
     HISTORY_UNCERTAIN:
       "Check Git history before trying again. The change may already be saved.",
-    LOCK_TIMEOUT: "Another Memoir process is writing. Try again in a moment.",
+    LOCK_TIMEOUT:
+      "Another app is saving, or one closed during a save. Wait a minute and try again.",
     INVALID_RECORD:
       "This file is not a valid note. Fix or remove it in a text editor.",
   };
 
   function errorText(error) {
     const code = error instanceof ApiError ? error.code : "INTERNAL";
+    // The server names the reason (too long, or a key) without quoting the text.
+    if (code === "REFUSED" && error.detail) return error.detail;
     return ERRORS[code] ?? `Memoir could not do that (${code}).`;
   }
 
@@ -676,6 +681,7 @@
             : {}),
           openSettings: () => void show("settings"),
           openApps: () => void show("tools"),
+          openReview: () => void show("review"),
           openProject: (project) => {
             pendingProject = project;
             void show("projects");
@@ -706,6 +712,7 @@
     const title = h("h2", { id: "dialog-title" });
     const text = h("p", { id: "dialog-text" });
     const preview = h("div", { class: "dialog-preview" });
+    const problem = h("p", { class: "dialog-problem", role: "alert" });
     const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
     const confirm = h("button", { type: "button", class: "btn primary" });
     const node = h(
@@ -718,9 +725,11 @@
       title,
       text,
       preview,
+      problem,
       h("div", { class: "dialog-actions" }, cancel, confirm),
     );
     let pending = null;
+    let keepOpen = false;
     let returnFocus = null;
     function close() {
       pending = null;
@@ -729,8 +738,23 @@
     cancel.addEventListener("click", close);
     confirm.addEventListener("click", () => {
       const run = pending;
-      close();
-      if (run) void run();
+      if (!keepOpen) {
+        close();
+        if (run) void run();
+        return;
+      }
+      // The user typed this text: the dialog closes only once it is saved.
+      if (!run || confirm.disabled) return;
+      confirm.disabled = cancel.disabled = true;
+      problem.textContent = "";
+      void run().then((failure) => {
+        confirm.disabled = cancel.disabled = false;
+        if (failure) problem.textContent = failure;
+        else close();
+      });
+    });
+    node.addEventListener("cancel", (event) => {
+      if (confirm.disabled) event.preventDefault();
     });
     node.addEventListener("close", () => {
       pending = null;
@@ -739,12 +763,15 @@
     return {
       node,
       close,
-      ask(heading, message, action, run, content = null) {
+      /** With `keep`, `run` resolves to an error to show here, and nothing typed is lost. */
+      ask(heading, message, action, run, content = null, keep = false) {
         if (node.open || busy || closed) return;
         title.textContent = heading;
         text.textContent = message;
         fill(preview, content);
         confirm.textContent = action;
+        problem.textContent = "";
+        keepOpen = keep;
         pending = run;
         returnFocus = document.activeElement;
         node.showModal();
@@ -755,6 +782,22 @@
   }
 
   // ---------- shared pieces ----------
+
+  /** Deleting a note that replaced others would bring them back, so the user chooses. */
+  function olderChoice(d) {
+    if (!d?.older) return null;
+    const box = h("input", { type: "checkbox" });
+    box.checked = true;
+    const node = h(
+      "label",
+      { class: "check-row" },
+      box,
+      d.older === 1
+        ? "Also delete the older version it replaced. Otherwise that one shows again."
+        : `Also delete the ${d.older} older versions it replaced. Otherwise the last one shows again.`,
+    );
+    return { node, older: () => (box.checked ? { older: true } : {}) };
+  }
 
   // Only these handlers can request a write. Resolve the target afresh and
   // show that exact version in the same modal used by the other tabs.
@@ -808,8 +851,8 @@
     const field = h("textarea", {
       "aria-label": "Text to save",
       rows: 6,
-      maxlength: kind === "instruct" ? 1500 : 8000,
     });
+    const versions = kind === "delete" ? olderChoice(note) : null;
     if (other) {
       payload.otherId = other.id;
       payload.otherSha256 = other.bodySha256;
@@ -843,6 +886,7 @@
         ),
       );
     }
+    if (versions) preview.append(versions.node);
     const info = {
       approve: "This makes the note searchable with a warning.",
       reject: "This removes the held note. Git keeps its history.",
@@ -858,13 +902,16 @@
       info[kind] ?? "Check the text before saving.",
       labels[kind],
       async () => {
-        if (busy || closed || origin !== view) return;
+        if (closed || origin !== view) return;
+        if (busy) return "Memoir is still finishing something. Try again.";
         if (editor) payload.text = field.value.trim();
-        if (editor && !payload.text)
-          return say("Enter some text to save.", "error");
+        if (editor && !payload.text) return "Enter some text to save.";
+        if (versions) Object.assign(payload, versions.older());
         busy = true;
+        let saved = false;
         try {
           const result = await call("/api/" + route, payload);
+          saved = true;
           await refreshOverview(false).catch(() => {});
           if (view === "ask" || view === "projects") island?.refresh();
           if (view === "review") await loadReview();
@@ -881,12 +928,16 @@
             "done",
           );
         } catch (error) {
-          if (!closed) say(errorText(error), "error");
+          if (closed) return;
+          // Once saved, a failed refresh is not a reason to keep the text open.
+          if (editor && !saved) return errorText(error);
+          say(errorText(error), "error");
         } finally {
           busy = false;
         }
       },
       preview,
+      editor,
     );
   }
 
@@ -1117,18 +1168,20 @@
   function focusDetail() {
     const title = main.querySelector?.(".detail-title");
     if (title && isNarrow()) {
-      title.scrollIntoView?.({ block: "start" });
-      title.focus?.();
+      const back = main.querySelector(".detail-pane .back-link");
+      (back ?? title).scrollIntoView?.({ block: "start" });
+      title.focus?.({ preventScroll: true });
     }
   }
 
-  async function write(kind, d, after) {
+  async function write(kind, d, after, extra) {
     if (busy) return;
     busy = true;
     try {
       const result = await call(`/api/${kind}`, {
         id: d.id,
         bodySha256: d.bodySha256,
+        ...extra,
       });
       const commit = result.commit
         ? ` Commit ${result.commit.slice(0, 12)}.`
@@ -2004,16 +2057,23 @@
   }
 
   function askDelete(d) {
+    const versions = olderChoice(d);
     dialog.ask(
       "Delete this note?",
       `Delete this memory from ${d.project}. Creates commit delete(user): ${d.id}. Git can restore it.`,
       "Delete",
       () =>
-        write("delete", d, async () => {
-          memories.selectedId = null;
-          memories.detail = null;
-          await loadMemories(false);
-        }),
+        write(
+          "delete",
+          d,
+          async () => {
+            memories.selectedId = null;
+            memories.detail = null;
+            await loadMemories(false);
+          },
+          versions?.older(),
+        ),
+      versions?.node ?? null,
     );
   }
 
@@ -2649,6 +2709,8 @@
       return `You deleted a note from ${r[1]}`;
     if ((r = m(/^review\(user\): marked \S+ in (\S+) as fine/u)))
       return `You marked a note in ${r[1]} as fine`;
+    if ((r = m(/^review\(user\): marked \S+ in (\S+) as a rule/u)))
+      return `You made a suggestion a rule in ${r[1]}`;
     if ((r = m(/^adopt\(external\): \S+ in (\S+)/u)))
       return `A note was changed outside Memoir in ${r[1]}`;
     if (m(/^init\(user\): /u)) return "Memoir was set up";

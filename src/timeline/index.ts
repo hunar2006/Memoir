@@ -168,7 +168,7 @@ export function formatTimelineText(
       lines.push(entryLine(e, `${date} ${time}`));
     } else {
       if (date !== day) {
-        lines.push("", date);
+        lines.push("", `${date} (UTC)`);
         day = date;
       }
       lines.push(entryLine(e, `  ${time}`));

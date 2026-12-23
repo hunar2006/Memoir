@@ -279,7 +279,7 @@ describe("formatTimelineText", () => {
     const index = await seed(fixture().notes);
     const result = readTimeline(index, {});
     const text = formatTimelineText(result);
-    expect(text).toContain("\n2026-12-07\n");
+    expect(text).toContain("\n2026-12-07 (UTC)\n");
     expect(text).toMatch(
       / {2}\d{2}:\d{2} \[alpha\] \(main\) claude-code \[handoff\] Handoff: tests pass\.\n/u,
     );

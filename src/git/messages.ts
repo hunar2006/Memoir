@@ -146,11 +146,17 @@ export function formatRejectCommitMessage(id: string): string {
   return `reject(user): ${assertValidMemoryId(id)}`;
 }
 
-export function formatDeleteCommitMessage(input: ApproveMessageInput): string {
+export function formatDeleteCommitMessage(
+  input: ApproveMessageInput & { readonly older?: readonly string[] },
+): string {
   const id = assertValidMemoryId(input.id);
   const project = assertValidProject(input.project);
+  const older = (input.older ?? []).map((other) => assertValidMemoryId(other));
 
-  return `delete(user): ${id} from ${project}`;
+  return [
+    `delete(user): ${id} from ${project}`,
+    ...(older.length > 0 ? ["", "older versions:", ...older] : []),
+  ].join("\n");
 }
 
 export const INIT_COMMIT_MESSAGE = "init(user): store setup";

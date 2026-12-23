@@ -275,7 +275,7 @@ describe("P4-06 git history wiring", { timeout: 30_000 }, () => {
     await ctx.start();
     vi.stubEnv("MEMOIR_CLIENT", "workbench");
     vi.spyOn(stamps, "gitStamp").mockResolvedValue({
-      git_branch: "fix/caf\u00e9",
+      git_branch: "fix/a b",
     });
     const result = await dispatchToolCall(ctx, "save_memory", {
       project: "garden",

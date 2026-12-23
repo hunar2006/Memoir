@@ -81,6 +81,8 @@ export interface AnalyzeOptions {
   readonly store: string;
   readonly project: string;
   readonly repoRoot?: string;
+  /** The branch checked out at `repoRoot`. */
+  readonly branch?: string;
   readonly now?: number;
   readonly maxNotes?: number;
 }
@@ -415,6 +417,7 @@ async function missingFiles(
 async function findStale(
   notes: readonly IndexedMemory[],
   repoRoot: string | undefined,
+  branch: string | undefined,
   now: number,
 ): Promise<StaleNote[]> {
   const out: StaleNote[] = [];
@@ -431,6 +434,13 @@ async function findStale(
         });
     }
     if (repoRoot === undefined) continue;
+    // A handoff names files on its own branch, which may not be checked out now.
+    if (
+      note.tags.includes("handoff") &&
+      note.git_branch !== undefined &&
+      note.git_branch !== branch
+    )
+      continue;
     const refs = extractFileRefs(note.content);
     if (refs.length === 0) continue;
     const missing = await missingFiles(repoRoot, refs, cache);
@@ -537,7 +547,7 @@ export async function analyzeIndexedProject(
   );
   const duplicates = findDuplicates(content);
   const contradictions = findContradictions(content);
-  const stale = await findStale(notes, options.repoRoot, now);
+  const stale = await findStale(notes, options.repoRoot, options.branch, now);
   const briefSuggestion = suggestBrief(
     options.project,
     notes,
@@ -581,7 +591,7 @@ export async function analyzeProjectQuality(
 
 /** Quality findings for every project in the store. File checks need a repo, so they are skipped. */
 export async function analyzeStoreQuality(
-  options: Omit<AnalyzeOptions, "project" | "repoRoot">,
+  options: Omit<AnalyzeOptions, "project" | "repoRoot" | "branch">,
 ): Promise<StoreQualityReport> {
   const index = await openIndex(options.store, { mode: "readonly" });
   try {
