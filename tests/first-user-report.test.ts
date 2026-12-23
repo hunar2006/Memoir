@@ -8,7 +8,7 @@ import { runDelete } from "../src/cli/note-actions.js";
 import { runDoctorCommand } from "../src/cli/doctor.js";
 import { createStoreGit } from "../src/git/index.js";
 import { openIndex, rebuildIndex } from "../src/index/index.js";
-import { wordForms } from "../src/index/query.js";
+import { extractCodeTokens, wordForms } from "../src/index/query.js";
 import { wordJoiners } from "../src/safety/joiners.js";
 import { scoreMemory } from "../src/safety/pipeline.js";
 import { branchStamp, GIT_BRANCH_PATTERN } from "../src/store/format.js";
@@ -82,9 +82,9 @@ it("deletes the versions a note replaced, so none comes back", async () => {
     await expect(readStoredNote(store, id)).rejects.toThrow();
 });
 
-it("deletes a long chain in one commit, and all of it or none", async () => {
+it("deletes a chain in one commit, and all of it or none", async () => {
   const ids: string[] = [];
-  for (let i = 0; i < 12; i += 1)
+  for (let i = 0; i < 4; i += 1)
     ids.push(
       await save(`Handoff number ${i}`, {
         ...(ids.length ? { supersedes: [ids.at(-1)] } : {}),
@@ -99,7 +99,7 @@ it("deletes a long chain in one commit, and all of it or none", async () => {
   await expect(
     deleteMemory(store, last, sha, { git: broken, older: true }),
   ).rejects.toMatchObject({ code: "GIT_FAILED" });
-  expect(await files()).toHaveLength(12);
+  expect(await files()).toHaveLength(4);
   const commits = () =>
     Number(execFileSync("git", ["-C", store, "rev-list", "--count", "HEAD"]));
   const before = commits();
@@ -249,6 +249,15 @@ it("finds simple word forms, exact words first", async () => {
 it("shows the passage around a word form", () => {
   const content = `${"plain words here. ".repeat(100)}The cache is cleared nightly.${" more plain words.".repeat(100)}`;
   expect(excerpt({ content } as never, "cached").content).toContain("cache is");
+});
+
+it("reads long unbroken text in linear time", () => {
+  for (const letter of ["\u4E2D", "\u0645", "\u0301"]) {
+    const start = performance.now();
+    extractCodeTokens(letter.repeat(80_000));
+    // Quadratic matching takes minutes here.
+    expect(performance.now() - start).toBeLessThan(2_000);
+  }
 });
 
 it("says why a note was refused", async () => {

@@ -682,7 +682,7 @@ export const GIT_BRANCH_PATTERN =
  * Git refuses "~" in branch names, so no other branch has that stamp.
  */
 export function branchStamp(branch: string): string {
-  if (GIT_BRANCH_PATTERN.test(branch)) return branch;
+  if (branch === "" || GIT_BRANCH_PATTERN.test(branch)) return branch;
   // A lone surrogate has no encoding; UTF-8 turns it into U+FFFD.
   const name = Buffer.from(branch, "utf8").toString("utf8");
   const safe = Array.from(name, (char) =>

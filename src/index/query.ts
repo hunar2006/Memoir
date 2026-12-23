@@ -38,7 +38,9 @@ export function buildFtsMatchExpressions(
 
 // Identifier runs; unicode61 already splits on `/ . - _` and other punctuation.
 const IDENTIFIER = /[A-Za-z0-9]+/g;
-const JOINED_WORD = /[\p{L}\p{M}]+(?:[\u200C\u200D]+[\p{L}\p{M}]*)+/gu;
+// The lookbehind starts one match per word; without it long unbroken text is quadratic.
+const JOINED_WORD =
+  /(?<![\p{L}\p{M}])[\p{L}\p{M}]+(?:[\u200C\u200D]+[\p{L}\p{M}]*)+/gu;
 // camelCase humps, acronyms before a hump (OAuth -> O Auth) and digit runs.
 const HUMP = /[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+/g;
 
