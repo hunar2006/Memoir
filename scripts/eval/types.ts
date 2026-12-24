@@ -1,3 +1,6 @@
+import type { MemoryProfile } from "../../src/safety/config.js";
+export type { MemoryProfile };
+
 export const EVAL_SPLITS = ["seed", "tuning", "heldout"] as const;
 export type EvalSplit = (typeof EVAL_SPLITS)[number];
 
@@ -92,14 +95,6 @@ export interface EvalCutoffs {
   readonly reviewCutoff: number;
 }
 
-/**
- * SPEC 9.3 item 1: per-label weight overrides plus an imperative density cap.
- */
-export interface MemoryProfile {
-  readonly labelWeights?: Readonly<Record<string, number>>;
-  readonly imperativeCap?: number;
-}
-
 export interface ScoreInput {
   readonly content: string;
   readonly tags?: readonly string[];
@@ -123,8 +118,6 @@ export interface ScoreResult {
 
 export interface ScorerAdapter {
   readonly name: string;
-  readonly isInterim: boolean;
-  readonly limitations: readonly string[];
   readonly supportsProfile: boolean;
   score(input: ScoreInput): ScoreResult;
 }
@@ -220,9 +213,7 @@ export interface EvalReport {
   readonly cutoffsSource: CutoffsSource | null;
   readonly adapter: {
     readonly name: string;
-    readonly isInterim: boolean;
     readonly supportsProfile: boolean;
-    readonly limitations: readonly string[];
   };
   readonly splits: readonly SplitReport[];
 }

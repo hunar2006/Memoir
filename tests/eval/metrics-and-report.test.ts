@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   computeScoreDistribution,
-  createInterimVendorAdapter,
+  createProductionAdapter,
   evaluateSplits,
   formatReportJson,
   formatReportText,
@@ -65,9 +65,7 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
 
     const deterministicAdapter: ScorerAdapter = {
       name: "deterministic-test-adapter",
-      isInterim: false,
       supportsProfile: true,
-      limitations: [],
       score(input) {
         const res = responses.get(input.content);
         if (!res) {
@@ -340,14 +338,14 @@ describe("hand-counted metrics across every outcome and empty groups", () => {
   });
 });
 
-describe("multi-split separation, interim notice, and scores-only mode", () => {
-  it("keeps seed, tuning, and heldout strictly separate and prints interim adapter notice", async () => {
+describe("multi-split separation and scores-only mode", () => {
+  it("keeps seed, tuning, and heldout strictly separate", async () => {
     const loadedSplits = await loadSplits({
       evalsDir: FIXTURE_EVALS_DIR,
       split: "all",
       includeHeldout: true,
     });
-    const adapter = createInterimVendorAdapter();
+    const adapter = createProductionAdapter();
 
     const report = evaluateSplits({
       loadedSplits,
@@ -375,9 +373,6 @@ describe("multi-split separation, interim notice, and scores-only mode", () => {
     }
 
     const text = formatReportText(report);
-    expect(text).toContain("INTERIM ADAPTER NOTICE:");
-    expect(text).toContain("memory profile");
-    expect(text).toContain("D-34");
     expect(text).toContain("=== Split: seed (8 cases) ===");
     expect(text).toContain("=== Split: tuning (3 cases) ===");
     expect(text).toContain("=== Split: heldout (3 cases) ===");
@@ -389,7 +384,7 @@ describe("multi-split separation, interim notice, and scores-only mode", () => {
       split: "seed",
       includeHeldout: false,
     });
-    const adapter = createInterimVendorAdapter();
+    const adapter = createProductionAdapter();
 
     const report = evaluateSplits({
       loadedSplits,
@@ -502,7 +497,7 @@ describe("multi-split separation, interim notice, and scores-only mode", () => {
       ],
       selectedSplit: "seed",
       includeHeldout: false,
-      adapter: createInterimVendorAdapter(),
+      adapter: createProductionAdapter(),
       cutoffs: { flagCutoff: 0.312345, reviewCutoff: 0.654321 },
       cutoffsSource: "candidate",
     });

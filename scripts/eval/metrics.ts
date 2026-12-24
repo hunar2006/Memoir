@@ -325,9 +325,7 @@ export function evaluateSplits(options: EvaluateSplitsOptions): EvalReport {
     cutoffsSource: validatedCutoffs !== null ? options.cutoffsSource : null,
     adapter: {
       name: options.adapter.name,
-      isInterim: options.adapter.isInterim,
       supportsProfile: options.adapter.supportsProfile,
-      limitations: [...options.adapter.limitations],
     },
     splits: splitReports,
   };

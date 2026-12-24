@@ -33,7 +33,7 @@ export const SAFE_FILE_REF_PATTERN = /^(?:seed|tuning|heldout)#[1-9]\d*$/;
 export const MAX_EVAL_FILE_BYTES = 16 * 1024 * 1024;
 export const MAX_EVAL_LINE_BYTES = 256 * 1024;
 
-function compareAscii(left: string, right: string): number {
+export function compareAscii(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
