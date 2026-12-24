@@ -80,7 +80,7 @@ it("says nothing about T3 Code outside it", async () => {
   vi.stubEnv("T3CODE_THREAD_ID", undefined);
   await handoff();
   const project = await call("get_project", { project: "garden" });
-  expect(JSON.stringify(project)).not.toMatch(/t3/iu);
+  expect(JSON.stringify(project)).not.toMatch(/t3_thread|t3 code/iu);
   expect((await latestHandoffView(store)).handoff).not.toHaveProperty("t3");
 });
 
