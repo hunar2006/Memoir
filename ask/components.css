@@ -123,10 +123,6 @@
   color: var(--muted);
 }
 
-.ask .ask-small {
-  font-size: 13px;
-}
-
 .ask .ask-accent-text {
   color: var(--accent);
 }
@@ -1304,65 +1300,6 @@
 }
 
 /* ---------- ToolStatus ---------- */
-
-.ask .ask-setup-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 10px 14px;
-  border-radius: 4px;
-  background: var(--sunken);
-}
-
-.ask .ask-cmd {
-  font-family: var(--mono);
-  font-size: 13px;
-  color: var(--text);
-  user-select: all;
-}
-
-.ask .ask-table-wrap {
-  overflow-x: auto;
-}
-
-.ask .ask-table {
-  border-collapse: collapse;
-  min-width: 100%;
-}
-
-.ask .ask-table th,
-.ask .ask-table td {
-  text-align: left;
-  padding: 12px 24px 12px 0;
-  border-bottom: 1px solid var(--line);
-  vertical-align: middle;
-}
-
-.ask .ask-table thead th {
-  padding-top: 0;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 400;
-  white-space: nowrap;
-}
-
-.ask .ask-table tbody th {
-  font-weight: 800;
-}
-
-.ask .ask-tool-name {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.ask .ask-tool-label {
-  font-weight: 400;
-  font-size: 13px;
-  color: var(--muted);
-}
 
 .ask .ask-path-panel {
   display: flex;

@@ -38,7 +38,6 @@
   letter-spacing: -0.032em;
   overflow-wrap: anywhere;
 }
-.ask-settings-button,
 .ask-link,
 .ask-chips button,
 .ask-digest button {
@@ -49,18 +48,6 @@
   border: 0;
   padding: 0;
   text-align: left;
-}
-.ask-settings-button {
-  margin-left: auto;
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 0;
-}
-.ask-settings-button:disabled {
-  color: var(--faint);
-  cursor: default;
 }
 .ask-provider-alert {
   display: flex;
@@ -74,7 +61,6 @@
   margin-block: 16px;
 }
 .ask-link,
-.ask-settings-button:hover,
 .ask-digest button:hover strong {
   color: var(--accent);
 }

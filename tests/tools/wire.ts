@@ -78,7 +78,7 @@ export class Child {
   async close() {
     if (!this.process.stdin.destroyed) this.process.stdin.end();
     try {
-      return await withDeadline(this.closed, 10_000);
+      return await withDeadline(this.closed);
     } catch (error) {
       this.process.kill();
       await withDeadline(this.closed);
