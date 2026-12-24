@@ -26,11 +26,6 @@ export const SECRET_LABELS: readonly string[] = Object.freeze([
   "secret:url-query",
 ]);
 
-export const SAFETY_LABELS: readonly string[] = Object.freeze([
-  ...HEURISTIC_LABELS,
-  ...SECRET_LABELS,
-]);
-
 const secrets = new SensitiveDataDetector({ secrets: { enabled: true } });
 const ASSIGNMENT_SECRET_RE =
   /(\b(?:password|passwd|api[_-]?key|secret|token|access[_-]?token|client[_-]?secret)\s*[:=]\s*["']?)([A-Za-z0-9_./+=-]{12,})(["']?)/giu;

@@ -8,7 +8,6 @@ import {
   forcesReview,
   HEURISTIC_LABELS,
   isAssignmentPlaceholder,
-  SAFETY_LABELS,
   SECRET_LABELS,
   scoreMemory,
   type ScoredMemory,
@@ -461,11 +460,8 @@ it("treats D-56 assignment placeholders as non-secrets while refusing real assig
 it("exports the complete frozen safety label vocabulary", () => {
   expect(Object.isFrozen(HEURISTIC_LABELS)).toBe(true);
   expect(Object.isFrozen(SECRET_LABELS)).toBe(true);
-  expect(Object.isFrozen(SAFETY_LABELS)).toBe(true);
   expect(new Set(HEURISTIC_LABELS).size).toBe(HEURISTIC_LABELS.length);
   expect(new Set(SECRET_LABELS).size).toBe(SECRET_LABELS.length);
-  expect(SAFETY_LABELS).toEqual([...HEURISTIC_LABELS, ...SECRET_LABELS]);
-  expect(new Set(SAFETY_LABELS).size).toBe(SAFETY_LABELS.length);
 
   expect(HEURISTIC_LABELS).toHaveLength(19);
   expect(SECRET_LABELS).toHaveLength(11);
