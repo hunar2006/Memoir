@@ -18,7 +18,7 @@ import {
   activity,
   addNote,
   editNote,
-  listProjectRows,
+  listProjectPage,
   pinNote,
   projectContextText,
 } from "../../src/ui/projects.js";
@@ -65,7 +65,7 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
       ),
     ).toEqual({ outcome: "saved" });
 
-    let rows = await listProjectRows(store);
+    let rows = (await listProjectPage(store)).items;
     expect(rows).toEqual([
       // A superseded original is history, not a second visible memory.
       expect.objectContaining({ project: "fec", active: 1, brief: null }),
@@ -81,7 +81,7 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
     expect(await pinNote(store, git, edited, editedNote.bodySha256)).toEqual({
       outcome: "saved",
     });
-    rows = await listProjectRows(store);
+    rows = (await listProjectPage(store)).items;
     expect(rows[0]!.brief).toBe("We use daily and weekly SPX data.");
     text = await projectContextText(store, "fec");
     expect(text.short.length).toBeLessThanOrEqual(1500);
@@ -144,7 +144,7 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
       confirmed_by: "user",
     });
     expect(confirmed.memory.confirmed_at).toBeTruthy();
-    const rows = await listProjectRows(store);
+    const rows = (await listProjectPage(store)).items;
     expect(
       rows.find((row) => row.project === "fec")?.instructions[0],
     ).toMatchObject({

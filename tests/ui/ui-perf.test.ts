@@ -11,7 +11,7 @@ import {
   writeMemoryFile,
 } from "../../src/store/index.js";
 import { memoryDetail } from "../../src/ui/data.js";
-import { listProjectRows } from "../../src/ui/projects.js";
+import { listProjectPage } from "../../src/ui/projects.js";
 import { startUiServer, type UiServer } from "../../src/ui/server.js";
 
 // PR 4: Review does not scan every note, list endpoints page, detail lookup is O(1).
@@ -231,7 +231,7 @@ describe("memoir ui paging and lazy scans", { timeout: 60_000 }, () => {
     expect(median).toBeLessThan(100);
   }, 120_000);
 
-  it("listProjectRows counts memories and instructions apart (D-83, D-85)", async () => {
+  it("listProjectPage counts memories and instructions apart (D-83, D-85)", async () => {
     await note("fec", "active", "We use daily SPX data.");
     await note("fec", "active", "Prices are adjusted for splits.");
     await note("fec", "active", "Use pnpm, not npm.", ["instruction"], "user");
@@ -244,7 +244,7 @@ describe("memoir ui paging and lazy scans", { timeout: 60_000 }, () => {
       "external",
     );
     await rebuild();
-    const fec = (await listProjectRows(store)).find(
+    const fec = (await listProjectPage(store)).items.find(
       (r) => r.project === "fec",
     )!;
     expect(fec.active).toBe(2);
@@ -256,7 +256,7 @@ describe("memoir ui paging and lazy scans", { timeout: 60_000 }, () => {
       ["Run lint before commit.", "cursor", false],
       ["Use pnpm, not npm.", "user", true],
     ]);
-    const paged = await listProjectRows(store, { limit: 1, offset: 1 });
+    const paged = (await listProjectPage(store, { limit: 1, offset: 1 })).items;
     expect(paged.map((r) => r.project)).toEqual(["global"]);
   });
 });
