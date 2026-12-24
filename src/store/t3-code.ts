@@ -6,18 +6,26 @@ import { readProjectIdentities } from "./links.js";
 /** A T3 Code thread or environment id, as T3 Code writes them. */
 export const T3_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:_%.-]{0,199}$/u;
 
-/** The T3 Code thread this process runs in. T3 Code sets the id for every agent it starts. */
+/** The T3 Code thread this process runs in, for agents T3 Code gives an id (not Grok Build). */
 export function currentT3Thread(): { t3_thread?: string } {
   const id = process.env.T3CODE_THREAD_ID ?? "";
   return T3_ID_PATTERN.test(id) ? { t3_thread: id } : {};
 }
 
-/** A git remote as T3 Code's `repo` parameter takes it, or null for one it can't use. */
+// T3 Code refuses a whole link whose `repo` is on a host it does not know.
+const REPO_HOSTS = [
+  "github.com",
+  "gitlab.com",
+  "bitbucket.org",
+  "codeberg.org",
+];
+
+/** A git remote as T3 Code's `repo` parameter takes it, or null for one it might refuse. */
 export function repoParameter(remote: string): string | null {
   const scp = /^[\w.-]+@([\w.-]+):(?!\/)([\w./-]+)$/u.exec(remote);
   try {
     const url = new URL(scp ? `https://${scp[1]}/${scp[2]}` : remote);
-    if (!["https:", "http:", "ssh:"].includes(url.protocol)) return null;
+    if (!REPO_HOSTS.includes(url.hostname)) return null;
     const repo = url.pathname.replace(/\.git$/u, "").replace(/^\/|\/$/gu, "");
     return repo ? `https://${url.hostname}/${repo}` : null;
   } catch {
@@ -40,7 +48,10 @@ export async function t3Links(
   store: string,
   note: { readonly project: string; readonly t3_thread?: string },
 ): Promise<{ t3?: T3Links }> {
-  const home = process.env.T3CODE_HOME || path.join(os.homedir(), ".t3");
+  const home = (process.env.T3CODE_HOME?.trim() || "~/.t3").replace(
+    /^~(?=$|[\\/])/u,
+    os.homedir(),
+  );
   const environment = await fs
     .readFile(path.join(home, "userdata", "environment-id"), "utf8")
     .then((id) => id.trim())

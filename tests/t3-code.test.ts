@@ -120,6 +120,9 @@ it("reads the repo from any kind of remote, never a login", () => {
   expect(repoParameter("ssh://git@github.com:22/a/b.git")).toBe(
     "https://github.com/a/b",
   );
+  // T3 Code shows an error for hosts it does not know, so the draft goes without a repo.
+  expect(repoParameter("https://git.corp.internal:8443/me/a.git")).toBeNull();
+  expect(repoParameter("git@github-work:a/b.git")).toBeNull();
   expect(repoParameter("C:\\code\\repo")).toBeNull();
   expect(repoParameter("/srv/repo.git")).toBeNull();
 });

@@ -542,13 +542,7 @@
       } finally {
         versionPending = false;
       }
-      if (
-        status &&
-        !closed &&
-        pageActive &&
-        !updateBusy &&
-        installedUpdate === previous
-      )
+      if (status && !closed && pageActive && !updateBusy && installedUpdate === previous)
         noteInstalledVersion(status.installedVersion);
       scheduleVersionCheck();
     }, 10_000);
@@ -598,8 +592,7 @@
     island?.unmount();
     island = null;
     dialog.close();
-    for (const tab of [...Object.values(tabs), settingsTab])
-      tab.disabled = true;
+    for (const tab of [...Object.values(tabs), settingsTab]) tab.disabled = true;
     fill(
       main,
       h(
@@ -667,10 +660,7 @@
     island = null;
     view = name;
     const current = TAB_FOR[name] ?? name;
-    for (const [key, tab] of [
-      ...Object.entries(tabs),
-      ["settings", settingsTab],
-    ]) {
+    for (const [key, tab] of [...Object.entries(tabs), ["settings", settingsTab]]) {
       if (key === current) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
@@ -687,12 +677,7 @@
           demo: lastOverview.demo === true,
           ...(name === "projects" ? { screen: "projects" } : {}),
           ...(initial
-            ? {
-                initial: {
-                  name: "ProjectOverview",
-                  props: { project: initial },
-                },
-              }
+            ? { initial: { name: "ProjectOverview", props: { project: initial } } }
             : {}),
           openSettings: () => void show("settings"),
           openApps: () => void show("tools"),
@@ -710,7 +695,8 @@
       } else if (name === "review") {
         review.flaggedPages = 1;
         await loadReview();
-      } else if (name === "memories") await loadMemories(false);
+      }
+      else if (name === "memories") await loadMemories(false);
       else if (name === "timeline") await loadTimeline(false);
       else if (name === "quality") await loadQuality();
       else if (name === "settings") await loadActivity();
@@ -1257,17 +1243,14 @@
   async function loadFlagged(pages) {
     // Actions can change cursor boundaries. Replay only the pages already opened.
     const items = [];
-    let cursor,
-      loaded = 0;
+    let cursor, loaded = 0;
     while (loaded < pages) {
-      const page = await call("/api/memories", {
-        status: "flagged",
-        cursor,
-      }).catch((error) => {
-        if (!cursor) throw error;
-        // Keep the last good cursor so Load more can retry a failed page.
-        return null;
-      });
+      const page = await call("/api/memories", { status: "flagged", cursor })
+        .catch((error) => {
+          if (!cursor) throw error;
+          // Keep the last good cursor so Load more can retry a failed page.
+          return null;
+        });
       if (!page) break;
       items.push(...page.items);
       loaded++;
@@ -1364,9 +1347,7 @@
     badge.hidden = n === 0;
     tabs.review.setAttribute(
       "aria-label",
-      n === 0
-        ? "Review"
-        : `Review, ${count(n, "item waiting", "items waiting")}`,
+      n === 0 ? "Review" : `Review, ${count(n, "item waiting", "items waiting")}`,
     );
   }
 
@@ -1636,12 +1617,7 @@
       "Found on this computer. Blocked until you allow them.",
       waitingApps(review.tools).map((row) =>
         reviewItem(
-          h(
-            "span",
-            { class: "who" },
-            appMark(row.id),
-            h("bdi", null, row.name),
-          ),
+          h("span", { class: "who" }, appMark(row.id), h("bdi", null, row.name)),
           null,
           null,
           [allowButton(row, loadReview)],
@@ -1667,12 +1643,7 @@
     return h(
       "section",
       { class: "review-section", "aria-labelledby": id },
-      h(
-        "h2",
-        { id },
-        title,
-        h("span", { class: "pane-count" }, String(items.length)),
-      ),
+      h("h2", { id }, title, h("span", { class: "pane-count" }, String(items.length))),
       caption ? h("p", { class: "muted" }, caption) : null,
       h("ul", { class: "review-list" }, items),
     );
@@ -1699,28 +1670,12 @@
     const notes = review.flagged.map((note) =>
       reviewItem(
         [icon("flag"), note.reason ? plain(note.reason) : "Flagged"],
-        [
-          who(note.writer),
-          h("bdi", null, note.project),
-          h("span", null, when(note.created)),
-        ],
+        [who(note.writer), h("bdi", null, note.project), h("span", null, when(note.created))],
         segments(note.firstLine),
         [
-          actionButton(
-            "Mark as fine",
-            () => askAction("fine", { id: note.id }),
-            "check",
-          ),
-          actionButton(
-            "Edit",
-            () => askAction("edit", { id: note.id }),
-            "pencil",
-          ),
-          actionButton(
-            "Delete",
-            () => askAction("delete", { id: note.id }),
-            "trash",
-          ),
+          actionButton("Mark as fine", () => askAction("fine", { id: note.id }), "check"),
+          actionButton("Edit", () => askAction("edit", { id: note.id }), "pencil"),
+          actionButton("Delete", () => askAction("delete", { id: note.id }), "trash"),
         ],
       ),
     );
@@ -1729,27 +1684,12 @@
       .map((rule) =>
         reviewItem(
           [icon("flag"), "A rule with a safety flag"],
-          [
-            h("span", null, "Saved by ", who(rule.writer)),
-            h("bdi", null, rule.project),
-          ],
+          [h("span", null, "Saved by ", who(rule.writer)), h("bdi", null, rule.project)],
           rule.text,
           [
-            actionButton(
-              "Mark as fine",
-              () => askAction("fine", { id: rule.id }),
-              "check",
-            ),
-            actionButton(
-              "Edit",
-              () => askAction("edit", { id: rule.id }),
-              "pencil",
-            ),
-            actionButton(
-              "Delete",
-              () => askAction("delete", { id: rule.id }),
-              "trash",
-            ),
+            actionButton("Mark as fine", () => askAction("fine", { id: rule.id }), "check"),
+            actionButton("Edit", () => askAction("edit", { id: rule.id }), "pencil"),
+            actionButton("Delete", () => askAction("delete", { id: rule.id }), "trash"),
           ],
         ),
       );
@@ -1764,10 +1704,7 @@
       const more = actionButton("Load more flagged notes", async () => {
         more.disabled = true;
         try {
-          const page = await call("/api/memories", {
-            status: "flagged",
-            cursor,
-          });
+          const page = await call("/api/memories", { status: "flagged", cursor });
           if (view !== "review" || review.flaggedNext !== cursor) return;
           review.flagged.push(...page.items);
           review.flaggedPages++;
@@ -1789,28 +1726,15 @@
       "An app proposed these. They apply only once you make them rules.",
       review.rules
         // A flagged suggestion shows under Flagged until marked fine (D-127: count once).
-        .filter(
-          (rule) => !rule.confirmed && !rule.flagged && rule.writer !== "user",
-        )
+        .filter((rule) => !rule.confirmed && !rule.flagged && rule.writer !== "user")
         .map((rule) =>
           reviewItem(
-            rule.project === "global"
-              ? "For every project"
-              : ["For", h("bdi", null, rule.project)],
+            rule.project === "global" ? "For every project" : ["For", h("bdi", null, rule.project)],
             [h("span", null, "Suggested by ", who(rule.writer))],
             rule.text,
             [
-              actionButton(
-                "Make it a rule",
-                () => askAction("confirm", { id: rule.id }),
-                "check",
-                true,
-              ),
-              actionButton(
-                "Dismiss",
-                () => askAction("delete", { id: rule.id }),
-                "x",
-              ),
+              actionButton("Make it a rule", () => askAction("confirm", { id: rule.id }), "check", true),
+              actionButton("Dismiss", () => askAction("delete", { id: rule.id }), "x"),
             ],
           ),
         ),
@@ -1846,28 +1770,13 @@
       return h(
         "li",
         { class: "review-item" },
-        h(
-          "p",
-          { class: "review-item-title" },
-          "Two notes say almost the same thing in",
-          h("bdi", null, project),
-        ),
+        h("p", { class: "review-item-title" }, "Two notes say almost the same thing in", h("bdi", null, project)),
         [newer, older].map((note, i) =>
           h(
             "div",
             { class: "review-pair" },
-            h(
-              "div",
-              { class: "row-meta" },
-              who(note.writer),
-              h("span", null, when(note.created)),
-              i === 0 ? h("span", null, "Newer") : null,
-            ),
-            h(
-              "div",
-              { class: "body review-text" },
-              markDiff(note.body, (i === 0 ? older : newer).body),
-            ),
+            h("div", { class: "row-meta" }, who(note.writer), h("span", null, when(note.created)), i === 0 ? h("span", null, "Newer") : null),
+            h("div", { class: "body review-text" }, markDiff(note.body, (i === 0 ? older : newer).body)),
           ),
         ),
         h(
@@ -1875,11 +1784,7 @@
           { class: "row-actions" },
           actionButton(
             "Keep the newer one",
-            () =>
-              askAction("delete", {
-                id: older.id,
-                bodySha256: older.bodySha256,
-              }),
+            () => askAction("delete", { id: older.id, bodySha256: older.bodySha256 }),
             "check",
             true,
           ),
@@ -1934,6 +1839,10 @@
     );
   }
 
+
+
+
+
   function drawReview() {
     const held = review.items.length > 0;
     const sections = [
@@ -1943,8 +1852,7 @@
       housekeepingSection(),
     ].filter(Boolean);
     const waiting = sections.some(
-      (section) =>
-        section.getAttribute("aria-labelledby") !== "housekeeping-title",
+      (section) => section.getAttribute("aria-labelledby") !== "housekeeping-title",
     );
     const listPane = [
       h("h1", { class: "pane-title" }, "Review"),
@@ -1967,11 +1875,7 @@
         ? moreButton(() => loadReview({ more: true, refreshBadge: false }))
         : null,
       held
-        ? keyHints(
-            [["j", "k"], "Move"],
-            [["a"], "Approve…"],
-            [["r"], "Reject…"],
-          )
+        ? keyHints([["j", "k"], "Move"], [["a"], "Approve…"], [["r"], "Reject…"])
         : null,
       !held && !waiting
         ? emptyState("All caught up", "Nothing needs you right now.")
@@ -1982,11 +1886,7 @@
         { class: "muted review-more" },
         h(
           "button",
-          {
-            type: "button",
-            class: "btn small",
-            onclick: () => void show("quality"),
-          },
+          { type: "button", class: "btn small", onclick: () => void show("quality") },
           "All quality suggestions",
         ),
       ),
@@ -1995,12 +1895,7 @@
       fill(
         main,
         notice,
-        split(
-          listPane,
-          review.detail
-            ? heldDetailView(review.detail)
-            : emptyState("Pick a note"),
-        ),
+        split(listPane, review.detail ? heldDetailView(review.detail) : emptyState("Pick a note")),
       );
     else fill(main, notice, h("div", { class: "review-page" }, listPane));
   }
@@ -2029,10 +1924,7 @@
     class: "input",
     "aria-label": "Project",
   });
-  const writerFilter = h("select", {
-    class: "input",
-    "aria-label": "Saved by",
-  });
+  const writerFilter = h("select", { class: "input", "aria-label": "Saved by" });
   const tagFilter = h("select", { class: "input", "aria-label": "Tag" });
   const statusFilter = h(
     "select",
@@ -2576,11 +2468,7 @@
         "section",
         { class: "review-section", "aria-labelledby": "model-title" },
         h("h2", { id: "model-title" }, "Answer model"),
-        h(
-          "p",
-          { class: "muted" },
-          "Home answers questions with this model. Without one, it shows plain search results.",
-        ),
+        h("p", { class: "muted" }, "Home answers questions with this model. Without one, it shows plain search results."),
         settingsRoot,
       ),
       updateSection,
@@ -2593,11 +2481,7 @@
           : review.left.length === 0
             ? h("p", { class: "muted" }, "No skipped files.")
             : [
-                h(
-                  "p",
-                  { class: "muted" },
-                  "Not loaded, so no app can recall them.",
-                ),
+                h("p", { class: "muted" }, "Not loaded, so no app can recall them."),
                 h("ul", { class: "left-list" }, review.left.map(leftItem)),
               ],
       ),
@@ -2639,11 +2523,7 @@
                       who(row.writer),
                       h("span", { class: "when history-when" }, when(row.when)),
                     ),
-                    h(
-                      "td",
-                      { title: row.what },
-                      h("bdi", null, plainHistory(row.what)),
-                    ),
+                    h("td", { title: row.what }, h("bdi", null, plainHistory(row.what))),
                   ),
                 ),
               ),
@@ -2701,10 +2581,7 @@
           updateFeedback.textContent = "Updating. This can take a minute…";
           const result = await call("/api/update/install");
           if (result.ok) {
-            noteInstalledVersion(
-              result.installedVersion,
-              result.uploadClaudePlugin,
-            );
+            noteInstalledVersion(result.installedVersion, result.uploadClaudePlugin);
             updateFeedback.textContent = result.installedVersion
               ? ""
               : "The updater finished, but this copy has not changed. Run memoir --version in a new terminal to check which copy is installed.";
@@ -2767,26 +2644,21 @@
   function applyUpdateInfo(status) {
     updateInfo = status;
     updateVersion.textContent = `Running Memoir ${status.current}.`;
-    if (status.checkedAt)
-      fill(updateChecked, "Last checked ", when(status.checkedAt));
+    if (status.checkedAt) fill(updateChecked, "Last checked ", when(status.checkedAt));
     else updateChecked.textContent = "Never checked for updates.";
     noteInstalledVersion(status.installedVersion);
     renderUpdates();
   }
 
   function noteInstalledVersion(version, uploadClaudePlugin = false) {
-    if (
-      !version ||
-      (version === installedUpdate?.version && !uploadClaudePlugin)
-    )
+    if (!version || (version === installedUpdate?.version && !uploadClaudePlugin))
       return;
     installedUpdate = { version, uploadClaudePlugin };
     renderUpdates();
   }
 
   function renderUpdates() {
-    const available =
-      updateInfo?.available === true && installedUpdate === null;
+    const available = updateInfo?.available === true && installedUpdate === null;
     const notice = installedUpdate
       ? `Memoir ${installedUpdate.version} is installed. Reopen Memoir to use it.` +
         (installedUpdate.uploadClaudePlugin
@@ -2801,17 +2673,14 @@
               ? "Update checks are disabled in the demo."
               : "Update checks are disabled by MEMOIR_NO_UPDATE_CHECK."
             : "";
-    if (updateMessage.textContent !== notice)
-      updateMessage.textContent = notice;
+    if (updateMessage.textContent !== notice) updateMessage.textContent = notice;
     updateMessage.hidden = !notice;
     updateLine.hidden = !installedUpdate && !available;
     if (!updateLine.hidden)
       fill(
         updateLine,
         icon("download"),
-        installedUpdate
-          ? "Reopen Memoir"
-          : `Memoir ${updateInfo.latest} is available`,
+        installedUpdate ? "Reopen Memoir" : `Memoir ${updateInfo.latest} is available`,
       );
     checkNowButton.disabled = updateBusy || !updateInfo?.canCheck;
     updateNowButton.disabled = updateBusy;
@@ -3305,11 +3174,7 @@
         connect,
       ),
       demo
-        ? h(
-            "p",
-            { class: "muted" },
-            "Connect apps is turned off in the demo. These apps are examples.",
-          )
+        ? h("p", { class: "muted" }, "Connect apps is turned off in the demo. These apps are examples.")
         : null,
       connectOut,
       toolsError(t.error),
@@ -3383,13 +3248,8 @@
     try {
       const overview = await refreshOverview(false);
       scheduleVersionCheck();
-      const initialView =
-        startView ??
-        (globalThis.MemoirAsk
-          ? "ask"
-          : overview.held > 0
-            ? "review"
-            : "memories");
+      const initialView = startView ??
+        (globalThis.MemoirAsk ? "ask" : overview.held > 0 ? "review" : "memories");
       if (initialView !== "review") void refreshWaiting();
       await show(initialView, false);
       if (view !== "ask") main.classList.add("arrived");
