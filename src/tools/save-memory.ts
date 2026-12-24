@@ -1,4 +1,5 @@
 import { previousHandoff } from "./handoffs.js";
+import { isUserConfirmedInstruction } from "./trusted.js";
 import fs from "node:fs/promises";
 import {
   GIT_FAILURE_REASONS,
@@ -251,9 +252,7 @@ export async function saveMemory(
             (note) =>
               (note.tags.includes("instruction") ||
                 note.tags.includes("brief")) &&
-              (note.writer === "user" ||
-                (note.confirmed_by !== undefined &&
-                  note.confirmed_at !== undefined)),
+              isUserConfirmedInstruction(note),
           );
           if (protectedRule)
             throw new ToolError(
