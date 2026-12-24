@@ -2,11 +2,8 @@ import {
   LineCounter,
   Pair,
   Scalar,
-  YAMLMap,
-  YAMLSeq,
-  isAlias,
+  type YAMLMap,
   isMap,
-  isNode,
   isPair,
   isScalar,
   isSeq,
@@ -17,6 +14,11 @@ import {
   isValidSlug,
   normalizeLineEndings,
 } from "../store/index.js";
+import {
+  checkStrictYaml,
+  getNodeOffset,
+  indexPairs,
+} from "../store/strict-yaml.js";
 import {
   PERMISSIONS_FAILURE_CODES,
   PERMISSIONS_VERSION,
@@ -53,196 +55,6 @@ function withPosition(
     }
   }
   return error;
-}
-
-function getNodeOffset(node: unknown): number | undefined {
-  if (isNode(node) && Array.isArray(node.range)) {
-    return node.range[0];
-  }
-  return undefined;
-}
-
-function isAllowedKeyScalarType(type: Scalar.Type | undefined): boolean {
-  return (
-    type === Scalar.PLAIN ||
-    type === Scalar.QUOTE_DOUBLE ||
-    type === Scalar.QUOTE_SINGLE
-  );
-}
-
-function validateMappingKey(
-  key: unknown,
-  fallbackOffset: number | undefined,
-  seenKeys: Set<string>,
-  lineCounter: LineCounter,
-): PermissionsErrorInfo | null {
-  if (isAlias(key)) {
-    return withPosition(
-      { code: PERMISSIONS_FAILURE_CODES.ALIAS_NOT_ALLOWED },
-      getNodeOffset(key) ?? fallbackOffset,
-      lineCounter,
-    );
-  }
-  if (isNode(key)) {
-    if (key.anchor !== undefined) {
-      return withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.ANCHOR_NOT_ALLOWED },
-        getNodeOffset(key) ?? fallbackOffset,
-        lineCounter,
-      );
-    }
-    if (key.tag !== undefined) {
-      return withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.EXPLICIT_TAG_NOT_ALLOWED },
-        getNodeOffset(key) ?? fallbackOffset,
-        lineCounter,
-      );
-    }
-  }
-  if (
-    !isScalar(key) ||
-    typeof key.value !== "string" ||
-    !isAllowedKeyScalarType(key.type)
-  ) {
-    return withPosition(
-      { code: PERMISSIONS_FAILURE_CODES.INVALID_MAPPING_KEY },
-      getNodeOffset(key) ?? fallbackOffset,
-      lineCounter,
-    );
-  }
-  if (key.value === "<<") {
-    return withPosition(
-      { code: PERMISSIONS_FAILURE_CODES.MERGE_KEY_NOT_ALLOWED },
-      getNodeOffset(key) ?? fallbackOffset,
-      lineCounter,
-    );
-  }
-  if (seenKeys.has(key.value)) {
-    return withPosition(
-      { code: PERMISSIONS_FAILURE_CODES.DUPLICATE_KEY },
-      getNodeOffset(key) ?? fallbackOffset,
-      lineCounter,
-    );
-  }
-  seenKeys.add(key.value);
-  return null;
-}
-
-function validateYamlNode(
-  node: unknown,
-  lineCounter: LineCounter,
-): PermissionsErrorInfo | null {
-  if (node === null || node === undefined) {
-    return null;
-  }
-  if (isAlias(node)) {
-    return withPosition(
-      { code: PERMISSIONS_FAILURE_CODES.ALIAS_NOT_ALLOWED },
-      getNodeOffset(node),
-      lineCounter,
-    );
-  }
-  if (isPair(node)) {
-    const pairSeen = new Set<string>();
-    const keyError = validateMappingKey(
-      node.key,
-      getNodeOffset(node.value),
-      pairSeen,
-      lineCounter,
-    );
-    if (keyError !== null) {
-      return keyError;
-    }
-    return validateYamlNode(node.value, lineCounter);
-  }
-  if (!isNode(node)) {
-    return { code: PERMISSIONS_FAILURE_CODES.UNSUPPORTED_YAML_NODE };
-  }
-  if (node.anchor !== undefined) {
-    return withPosition(
-      { code: PERMISSIONS_FAILURE_CODES.ANCHOR_NOT_ALLOWED },
-      getNodeOffset(node),
-      lineCounter,
-    );
-  }
-  if (node.tag !== undefined) {
-    return withPosition(
-      { code: PERMISSIONS_FAILURE_CODES.EXPLICIT_TAG_NOT_ALLOWED },
-      getNodeOffset(node),
-      lineCounter,
-    );
-  }
-  if (isScalar(node)) {
-    return null;
-  }
-  if (isSeq(node)) {
-    if (node.constructor !== YAMLSeq) {
-      return withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.EXPLICIT_TAG_NOT_ALLOWED },
-        getNodeOffset(node),
-        lineCounter,
-      );
-    }
-    for (const item of node.items) {
-      const itemError = validateYamlNode(item, lineCounter);
-      if (itemError !== null) {
-        return itemError;
-      }
-    }
-    return null;
-  }
-  if (isMap(node)) {
-    if (node.constructor !== YAMLMap) {
-      return withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.EXPLICIT_TAG_NOT_ALLOWED },
-        getNodeOffset(node),
-        lineCounter,
-      );
-    }
-    const seenKeys = new Set<string>();
-    for (const pair of node.items) {
-      if (!isPair(pair)) {
-        return withPosition(
-          { code: PERMISSIONS_FAILURE_CODES.INVALID_MAPPING_KEY },
-          getNodeOffset(pair) ?? getNodeOffset(node),
-          lineCounter,
-        );
-      }
-      const keyError = validateMappingKey(
-        pair.key,
-        getNodeOffset(pair.value) ?? getNodeOffset(node),
-        seenKeys,
-        lineCounter,
-      );
-      if (keyError !== null) {
-        return keyError;
-      }
-      const valueError = validateYamlNode(pair.value, lineCounter);
-      if (valueError !== null) {
-        return valueError;
-      }
-    }
-    return null;
-  }
-  return withPosition(
-    { code: PERMISSIONS_FAILURE_CODES.UNSUPPORTED_YAML_NODE },
-    getNodeOffset(node),
-    lineCounter,
-  );
-}
-
-function indexMapPairs(map: YAMLMap): Map<string, Pair> {
-  const pairs = new Map<string, Pair>();
-  for (const pair of map.items) {
-    if (
-      isPair(pair) &&
-      isScalar(pair.key) &&
-      typeof pair.key.value === "string"
-    ) {
-      pairs.set(pair.key.value, pair);
-    }
-  }
-  return pairs;
 }
 
 function pairOffset(pair: Pair): number | undefined {
@@ -403,7 +215,7 @@ function validatePermissionEntry(
     };
   }
 
-  const pairs = indexMapPairs(node);
+  const pairs = indexPairs(node);
   for (const [key, pair] of pairs) {
     if (!ENTRY_KEYS.has(key)) {
       return {
@@ -485,60 +297,15 @@ export function parsePermissions(raw: string): ParsePermissionsResult {
     };
   }
 
-  const root = doc.contents;
-  if (root === null || root === undefined) {
-    return {
-      ok: false,
-      error: { code: PERMISSIONS_FAILURE_CODES.NON_MAPPING_ROOT },
-    };
+  const violation = checkStrictYaml(doc.contents);
+  if (violation !== null) {
+    const { code, offset } = violation;
+    return { ok: false, error: withPosition({ code }, offset, lineCounter) };
   }
-  if (isAlias(root)) {
-    return {
-      ok: false,
-      error: withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.ALIAS_NOT_ALLOWED },
-        getNodeOffset(root),
-        lineCounter,
-      ),
-    };
-  }
-  if (root.anchor !== undefined) {
-    return {
-      ok: false,
-      error: withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.ANCHOR_NOT_ALLOWED },
-        getNodeOffset(root),
-        lineCounter,
-      ),
-    };
-  }
-  if (root.tag !== undefined) {
-    return {
-      ok: false,
-      error: withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.EXPLICIT_TAG_NOT_ALLOWED },
-        getNodeOffset(root),
-        lineCounter,
-      ),
-    };
-  }
-  if (!isMap(root) || root.constructor !== YAMLMap) {
-    return {
-      ok: false,
-      error: withPosition(
-        { code: PERMISSIONS_FAILURE_CODES.NON_MAPPING_ROOT },
-        getNodeOffset(root),
-        lineCounter,
-      ),
-    };
-  }
+  // Checked above: the root is a mapping.
+  const root = doc.contents as YAMLMap;
 
-  const structureError = validateYamlNode(root, lineCounter);
-  if (structureError !== null) {
-    return { ok: false, error: structureError };
-  }
-
-  const topPairs = indexMapPairs(root);
+  const topPairs = indexPairs(root);
   for (const [key, pair] of topPairs) {
     if (!TOP_LEVEL_KEYS.has(key)) {
       return {

@@ -4,19 +4,21 @@ import {
   Document,
   LineCounter,
   Pair,
-  Scalar,
   YAMLMap,
   YAMLSeq,
-  isAlias,
   isMap,
-  isNode,
-  isPair,
   isScalar,
   isSeq,
   parseDocument,
   type YAMLError,
 } from "yaml";
 import { validateId } from "./id.js";
+import {
+  checkStrictYaml,
+  getNodeOffset,
+  indexPairs,
+  type StrictYamlCode,
+} from "./strict-yaml.js";
 import {
   MEMORY_REJECTION_CODES,
   MemoryFormatError,
@@ -122,298 +124,34 @@ function createYamlDiagnosticRejection(
   );
 }
 
-function getNodeOffset(node: unknown): number | undefined {
-  if (isNode(node) && Array.isArray(node.range)) {
-    return node.range[0];
-  }
-  return undefined;
-}
-
-function isAllowedKeyScalarType(type: Scalar.Type | undefined): boolean {
-  return (
-    type === Scalar.PLAIN ||
-    type === Scalar.QUOTE_DOUBLE ||
-    type === Scalar.QUOTE_SINGLE
-  );
-}
-
-function validateMappingKey(
-  key: unknown,
-  fallbackOffset: number | undefined,
-  seenKeys: Set<string>,
-  lineCounter: LineCounter,
-): MemoryRejection | null {
-  if (isAlias(key)) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.ALIAS_NOT_ALLOWED,
-        message: "Aliases are not allowed in YAML frontmatter",
-      },
-      getNodeOffset(key) ?? fallbackOffset,
-      lineCounter,
-    );
-  }
-  if (isNode(key)) {
-    if (key.anchor !== undefined) {
-      return withPosition(
-        {
-          code: MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
-          message: "Anchors are not allowed in YAML frontmatter",
-        },
-        getNodeOffset(key) ?? fallbackOffset,
-        lineCounter,
-      );
-    }
-    if (key.tag !== undefined) {
-      return withPosition(
-        {
-          code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
-          message: "Explicit tags are not allowed in YAML frontmatter",
-        },
-        getNodeOffset(key) ?? fallbackOffset,
-        lineCounter,
-      );
-    }
-  }
-  if (
-    !isScalar(key) ||
-    typeof key.value !== "string" ||
-    !isAllowedKeyScalarType(key.type)
-  ) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.INVALID_MAPPING_KEY,
-        message:
-          "Mapping keys in YAML frontmatter must be plain or quoted strings",
-      },
-      getNodeOffset(key) ?? fallbackOffset,
-      lineCounter,
-    );
-  }
-  if (key.value === "<<") {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.MERGE_KEY_NOT_ALLOWED,
-        message: "Merge keys are not allowed in YAML frontmatter",
-      },
-      getNodeOffset(key) ?? fallbackOffset,
-      lineCounter,
-    );
-  }
-  if (seenKeys.has(key.value)) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.DUPLICATE_KEY,
-        message: "Duplicate keys are not allowed in YAML frontmatter",
-      },
-      getNodeOffset(key) ?? fallbackOffset,
-      lineCounter,
-    );
-  }
-  seenKeys.add(key.value);
-  return null;
-}
-
-function validateYamlNode(
-  node: unknown,
-  lineCounter: LineCounter,
-): MemoryRejection | null {
-  if (node === null || node === undefined) {
-    return null;
-  }
-  if (isAlias(node)) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.ALIAS_NOT_ALLOWED,
-        message: "Aliases are not allowed in YAML frontmatter",
-      },
-      getNodeOffset(node),
-      lineCounter,
-    );
-  }
-  if (isPair(node)) {
-    const pairSeen = new Set<string>();
-    const keyError = validateMappingKey(
-      node.key,
-      getNodeOffset(node.value),
-      pairSeen,
-      lineCounter,
-    );
-    if (keyError !== null) {
-      return keyError;
-    }
-    return validateYamlNode(node.value, lineCounter);
-  }
-  if (!isNode(node)) {
-    return createMemoryRejection({
-      code: MEMORY_REJECTION_CODES.UNSUPPORTED_YAML_NODE,
-      message: "Unsupported YAML node in frontmatter",
-    });
-  }
-  if (node.anchor !== undefined) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
-        message: "Anchors are not allowed in YAML frontmatter",
-      },
-      getNodeOffset(node),
-      lineCounter,
-    );
-  }
-  if (node.tag !== undefined) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
-        message: "Explicit tags are not allowed in YAML frontmatter",
-      },
-      getNodeOffset(node),
-      lineCounter,
-    );
-  }
-  if (isScalar(node)) {
-    return null;
-  }
-  if (isSeq(node)) {
-    if (node.constructor !== YAMLSeq) {
-      return withPosition(
-        {
-          code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
-          message: "Explicit tags are not allowed in YAML frontmatter",
-        },
-        getNodeOffset(node),
-        lineCounter,
-      );
-    }
-    for (const item of node.items) {
-      const itemError = validateYamlNode(item, lineCounter);
-      if (itemError !== null) {
-        return itemError;
-      }
-    }
-    return null;
-  }
-  if (isMap(node)) {
-    if (node.constructor !== YAMLMap) {
-      return withPosition(
-        {
-          code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
-          message: "Explicit tags are not allowed in YAML frontmatter",
-        },
-        getNodeOffset(node),
-        lineCounter,
-      );
-    }
-    const seenKeys = new Set<string>();
-    for (const pair of node.items) {
-      if (!isPair(pair)) {
-        return withPosition(
-          {
-            code: MEMORY_REJECTION_CODES.INVALID_MAPPING_KEY,
-            message:
-              "Mapping keys in YAML frontmatter must be plain or quoted strings",
-          },
-          getNodeOffset(pair) ?? getNodeOffset(node),
-          lineCounter,
-        );
-      }
-      const keyError = validateMappingKey(
-        pair.key,
-        getNodeOffset(pair.value) ?? getNodeOffset(node),
-        seenKeys,
-        lineCounter,
-      );
-      if (keyError !== null) {
-        return keyError;
-      }
-      const valueError = validateYamlNode(pair.value, lineCounter);
-      if (valueError !== null) {
-        return valueError;
-      }
-    }
-    return null;
-  }
-  return withPosition(
-    {
-      code: MEMORY_REJECTION_CODES.UNSUPPORTED_YAML_NODE,
-      message: "Unsupported YAML node in frontmatter",
-    },
-    getNodeOffset(node),
-    lineCounter,
-  );
-}
+const STRICT_YAML_MESSAGES: Record<StrictYamlCode, string> = {
+  NON_MAPPING_ROOT: "Frontmatter must be a YAML mapping",
+  ALIAS_NOT_ALLOWED: "Aliases are not allowed in YAML frontmatter",
+  ANCHOR_NOT_ALLOWED: "Anchors are not allowed in YAML frontmatter",
+  EXPLICIT_TAG_NOT_ALLOWED: "Explicit tags are not allowed in YAML frontmatter",
+  INVALID_MAPPING_KEY:
+    "Mapping keys in YAML frontmatter must be plain or quoted strings",
+  MERGE_KEY_NOT_ALLOWED: "Merge keys are not allowed in YAML frontmatter",
+  DUPLICATE_KEY: "Duplicate keys are not allowed in YAML frontmatter",
+  UNSUPPORTED_YAML_NODE: "Unsupported YAML node in frontmatter",
+};
 
 function validateFrontmatterDocument(
   doc: Document.Parsed,
   lineCounter: LineCounter,
 ): MemoryRejection | null {
-  const root = doc.contents;
-  if (root === null || root === undefined) {
-    return createMemoryRejection({
-      code: MEMORY_REJECTION_CODES.NON_MAPPING_ROOT,
-      message: "Frontmatter must be a YAML mapping",
-    });
-  }
-  if (isAlias(root)) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.ALIAS_NOT_ALLOWED,
-        message: "Aliases are not allowed in YAML frontmatter",
-      },
-      getNodeOffset(root),
-      lineCounter,
-    );
-  }
-  if (root.anchor !== undefined) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.ANCHOR_NOT_ALLOWED,
-        message: "Anchors are not allowed in YAML frontmatter",
-      },
-      getNodeOffset(root),
-      lineCounter,
-    );
-  }
-  if (root.tag !== undefined) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.EXPLICIT_TAG_NOT_ALLOWED,
-        message: "Explicit tags are not allowed in YAML frontmatter",
-      },
-      getNodeOffset(root),
-      lineCounter,
-    );
-  }
-  if (!isMap(root) || root.constructor !== YAMLMap) {
-    return withPosition(
-      {
-        code: MEMORY_REJECTION_CODES.NON_MAPPING_ROOT,
-        message: "Frontmatter must be a YAML mapping",
-      },
-      getNodeOffset(root),
-      lineCounter,
-    );
-  }
-  return validateYamlNode(root, lineCounter);
+  const violation = checkStrictYaml(doc.contents);
+  if (violation === null) return null;
+  const { code, offset } = violation;
+  return withPosition(
+    { code, message: STRICT_YAML_MESSAGES[code] },
+    offset,
+    lineCounter,
+  );
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function indexTopLevelPairs(doc: Document.Parsed): Map<string, Pair> {
-  const pairs = new Map<string, Pair>();
-  if (isMap(doc.contents)) {
-    for (const pair of doc.contents.items) {
-      if (
-        isPair(pair) &&
-        isScalar(pair.key) &&
-        typeof pair.key.value === "string"
-      ) {
-        pairs.set(pair.key.value, pair);
-      }
-    }
-  }
-  return pairs;
 }
 
 function getFieldValueOffset(
@@ -510,7 +248,8 @@ export function parseMemory(
     };
   }
 
-  const fieldPairs = indexTopLevelPairs(doc);
+  // Validated above: the root is a mapping.
+  const fieldPairs = indexPairs(doc.contents as YAMLMap);
 
   const requiredFields = [
     "id",
@@ -785,7 +524,7 @@ export function adoptMemoryFrontmatter(
   const root = doc.contents;
   if (!isMap(root) || root.flow || !root.range) return null;
 
-  const pairs = indexTopLevelPairs(doc);
+  const pairs = indexPairs(root);
   const edits: { start: number; end: number; replacement: string }[] = [];
   // A dismissal belongs to a user action. Never adopt it from an outside edit.
   const marker = pairs.get("reviewed_sha256")?.value;
