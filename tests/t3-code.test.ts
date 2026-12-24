@@ -15,7 +15,9 @@ import { latestHandoffView, memoryDetail } from "../src/ui/data.js";
 import { editNote } from "../src/ui/projects.js";
 import { writeFullAccessPermissions } from "./tools/helpers.js";
 
-const THREAD = "0b9f2d6e-1c1e-4c4a-9a51-6a3e0c6b7d11";
+// The form T3 Code gives threads that agents launch.
+const THREAD =
+  "mcp:launch:74009fc45a935b03dd74852cc176cb485ba0baf9b859bba9ffdc6f6f41a76ed6";
 let root: string;
 let store: string;
 let context: ToolContext;
@@ -106,7 +108,7 @@ it("links to the thread and to a draft when T3 Code is here", async () => {
   );
   const { id } = (await handoff()).structuredContent as { id: string };
   const { handoff: shown } = await latestHandoffView(store);
-  const thread = `t3code://threads/env-1/${THREAD}`;
+  const thread = `t3code://threads/env-1/${encodeURIComponent(THREAD)}`;
   expect(shown?.t3?.thread).toBe(thread);
   expect((await memoryDetail(store, id)).t3?.thread).toBe(thread);
   const draft = new URL(shown!.t3!.continue!);

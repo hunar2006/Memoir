@@ -73,7 +73,7 @@ it("reads and rebuilds a v0.2.3 store without mutating a single byte", async () 
   const readonly = await openIndex(store, { mode: "readonly" });
   expect(readonly.listProjects()).toEqual(["alpha", "beta", "global"]);
   expect(readonly.getProjectSummary("alpha")?.counts).toEqual({
-    active: 9,
+    active: 8,
     flagged: 1,
   });
   readonly.close();
@@ -81,7 +81,7 @@ it("reads and rebuilds a v0.2.3 store without mutating a single byte", async () 
   expect(project.counts).toEqual({ active: 1, flagged: 0 });
   // D-96: alpha's promoted instruction now passes GET_PROJECT output schema validation.
   const alphaProject = await call("get_project", { project: "alpha" });
-  expect(alphaProject.counts).toEqual({ active: 9, flagged: 1 });
+  expect(alphaProject.counts).toEqual({ active: 8, flagged: 1 });
   expect((alphaProject.brief as { id: string } | undefined)?.id).toBe(
     FIXTURE_IDS.alphaBrief,
   );
@@ -134,7 +134,7 @@ it("reads and rebuilds a v0.2.3 store without mutating a single byte", async () 
   try {
     expect(index.listProjects()).toEqual(["alpha", "beta", "global"]);
     expect(index.getProjectSummary("alpha")?.counts).toEqual({
-      active: 9,
+      active: 8,
       flagged: 1,
     });
     expect(index.getProjectSummary("beta")?.counts).toEqual({

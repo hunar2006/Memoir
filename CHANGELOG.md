@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The note counts apps get, and the ones in `memoir status`, leave out replaced notes, like the Memoir page does.
+- The T3 Code guide says Antigravity keeps its thread too.
+
 ## 0.5.0 (2026-12-24)
 
 Memoir now fits into [T3 Code](docs/setup/t3-code.md).
