@@ -619,7 +619,7 @@ Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABL
 1. Node 22.13 or newer, TypeScript, pnpm (D-21, D-22). Package `@hunar2006/memoir`, CLI `memoir` (D-20).
 2. Windows first: paths via `path` APIs, never string concatenation with `/`; ASCII file names (ids); slugs exclude Windows device names; LF endings written explicitly.
 3. No native modules: SQLite is `node:sqlite` (D-26).
-4. CI runs on `windows-latest` and `ubuntu-latest`.
+4. CI runs on `windows-latest`, `macos-latest` and `ubuntu-latest`.
 5. Runtime dependencies need a decision in DECISIONS.md. Decided so far: `yaml` 2.x for frontmatter, `@modelcontextprotocol/sdk` for the server, and `ajv` to validate tool inputs against the section 7 schemas, which are served exactly as written (D-43); `yauzl` 3.x in phase 4 (D-37).
 
 ## 15. Out of scope for v1

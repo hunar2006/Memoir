@@ -19,7 +19,7 @@ ollama pull qwen3:8b
 ollama run qwen3:8b
 ```
 
-Leave Ollama running. The default address is `http://127.0.0.1:11434/v1`. In Ask, select **Settings** to switch models. The tested default needs 5.2 GB of model storage plus runtime memory for weights and context. Allow at least 6 GB of free disk and start with a 16 GB laptop for this model. This is a planning estimate. The measured machine had 32 GB RAM and a GeForce RTX 5070 Ti Laptop GPU. We did not verify a minimum RAM threshold. [Evaluation details](ask-results/README.md) include smaller models.
+Leave Ollama running. The default address is `http://127.0.0.1:11434/v1`. In Ask, select **Settings** to switch models. The tested default needs 5.2 GB of model storage plus runtime memory for weights and context. Allow at least 6 GB of free disk and start with a 16 GB laptop for this model. This is a planning estimate. The measured machine had 32 GB RAM and a GeForce RTX 5070 Ti Laptop GPU. We did not verify a minimum RAM threshold. In our test of 40 questions on made up notes, `qwen3:8b` showed the right screen for 33. The smaller `qwen3:1.7b` managed 25.
 
 ## What leaves this computer
 

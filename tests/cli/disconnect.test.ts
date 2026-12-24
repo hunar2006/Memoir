@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runDisconnect } from "../../src/cli/disconnect.js";
 import { runSetup, verifyCrossToolRoundtrip } from "../../src/cli/setup.js";
@@ -297,26 +295,6 @@ describe("memoir setup --verify", () => {
     expect(await setup(["--dry-run", "--verify"])).toBe(0);
     expect(out).toBe(plain);
     expect(out).not.toContain("Verification");
-  });
-});
-
-describe("scripts/build-sea.mjs --check", () => {
-  it("reports each prerequisite without building or downloading", async () => {
-    const script = path.resolve("scripts", "build-sea.mjs");
-    const result = await promisify(execFile)(process.execPath, [
-      script,
-      "--check",
-      "--out",
-      path.join(root, "memoir.exe"),
-    ]).catch((error: { code: number; stdout: string }) => error);
-    const stdout = result.stdout;
-    expect(stdout).toContain("Node 22.13 or newer");
-    expect(stdout).toContain("dist/cli/main.js");
-    expect(stdout).toContain("esbuild");
-    expect(stdout).toContain("postject");
-    expect(stdout).toMatch(/Ready to build|Not ready to build/u);
-    expect(await exists(path.join(root, "memoir.exe"))).toBe(false);
-    expect(await exists(path.join(root, "build"))).toBe(false);
   });
 });
 

@@ -1056,7 +1056,7 @@ describe("Index and lock lifecycle", () => {
     ).output();
     expect(unknown).toMatchObject({ code: 1, stdout: "" });
     expect(unknown.stderr).toContain(
-      "Usage: memoir [serve|reindex|setup|update|disconnect|init|import|export|add|brief|instruct|context|continue|handoff|doctor|timeline|semantic|link|approve|reject|delete|status|ui]",
+      "Usage: memoir [serve|reindex|setup|update|disconnect|init|import|export|add|brief|instruct|context|continue|handoff|doctor|timeline|link|approve|reject|delete|status|ui]",
     );
     const help = await new Child(
       launchCli(store, undefined, ["--help"]),

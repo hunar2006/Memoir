@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { isSea } from "node:sea";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -78,9 +77,6 @@ export interface LaunchCommand {
 export function currentLaunchCommand(
   entryFile = fileURLToPath(new URL("./main.js", import.meta.url)),
 ): LaunchCommand {
-  // A memoir.exe single executable runs itself; its bundled entry is not a CLI argument.
-  if (arguments.length === 0 && isSea())
-    return { command: process.execPath, args: [] };
   return { command: process.execPath, args: [entryFile] };
 }
 

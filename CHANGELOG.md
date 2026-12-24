@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.2 (2026-12-25)
+
+A cleanup release. Your notes, apps and settings stay as they are.
+
+- Removed `memoir semantic`. It said semantic search was enabled, but search never used it. Search works exactly as before.
+- Removed the unfinished single file `memoir.exe` build, which no release ever included.
+- Removed old test notes, benchmarks and unused styles from the repo.
+
 ## 0.5.1 (2026-12-25)
 
 - **Continue in T3 Code** names the exact handoff in the draft, so the new chat reads the one you clicked, or the newer one that replaced it.
@@ -135,7 +143,7 @@ Fixes from a first time user test of 0.4.8.
 - Fixed a console error from Ask's schema checks under the page's script policy.
 - The README is shorter, with install first; [the docs index](docs/README.md) splits using Memoir from working on it.
 
-See [Ask and privacy](docs/ask.md), [the screen measurements](docs/ask-results/README.md) and [the five minute Windows check](docs/ask-windows-checklist.md).
+See [Ask and privacy](docs/ask.md), [the screen measurements](https://github.com/hunar2006/Memoir/blob/v0.5.1/docs/ask-results/README.md) and [the five minute Windows check](https://github.com/hunar2006/Memoir/blob/v0.5.1/docs/ask-windows-checklist.md).
 
 ## 0.3.0 (2026-12-09)
 
