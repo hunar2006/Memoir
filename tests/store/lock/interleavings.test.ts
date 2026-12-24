@@ -160,7 +160,8 @@ describe("write lock interleavings", () => {
     const callback = vi.fn();
     const waiter = withWriteLock(store, callback, {
       ...options,
-      waitTimeoutMs: 1_000,
+      // Well under staleThresholdMs: nothing refreshes the fresh lock, so it goes stale too.
+      waitTimeoutMs: 300,
     });
     const rejected = expect(waiter).rejects.toMatchObject({
       code: "LOCK_TIMEOUT",

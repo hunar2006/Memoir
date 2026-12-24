@@ -317,3 +317,18 @@ it("counts versions left by edits on the page", async () => {
   const [second] = await search("water");
   expect((await memoryDetail(store, second!)).older).toBe(1);
 });
+
+it("leaves replaced notes out of the counts agents and status show", async () => {
+  await addNote(store, git, "garden", "Water at nine.");
+  const [first] = await search("water");
+  const { bodySha256 } = await readStoredNote(store, first!);
+  await editNote(store, git, first!, bodySha256, "Water at ten.");
+  const index = await openIndex(store, { mode: "readonly" });
+  try {
+    const counts = { active: 1, flagged: 0 };
+    expect(index.getProjectSummary("garden")?.counts).toEqual(counts);
+    expect(index.getProject({ project: "garden" })?.counts).toEqual(counts);
+  } finally {
+    index.close();
+  }
+});

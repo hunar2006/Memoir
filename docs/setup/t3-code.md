@@ -11,7 +11,7 @@ Run `memoir setup`, then restart T3 Code. There is nothing to add in T3 Code: it
 1. In any thread, ask: `Save a Memoir handoff for this project.`
 2. Start a thread with another agent and ask: `Pick up where I left off, using my Memoir handoff.`
 
-A note saved by Claude Code or Codex keeps the id of its thread, as `t3_thread`. Antigravity should too, but we haven't confirmed it. T3 Code doesn't give Grok Build its thread id, so notes from Grok Build work as usual but have no thread link. The next agent gets the short handoff first. If it needs more, it can open the full thread with T3 Code's own `t3_thread_read` tool. Memoir never copies or reads your threads.
+A note saved by Claude Code, Codex or Antigravity keeps the id of its thread, as `t3_thread`. T3 Code doesn't give Grok Build its thread id, so notes from Grok Build work as usual but have no thread link. The next agent gets the short handoff first. If it needs more, it can open the full thread with T3 Code's own `t3_thread_read` tool. Memoir never copies or reads your threads.
 
 Threads that run in their own git worktree share the project's notes with the main checkout.
 

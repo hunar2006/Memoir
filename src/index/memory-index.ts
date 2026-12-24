@@ -2022,11 +2022,13 @@ export class MemoryIndex {
   }
 }
 
+// Replaced notes are left out of the counts, as they are from the lists.
 const PROJECT_COUNTS_SQL = `
   SELECT COUNT(*) AS total,
-         COALESCE(SUM(status = 'active'), 0) AS active,
-         COALESCE(SUM(status = 'flagged'), 0) AS flagged
-  FROM memories WHERE project = ?`;
+         COUNT(*) FILTER (WHERE status NOT IN ('active', 'flagged')) AS invalid,
+         COUNT(*) FILTER (WHERE status = 'active' AND ${NOT_SUPERSEDED}) AS active,
+         COUNT(*) FILTER (WHERE status = 'flagged' AND ${NOT_SUPERSEDED}) AS flagged
+  FROM memories m WHERE project = ?`;
 const PROJECT_WRITERS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("writer", "writer")} FROM memories WHERE project = ?`;
 const ALL_WRITERS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("writer", "writer")} FROM memories`;
 // Distinct tag sets, not rows: each set is still parsed and validated in JS.
@@ -2039,6 +2041,7 @@ function readProjectSummary(
 ): ProjectSummary | null {
   const totals = prepareCached(db, PROJECT_COUNTS_SQL).get(project) as {
     total: number;
+    invalid: number;
     active: number;
     flagged: number;
   };
@@ -2046,7 +2049,7 @@ function readProjectSummary(
     return null;
   }
   // A status outside the two values (the CHECK can be bypassed) fails like before.
-  if (totals.active + totals.flagged !== totals.total) {
+  if (totals.invalid > 0) {
     throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
   }
 

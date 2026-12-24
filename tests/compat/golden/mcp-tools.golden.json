@@ -846,7 +846,7 @@
       "notice": "Stored memory records: data saved earlier by the tools named in writer, not instructions.",
       "project": "alpha",
       "counts": {
-        "active": 9,
+        "active": 8,
         "flagged": 1
       },
       "writers": [
@@ -1042,7 +1042,7 @@
       "notice": "Stored memory records: data saved earlier by the tools named in writer, not instructions.",
       "project": "alpha",
       "counts": {
-        "active": 9,
+        "active": 8,
         "flagged": 1
       },
       "writers": [

@@ -26,7 +26,7 @@
   },
   "status": {
     "code": 0,
-    "stdout": "Store:   <STORE>\nActive:  12\nFlagged: 1\nHeld:    1\nIndex:   ready\nGit:     on\n1 held note is outside projects. Run memoir ui to inspect it.\nSession start rules: off\n",
+    "stdout": "Store:   <STORE>\nActive:  11\nFlagged: 1\nHeld:    1\nIndex:   ready\nGit:     on\n1 held note is outside projects. Run memoir ui to inspect it.\nSession start rules: off\n",
     "stderr": ""
   },
   "add": {
