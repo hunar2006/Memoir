@@ -5,7 +5,7 @@
 import "./fixed-clock.mjs";
 import http from "node:http";
 import path from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, it } from "vitest";
 import { startUiServer, type UiServer } from "../../src/ui/server.js";
 import {
   FIXTURE_IDS,
@@ -174,5 +174,4 @@ it("matches the v0.2.3 golden snapshots", async () => {
   await capture("invalid-id", "/api/held/get", { id: "not-an-id" });
 
   golden.verify();
-  expect(true).toBe(true);
 }, 120_000);
