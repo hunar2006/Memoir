@@ -68,22 +68,6 @@
         },
       ],
     ],
-    copy: [
-      ["rect", { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" }],
-      [
-        "path",
-        { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" },
-      ],
-    ],
-    plus: [
-      ["path", { d: "M5 12h14" }],
-      ["path", { d: "M12 5v14" }],
-    ],
-    history: [
-      ["path", { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }],
-      ["path", { d: "M3 3v5h5" }],
-      ["path", { d: "M12 7v5l4 2" }],
-    ],
     window: [
       ["rect", { x: "2", y: "4", width: "20", height: "16", rx: "2" }],
       ["path", { d: "M14 4v4" }],
@@ -209,16 +193,6 @@
         },
       ],
     ],
-    database: [
-      ["ellipse", { cx: "12", cy: "5", rx: "9", ry: "3" }],
-      ["path", { d: "M3 5v14a9 3 0 0 0 18 0V5" }],
-      ["path", { d: "M3 12a9 3 0 0 0 18 0" }],
-    ],
-    git: [
-      ["circle", { cx: "12", cy: "12", r: "3" }],
-      ["line", { x1: "3", x2: "9", y1: "12", y2: "12" }],
-      ["line", { x1: "15", x2: "21", y1: "12", y2: "12" }],
-    ],
     alert: [
       [
         "path",
@@ -280,7 +254,6 @@
     warn: "warn",
     held: "alert",
     flag: "flag",
-    done: "check",
   };
 
   function status(kind, word) {
@@ -612,30 +585,17 @@
     announce(reason);
   }
 
-  const INDEX_WORDS = {
-    ready: ["on", "Ready"],
-    missing: ["warn", "Missing"],
-    "needs rebuild": ["warn", "Needs rebuild"],
-  };
-  const GIT_WORDS = {
-    on: ["on", "On"],
-    "no repository yet": ["warn", "No repository yet"],
-    "git not found": ["warn", "Not found"],
-  };
-
   let lastOverview = null;
 
   async function refreshOverview(refreshBadge = true) {
     const o = await call("/api/overview");
     lastOverview = o;
-    const [indexKind, indexWord] = INDEX_WORDS[o.index] ?? ["warn", o.index];
-    const [gitKind, gitWord] = GIT_WORDS[o.git] ?? ["warn", o.git];
     // One line: where notes live, or the one problem worth knowing about.
     const problem =
-      indexKind !== "on"
-        ? `Search index: ${indexWord.toLowerCase()}`
-        : gitKind !== "on"
-          ? `History: git ${gitWord.toLowerCase()}`
+      o.index !== "ready"
+        ? `Search index: ${o.index}`
+        : o.git !== "on"
+          ? `History: git ${o.git.replace(/^git /, "")}`
           : null;
     facts.title = o.demo ? "Temporary demo store" : o.store;
     fill(
@@ -2253,7 +2213,6 @@
   const OUTCOMES = {
     saved: "Saved.",
     flagged: "Saved as flagged, since a safety check matched.",
-    held: "Held for review, since it looks like an attack. See Review.",
     duplicate: "That note already exists.",
   };
 
