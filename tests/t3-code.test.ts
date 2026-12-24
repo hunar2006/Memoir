@@ -8,7 +8,10 @@ import { serializeMemory, parseMemory } from "../src/store/format.js";
 import { currentT3Thread, repoParameter } from "../src/store/t3-code.js";
 import { ToolContext } from "../src/tools/context.js";
 import { dispatchToolCall } from "../src/tools/dispatch.js";
+import { createStoreGit } from "../src/git/index.js";
+import { readStoredNote } from "../src/store/user-actions.js";
 import { latestHandoffView, memoryDetail } from "../src/ui/data.js";
+import { editNote } from "../src/ui/projects.js";
 import { writeFullAccessPermissions } from "./tools/helpers.js";
 
 const THREAD = "0b9f2d6e-1c1e-4c4a-9a51-6a3e0c6b7d11";
@@ -38,10 +41,10 @@ const call = async (name: "get_project" | "save_memory", input: object) =>
     content: { text: string }[];
     structuredContent: Record<string, unknown>;
   };
-const handoff = () =>
+const handoff = (content = "Next: vents") =>
   call("save_memory", {
     project: "garden",
-    content: "Next: vents",
+    content,
     tags: ["handoff"],
   });
 const installT3 = async () => {
@@ -136,4 +139,36 @@ it("remembers the thread for memoir handoff in a T3 Code terminal", async () => 
   expect((await latestHandoffView(store)).handoff).toMatchObject({
     t3_thread: THREAD,
   });
+});
+
+it("keeps the branch and thread when you edit, except from a hand edited file", async () => {
+  const edit = async (writer: string) => {
+    const { id } = (await handoff(`From ${writer}`)).structuredContent as {
+      id: string;
+    };
+    const file = path.join(store, "projects", "garden", `${id}.md`);
+    const text = await fs.readFile(file, "utf8");
+    await fs.writeFile(
+      file,
+      text
+        .replace("writer: codex", `writer: ${writer}`)
+        .replace("t3_thread:", "git_branch: feat/vents\nt3_thread:"),
+    );
+    const { bodySha256 } = await readStoredNote(store, id);
+    await editNote(store, createStoreGit(), id, bodySha256, `Next: ${writer}`);
+    const names = await fs.readdir(path.dirname(file));
+    const notes = await Promise.all(
+      names.map((n) => readStoredNote(store, n.slice(0, -3))),
+    );
+    return notes.find((n) => n.memory.body.trim() === `Next: ${writer}`)!
+      .memory;
+  };
+  expect(await edit("codex")).toMatchObject({
+    writer: "user",
+    git_branch: "feat/vents",
+    t3_thread: THREAD,
+  });
+  const external = await edit("external");
+  expect(external.git_branch).toBeUndefined();
+  expect(external.t3_thread).toBeUndefined();
 });

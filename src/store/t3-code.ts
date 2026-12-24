@@ -50,7 +50,7 @@ export async function t3Links(
 ): Promise<{ t3?: T3Links }> {
   const home = (process.env.T3CODE_HOME?.trim() || "~/.t3").replace(
     /^~(?=$|[\\/])/u,
-    os.homedir(),
+    () => os.homedir(),
   );
   const environment = await fs
     .readFile(path.join(home, "userdata", "environment-id"), "utf8")
