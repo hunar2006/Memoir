@@ -31,7 +31,6 @@ export interface AskRetrieval {
   readonly totalFlagged: number;
   readonly detectedProjects: readonly string[];
   readonly ftsQuery: string;
-  readonly noteCount: number;
   readonly memoryBlock: string;
 }
 
@@ -260,7 +259,6 @@ function queryIndex(index: MemoryIndex, question: string): AskRetrieval {
     totalFlagged,
     detectedProjects,
     ftsQuery,
-    noteCount: notes.length,
     memoryBlock,
   };
 }
@@ -274,7 +272,6 @@ function emptyRetrieval(): AskRetrieval {
     totalFlagged: 0,
     detectedProjects: [],
     ftsQuery: "",
-    noteCount: 0,
     memoryBlock: `${MEMORY_NOTICE} 0 results.`,
   };
 }

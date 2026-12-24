@@ -295,13 +295,13 @@ export function toPublicSettings(config: EffectiveAskConfig): PublicSettings {
   };
 }
 
-export function defaultAskConfig(nonce = "default"): EffectiveAskConfig {
+export function defaultAskConfig(): EffectiveAskConfig {
   const base = {
     provider: "ollama" as const,
     model: PROVIDER_DEFAULTS.ollama.model,
     baseUrl: PROVIDER_DEFAULTS.ollama.baseUrl,
     apiKey: null,
-    nonce,
+    nonce: "default",
   };
   return { ...base, revision: computeRevision(base) };
 }
@@ -336,7 +336,7 @@ const normalizeForCompare = pathKey;
 function isSameOrInside(
   candidate: string,
   root: string,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
 ): boolean {
   const c = normalizeForCompare(candidate, platform);
   const r = normalizeForCompare(root, platform);
@@ -348,7 +348,7 @@ function isSameOrInside(
 function pathsOverlap(
   a: string,
   b: string,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
 ): boolean {
   return isSameOrInside(a, b, platform) || isSameOrInside(b, a, platform);
 }
@@ -366,15 +366,6 @@ async function forbiddenRoots(
   return [...roots];
 }
 
-function isStopAncestor(
-  candidate: string,
-  stops: readonly string[],
-  platform: NodeJS.Platform,
-): boolean {
-  const norm = normalizeForCompare(candidate, platform);
-  return stops.some((stop) => stop === norm);
-}
-
 async function assertNoAncestorSymlinks(
   startDir: string,
   homeDir: string,
@@ -388,7 +379,6 @@ async function assertNoAncestorSymlinks(
     const real = await fs.realpath(stop).catch(() => null);
     if (real !== null) stopSet.add(normalizeForCompare(real, platform));
   }
-  const stopRoots = [...stopSet];
   let nearestExistingDir: string | null = null;
   let current = path.resolve(startDir);
 
@@ -425,7 +415,7 @@ async function assertNoAncestorSymlinks(
       }
     }
 
-    if (isStopAncestor(current, stopRoots, platform)) break;
+    if (stopSet.has(normalizeForCompare(current, platform))) break;
     const parent = path.dirname(current);
     if (parent === current) break;
     current = parent;
