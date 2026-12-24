@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { T3_ID_PATTERN } from "./t3-code.js";
 import {
   Document,
   LineCounter,
@@ -700,6 +701,7 @@ function optionalFields(
   | "supersedes"
   | "git_branch"
   | "git_commit"
+  | "t3_thread"
   | "confirmed_by"
   | "confirmed_at"
   | "reviewed_sha256"
@@ -709,6 +711,7 @@ function optionalFields(
     | "supersedes"
     | "git_branch"
     | "git_commit"
+    | "t3_thread"
     | "confirmed_by"
     | "confirmed_at"
     | "reviewed_sha256"
@@ -737,6 +740,11 @@ function optionalFields(
     GIT_COMMIT_PATTERN.test(parsed.git_commit)
   )
     out.git_commit = parsed.git_commit;
+  if (
+    typeof parsed.t3_thread === "string" &&
+    T3_ID_PATTERN.test(parsed.t3_thread)
+  )
+    out.t3_thread = parsed.t3_thread;
   if (
     typeof parsed.confirmed_by === "string" &&
     validateWriter(parsed.confirmed_by) === null &&
@@ -938,6 +946,7 @@ export function serializeMemory(memory: MemoryFile): string {
     doc.set("supersedes", createFlowSeq(doc, extra.supersedes));
   if (extra.git_branch) doc.set("git_branch", extra.git_branch);
   if (extra.git_commit) doc.set("git_commit", extra.git_commit);
+  if (extra.t3_thread) doc.set("t3_thread", extra.t3_thread);
   if (extra.confirmed_by) doc.set("confirmed_by", extra.confirmed_by);
   if (extra.confirmed_at) doc.set("confirmed_at", extra.confirmed_at);
   if (extra.reviewed_sha256) doc.set("reviewed_sha256", extra.reviewed_sha256);

@@ -421,6 +421,14 @@ export function MemoryCard({ id }: MemoryCardProps) {
                 </dd>
               </div>
             )}
+            {note.t3?.thread && (
+              <div className="ask-prov-row">
+                <dt>Saved from</dt>
+                <dd>
+                  <a href={note.t3.thread}>T3 Code thread</a>
+                </dd>
+              </div>
+            )}
             {note.tags.length > 0 ? (
               <div className="ask-prov-row">
                 <dt>Tags</dt>

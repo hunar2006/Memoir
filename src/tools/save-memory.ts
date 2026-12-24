@@ -29,6 +29,7 @@ import {
   toolSuccess,
 } from "./errors.js";
 import type { SaveMemoryInput } from "./schemas.js";
+import { currentT3Thread } from "../store/t3-code.js";
 import { gitStamp } from "./git-stamp.js";
 import { GIT_BRANCH_PATTERN } from "../store/format.js";
 import { escapedDisplayLine } from "./render-memory.js";
@@ -297,6 +298,7 @@ export async function saveMemory(
               }),
           ...(supersedes.length > 0 ? { supersedes } : {}),
           ...stamp,
+          ...currentT3Thread(),
         };
         await ensureDirectory(projectsDir(context.storePath));
         await ensureDirectory(projectDir(context.storePath, memory.project));

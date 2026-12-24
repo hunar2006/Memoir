@@ -153,6 +153,7 @@ const MEMORY_RECORD_OUTPUT_SCHEMA = {
     superseded_by: { type: "string" },
     git_branch: { type: "string" },
     git_commit: { type: "string" },
+    t3_thread: { type: "string" },
     excerpt_of: { type: "integer", minimum: 1 },
   },
 };
@@ -183,6 +184,7 @@ const LIST_MEMORY_ITEM_OUTPUT_SCHEMA = {
     superseded_by: { type: "string" },
     git_branch: { type: "string" },
     git_commit: { type: "string" },
+    t3_thread: { type: "string" },
   },
 };
 
@@ -303,6 +305,7 @@ const GET_PROJECT_OUTPUT_SCHEMA = {
         created: { type: "string" },
         status: { enum: ["active", "flagged"] },
         git_branch: { type: "string" },
+        t3_thread: { type: "string" },
         other_branch: { type: "boolean" },
       },
     },

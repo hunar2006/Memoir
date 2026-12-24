@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { t3Links, type T3Links } from "../store/t3-code.js";
 import { readIndex } from "../cli/context.js";
 import { clientTargets, memoirEntryEnv } from "../cli/setup.js";
 import {
@@ -82,6 +83,8 @@ export interface NoteSummary {
 export interface NoteDetail extends Omit<NoteSummary, "firstLine" | "reason"> {
   readonly reviewHash?: string;
   readonly git_branch?: string;
+  /** Links into T3 Code, when it is set up on this computer. */
+  readonly t3?: T3Links;
   readonly tags: readonly string[];
   readonly why: readonly {
     readonly label: string;
@@ -155,6 +158,7 @@ function modelView(record: Omit<IndexedMemory, "tags">): string {
       status: record.status,
       flags: record.flags,
       content: record.content,
+      t3_thread: record.t3_thread,
     },
   ]);
 }
@@ -375,6 +379,7 @@ export async function memoryDetail(
         : null,
     ),
     ...(value?.older ? { older: value.older } : {}),
+    ...(await t3Links(store, note.memory)),
   };
   if (!refreshed) return shown;
   const reviewHash = reviewDigest(refreshed);
@@ -406,12 +411,19 @@ async function readHandoffView(
             content: handoff.content,
             ...(handoff.git_branch ? { git_branch: handoff.git_branch } : {}),
             ...(handoff.git_commit ? { git_commit: handoff.git_commit } : {}),
+            ...(handoff.t3_thread ? { t3_thread: handoff.t3_thread } : {}),
             otherBranch,
           },
         }
       : { handoff: null };
   });
-  return { index: state, ...(value ?? { handoff: null }) };
+  const handoff = value?.handoff;
+  return {
+    index: state,
+    handoff: handoff
+      ? { ...handoff, ...(await t3Links(store, handoff)) }
+      : null,
+  };
 }
 
 /** The branch-aware handoff shown when Ask opens a specific project. */
