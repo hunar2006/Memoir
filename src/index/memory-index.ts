@@ -236,23 +236,7 @@ function normalizeTimestamp(value: unknown): string | null {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function normalizeFilter(filter?: MemoryFilter): NormalizedFilter {
-  if (filter === undefined) {
-    return {
-      emptyResult: false,
-      project: null,
-      projects: null,
-      scopeProjects: null,
-      tags: null,
-      writer: null,
-      status: null,
-      includeSuperseded: false,
-      includeInstructions: false,
-      branch: null,
-      since: null,
-      until: null,
-    };
-  }
+function normalizeFilter(filter: MemoryFilter = {}): NormalizedFilter {
   if (typeof filter !== "object" || filter === null || Array.isArray(filter)) {
     throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
   }
@@ -421,6 +405,9 @@ function selectMemoryRowColumns(contentExpr: string): string {
     selectSqliteTextAsBlob(SUPERSEDED_BY_EXPR, "superseded_by"),
   ].join(",\n        ");
 }
+
+const SELECT_MEMORIES = `SELECT ${selectMemoryRowColumns("f.content")}
+  FROM memories m JOIN memories_fts f ON f.rowid = m.rowid`;
 
 function parseJsonStringArray(raw: string): string[] {
   const parsed = parseSqliteJsonStringArray(raw);
@@ -1453,21 +1440,16 @@ export class MemoryIndex {
       return { results: [], truncated: false };
     }
 
-    const appendClauses = (clauses: string[], params: SQLInputValue[]) => {
-      appendFilterClauses(filter, clauses, params);
-    };
-
     try {
       if (tiers.tier1 === null) {
         // Only metadata operators: newest matching notes in scope.
         const clauses: string[] = [];
         const params: SQLInputValue[] = [];
-        appendClauses(clauses, params);
+        appendFilterClauses(filter, clauses, params);
         params.push(limit + 1);
         const rows = prepareCached(
           db,
-          `SELECT ${selectMemoryRowColumns("f.content")}
-           FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+          `${SELECT_MEMORIES}
            WHERE ${clauses.join(" AND ")}
            ORDER BY m.created DESC, m.id DESC
            LIMIT ?`,
@@ -1489,7 +1471,7 @@ export class MemoryIndex {
       const runTier = (matchExpr: string, take: number): RankedRow[] => {
         const clauses = [`${fts} MATCH ?`];
         const params: SQLInputValue[] = [matchExpr];
-        appendClauses(clauses, params);
+        appendFilterClauses(filter, clauses, params);
         params.push(take);
         const sql = `
           SELECT
@@ -1620,18 +1602,7 @@ export class MemoryIndex {
       throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
     }
     try {
-      const rows =
-        project !== undefined
-          ? prepareCached(db, PROJECT_WRITERS_SQL).all(project)
-          : prepareCached(db, ALL_WRITERS_SQL).all();
-      const writers = new Set<string>();
-      for (const row of rows) {
-        const writer = decodeSqliteUtf8Blob(row.writer);
-        if (writer === null)
-          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-        writers.add(writer);
-      }
-      return [...writers].sort(compareCodeUnitOrder);
+      return readWriters(db, project);
     } catch (error) {
       throw toIndexError(error);
     }
@@ -1643,20 +1614,7 @@ export class MemoryIndex {
       throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
     }
     try {
-      const rows =
-        project !== undefined
-          ? prepareCached(db, PROJECT_TAG_SETS_SQL).all(project)
-          : prepareCached(db, ALL_TAG_SETS_SQL).all();
-      const tags = new Set<string>();
-      for (const row of rows) {
-        const tagsRaw = decodeSqliteUtf8Blob(row.tags);
-        if (tagsRaw === null)
-          throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-        for (const tag of parseJsonStringArray(tagsRaw)) {
-          tags.add(tag);
-        }
-      }
-      return [...tags].sort(compareCodeUnitOrder);
+      return readTags(db, project);
     } catch (error) {
       throw toIndexError(error);
     }
@@ -1717,10 +1675,7 @@ export class MemoryIndex {
       clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
 
     const sql = `
-      SELECT
-        ${selectMemoryRowColumns("f.content")}
-      FROM memories m
-      JOIN memories_fts f ON f.rowid = m.rowid
+      ${SELECT_MEMORIES}
       ${whereClause}
       ORDER BY m.created DESC, m.id DESC
       LIMIT ?
@@ -1863,10 +1818,7 @@ export class MemoryIndex {
         params.push(limit + 1);
 
         const sql = `
-          SELECT
-            ${selectMemoryRowColumns("f.content")}
-          FROM memories m
-          JOIN memories_fts f ON f.rowid = m.rowid
+          ${SELECT_MEMORIES}
           WHERE ${clauses.join(" AND ")}
           ORDER BY m.created DESC, m.id DESC
           LIMIT ?
@@ -1913,8 +1865,7 @@ export class MemoryIndex {
     try {
       const rows = db
         .prepare(
-          `SELECT ${selectMemoryRowColumns("f.content")}
-           FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+          `${SELECT_MEMORIES}
            WHERE m.project = ? AND m.id IN (SELECT value FROM json_each(?))`,
         )
         .all(
@@ -1951,8 +1902,7 @@ export class MemoryIndex {
     try {
       const rows = db
         .prepare(
-          `SELECT ${selectMemoryRowColumns("f.content")}
-           FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+          `${SELECT_MEMORIES}
            WHERE ${clauses.join(" AND ")}`,
         )
         .all(...params) as unknown as RawMemoryRow[];
@@ -1971,8 +1921,7 @@ export class MemoryIndex {
     try {
       const row = prepareCached(
         db,
-        `SELECT ${selectMemoryRowColumns("f.content")}
-         FROM memories m JOIN memories_fts f ON f.rowid = m.rowid
+        `${SELECT_MEMORIES}
          WHERE m.id = ?`,
       ).get(id) as RawMemoryRow | undefined;
       return row === undefined ? null : mapRawRow(row);
@@ -1997,10 +1946,7 @@ export class MemoryIndex {
       const rows = prepareCached(
         db,
         `
-          SELECT
-            ${selectMemoryRowColumns("f.content")}
-          FROM memories m
-          JOIN memories_fts f ON f.rowid = m.rowid
+          ${SELECT_MEMORIES}
           WHERE m.project = ? AND m.body_hash = ?
           ORDER BY m.created ASC, m.id ASC
           `,
@@ -2035,6 +1981,36 @@ const ALL_WRITERS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("writer", "wri
 const PROJECT_TAG_SETS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("tags", "tags")} FROM memories WHERE project = ?`;
 const ALL_TAG_SETS_SQL = `SELECT DISTINCT ${selectSqliteTextAsBlob("tags", "tags")} FROM memories`;
 
+function readWriters(db: DatabaseSync, project?: string): string[] {
+  const rows =
+    project !== undefined
+      ? prepareCached(db, PROJECT_WRITERS_SQL).all(project)
+      : prepareCached(db, ALL_WRITERS_SQL).all();
+  const writers = new Set<string>();
+  for (const row of rows) {
+    const writer = decodeSqliteUtf8Blob(row.writer);
+    if (writer === null) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    writers.add(writer);
+  }
+  return [...writers].sort(compareCodeUnitOrder);
+}
+
+function readTags(db: DatabaseSync, project?: string): string[] {
+  const rows =
+    project !== undefined
+      ? prepareCached(db, PROJECT_TAG_SETS_SQL).all(project)
+      : prepareCached(db, ALL_TAG_SETS_SQL).all();
+  const tags = new Set<string>();
+  for (const row of rows) {
+    const tagsRaw = decodeSqliteUtf8Blob(row.tags);
+    if (tagsRaw === null) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
+    for (const tag of parseJsonStringArray(tagsRaw)) {
+      tags.add(tag);
+    }
+  }
+  return [...tags].sort(compareCodeUnitOrder);
+}
+
 function readProjectSummary(
   db: DatabaseSync,
   project: string,
@@ -2053,22 +2029,6 @@ function readProjectSummary(
     throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
   }
 
-  const writers = new Set<string>();
-  for (const row of prepareCached(db, PROJECT_WRITERS_SQL).all(project)) {
-    const writer = decodeSqliteUtf8Blob(row.writer);
-    if (writer === null) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    writers.add(writer);
-  }
-
-  const tags = new Set<string>();
-  for (const row of prepareCached(db, PROJECT_TAG_SETS_SQL).all(project)) {
-    const tagsRaw = decodeSqliteUtf8Blob(row.tags);
-    if (tagsRaw === null) throw new IndexError(INDEX_ERROR_CODES.INDEX_FAILED);
-    for (const tag of parseJsonStringArray(tagsRaw)) {
-      tags.add(tag);
-    }
-  }
-
   const counts: ProjectCounts = {
     active: totals.active,
     flagged: totals.flagged,
@@ -2076,8 +2036,8 @@ function readProjectSummary(
   return {
     project,
     counts,
-    writers: [...writers].sort(compareCodeUnitOrder),
-    tags: [...tags].sort(compareCodeUnitOrder),
+    writers: readWriters(db, project),
+    tags: readTags(db, project),
   };
 }
 
@@ -2105,14 +2065,12 @@ async function syncIndex(
     }
 
     if (db === undefined) {
-      const gitScan = options?.git
-        ? await prepareGitScan(
-            storePath,
-            options.git,
-            null,
-            options.assertWriteLock,
-          )
-        : undefined;
+      const gitScan = await prepareGitScan(
+        storePath,
+        options?.git,
+        null,
+        options?.assertWriteLock,
+      );
       const scan = await scanStoreForIndex(
         storePath,
         null,
