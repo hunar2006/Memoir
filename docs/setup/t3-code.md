@@ -19,8 +19,12 @@ Threads that run in their own git worktree share the project's notes with the ma
 
 Home shows two buttons on your latest handoff when T3 Code is set up on this computer:
 
-- **Continue in T3 Code** opens a new draft that picks up the handoff. T3 Code never sends it for you.
+- **Continue in T3 Code** opens a new chat with a prompt already typed in. T3 Code never sends it for you. The prompt names the exact handoff, and the agent reads it from Memoir.
 - **Open thread** opens the thread the handoff was saved in. It shows only when the note has a thread id, so not for notes saved before Memoir 0.5.0.
+
+T3 Code finds the project by its online repo (GitHub, GitLab, Bitbucket or Codeberg). If it doesn't have that repo, it offers to clone it. If Memoir knows no online repo for the project, the new chat opens without a project, and Home says so before you click.
+
+Without T3 Code on this computer, none of this shows and Memoir works the same.
 
 If you moved T3 Code's data folder, set `T3CODE_HOME` before you start `memoir ui`.
 

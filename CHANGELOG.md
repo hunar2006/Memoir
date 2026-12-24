@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 (2026-12-25)
 
+- **Continue in T3 Code** names the exact handoff in the draft, so the new chat reads the one you clicked, or the newer one that replaced it.
+- Home says where that chat opens: in your project when Memoir knows its GitHub, GitLab, Bitbucket or Codeberg repo, or without a project when it doesn't.
 - The note counts apps get, and the ones in `memoir status`, leave out replaced notes, like the Memoir page does.
 - The T3 Code guide says Antigravity keeps its thread too.
 

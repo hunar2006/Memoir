@@ -29,6 +29,46 @@ it("puts the Home sections and question box in reading order", () => {
   expect(bridge.stream).not.toHaveBeenCalled();
 });
 
+it("shows T3 Code only when it is here, and says where the draft opens", () => {
+  const card = (t3?: { continue: string; thread?: string; repo?: string }) =>
+    renderToStaticMarkup(
+      <Context.Provider
+        value={{
+          ...bridge,
+          open: vi.fn(),
+          follow: vi.fn(),
+          renderCard: vi.fn(),
+          version: 1,
+        }}
+      >
+        <LatestHandoffCard
+          handoff={{
+            id: "handoff",
+            project: "orchard",
+            created: new Date().toISOString(),
+            writer: "codex",
+            content: "Next: vents",
+            status: "active",
+            otherBranch: false,
+            t3,
+          }}
+        />
+      </Context.Provider>,
+    );
+  expect(card()).not.toContain("T3 Code");
+  expect(card()).not.toContain("Open thread");
+  const link = { continue: "t3code://new?prompt=x" };
+  expect(card(link)).toContain("a new chat without a project");
+  expect(card(link)).not.toContain("Open thread");
+  const full = card({
+    ...link,
+    thread: "t3code://threads/e/t",
+    repo: "https://github.com/me/garden",
+  });
+  expect(full).toContain("your project for github.com/me/garden.");
+  expect(full).toContain("Open thread goes back to the original chat.");
+});
+
 it("shows the latest project's branch, age, app and first copy action", () => {
   const created = new Date(
     Date.now() - 2 * 60 * 60 * 1000 - 1000,

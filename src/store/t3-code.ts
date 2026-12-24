@@ -36,8 +36,10 @@ export function repoParameter(remote: string): string | null {
 export interface T3Links {
   /** Opens the thread a note was saved in. */
   readonly thread?: string;
-  /** Opens a T3 Code draft, never sent by itself, that picks up the project's handoff. */
+  /** Opens a new T3 Code draft, never sent by itself, that picks up this handoff. */
   readonly continue?: string;
+  /** The repo T3 Code finds the draft's project by; without one the draft has no project. */
+  readonly repo?: string;
 }
 
 /**
@@ -46,7 +48,11 @@ export interface T3Links {
  */
 export async function t3Links(
   store: string,
-  note: { readonly project: string; readonly t3_thread?: string },
+  note: {
+    readonly id: string;
+    readonly project: string;
+    readonly t3_thread?: string;
+  },
 ): Promise<{ t3?: T3Links }> {
   const home = (process.env.T3CODE_HOME?.trim() || "~/.t3").replace(
     /^~(?=$|[\\/])/u,
@@ -58,10 +64,12 @@ export async function t3Links(
     .catch(() => "");
   if (!T3_ID_PATTERN.test(environment)) return {};
   const query = new URLSearchParams({
-    prompt: `Pick up where I left off in ${note.project}, using my Memoir handoff.`,
+    // Names the handoff by id, never by its text: a note is data, not the user's words.
+    prompt: `Pick up where I left off in the Memoir project ${note.project}. Read handoff ${note.id} with search_memory (ids). If a newer handoff replaced it, use that one.`,
   });
+  let repo: string | null = null;
   for (const [key, project] of await readProjectIdentities(store)) {
-    const repo =
+    repo =
       project === note.project && key.startsWith("remote:")
         ? repoParameter(key.slice(7))
         : null;
@@ -76,6 +84,7 @@ export async function t3Links(
             thread: `t3code://threads/${encodeURIComponent(environment)}/${encodeURIComponent(note.t3_thread)}`,
           }
         : {}),
+      ...(repo ? { repo } : {}),
       continue: `t3code://new?${query.toString().replaceAll("+", "%20")}`,
     },
   };

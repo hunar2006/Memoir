@@ -39,7 +39,10 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
-const call = async (name: "get_project" | "save_memory", input: object) =>
+const call = async (
+  name: "get_project" | "save_memory" | "search_memory",
+  input: object,
+) =>
   (await dispatchToolCall(context, name, input)) as unknown as {
     content: { text: string }[];
     structuredContent: Record<string, unknown>;
@@ -114,9 +117,22 @@ it("links to the thread and to a draft when T3 Code is here", async () => {
   const draft = new URL(shown!.t3!.continue!);
   expect(draft.href).toMatch(/^t3code:\/\/new\?/u);
   expect(draft.searchParams.get("prompt")).toBe(
-    "Pick up where I left off in garden, using my Memoir handoff.",
+    `Pick up where I left off in the Memoir project garden. Read handoff ${id} with search_memory (ids). If a newer handoff replaced it, use that one.`,
   );
   expect(draft.searchParams.get("repo")).toBe("https://github.com/me/garden");
+  expect(shown!.t3!.repo).toBe("https://github.com/me/garden");
+  const found = await call("search_memory", { ids: [id] });
+  expect(found.structuredContent.results).toMatchObject([
+    { id, content: "Next: vents" },
+  ]);
+});
+
+it("opens a draft without a repo when Memoir knows none", async () => {
+  await installT3();
+  await handoff();
+  const t3 = (await latestHandoffView(store)).handoff?.t3;
+  expect(t3?.repo).toBeUndefined();
+  expect(new URL(t3!.continue!).searchParams.has("repo")).toBe(false);
 });
 
 it("reads the repo from any kind of remote, never a login", () => {
