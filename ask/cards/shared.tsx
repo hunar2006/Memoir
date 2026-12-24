@@ -305,16 +305,10 @@ export function StatusBadge({
   );
 }
 
-export function SkeletonBlock({
-  rows = 4,
-  compact = false,
-}: {
-  rows?: number;
-  compact?: boolean;
-}) {
+export function SkeletonBlock({ rows = 4 }: { rows?: number }) {
   return (
     <div
-      className={compact ? "ask-skeleton ask-skeleton-compact" : "ask-skeleton"}
+      className="ask-skeleton"
       role="status"
       aria-busy="true"
       aria-label="Loading"

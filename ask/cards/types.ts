@@ -1,32 +1,3 @@
-export type AskActionKind =
-  | "approve"
-  | "reject"
-  | "edit"
-  | "delete"
-  | "confirm"
-  | "pin"
-  | "fine"
-  | "merge"
-  | "add"
-  | "instruct";
-
-export interface AskActionArgs {
-  id?: string;
-  otherId?: string;
-  project?: string;
-  text?: string;
-}
-
-export interface AskContextValue {
-  api: <T = unknown>(
-    path: string,
-    body?: Record<string, unknown>,
-  ) => Promise<T>;
-  action: (kind: AskActionKind, args: AskActionArgs) => void;
-  open: (name: string, props: Record<string, unknown>) => void;
-  version: number;
-}
-
 export interface TextSegment {
   readonly text: string;
   readonly hidden: boolean;
