@@ -217,7 +217,7 @@ export function assertValidStorePath(storePath: unknown): string {
   return path.resolve(storePath);
 }
 
-function normalizePathForCompare(value: string): string {
+export function normalizePathForCompare(value: string): string {
   const resolved = path.resolve(value);
   return process.platform === "win32" || process.platform === "darwin"
     ? resolved.toLowerCase()
