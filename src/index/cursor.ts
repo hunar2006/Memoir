@@ -1,6 +1,7 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { isValidCreated, isValidId } from "../store/index.js";
 import { INDEX_ERROR_CODES, IndexError } from "./errors.js";
+import { sha256Text } from "./hash.js";
 import type { IndexedMemoryStatus } from "./types.js";
 
 const CURSOR_VERSION = 1;
@@ -28,7 +29,7 @@ export interface DecodedCursor {
   readonly id: string;
 }
 
-function computeScopeKey(scope: NormalizedCursorScope): string {
+export function buildCursorScopeKey(scope: NormalizedCursorScope): string {
   const canonical = JSON.stringify({
     kind: scope.kind,
     project: scope.project,
@@ -41,7 +42,7 @@ function computeScopeKey(scope: NormalizedCursorScope): string {
     ...(scope.until != null ? { until: scope.until } : {}),
     ...(scope.includeInstructions ? { includeInstructions: true } : {}),
   });
-  return createHash("sha256").update(canonical, "utf8").digest("hex");
+  return sha256Text(canonical);
 }
 
 function computeQueryBindingDigest(
@@ -49,17 +50,9 @@ function computeQueryBindingDigest(
   created: string,
   id: string,
 ): string {
-  return createHash("sha256")
-    .update(
-      `memoir-cursor-v${CURSOR_VERSION}:${scopeKey}:${created}:${id}`,
-      "utf8",
-    )
-    .digest("hex")
-    .slice(0, 32);
-}
-
-export function buildCursorScopeKey(scope: NormalizedCursorScope): string {
-  return computeScopeKey(scope);
+  return sha256Text(
+    `memoir-cursor-v${CURSOR_VERSION}:${scopeKey}:${created}:${id}`,
+  ).slice(0, 32);
 }
 
 export function encodeCursor(
