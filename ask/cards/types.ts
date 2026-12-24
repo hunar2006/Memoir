@@ -59,6 +59,7 @@ export interface NoteSummary {
 export interface T3Links {
   readonly thread?: string;
   readonly continue?: string;
+  readonly repo?: string;
 }
 
 export interface NoteDetail {

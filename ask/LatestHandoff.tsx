@@ -75,6 +75,14 @@ export function LatestHandoffCard({ handoff }: { handoff: HandoffNote }) {
           </a>
         )}
       </div>
+      {handoff.t3?.continue && (
+        <p className="ask-caption">
+          {handoff.t3.repo
+            ? `Continue in T3 Code starts a new chat in your project for ${handoff.t3.repo.replace("https://", "")}.`
+            : "Continue in T3 Code starts a new chat without a project, because Memoir has no GitHub, GitLab, Bitbucket or Codeberg link for this one."}
+          {handoff.t3.thread && " Open thread goes back to the original chat."}
+        </p>
+      )}
       {copyError && (
         <p className="ask-caption" role="status">
           {copyError}
