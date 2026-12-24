@@ -18,6 +18,11 @@ import type { LaunchCommand } from "./init.js";
 
 export const CLAUDE_PLUGIN_NAME = "memoir.plugin";
 export const CLAUDE_PLUGIN_REUPLOAD = "You may need to upload the plugin again";
+// Same relative path from src/cli and dist/cli; the skill folder ships in the package.
+export const SKILL_SOURCE = new URL(
+  "../../skill/memoir/SKILL.md",
+  import.meta.url,
+);
 
 /** Downloads when it exists (where people look for a file to upload), else home. */
 export function claudePluginPath(homeDir: string): string {
@@ -33,12 +38,8 @@ export async function claudePluginBytes(
   launch: LaunchCommand,
   storePath: string,
 ): Promise<Buffer> {
-  // Same relative path from src/cli and dist/cli; the skill folder ships in the package.
   const skill = await fs
-    .readFile(
-      fileURLToPath(new URL("../../skill/memoir/SKILL.md", import.meta.url)),
-      "utf8",
-    )
+    .readFile(fileURLToPath(SKILL_SOURCE), "utf8")
     .catch(() => null);
   return zipStored(
     claudePluginFiles(launch, storePath, skill, packageVersion()),
@@ -86,7 +87,9 @@ export async function saveClaudePlugin(
     );
     // Earlier Memoir versions only wrote the archive. Use it once as a baseline
     // when present, then rely on the digest even if the archive is moved or deleted.
-    const storedDigest = /^[0-9a-f]{64}$/u.test(recorded ?? "") ? recorded : null;
+    const storedDigest = /^[0-9a-f]{64}$/u.test(recorded ?? "")
+      ? recorded
+      : null;
     const previous = storedDigest ?? (current && pluginDigest(current));
     const upToDate = current?.equals(bytes) === true;
     if (assertHeld) {

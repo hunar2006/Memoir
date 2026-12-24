@@ -12,7 +12,6 @@ import {
   gitTopLevel,
   isValidSlug,
   projectIdentity,
-  projectsDir,
   readLinks,
   readProjectIdentities,
   resolveStorePath,
@@ -22,6 +21,7 @@ import { assertStoreAvailable } from "../tools/context.js";
 import { cliFailure } from "../tools/errors.js";
 import { gitStateForFolder } from "../tools/git-stamp.js";
 import { displayHiddenCodePoints } from "../tools/render-memory.js";
+import { hasProjects } from "./context.js";
 
 const USAGE =
   "usage: memoir doctor [--project <slug> | --all] [--repo <dir>] [--json]";
@@ -177,11 +177,7 @@ export async function runDoctorCommand(
       () => false,
     );
     if (!hasIndex) {
-      const hasNotes = await fs.readdir(projectsDir(store)).then(
-        (names) => names.length > 0,
-        () => false,
-      );
-      if (hasNotes) {
+      if (await hasProjects(store)) {
         err(
           "[memoir] INDEX_UNAVAILABLE: run memoir reindex, then try again.\n",
         );

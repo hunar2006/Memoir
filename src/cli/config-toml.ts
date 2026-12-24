@@ -247,7 +247,7 @@ export function readTomlConfig(text: string, mode: "read" | "edit" = "edit") {
   }
 }
 
-function tomlString(value: string): string {
+export function tomlString(value: string): string {
   return !value.includes("'") && !/[\x00-\x1f\x7f]/u.test(value)
     ? `'${value}'`
     : JSON.stringify(value).replaceAll("\x7f", "\\u007f");
