@@ -13,15 +13,14 @@ export interface HandoffSelection {
  *
  * Order: an active handoff on this branch; then, with `includeFlagged`, a flagged one on this
  * branch; then a legacy handoff with no branch; then the newest handoff on another branch.
- * `exactBranchOnly` stops after the branch match. Notes edited outside Memoir never count.
+ * Notes edited outside Memoir never count.
  */
 export function selectHandoff(
   index: MemoryIndex,
   project: string,
   branch: string | undefined,
-  { exactBranchOnly = false, includeFlagged = false } = {},
+  { includeFlagged = false } = {},
 ): HandoffSelection {
-  if (exactBranchOnly && branch === undefined) return { otherBranch: false };
   const filter = {
     project,
     tags: ["handoff"],
@@ -47,7 +46,6 @@ export function selectHandoff(
     cursor = page.nextCursor;
   }
   if (flaggedExact) return { handoff: flaggedExact, otherBranch: false };
-  if (exactBranchOnly) return { otherBranch: false };
   if (legacy) return { handoff: legacy, otherBranch: false };
   return newest
     ? { handoff: newest, otherBranch: true }
