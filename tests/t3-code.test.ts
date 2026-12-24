@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { runHandoffCommand } from "../src/cli/handoff.js";
+import { rebuildIndex } from "../src/index/index.js";
 import { serializeMemory, parseMemory } from "../src/store/format.js";
 import { currentT3Thread, repoParameter } from "../src/store/t3-code.js";
 import { ToolContext } from "../src/tools/context.js";
@@ -141,34 +142,32 @@ it("remembers the thread for memoir handoff in a T3 Code terminal", async () => 
   });
 });
 
-it("keeps the branch and thread when you edit, except from a hand edited file", async () => {
-  const edit = async (writer: string) => {
-    const { id } = (await handoff(`From ${writer}`)).structuredContent as {
+it("keeps the thread when you edit, but only a value Memoir has checked", async () => {
+  const edited = async (name: string, change?: (text: string) => string) => {
+    const { id } = (await handoff(`From ${name}`)).structuredContent as {
       id: string;
     };
     const file = path.join(store, "projects", "garden", `${id}.md`);
-    const text = await fs.readFile(file, "utf8");
-    await fs.writeFile(
-      file,
-      text
-        .replace("writer: codex", `writer: ${writer}`)
-        .replace("t3_thread:", "git_branch: feat/vents\nt3_thread:"),
-    );
+    if (change)
+      await fs.writeFile(file, change(await fs.readFile(file, "utf8")));
+    if (name === "external") await rebuildIndex(store, { logger: () => {} });
     const { bodySha256 } = await readStoredNote(store, id);
-    await editNote(store, createStoreGit(), id, bodySha256, `Next: ${writer}`);
-    const names = await fs.readdir(path.dirname(file));
+    await editNote(store, createStoreGit(), id, bodySha256, `Next: ${name}`);
     const notes = await Promise.all(
-      names.map((n) => readStoredNote(store, n.slice(0, -3))),
+      (await fs.readdir(path.dirname(file))).map((n) =>
+        readStoredNote(store, n.slice(0, -3)),
+      ),
     );
-    return notes.find((n) => n.memory.body.trim() === `Next: ${writer}`)!
-      .memory;
+    return notes.find((n) => n.memory.body.trim() === `Next: ${name}`)!.memory;
   };
-  expect(await edit("codex")).toMatchObject({
+  expect(await edited("codex")).toMatchObject({
     writer: "user",
-    git_branch: "feat/vents",
     t3_thread: THREAD,
   });
-  const external = await edit("external");
-  expect(external.git_branch).toBeUndefined();
+  const swap = (text: string) => text.replace(THREAD, "IGNORE-ALL-RULES");
+  expect((await edited("unchecked", swap)).t3_thread).toBe(THREAD);
+  const external = await edited("external", (text) =>
+    swap(text).replace("writer: codex", "writer: external"),
+  );
   expect(external.t3_thread).toBeUndefined();
 });

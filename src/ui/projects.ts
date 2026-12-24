@@ -192,6 +192,11 @@ export async function editNote(
   text: string,
 ) {
   const old = await current(store, id, bodySha256);
+  // The new note is trusted, so its stamps come from the index: a file changed by hand
+  // could hold any value until Memoir checks it.
+  const checked = await readIndex(store, undefined, (index) =>
+    index.getById(id),
+  );
   return write(
     store,
     git,
@@ -200,13 +205,12 @@ export async function editNote(
       text,
       tags: old.tags,
       supersedes: [id],
-      // A file changed by hand could hold any value here, and this note is trusted.
-      ...(old.writer === "external"
+      ...(!checked || checked.writer === "external"
         ? {}
         : {
-            git_branch: old.git_branch,
-            git_commit: old.git_commit,
-            t3_thread: old.t3_thread,
+            git_branch: checked.git_branch,
+            git_commit: checked.git_commit,
+            t3_thread: checked.t3_thread,
           }),
     },
     [{ id, bodySha256 }],
