@@ -72,30 +72,20 @@ export interface GitErrorInfo {
   readonly message: string;
 }
 
-export function createGitErrorInfo(info: GitErrorInfo): GitErrorInfo {
-  return {
-    code: info.code,
-    ...(info.reason !== undefined ? { reason: info.reason } : {}),
-    ...(info.exitCode !== undefined ? { exitCode: info.exitCode } : {}),
-    message: info.message,
-  };
-}
-
 export class GitError extends Error implements GitErrorInfo {
   readonly code: GitErrorCode;
   readonly reason?: GitFailureReason;
   readonly exitCode?: number;
 
   constructor(info: GitErrorInfo) {
-    const normalized = createGitErrorInfo(info);
-    super(normalized.message);
+    super(info.message);
     this.name = "GitError";
-    this.code = normalized.code;
-    if (normalized.reason !== undefined) {
-      this.reason = normalized.reason;
+    this.code = info.code;
+    if (info.reason !== undefined) {
+      this.reason = info.reason;
     }
-    if (normalized.exitCode !== undefined) {
-      this.exitCode = normalized.exitCode;
+    if (info.exitCode !== undefined) {
+      this.exitCode = info.exitCode;
     }
   }
 }

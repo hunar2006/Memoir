@@ -34,7 +34,6 @@ export {
   GitError,
   IMPORTER_IDS,
   RESERVED_WRITERS,
-  createGitErrorInfo,
   type AdoptCommitInput,
   type ApproveCommitInput,
   type CatchupCommitInput,
