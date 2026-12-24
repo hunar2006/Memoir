@@ -10,11 +10,11 @@ import {
   type IndexedMemory,
 } from "../../src/index/index.js";
 import {
-  analyzeProjectQuality,
-  analyzeStoreQuality,
+  analyzeIndexedProject,
   extractFileRefs,
   findContradictions,
   findDuplicates,
+  type AnalyzeOptions,
   type QualityReport,
 } from "../../src/quality/index.js";
 import { generateId, writeMemoryFile } from "../../src/store/index.js";
@@ -270,9 +270,17 @@ afterAll(async () => {
   });
 });
 
+async function analyzeOnDisk(options: AnalyzeOptions) {
+  const index = await openIndex(store, { mode: "readonly" });
+  try {
+    return await analyzeIndexedProject(index, options);
+  } finally {
+    index.close();
+  }
+}
+
 const analyze = (project: string, withRepo = true) =>
-  analyzeProjectQuality({
-    store,
+  analyzeOnDisk({
     project,
     now: NOW,
     ...(withRepo ? { repoRoot: repo } : {}),
@@ -434,17 +442,8 @@ describe("memory quality analyzer", { timeout: 30_000 }, () => {
     expect((await analyze("fresh")).briefSuggestion).toBeNull();
   });
 
-  it("analyzes every project in the store and respects maxNotes", async () => {
-    const all = await analyzeStoreQuality({ store, now: NOW });
-    expect(all.projects.map((p) => p.project).sort()).toEqual([
-      "fresh",
-      "messy",
-      "nobrief",
-      "outdated",
-      "tiny",
-    ]);
-    const capped = await analyzeProjectQuality({
-      store,
+  it("respects maxNotes", async () => {
+    const capped = await analyzeOnDisk({
       project: "messy",
       now: NOW,
       maxNotes: 10,

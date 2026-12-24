@@ -152,11 +152,11 @@ function entryLine(e: TimelineEntry, prefix: string): string {
 
 /**
  * Plain text grouped by UTC date, newest first. `full` adds each body indented
- * under its line; `compact` prints one line per entry with the date inline.
+ * under its line.
  */
 export function formatTimelineText(
   result: TimelineResult,
-  options: { compact?: boolean; full?: boolean } = {},
+  options: { full?: boolean } = {},
 ): string {
   if (result.entries.length === 0) return "No notes match this timeline.\n";
   const lines = [MEMORY_NOTICE];
@@ -164,15 +164,11 @@ export function formatTimelineText(
   for (const e of result.entries) {
     const date = e.created.slice(0, 10);
     const time = e.created.slice(11, 16);
-    if (options.compact) {
-      lines.push(entryLine(e, `${date} ${time}`));
-    } else {
-      if (date !== day) {
-        lines.push("", `${date} (UTC)`);
-        day = date;
-      }
-      lines.push(entryLine(e, `  ${time}`));
+    if (date !== day) {
+      lines.push("", `${date} (UTC)`);
+      day = date;
     }
+    lines.push(entryLine(e, `  ${time}`));
     if (options.full) {
       for (const line of displayHiddenCodePoints(e.content).split(/\r?\n/u)) {
         lines.push(`      ${line}`);

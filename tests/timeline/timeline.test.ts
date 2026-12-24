@@ -287,9 +287,6 @@ describe("formatTimelineText", () => {
     expect(formatTimelineText(result, { full: true })).toContain(
       "      Next: ship.",
     );
-    expect(formatTimelineText(result, { compact: true })).toMatch(
-      /^2026-12-07 \d{2}:\d{2} \[alpha\]/mu,
-    );
     expect(formatTimelineText({ ...result, entries: [] })).toBe(
       "No notes match this timeline.\n",
     );
