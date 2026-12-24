@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  buildFtsMatchExpressions,
   openIndex,
   quoteFtsTerm,
   type MemoryIndex,
@@ -52,17 +51,8 @@ afterEach(async () => {
 });
 
 describe("FTS5 search, ranking, AND->OR fallback, hostile queries, and filters", () => {
-  it("quotes FTS terms safely and builds AND with OR fallback", () => {
+  it("quotes FTS terms safely", () => {
     expect(quoteFtsTerm('hello"world')).toBe('"hello""world"');
-    expect(buildFtsMatchExpressions("   \t\n\0  ")).toBeNull();
-    expect(buildFtsMatchExpressions("pnpm")).toEqual({
-      andExpr: '"pnpm"',
-      orExpr: null,
-    });
-    expect(buildFtsMatchExpressions('pnpm "strict" NEAR')).toEqual({
-      andExpr: '"pnpm" AND """strict""" AND "NEAR"',
-      orExpr: '"pnpm" OR """strict""" OR "NEAR"',
-    });
   });
 
   it("matches AND first, retries with OR after filters find nothing, and ranks by bm25 then created desc then id desc", async () => {

@@ -1,39 +1,8 @@
 import { INDEX_ERROR_CODES, IndexError } from "./errors.js";
 import type { IndexedMemory } from "./types.js";
 
-const QUERY_TERM_SEPARATOR = /[\s\0]+/;
-
-export interface FtsMatchExpressions {
-  readonly andExpr: string;
-  readonly orExpr: string | null;
-}
-
-export function splitQueryTerms(query: string): string[] {
-  if (typeof query !== "string") {
-    throw new IndexError(INDEX_ERROR_CODES.INVALID_QUERY);
-  }
-  const trimmed = query.trim();
-  if (trimmed.length === 0) {
-    return [];
-  }
-  return trimmed.split(QUERY_TERM_SEPARATOR).filter((term) => term.length > 0);
-}
-
 export function quoteFtsTerm(term: string): string {
   return `"${term.replace(/"/g, '""')}"`;
-}
-
-export function buildFtsMatchExpressions(
-  query: string,
-): FtsMatchExpressions | null {
-  const terms = splitQueryTerms(query);
-  if (terms.length === 0) {
-    return null;
-  }
-  const quoted = terms.map(quoteFtsTerm);
-  const andExpr = quoted.join(" AND ");
-  const orExpr = quoted.length > 1 ? quoted.join(" OR ") : null;
-  return { andExpr, orExpr };
 }
 
 // Identifier runs; unicode61 already splits on `/ . - _` and other punctuation.
@@ -81,7 +50,7 @@ export interface InlineOperator {
 }
 
 export interface ParsedSearchQuery {
-  /** Free-text terms, split exactly like splitQueryTerms. */
+  /** Free-text terms, split on whitespace and NUL. */
   readonly terms: string[];
   readonly operators: InlineOperator[];
 }

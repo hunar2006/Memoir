@@ -29,7 +29,6 @@ export {
   memoryRelativePath,
 } from "./paths.js";
 export {
-  buildFtsMatchExpressions,
   buildTieredMatchExpressions,
   extractCodeTokens,
   INLINE_OPERATOR_KEYS,
@@ -38,8 +37,6 @@ export {
   parseSearchQuery,
   quoteFtsTerm,
   smartRankScore,
-  splitQueryTerms,
-  type FtsMatchExpressions,
   type InlineOperator,
   type InlineOperatorKey,
   type ParsedSearchQuery,
