@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 (2026-12-24)
+
+Memoir now fits into [T3 Code](docs/setup/t3-code.md).
+
+- A note saved by Claude Code or Codex in T3 Code remembers its thread. T3 Code doesn't give Grok Build its thread id, so its notes have no thread link. The next agent gets the short handoff, and can open the full thread with T3 Code's own tools if it needs more.
+- Home has **Continue in T3 Code**, which opens a draft that picks up your latest handoff, and **Open thread**, which opens the thread it came from.
+- `memoir handoff` in a T3 Code terminal remembers the thread too, and `memoir continue` shows it.
+- Editing a handoff on the page keeps its branch and thread.
+- Memoir doesn't read or copy your threads. Nothing changes if you don't use T3 Code.
+
+Restart your apps after updating. The search index is rebuilt once.
+
 ## 0.4.9 (2026-12-23)
 
 Fixes from a first time user test of 0.4.8.

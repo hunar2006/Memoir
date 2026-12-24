@@ -53,6 +53,7 @@ export interface BriefingEntry {
   readonly content: string;
   readonly git_branch?: string;
   readonly git_commit?: string;
+  readonly t3_thread?: string;
 }
 
 export interface ContinueBriefing {
@@ -170,6 +171,7 @@ const entry = (note: IndexedMemory): BriefingEntry => ({
   content: note.content,
   ...(note.git_branch ? { git_branch: note.git_branch } : {}),
   ...(note.git_commit ? { git_commit: note.git_commit } : {}),
+  ...(note.t3_thread ? { t3_thread: note.t3_thread } : {}),
 });
 
 /** Everything a tool needs to pick up the work: rules, brief, handoff, drift and decisions. */
@@ -343,6 +345,9 @@ export function formatContinueBriefing(
           ? { ...b.parsedHandoff, done: [], decisions: [], openQuestions: [] }
           : b.parsedHandoff,
       ),
+      ...(h.t3_thread
+        ? [`  Full conversation: T3 Code thread ${h.t3_thread}`]
+        : []),
     );
   } else {
     lines.push("", "No handoff saved for this project yet.");

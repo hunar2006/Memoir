@@ -110,6 +110,9 @@ export async function getProject(
       ? `No handoff for the current branch; the latest handoff is from branch ${escapedDisplayLine(handoff.handoff.git_branch ?? "unknown")} (${handoff.handoff.writer}):\n  ${escapedDisplayLine(handoff.handoff.content)}`
       : `Current branch handoff (${handoff.handoff.writer}):\n  ${escapedDisplayLine(handoff.handoff.content)}`
     : "";
+  const threadText = handoff.handoff?.t3_thread
+    ? `Its full conversation is T3 Code thread ${escapedDisplayLine(handoff.handoff.t3_thread)}, which T3 Code's t3_thread_read tool can open.`
+    : "";
   const briefText = brief
     ? `Project brief (${brief.writer}, ${brief.created.slice(0, 10)}${brief.status === "flagged" ? ", flagged" : ""}):\n  ${escapedDisplayLine(brief.content)}`
     : "";
@@ -120,7 +123,7 @@ export async function getProject(
     split.confirmed.length
       ? `${INSTRUCTIONS_NOTICE}\n${split.confirmed.map(instructionLine).join("\n")}`
       : "",
-    handoffText,
+    [handoffText, threadText].filter(Boolean).join("\n"),
     briefText,
     split.agent.length
       ? `${AGENT_INSTRUCTIONS_NOTICE}\n${split.agent.map(instructionLine).join("\n")}`
@@ -165,6 +168,9 @@ export async function getProject(
             status: handoff.handoff.status,
             ...(handoff.handoff.git_branch
               ? { git_branch: handoff.handoff.git_branch }
+              : {}),
+            ...(handoff.handoff.t3_thread
+              ? { t3_thread: handoff.handoff.t3_thread }
               : {}),
             other_branch: handoff.otherBranch,
           },

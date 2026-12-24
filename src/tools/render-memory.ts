@@ -97,6 +97,7 @@ export function renderMemory(record: RenderableMemory): string {
     ...(record.git_commit
       ? { git_commit: record.git_commit.slice(0, 12) }
       : {}),
+    ...(record.t3_thread ? { t3_thread: record.t3_thread } : {}),
     ...(record.excerpt_of ? { excerpt_of: String(record.excerpt_of) } : {}),
   };
   const opening = Object.entries(attributes)

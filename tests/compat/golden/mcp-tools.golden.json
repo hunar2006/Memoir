@@ -286,6 +286,9 @@
                       "git_commit": {
                         "type": "string"
                       },
+                      "t3_thread": {
+                        "type": "string"
+                      },
                       "excerpt_of": {
                         "type": "integer",
                         "minimum": 1
@@ -475,6 +478,9 @@
                       "git_commit": {
                         "type": "string"
                       },
+                      "t3_thread": {
+                        "type": "string"
+                      },
                       "excerpt_of": {
                         "type": "integer",
                         "minimum": 1
@@ -564,6 +570,9 @@
                       ]
                     },
                     "git_branch": {
+                      "type": "string"
+                    },
+                    "t3_thread": {
                       "type": "string"
                     },
                     "other_branch": {
@@ -773,6 +782,9 @@
                         "type": "string"
                       },
                       "git_commit": {
+                        "type": "string"
+                      },
+                      "t3_thread": {
                         "type": "string"
                       }
                     }

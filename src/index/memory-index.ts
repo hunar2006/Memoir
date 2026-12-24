@@ -435,7 +435,12 @@ function parseExtra(
   raw: string | null,
 ): Pick<
   IndexedMemory,
-  "supersedes" | "git_branch" | "git_commit" | "confirmed_by" | "confirmed_at"
+  | "supersedes"
+  | "git_branch"
+  | "git_commit"
+  | "t3_thread"
+  | "confirmed_by"
+  | "confirmed_at"
 > {
   let parsed: unknown;
   try {
@@ -444,8 +449,14 @@ function parseExtra(
     return {};
   }
   if (typeof parsed !== "object" || parsed === null) return {};
-  const { supersedes, git_branch, git_commit, confirmed_by, confirmed_at } =
-    parsed as Record<string, unknown>;
+  const {
+    supersedes,
+    git_branch,
+    git_commit,
+    t3_thread,
+    confirmed_by,
+    confirmed_at,
+  } = parsed as Record<string, unknown>;
   return {
     ...(Array.isArray(supersedes) &&
     supersedes.length > 0 &&
@@ -454,6 +465,7 @@ function parseExtra(
       : {}),
     ...(typeof git_branch === "string" ? { git_branch } : {}),
     ...(typeof git_commit === "string" ? { git_commit } : {}),
+    ...(typeof t3_thread === "string" ? { t3_thread } : {}),
     ...(typeof confirmed_by === "string" ? { confirmed_by } : {}),
     ...(typeof confirmed_at === "string" ? { confirmed_at } : {}),
   };

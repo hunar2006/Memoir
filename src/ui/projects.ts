@@ -12,6 +12,7 @@ import {
   MAX_BRIEF_CODE_POINTS,
   refusalReason,
   runImport,
+  type ImportItem,
 } from "../importers/run.js";
 import { countCodePoints } from "../store/index.js";
 import { sha256Text } from "../index/hash.js";
@@ -138,7 +139,7 @@ async function write(
   store: string,
   git: StoreGit,
   project: string,
-  item: { text: string; tags?: string[]; supersedes?: string[] },
+  item: ImportItem,
   expectedNotes?: readonly { id: string; bodySha256: string }[],
 ): Promise<{ outcome: Outcome }> {
   const counts = await runImport({
@@ -191,6 +192,11 @@ export async function editNote(
   text: string,
 ) {
   const old = await current(store, id, bodySha256);
+  // The new note is trusted, so its stamps come from the index: a file changed by hand
+  // could hold any value until Memoir checks it.
+  const checked = await readIndex(store, undefined, (index) =>
+    index.getById(id),
+  );
   return write(
     store,
     git,
@@ -199,6 +205,13 @@ export async function editNote(
       text,
       tags: old.tags,
       supersedes: [id],
+      ...(!checked || checked.writer === "external"
+        ? {}
+        : {
+            git_branch: checked.git_branch,
+            git_commit: checked.git_commit,
+            t3_thread: checked.t3_thread,
+          }),
     },
     [{ id, bodySha256 }],
   );

@@ -64,6 +64,16 @@ export function LatestHandoffCard({ handoff }: { handoff: HandoffNote }) {
         >
           Open note
         </button>
+        {handoff.t3?.continue && (
+          <a className="btn" href={handoff.t3.continue}>
+            Continue in T3 Code
+          </a>
+        )}
+        {handoff.t3?.thread && (
+          <a className="btn" href={handoff.t3.thread}>
+            Open thread
+          </a>
+        )}
       </div>
       {copyError && (
         <p className="ask-caption" role="status">

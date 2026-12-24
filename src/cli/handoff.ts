@@ -1,3 +1,4 @@
+import { currentT3Thread } from "../store/t3-code.js";
 import { previousHandoff } from "../tools/handoffs.js";
 import { execFile } from "node:child_process";
 import { parseArgs, promisify } from "node:util";
@@ -131,6 +132,7 @@ export async function runHandoffCommand(
           supersedes: previous,
           ...(git.branch ? { git_branch: git.branch } : {}),
           ...(git.head ? { git_commit: git.head } : {}),
+          ...currentT3Thread(),
         },
       ],
       dryRun: false,

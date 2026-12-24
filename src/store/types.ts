@@ -82,6 +82,8 @@ export interface MemoryFrontmatter {
   /** D-79: the project folder's git state when the note was saved. */
   git_branch?: string;
   git_commit?: string;
+  /** The T3 Code thread the note was saved from (D-132). */
+  t3_thread?: string;
   /** D-85: user confirmation for an instruction written by a tool. */
   confirmed_by?: string;
   confirmed_at?: string;

@@ -29,6 +29,7 @@ export interface ImportItem {
   /** D-79: the project folder's git state, when the caller knows it. */
   readonly git_branch?: string;
   readonly git_commit?: string;
+  readonly t3_thread?: string;
 }
 
 /** D-76: a project brief is short enough to load into every session. */
@@ -211,6 +212,7 @@ export async function runImport(options: ImportRunOptions) {
               ...(p.tier === "active" ? {} : { flags: [...p.labels] }),
               ...(p.item.git_branch ? { git_branch: p.item.git_branch } : {}),
               ...(p.item.git_commit ? { git_commit: p.item.git_commit } : {}),
+              ...(p.item.t3_thread ? { t3_thread: p.item.t3_thread } : {}),
             };
             await fs.mkdir(projectDir(store, project), { recursive: true });
             await lock.assertHeld();

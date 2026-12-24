@@ -55,8 +55,15 @@ export interface NoteSummary {
   readonly reason: string | null;
 }
 
+/** Links into the T3 Code app; absent when it is not set up here. */
+export interface T3Links {
+  readonly thread?: string;
+  readonly continue?: string;
+}
+
 export interface NoteDetail {
   readonly git_branch?: string;
+  readonly t3?: T3Links;
   readonly id: string;
   readonly project: string;
   readonly writer: string;
@@ -203,11 +210,7 @@ export interface ToolRow {
   readonly lastUsedAt: string | null;
   readonly pluginUsedAt: string | null;
   readonly status:
-    | "needs-ok"
-    | "absent"
-    | "connected"
-    | "finish-setup"
-    | "not-used";
+    "needs-ok" | "absent" | "connected" | "finish-setup" | "not-used";
   readonly read: boolean;
   readonly write: boolean;
   readonly projects: readonly string[];
@@ -282,6 +285,7 @@ export interface HandoffNote {
   readonly content: string;
   readonly git_branch?: string;
   readonly git_commit?: string;
+  readonly t3?: T3Links;
   readonly otherBranch: boolean;
 }
 
