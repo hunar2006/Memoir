@@ -48,6 +48,7 @@ import {
   shortcutScript,
   type ScriptRunner,
 } from "./shortcut.js";
+import { POWERSHELL, system32 } from "../system32.js";
 import {
   currentLaunchCommand,
   type InitOptions,
@@ -442,15 +443,31 @@ async function writeClaudePlugin(
     );
 }
 
+/**
+ * PowerShell single quoted string for use inside a double quoted -Command. The outer shell
+ * would still expand $, ` and %, PowerShell reads curly quotes as quotes, and Git Bash halves
+ * \\, so those go in by character code.
+ */
+const psQuote = (arg: string) => {
+  const text = arg
+    .replace(/'/gu, "''")
+    .replace(
+      /[$`%"\u2018-\u201e]|\\(?=\\)/gu,
+      (c) => `'+[char]${c.charCodeAt(0)}+'`,
+    );
+  return text.includes("'+[char]") ? `('${text}')` : `'${text}'`;
+};
+const PS_HOOK = ' -NoProfile -NonInteractive -Command "& ';
 const quote = (arg: string) => `"${arg.replace(/"/gu, '\\"')}"`;
 
 /** D-77: add or refresh Memoir's SessionStart hook in Claude Code's user settings. */
 function sessionHookCommand(
   launch: LaunchCommand,
   storePath: string,
-  client: string,
+  client: HookClient,
+  platform: NodeJS.Platform,
 ): string {
-  return [
+  const argv = [
     launch.command,
     ...launch.args,
     "context",
@@ -459,9 +476,21 @@ function sessionHookCommand(
     storePath,
     "--client",
     client,
-  ]
-    .map(quote)
-    .join(" ");
+  ];
+  // On Windows, Grok Build runs hooks in PowerShell, and Claude Code in Git Bash or, without
+  // it, PowerShell. Only this form runs in all of them. Codex uses cmd.exe, where the plain
+  // form works.
+  if (platform === "win32" && client !== "codex") {
+    // & reads [ ] and ` in a program's path as a pattern, and PowerShell 5.1 lets a trailing \
+    // escape the quote it puts around an argument with spaces.
+    const [program, ...rest] = argv;
+    const literal = program!.replace(/[[\]`]/gu, "`$&");
+    const args = rest.map((arg) =>
+      /\s/u.test(arg) ? arg.replace(/\\+$/u, "$&$&") : arg,
+    );
+    return `${system32(POWERSHELL).replaceAll("\\", "/")}${PS_HOOK}${[literal, ...args].map(psQuote).join(" ")}"`;
+  }
+  return argv.map(quote).join(" ");
 }
 
 export type HookClient = "claude-code" | "cursor" | "codex";
@@ -496,12 +525,27 @@ function memoirHookCommand(
   return commands.find((command): command is string => {
     if (typeof command !== "string") return false;
     if (command === current) return true;
-    const prefix = command.split(' "context" "--hook" "--home" "');
-    return (
-      prefix.length === 2 &&
-      /[\\/](?:main\.js|memoir(?:\.exe)?)"$/iu.test(prefix[0]!) &&
-      prefix[1]!.endsWith(`" "--client" "${client}"`)
-    );
+    // Both forms sessionHookCommand writes, for any install path and store.
+    const forms = [
+      ['"', "", /^"[^"]*"/u],
+      [
+        "'",
+        '"',
+        /^\S+powershell\.exe -NoProfile -NonInteractive -Command "& \(?'/iu,
+      ],
+    ] as const;
+    return forms.some(([q, end, start]) => {
+      const parts = command.split(
+        ` ${q}context${q} ${q}--hook${q} ${q}--home${q} `,
+      );
+      return (
+        parts.length === 2 &&
+        start.test(command) &&
+        /[\\/](?:main\.js|memoir(?:\.exe)?)["']\)?$/iu.test(parts[0]!) &&
+        /^\(?["']/u.test(parts[1]!) &&
+        parts[1]!.endsWith(` ${q}--client${q} ${q}${client}${q}${end}`)
+      );
+    });
   });
 }
 
@@ -527,10 +571,11 @@ export async function editSessionHook(
   storePath: string,
   dryRun: boolean,
   change: HookChange,
+  platform: NodeJS.Platform,
 ): Promise<HookOutcome> {
   const remove = change === "remove";
   const event = client === "cursor" ? "sessionStart" : "SessionStart";
-  const command = sessionHookCommand(launch, storePath, client);
+  const command = sessionHookCommand(launch, storePath, client, platform);
   const entry = hookEntry(client, command);
   const skipped: HookOutcome = {
     outcome: "skipped",
@@ -1088,6 +1133,7 @@ export async function runSetup(
       storePath,
       dryRun,
       change,
+      platform,
     ).catch(() => ({ outcome: "skipped" as const, file, detail }));
   };
   if (hooks) {

@@ -186,6 +186,7 @@ export async function runDisconnect(
         storePath,
         dryRun,
         "remove",
+        platform,
       ).catch(() => ({
         outcome: "skipped" as const,
         file,
