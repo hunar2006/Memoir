@@ -1109,6 +1109,15 @@ export async function runSetup(
           String.fromCharCode(10),
       );
       if (hook.outcome === "skipped") failed = true;
+      // Codex skips a new or changed hook until the user approves it.
+      if (
+        target.id === "codex" &&
+        !dryRun &&
+        (hook.outcome === "added" || hook.outcome === "updated")
+      )
+        stdout.write(
+          "Codex skips this hook until you trust it: run /hooks in Codex, or open Settings > Hooks in the desktop app.\n",
+        );
     }
     if (found.some((t) => t.id === "claude-desktop"))
       stdout.write(

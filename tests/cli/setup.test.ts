@@ -369,6 +369,32 @@ describe("memoir setup", () => {
     await expect(fs.stat(path.join(home, ".codex"))).rejects.toThrow();
   });
 
+  it("says to trust the Codex hook only when it was added or updated", async () => {
+    const notice = "Codex skips this hook until you trust it";
+    await fs.mkdir(path.join(home, ".cursor"));
+    await run(["--yes", "--hooks"]);
+    expect(out).not.toContain(notice);
+
+    await fs.mkdir(path.join(home, ".codex"));
+    await run(["--dry-run", "--hooks"]);
+    expect(out).not.toContain(notice);
+    await run(["--yes", "--hooks"]);
+    expect(out).toContain("Session hook (codex): added");
+    expect(out).toContain(notice);
+    await run(["--yes", "--hooks"]);
+    expect(out).not.toContain(notice);
+
+    const oldArgs = launch.args;
+    launch.args = ["/opt/memoir-next/dist/cli/main.js"];
+    try {
+      await run(["--yes", "--hooks"]);
+    } finally {
+      launch.args = oldArgs;
+    }
+    expect(out).toContain("Session hook (codex): updated");
+    expect(out).toContain(notice);
+  });
+
   it("keeps the backup of the config from before Memoir across reruns", async () => {
     const dir = path.join(home, ".cursor");
     await fs.mkdir(dir);
