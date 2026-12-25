@@ -70,6 +70,7 @@ import {
   hasControlCharacters,
   inspectStoreFilePath,
   isPathInsideRoot,
+  normalizePathForCompare,
   resolveStoreFilePath,
   type ResolvedStorePath,
 } from "./validate.js";
@@ -187,15 +188,6 @@ const defaultProcessGitState =
 export function resetProcessGitState(): void {
   defaultProcessGitState.availabilityPromise = null;
   defaultProcessGitState.unavailableWarningEmitted = false;
-}
-
-function normalizePathEqual(a: string, b: string): boolean {
-  const resolvedA = path.resolve(a);
-  const resolvedB = path.resolve(b);
-  if (CASE_INSENSITIVE_FS) {
-    return resolvedA.toLowerCase() === resolvedB.toLowerCase();
-  }
-  return resolvedA === resolvedB;
 }
 
 function sortLex(values: string[]): string[] {
@@ -648,7 +640,10 @@ export class StoreGit {
       };
     }
 
-    if (!normalizePathEqual(path.join(realStore, ".git"), realGitDir)) {
+    if (
+      normalizePathForCompare(path.join(realStore, ".git")) !==
+      normalizePathForCompare(realGitDir)
+    ) {
       return {
         ok: false,
         error: gitFailed(
@@ -914,9 +909,12 @@ export class StoreGit {
       );
 
       if (
-        !normalizePathEqual(metaCheck.realStore, realTopLevel) ||
-        !normalizePathEqual(expectedGitDir, realGitDir) ||
-        !normalizePathEqual(expectedGitDir, realCommonDir)
+        normalizePathForCompare(metaCheck.realStore) !==
+          normalizePathForCompare(realTopLevel) ||
+        normalizePathForCompare(expectedGitDir) !==
+          normalizePathForCompare(realGitDir) ||
+        normalizePathForCompare(expectedGitDir) !==
+          normalizePathForCompare(realCommonDir)
       ) {
         return {
           ok: false,
@@ -1076,14 +1074,12 @@ export class StoreGit {
     resolvedStore: string,
     workspace: TempGitWorkspace,
     dynamicConfigOverrides: readonly string[],
-    indexFile?: string,
   ): Promise<GitError | null> {
     const unmergedResult = await this.runRepoGit(
       resolvedStore,
       workspace,
       ["ls-files", "--unmerged", "-z"],
       {
-        indexFile,
         extraConfigOverrides: dynamicConfigOverrides,
         failureReason: GIT_FAILURE_REASONS.STATUS_FAILED,
         failureMessage: "Failed to inspect unmerged git index entries",
@@ -1708,7 +1704,6 @@ export class StoreGit {
     resolvedStore: string,
     workspace: TempGitWorkspace,
     dynamicConfigOverrides: readonly string[],
-    indexFile: string | undefined,
     snapshots: readonly TargetFileSnapshot[],
     removals: readonly ResolvedStorePath[],
     zeroOid: string,
@@ -1728,7 +1723,6 @@ export class StoreGit {
       workspace,
       ["update-index", "-z", "--index-info"],
       {
-        indexFile,
         stdin: records.join(""),
         extraConfigOverrides: dynamicConfigOverrides,
         failureReason: GIT_FAILURE_REASONS.INDEX_SYNC_FAILED,
@@ -2538,7 +2532,6 @@ export class StoreGit {
               resolvedStore,
               workspace,
               dynamicConfigOverrides,
-              undefined,
               snapshots,
               removals,
               zeroOid,

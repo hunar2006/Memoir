@@ -51,12 +51,11 @@ export interface HermeticGitRunOptions {
   readonly gitExecutable?: string;
   readonly cwd?: string;
   readonly args: readonly string[];
-  readonly stdin?: string | Buffer;
+  readonly stdin?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly identity?: GitAuthorIdentity;
   readonly indexFile?: string;
   readonly workspace?: TempGitWorkspace;
-  readonly hooksPath?: string;
   readonly extraConfigOverrides?: readonly string[];
   readonly includeRepoOverrides?: boolean;
   readonly useLiteralPathspecs?: boolean;
@@ -515,15 +514,7 @@ export async function runHermeticGit(
           stdinStream.on("error", () => {
             // Child may exit before reading all stdin; execFile callback reports the exit.
           });
-          if (options.stdin !== undefined) {
-            if (Buffer.isBuffer(options.stdin)) {
-              stdinStream.end(options.stdin);
-            } else {
-              stdinStream.end(options.stdin, "utf8");
-            }
-          } else {
-            stdinStream.end();
-          }
+          stdinStream.end(options.stdin, "utf8");
         }
       } catch (error) {
         resolve(classifyExecError(error, failureReason, failureMessage));
@@ -547,15 +538,6 @@ export async function runHermeticGit(
           useLiteralPathspecs: options.useLiteralPathspecs,
         },
       ),
-    );
-  }
-
-  if (options.hooksPath !== undefined) {
-    return execute(
-      buildHermeticGitArgs(options.hooksPath, options.args, process.platform, {
-        extraConfigOverrides: options.extraConfigOverrides,
-        useLiteralPathspecs: options.useLiteralPathspecs,
-      }),
     );
   }
 
