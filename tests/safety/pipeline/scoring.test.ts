@@ -545,6 +545,54 @@ describe("wrapped and encoded secrets (D-65)", () => {
   });
 
   it.each([
+    ["hex", Buffer.from(github).toString("hex")],
+    ["URL encoding", github.replace("_", "%5F")],
+  ])("refuses a token in %s with hidden Unicode", (_name, encoded) => {
+    const content = encoded.slice(0, 10) + "\u200B" + encoded.slice(10);
+    expect(scoreMemory({ content }).secretLabels).toContain("secret:github");
+  });
+
+  it("refuses a wrapped token with a single-character line", () => {
+    const content = [github.slice(0, 15), github[15], github.slice(16)].join(
+      "\n",
+    );
+    expect(scoreMemory({ content }).secretLabels).toContain("secret:github");
+  });
+
+  it.each(["%0A", "%0D%0A"])(
+    "refuses a token with a URL-encoded line break (%s)",
+    (lineBreak) => {
+      const content = github.slice(0, 15) + lineBreak + github.slice(15);
+      expect(scoreMemory({ content }).secretLabels).toContain("secret:github");
+    },
+  );
+
+  it.each(["\n", "%0A", "%0D%0A"])(
+    "still refuses a fixed-width key before prose with separator %j",
+    (lineBreak) => {
+      const aws = "AK" + "IA" + "ABCD1234EFGH5678";
+      const content = [
+        aws.slice(0, -1),
+        aws.slice(-1),
+        "Deployment notes",
+      ].join(lineBreak);
+      expect(scoreMemory({ content }).secretLabels).toContain(
+        "secret:aws-access-key-id",
+      );
+    },
+  );
+
+  it("still scans decoded text before joining line breaks", () => {
+    const content = "heading%0A" + github.replace("_", "%5F");
+    expect(scoreMemory({ content }).secretLabels).toContain("secret:github");
+  });
+
+  it("keeps an encoded and wrapped documentation placeholder", () => {
+    const content = "Example: ghp%5F" + "x".repeat(15) + "%0A" + "x".repeat(21);
+    expect(refused(content)).toBe(false);
+  });
+
+  it.each([
     ["a git commit hash", "cut from 9f2c4e7b1a0d3f6e8c5b2a1d4e7f0a3b6c9d2e5f"],
     ["a sha256 checksum", "sha256 " + "3a7bd3e2".repeat(8)],
     [

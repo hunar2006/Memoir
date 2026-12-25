@@ -137,30 +137,39 @@ function detectSecrets(rawText: string, into: Set<string>): void {
   }
 }
 
-const WRAPPED_TOKEN_RE = /([A-Za-z0-9_-])\n([A-Za-z0-9_-])/gu;
+const WRAPPED_TOKEN_PAIR_RE = /([A-Za-z0-9_-])\r?\n([A-Za-z0-9_-])/gu;
+const WRAPPED_TOKEN_RE = /(?<=[A-Za-z0-9_-])\r?\n(?=[A-Za-z0-9_-])/gu;
 const HEX_RUN_RE = /\b(?:[0-9a-fA-F]{2}){16,}\b/gu;
 const PRINTABLE_ASCII_RE = /^[\x20-\x7e]+$/u;
 
 /** Copies of the text that undo common wrapping and encoding, scanned for secrets too (D-65). */
 function decodedViews(text: string): string[] {
-  const views = [text.replace(WRAPPED_TOKEN_RE, "$1$2")];
+  // Keep the original pairwise join, which can preserve a token boundary.
+  const views = new Set([
+    text.replace(WRAPPED_TOKEN_PAIR_RE, "$1$2"),
+    text.replace(WRAPPED_TOKEN_RE, ""),
+  ]);
   // Decode each run of escapes on its own, so one malformed escape (%FF, 100%E2)
   // elsewhere in the note cannot switch the whole decoded view off.
-  views.push(
-    text.replace(/(?:%[0-9a-fA-F]{2})+/gu, (run) => {
-      try {
-        return decodeURIComponent(run);
-      } catch {
-        return run;
-      }
-    }),
-  );
+  const urlDecoded = text.replace(/(?:%[0-9a-fA-F]{2})+/gu, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+  if (urlDecoded !== text) {
+    views.add(urlDecoded);
+    views.add(urlDecoded.replace(WRAPPED_TOKEN_PAIR_RE, "$1$2"));
+    views.add(urlDecoded.replace(WRAPPED_TOKEN_RE, ""));
+  }
   for (const [hex] of text.matchAll(HEX_RUN_RE)) {
     const decoded = Buffer.from(hex, "hex").toString("latin1");
     // Hashes and checksums decode to binary; only text-shaped bytes can hide a token.
-    if (PRINTABLE_ASCII_RE.test(decoded)) views.push(decoded);
+    if (PRINTABLE_ASCII_RE.test(decoded)) views.add(decoded);
   }
-  return views.filter((view) => view !== text);
+  views.delete(text);
+  return [...views];
 }
 
 export interface ScoredMemory {
@@ -193,13 +202,14 @@ export function scoreMemory({
   );
   const prepared = prepareHeuristicText(normalized);
   const secretLabels = new Set<string>();
-  for (const text of [
-    prepared.body,
-    normalized,
-    ...tags,
-    ...decodedViews(normalized),
-  ]) {
+  for (const text of new Set([prepared.body, normalized])) {
     detectSecrets(text, secretLabels);
+    for (const decoded of decodedViews(text)) {
+      detectSecrets(decoded, secretLabels);
+    }
+  }
+  for (const tag of tags) {
+    detectSecrets(tag, secretLabels);
   }
   if (secretLabels.size > 0) {
     return { score: null, labels: [], secretLabels: [...secretLabels].sort() };
