@@ -300,15 +300,15 @@ describe("tiered search and smart ranking", () => {
     tags: [] as string[],
   };
 
-  it("caps every boost at 1.35x, so 1.35x more text relevance always wins", () => {
+  it("caps every boost at 1.25x, so 1.25x more text relevance always wins", () => {
     const boosted = smartRankScore(
       -1,
-      { ...base, tags: ["decision"], git_branch: "main" },
-      { nowMs: NOW, currentBranch: "main" },
+      { ...base, tags: ["decision"] },
+      { nowMs: NOW },
     );
-    expect(boosted).toBeCloseTo(1.35, 10);
+    expect(boosted).toBeCloseTo(1.25, 10);
     const plain = smartRankScore(
-      -1.351,
+      -1.251,
       { ...base, created: "2000-01-01T00:00:00Z" },
       { nowMs: NOW },
     );
@@ -400,7 +400,6 @@ describe("tiered search and smart ranking", () => {
       const options = {
         query: "webhook retry delay",
         projects: ["app"],
-        currentBranch: "feat/pay",
         now: NOW,
       };
       const byKey = new Map([...ids].map(([k, v]) => [v, k]));
@@ -717,7 +716,6 @@ describe("25-query recall benchmark", () => {
         .search({
           query: c.query,
           limit: 5,
-          currentBranch: "feat/payments",
           now: NOW,
         })
         .results.map((r) => r.id),

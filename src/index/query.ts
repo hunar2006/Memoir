@@ -215,21 +215,17 @@ const BOOST_TAGS = ["brief", "pinned", "decision"];
 export interface SmartRankContext {
   /** Request time in epoch ms; quantized to the day before use. */
   readonly nowMs: number;
-  readonly currentBranch?: string | undefined;
 }
 
 /**
- * `s * (1 + 0.15 rec + 0.10 branch + 0.10 kind)` with `s = max(-bm25, 1e-6)`.
+ * `s * (1 + 0.15 rec + 0.10 kind)` with `s = max(-bm25, 1e-6)`.
  * Every input is the row's own data or the request's, never corpus-wide, so
  * notes outside the search scope cannot change a score (D-58). Boosts cap at
- * 1.35x: a note with more than 1.35x the text relevance always ranks first.
+ * 1.25x: a note with more than 1.25x the text relevance always ranks first.
  */
 export function smartRankScore(
   bm25: number,
-  memory: Pick<
-    IndexedMemory,
-    "created" | "git_branch" | "status" | "writer" | "tags"
-  >,
+  memory: Pick<IndexedMemory, "created" | "status" | "writer" | "tags">,
   context: SmartRankContext,
 ): number {
   const s = Math.max(-bm25, 1e-6);
@@ -242,16 +238,11 @@ export function smartRankScore(
           RECENCY_HALF_LIFE_DAYS,
       )
     : 0;
-  const branchMatch =
-    context.currentBranch !== undefined &&
-    memory.git_branch === context.currentBranch
-      ? 1
-      : 0;
   const kindBoost =
     memory.status === "active" &&
     memory.writer !== "external" &&
     BOOST_TAGS.some((tag) => memory.tags.includes(tag))
       ? 1
       : 0;
-  return s * (1 + 0.15 * rec + 0.1 * branchMatch + 0.1 * kindBoost);
+  return s * (1 + 0.15 * rec + 0.1 * kindBoost);
 }
