@@ -321,7 +321,6 @@ describe("memoir ui server: every request", () => {
       "/api/ask",
       "/api/ask/configure",
       "/api/ask/settings",
-      "/api/ask/visit",
       "/api/handoff/latest",
       "/api/first-handoff",
       "/api/first-handoff/dismiss",

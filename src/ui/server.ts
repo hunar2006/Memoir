@@ -1,7 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
-import path from "node:path";
 import { createAsk } from "./ask/index.js";
 import { runSetup } from "../cli/setup.js";
 import { readStoreStatus } from "../cli/status.js";
@@ -248,26 +247,6 @@ function sinceArg(body: Record<string, unknown>) {
   throw new HttpError(400, "INVALID_INPUT");
 }
 
-/** The port changes between launches. Keep a visit timestamp with the disposable index. */
-async function visit(store: string) {
-  const dir = path.join(store, ".index");
-  const file = path.join(dir, "ui-visit");
-  const fallback = { since: "7d", returning: false };
-  try {
-    if (!(await fs.lstat(dir)).isDirectory()) return fallback;
-    const prior = await fs.lstat(file).catch(() => null);
-    if (prior && !prior.isFile()) return fallback;
-    const now = new Date();
-    if (prior) await fs.utimes(file, now, now);
-    else await fs.writeFile(file, "", { flag: "wx" });
-    if (prior && prior.mtime < now)
-      return { since: prior.mtime.toISOString(), returning: true };
-  } catch {
-    /* A read only store still has a useful home. */
-  }
-  return fallback;
-}
-
 export async function startUiServer(
   options: UiServerOptions,
 ): Promise<UiServer> {
@@ -289,7 +268,6 @@ export async function startUiServer(
       "utf8",
     ),
   });
-  let lastVisit: ReturnType<typeof visit> | undefined;
   // The page's parallel reads share one checked index connection (see shareReadonlyIndex).
   const unshareIndex = await shareReadonlyIndex(store);
 
@@ -304,7 +282,6 @@ export async function startUiServer(
       ...(await readStoreStatus(store, git, true)),
       ...(options.demo ? { demo: true } : {}),
     }),
-    "/api/ask/visit": () => (lastVisit ??= visit(store)),
     "/api/first-handoff": () => firstHandoffView(store, options.demo === true),
     "/api/first-handoff/dismiss": () => dismissFirstHandoff(store),
     "/api/ask/settings": () => ask.settings(),
