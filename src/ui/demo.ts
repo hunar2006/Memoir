@@ -56,31 +56,25 @@ interface SeedExtra {
   readonly supersedes?: readonly string[];
 }
 
-function pointInWeek(daysAgo: number): { created: string; timestamp: number } {
-  const timestamp = Date.now() - daysAgo * DAY_MS;
-  return { created: formatCreated(new Date(timestamp)), timestamp };
-}
-
 function seedNote(
   project: string,
   writer: string,
   daysAgo: number,
-  body: string | ((created: string) => string),
+  body: string,
   extra: SeedExtra = {},
 ): MemoryFile {
-  const point = pointInWeek(daysAgo);
-  const created = point.created;
+  const timestamp = Date.now() - daysAgo * DAY_MS;
   const status = extra.status ?? "active";
   return {
-    id: generateId(point.timestamp),
+    id: generateId(timestamp),
     project,
     tags: [...(extra.tags ?? [])],
     writer,
-    created,
+    created: formatCreated(new Date(timestamp)),
     status,
     ...(status === "flagged" ? { flags: [...(extra.flags ?? [])] } : {}),
     ...(extra.supersedes ? { supersedes: [...extra.supersedes] } : {}),
-    body: typeof body === "function" ? body(created) : body,
+    body,
   };
 }
 

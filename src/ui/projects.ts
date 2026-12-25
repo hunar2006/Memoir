@@ -110,13 +110,6 @@ export async function listProjectPage(
   );
 }
 
-export async function listProjectRows(
-  store: string,
-  page: Page = {},
-): Promise<ProjectRow[]> {
-  return (await listProjectPage(store, page)).items;
-}
-
 export async function projectContextText(
   store: string,
   project: string,
@@ -130,7 +123,7 @@ export async function projectContextText(
   };
 }
 
-type Outcome = "saved" | "flagged" | "held" | "duplicate";
+type Outcome = "saved" | "flagged" | "duplicate";
 
 async function write(
   store: string,

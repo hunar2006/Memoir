@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolveStorePath } from "../../src/store/index.js";
 import { ToolContext } from "../../src/tools/context.js";
 import { dispatchToolCall } from "../../src/tools/dispatch.js";
-import { listProjectRows } from "../../src/ui/projects.js";
+import { listProjectPage } from "../../src/ui/projects.js";
 import { writeFullAccessPermissions } from "../tools/helpers.js";
 
 let store: string;
@@ -40,7 +40,9 @@ it("lists an agent's flagged instruction marked flagged, with its writer (D-84)"
   } finally {
     await context.close();
   }
-  const fec = (await listProjectRows(store)).find((p) => p.project === "fec");
+  const fec = (await listProjectPage(store)).items.find(
+    (p) => p.project === "fec",
+  );
   expect(fec?.instructions).toHaveLength(2);
   expect(fec?.instructions).toEqual(
     expect.arrayContaining([

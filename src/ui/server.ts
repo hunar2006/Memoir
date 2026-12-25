@@ -12,7 +12,12 @@ import {
   addClientWithFullAccess,
   permissionsFilePath,
 } from "../permissions/index.js";
-import { isValidId, isValidSlug, isValidWriter } from "../store/index.js";
+import {
+  isValidId,
+  isValidSlug,
+  isValidTag,
+  isValidWriter,
+} from "../store/index.js";
 import { writeFileAtomic } from "../store/files.js";
 import { branchStamp } from "../store/format.js";
 import { recordKeptPair } from "../store/kept-pairs.js";
@@ -348,10 +353,7 @@ export async function startUiServer(
         b.tags !== undefined &&
         (!Array.isArray(b.tags) ||
           b.tags.length > 10 ||
-          !b.tags.every(
-            (t) =>
-              typeof t === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/u.test(t),
-          ))
+          !b.tags.every((t) => typeof t === "string" && isValidTag(t)))
       )
         throw new HttpError(400, "INVALID_INPUT");
       return listMemories(store, {
@@ -360,7 +362,7 @@ export async function startUiServer(
         project: field(b, "project", isValidSlug),
         writer: field(b, "writer", isValidWriter),
         status: status as "active" | "flagged" | undefined,
-        tag: field(b, "tag", (v) => /^[a-z0-9][a-z0-9-]{0,31}$/u.test(v)),
+        tag: field(b, "tag", isValidTag),
         query: field(b, "query", (v) => v.length <= 500),
         cursor: field(b, "cursor", (v) => v.length <= 2000),
       });
