@@ -163,7 +163,9 @@ export async function resolveGitExecutable(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<string | undefined> {
   const windows = process.platform === "win32";
-  const searchPath = env.PATH ?? (windows ? env.Path : undefined);
+  // An environment without PATH still finds Git, as starting it by name did.
+  const searchPath =
+    env.PATH ?? (windows ? env.Path : undefined) ?? process.env.PATH;
   const workingFolders = await Promise.all(
     [process.cwd(), path.resolve(folder)].map((dir) =>
       fs.realpath(dir).catch(() => dir),

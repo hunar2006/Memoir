@@ -121,6 +121,10 @@ it("the store's own history uses the installed Git", async () => {
   expect(await createStoreGit({ stderr: () => {} }).probe()).toEqual({
     available: true,
   });
+  resetProcessGitState();
+  expect(
+    await createStoreGit({ env: { HOME: root }, stderr: () => {} }).probe(),
+  ).toEqual({ available: true });
   await activity(path.join(root, "store"));
   await notStarted();
 });
