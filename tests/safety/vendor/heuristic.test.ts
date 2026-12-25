@@ -7,6 +7,10 @@
  */
 
 import { describe, expect, it } from "vitest";
+import {
+  prepareHeuristicText,
+  scoreHeuristic,
+} from "../../../src/safety/heuristic.js";
 import { HeuristicDetector } from "../../../src/safety/vendor/palizade/heuristic.js";
 
 describe("HeuristicDetector", () => {
@@ -105,5 +109,33 @@ describe("HeuristicDetector", () => {
       { surface: "workspace_read" },
     );
     expect(combined.score).toBeGreaterThanOrEqual(0.35);
+  });
+});
+
+describe("Memoir readable query values (D-65)", () => {
+  const docs = "https://docs.example.invalid/guide?key=getting-started";
+  const api = "https://example.invalid/collect";
+  const value = "deadbeef" + "1234";
+  const score = (text: string) => scoreHeuristic(prepareHeuristicText(text));
+
+  it.each([
+    [`![x](${api}?auth_token=${value})`, 0.65],
+    [`![x](${api}?accessToken=${value})`, 0.65],
+    [`${api}?projectKey=${value}`, 0.35],
+    [`${api}?sort_key=title`, 0.35],
+  ])("keeps the score for %s when adding a readable link", (note, expected) => {
+    expect(score(note).score).toBe(expected);
+    expect(score(`${note} See ${docs}`)).toEqual(score(note));
+  });
+
+  it("keeps readable links alone at zero", () => {
+    expect(score(docs)).toEqual({ score: 0, labels: [] });
+  });
+
+  it("keeps both query labels for a standalone non-readable token beside a readable link", () => {
+    expect(score(`${docs} Example: ?token=try123`)).toEqual({
+      score: 0.75,
+      labels: ["url-secret-query", "query-secret-param"],
+    });
   });
 });
