@@ -15,7 +15,7 @@ const command = args[0] ?? "serve";
 
 const HELP = `Usage: memoir [serve|reindex|setup|update|disconnect|init|import|export|add|brief|instruct|context|continue|handoff|doctor|timeline|link|approve|reject|delete|status|ui]
 
-  setup            Create the store and connect Claude, Cursor and Codex
+  setup            Create the store and connect Claude, Grok Build, Codex and Antigravity
   disconnect       Remove Memoir from your tools (keeps your notes)
   status           Show the store, memory counts, index and git
   ui               Open the Memoir page (--demo uses a temporary fictional store)
