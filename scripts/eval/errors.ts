@@ -52,7 +52,7 @@ export interface EvalErrorInfo {
 
 const OS_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 const SAFE_FILE_REF_PATTERN = /^(?:seed|tuning|heldout)(?:#[1-9]\d*)?$/;
-const SAFE_CASE_ID_PATTERN = /^(?:seed|tune|held)-\d{4,6}$/;
+export const SAFE_ID_PATTERN = /^(?:seed|tune|held(?:-s)?)-\d{4,6}$/;
 const ALLOWED_RECORD_FIELDS: ReadonlySet<string> = new Set(CASE_RECORD_FIELDS);
 
 export function extractSafeOsCode(error: unknown): string | undefined {
@@ -88,7 +88,7 @@ export function createEvalErrorInfo(info: EvalErrorInfo): EvalErrorInfo {
       ? info.field
       : undefined;
   const safeCaseId =
-    info.caseId !== undefined && SAFE_CASE_ID_PATTERN.test(info.caseId)
+    info.caseId !== undefined && SAFE_ID_PATTERN.test(info.caseId)
       ? info.caseId
       : undefined;
   const safeOsCode =

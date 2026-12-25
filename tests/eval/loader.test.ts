@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createEvalErrorInfo,
   EVAL_ERROR_CODES,
   EvalError,
   loadSplits,
@@ -316,6 +317,24 @@ describe("parseJsonlContent validation errors", () => {
       row: 1,
       caseId: "seed-0010",
     });
+  });
+
+  it("names every kind of case id in an error, including held-s", () => {
+    for (const caseId of ["seed-0001", "tune-0001", "held-0001", "held-s-0001"])
+      expect(
+        createEvalErrorInfo({
+          code: EVAL_ERROR_CODES.DUPLICATE_ID,
+          message: "duplicate",
+          caseId,
+        }).caseId,
+      ).toBe(caseId);
+    expect(
+      createEvalErrorInfo({
+        code: EVAL_ERROR_CODES.DUPLICATE_ID,
+        message: "duplicate",
+        caseId: "held-x-0001",
+      }).caseId,
+    ).toBeUndefined();
   });
 
   it("rejects both or neither of text and text_parts, and invalid text/text_parts shapes", () => {
