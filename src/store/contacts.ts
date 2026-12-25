@@ -106,5 +106,12 @@ export async function recordContact(
   const plugin = found.find((entry) => entry.kind === PLUGIN);
   for (const old of found)
     if (old !== plugin && (old !== found[0] || old.ms === plugin?.ms))
-      await fs.rm(path.join(contactsDir(storePath), old.name), { force: true });
+      // Two servers can prune the same file. Windows then answers EPERM or EBUSY to one
+      // of them. This contact is already saved, and a file left behind goes next time.
+      await fs
+        .rm(path.join(contactsDir(storePath), old.name), { force: true })
+        .catch((error: unknown) => {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code !== "EPERM" && code !== "EBUSY") throw error;
+        });
 }

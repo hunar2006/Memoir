@@ -143,6 +143,27 @@ describe("recording contact", () => {
     ]);
   });
 
+  it("keeps the contact when another server is deleting the same old file", async () => {
+    const at = (s: number) => new Date(Date.UTC(2026, 11, 18, 10, 0, s));
+    await recordContact(store, "codex", false, at(1));
+    const rm = vi
+      .spyOn(fs, "rm")
+      .mockRejectedValueOnce(
+        Object.assign(new Error("not permitted"), { code: "EPERM" }),
+      );
+    await recordContact(store, "codex", false, at(2));
+    expect(rm).toHaveBeenCalledTimes(1);
+    rm.mockRestore();
+    expect((await readContact(store, "codex"))?.lastUsedAt).toBe(
+      at(2).toISOString(),
+    );
+    // The next contact clears what was left.
+    await recordContact(store, "codex", false, at(3));
+    expect(await fs.readdir(contactsDir())).toEqual([
+      `codex.call.${at(3).getTime()}`,
+    ]);
+  });
+
   it("stays out of Git for stores made before contacts existed", async () => {
     // The .gitignore of every earlier store, and of a fresh one.
     expect(GITIGNORE_CONTENT).toBe(".index/\n.write.lock\n");
