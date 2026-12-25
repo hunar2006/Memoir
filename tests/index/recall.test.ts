@@ -4,12 +4,12 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  buildFtsMatchExpressions,
   extractCodeTokens,
   INDEX_ERROR_CODES,
   indexFilePath,
   openIndex,
   parseSearchQuery,
+  quoteFtsTerm,
   smartRankScore,
   type MemoryIndex,
   type SearchMemoriesOptions,
@@ -126,7 +126,7 @@ describe("parseSearchQuery", () => {
     }
   });
 
-  it("splits free text exactly like the old term splitter", () => {
+  it("splits free text on whitespace and NUL", () => {
     expect(parseSearchQuery("  a\tb\0c  ").terms).toEqual(["a", "b", "c"]);
   });
 
@@ -671,8 +671,11 @@ function baselineSearch(store: string, query: string): string[] {
         "INSERT INTO v4_meta (rowid, id, created) VALUES (?, ?, ?)",
       ).run(i + 1, row.id, row.created);
     });
-    const expr = buildFtsMatchExpressions(baselineQuery(query));
-    if (expr === null) return [];
+    const terms = baselineQuery(query)
+      .split(/[\s\0]+/)
+      .filter(Boolean)
+      .map(quoteFtsTerm);
+    if (terms.length === 0) return [];
     const run = (match: string) =>
       (
         db
@@ -682,8 +685,8 @@ function baselineSearch(store: string, query: string): string[] {
           )
           .all(match) as { id: string }[]
       ).map((r) => r.id);
-    const and = run(expr.andExpr);
-    return and.length > 0 || expr.orExpr === null ? and : run(expr.orExpr);
+    const and = run(terms.join(" AND "));
+    return and.length > 0 || terms.length === 1 ? and : run(terms.join(" OR "));
   } finally {
     db.close();
   }
