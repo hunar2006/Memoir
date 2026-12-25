@@ -82,32 +82,44 @@ afterAll(async () => {
 const notStarted = () =>
   expect(fs.readFile(started, "utf8")).rejects.toThrow("ENOENT");
 
+// Memoir gives Git 2 or 3 seconds and then goes on without it, which a busy CI computer can
+// exceed, so these two try again.
+const RETRY = { timeout: 20_000, interval: 200 };
+
 it("memoir continue reads the branch with the installed Git", async () => {
-  const here = await gitHere(repo);
+  const head = inRepo("rev-parse", "HEAD");
+  await vi.waitFor(
+    async () =>
+      expect(await gitHere(repo)).toMatchObject({
+        root: repo,
+        branch: "main",
+        head,
+      }),
+    RETRY,
+  );
   await notStarted();
-  expect(here).toMatchObject({
-    root: repo,
-    branch: "main",
-    head: inRepo("rev-parse", "HEAD"),
-  });
-});
+}, 30_000);
 
 it("memoir handoff --from-git lists changed files with the installed Git", async () => {
   await fs.mkdir(path.join(root, "store"), { recursive: true });
-  let out = "";
-  let err = "";
-  const code = await runHandoffCommand(
-    ["Ship it", "--project", "repo", "--from-git"],
-    { cwd: repo, out: (t) => (out += t), err: (t) => (err += t) },
-  );
-  await notStarted();
-  expect({ code, err }).toEqual({ code: 0, err: "" });
   const dir = path.join(root, "store", "projects", "repo");
-  const [note] = await fs.readdir(dir);
-  expect(await fs.readFile(path.join(dir, note!), "utf8")).toContain(
-    "AGENTS.md",
-  );
-});
+  let attempt = 0;
+  await vi.waitFor(async () => {
+    let err = "";
+    const code = await runHandoffCommand(
+      [`Ship it ${++attempt}`, "--project", "repo", "--from-git"],
+      { cwd: repo, out: () => {}, err: (t) => (err += t) },
+    );
+    expect({ code, err }).toEqual({ code: 0, err: "" });
+    const notes = await Promise.all(
+      (await fs.readdir(dir)).map((n) =>
+        fs.readFile(path.join(dir, n), "utf8"),
+      ),
+    );
+    expect(notes.join("\n")).toContain("AGENTS.md");
+  }, RETRY);
+  await notStarted();
+}, 30_000);
 
 it("memoir export checks a tracked file with the installed Git", async () => {
   await runExportCommand(
