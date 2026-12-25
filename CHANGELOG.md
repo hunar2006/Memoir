@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.3 (2026-12-25)
+
+If you use Memoir on Windows, please update.
+
+- **Security, Windows:** Memoir no longer looks in the folder you are working in for the tools it runs, such as Git and PowerShell.
+- **`memoir` works in Windows PowerShell right after a new install.** With PowerShell's default settings it could fail with "running scripts is disabled on this system". If you already have Memoir and see that message, run `memoir.cmd` instead, or run the installer again.
+- **Session start on Windows:** your global rules now load in Grok Build, and in Claude Code without Git Bash. Updating replaces the old hook.
+- A typo during `memoir setup` asks the question again instead of canceling setup.
+- `memoir continue` and `memoir export` no longer read your global Git settings. If a repo only opens in Git because of a global `safe.directory`, `memoir continue` shows no branch.
+- Docs: the `claude mcp add` command and the example for adding another app by hand now work as written.
+- Removed about 1,000 lines of unused code.
+
 ## 0.5.2 (2026-12-25)
 
 A cleanup release. Your notes, apps and settings stay as they are.
