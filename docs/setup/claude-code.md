@@ -4,6 +4,8 @@
 
 ## Add Memoir by hand
 
+`init` works only before the store exists. If you already have a store, follow [Add another tool by hand](other-apps.md#add-another-tool-by-hand) with the id `claude-code`.
+
 Use user scope, so every project shares one memory. Take the `command` and `args` from the block `memoir init --client claude-code` prints, and run:
 
 ```powershell

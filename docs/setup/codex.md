@@ -16,6 +16,8 @@
 
    Single quoted TOML strings keep backslashes as they are, so Windows paths need no doubling.
 
+   `init` works only before the store exists. If you already have a store, use the block above with your own paths, and add `codex` to `permissions.yaml` as in [Add another tool by hand](other-apps.md#add-another-tool-by-hand).
+
 3. Restart Codex.
 
 Use the user file, not a project's `.codex/config.toml`, so your store path stays out of repos.
