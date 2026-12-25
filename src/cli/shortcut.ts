@@ -8,8 +8,9 @@ import type { LaunchCommand } from "./init.js";
 
 const ICON = fileURLToPath(new URL("../../ui/memoir.ico", import.meta.url));
 
-/** PowerShell single quoted string. */
-const ps = (value: string): string => `'${value.replace(/'/gu, "''")}'`;
+/** PowerShell single quoted string. It reads the curly quotes U+2018 to U+201B as ' too. */
+const ps = (value: string): string =>
+  `'${value.replace(/['\u2018-\u201b]/gu, "$&$&")}'`;
 
 /** Where the Memoir shortcuts go: the Start menu and, if it exists, the desktop. */
 export function shortcutPaths(
@@ -38,23 +39,31 @@ export function shortcutScript(
   launch: LaunchCommand,
   storePath: string,
   lnkPaths: readonly string[],
+  icon = ICON,
 ): string {
-  const run = [launch.command, ...launch.args, "ui"].map(ps).join(" ");
+  // & reads [ ] and ` in a program's path as a pattern.
+  const program = launch.command.replace(/[[\]`]/gu, "`$&");
+  const run = [program, ...launch.args, "ui"].map(ps).join(" ");
   // The store is pinned so the icon opens the same store setup connected the tools to.
+  // Don't build characters with [char]N here: Defender quarantines such a shortcut.
+  // ponytail: so Windows still expands a folder literally named %SOMEVAR% when it opens.
   const command = `$env:MEMOIR_HOME = ${ps(storePath)}; & ${run}`;
   const args = `-NoProfile -WindowStyle Hidden -Command "${command.replace(/"/gu, '\\"')}"`;
   return [
     // Without this a shortcut that failed to save would still be reported as added.
     "$ErrorActionPreference = 'Stop'",
-    "$shell = New-Object -ComObject WScript.Shell",
+    // Not WScript.Shell: it saves characters outside the ANSI code page as "?".
+    "$shell = New-Object -ComObject Shell.Application",
     ...lnkPaths.flatMap((lnk) => [
       `[void][IO.Directory]::CreateDirectory(${ps(path.dirname(lnk))})`,
-      `$s = $shell.CreateShortcut(${ps(lnk)})`,
-      `$s.TargetPath = ${ps(system32(POWERSHELL))}`,
+      // This object only edits a shortcut that exists, so start a new one from an empty file.
+      `if (-not [IO.File]::Exists(${ps(lnk)})) { [IO.File]::WriteAllBytes(${ps(lnk)}, [byte[]]@()) }`,
+      `$s = $shell.NameSpace(${ps(path.dirname(lnk))}).ParseName(${ps(path.basename(lnk))}).GetLink`,
+      `$s.Path = ${ps(system32(POWERSHELL))}`,
       `$s.Arguments = ${ps(args)}`,
-      `$s.IconLocation = ${ps(ICON)}`,
+      `$s.SetIconLocation(${ps(icon)}, 0)`,
       `$s.Description = 'Open Memoir'`,
-      `$s.WindowStyle = 7`,
+      `$s.ShowCommand = 7`,
       "$s.Save()",
     ]),
   ].join("\n");
