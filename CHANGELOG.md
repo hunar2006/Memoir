@@ -5,6 +5,7 @@
 If you use Memoir on Windows, please update.
 
 - **Security, Windows:** Memoir no longer looks in the folder you are working in for the tools it runs, such as Git and PowerShell.
+- **Safer saves:** Memoir catches more secrets that are split across lines or encoded, and more links that carry one. Existing notes are checked again once after the update.
 - **`memoir` works in Windows PowerShell right after a new install.** With PowerShell's default settings it could fail with "running scripts is disabled on this system". If you already have Memoir and see that message, run `memoir.cmd` instead, or run the installer again.
 - **Session start on Windows:** your global rules now load in Grok Build, and in Claude Code without Git Bash. Updating replaces the old hook.
 - A typo during `memoir setup` asks the question again instead of canceling setup.
