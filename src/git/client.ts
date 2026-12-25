@@ -2722,6 +2722,27 @@ export class StoreGit {
     }
   }
 
+  private async commitOnce(
+    resolvedStore: string,
+    // Built inside the workspace, so callers' inputs are read only once Git is ready.
+    options: () => Parameters<StoreGit["commitWithWorkspace"]>[2],
+    onUnavailable: () => GitCommitResult = () => ({ status: "unavailable" }),
+  ): Promise<GitCommitResult> {
+    const probeState = await this.probeOrFail();
+    if (probeState.state === "unavailable") {
+      return onUnavailable();
+    }
+    if (probeState.state === "failed") {
+      return { status: "failed", error: probeState.error };
+    }
+
+    return this.withWorkspaceOrFail(
+      (error) => ({ status: "failed", error }),
+      (workspace) =>
+        this.commitWithWorkspace(resolvedStore, workspace, options()),
+    );
+  }
+
   async commitSave(
     storePath: string,
     input: SaveCommitInput,
@@ -2741,25 +2762,18 @@ export class StoreGit {
       : formatAuthorIdentity(input.writer);
     const inspected = await inspectStoreFilePath(resolvedStore, input.filePath);
 
-    const probeState = await this.probeOrFail();
-    if (probeState.state === "unavailable") {
-      return input.userDecision
-        ? { status: "unavailable" }
-        : this.handleSaveUnavailable();
-    }
-    if (probeState.state === "failed") {
-      return { status: "failed", error: probeState.error };
-    }
-
-    return this.withWorkspaceOrFail(
-      (error) => ({ status: "failed", error }),
-      (workspace) =>
-        this.commitWithWorkspace(resolvedStore, workspace, {
-          expectedPresentPaths: [inspected],
-          identity,
-          message,
-          beforeCommit: input.beforeCommit,
-        }),
+    return this.commitOnce(
+      resolvedStore,
+      () => ({
+        expectedPresentPaths: [inspected],
+        identity,
+        message,
+        beforeCommit: input.beforeCommit,
+      }),
+      () =>
+        input.userDecision
+          ? { status: "unavailable" }
+          : this.handleSaveUnavailable(),
     );
   }
 
@@ -2777,23 +2791,15 @@ export class StoreGit {
     const identity = formatAuthorIdentity(input.writer);
     const inspected = await inspectStoreFilePath(resolvedStore, input.filePath);
 
-    const probeState = await this.probeOrFail();
-    if (probeState.state === "unavailable") {
-      return this.handleSaveUnavailable();
-    }
-    if (probeState.state === "failed") {
-      return { status: "failed", error: probeState.error };
-    }
-
-    return this.withWorkspaceOrFail(
-      (error) => ({ status: "failed", error }),
-      (workspace) =>
-        this.commitWithWorkspace(resolvedStore, workspace, {
-          expectedPresentPaths: [inspected],
-          identity,
-          message,
-          beforeCommit: input.beforeCommit,
-        }),
+    return this.commitOnce(
+      resolvedStore,
+      () => ({
+        expectedPresentPaths: [inspected],
+        identity,
+        message,
+        beforeCommit: input.beforeCommit,
+      }),
+      () => this.handleSaveUnavailable(),
     );
   }
 
@@ -2857,24 +2863,12 @@ export class StoreGit {
         : importMessage;
     const identity = formatAuthorIdentity(importerId, { allowReserved: true });
 
-    const probeState = await this.probeOrFail();
-    if (probeState.state === "unavailable") {
-      return { status: "unavailable" };
-    }
-    if (probeState.state === "failed") {
-      return { status: "failed", error: probeState.error };
-    }
-
-    return this.withWorkspaceOrFail(
-      (error) => ({ status: "failed", error }),
-      (workspace) =>
-        this.commitWithWorkspace(resolvedStore, workspace, {
-          expectedPresentPaths: inspectedPaths,
-          identity,
-          message,
-          beforeCommit: input.beforeCommit,
-        }),
-    );
+    return this.commitOnce(resolvedStore, () => ({
+      expectedPresentPaths: inspectedPaths,
+      identity,
+      message,
+      beforeCommit: input.beforeCommit,
+    }));
   }
 
   async commitAdopt(
@@ -2889,24 +2883,12 @@ export class StoreGit {
     const identity = formatAuthorIdentity("external", { allowReserved: true });
     const inspected = await inspectStoreFilePath(resolvedStore, input.filePath);
 
-    const probeState = await this.probeOrFail();
-    if (probeState.state === "unavailable") {
-      return { status: "unavailable" };
-    }
-    if (probeState.state === "failed") {
-      return { status: "failed", error: probeState.error };
-    }
-
-    return this.withWorkspaceOrFail(
-      (error) => ({ status: "failed", error }),
-      (workspace) =>
-        this.commitWithWorkspace(resolvedStore, workspace, {
-          expectedPresentPaths: [inspected],
-          identity,
-          message,
-          beforeCommit: input.beforeCommit,
-        }),
-    );
+    return this.commitOnce(resolvedStore, () => ({
+      expectedPresentPaths: [inspected],
+      identity,
+      message,
+      beforeCommit: input.beforeCommit,
+    }));
   }
 
   /** Commits the files `memoir init` writes, authored by `user`. */
@@ -2922,23 +2904,11 @@ export class StoreGit {
       ),
     );
 
-    const probeState = await this.probeOrFail();
-    if (probeState.state === "unavailable") {
-      return { status: "unavailable" };
-    }
-    if (probeState.state === "failed") {
-      return { status: "failed", error: probeState.error };
-    }
-
-    return this.withWorkspaceOrFail(
-      (error) => ({ status: "failed", error }),
-      (workspace) =>
-        this.commitWithWorkspace(resolvedStore, workspace, {
-          expectedPresentPaths: inspected,
-          identity,
-          message: INIT_COMMIT_MESSAGE,
-        }),
-    );
+    return this.commitOnce(resolvedStore, () => ({
+      expectedPresentPaths: inspected,
+      identity,
+      message: INIT_COMMIT_MESSAGE,
+    }));
   }
 
   async commitCatchup(
@@ -3110,25 +3080,13 @@ export class StoreGit {
       }
     }
 
-    const probeState = await this.probeOrFail();
-    if (probeState.state === "unavailable") {
-      return { status: "unavailable" };
-    }
-    if (probeState.state === "failed") {
-      return { status: "failed", error: probeState.error };
-    }
-
-    return this.withWorkspaceOrFail(
-      (error) => ({ status: "failed", error }),
-      (workspace) =>
-        this.commitWithWorkspace(resolvedStore, workspace, {
-          expectedPresentPaths: [inspectedTarget],
-          removedPaths: optionalRemovedPath ? [optionalRemovedPath] : [],
-          identity,
-          message,
-          beforeCommit: input.beforeCommit,
-        }),
-    );
+    return this.commitOnce(resolvedStore, () => ({
+      expectedPresentPaths: [inspectedTarget],
+      removedPaths: optionalRemovedPath ? [optionalRemovedPath] : [],
+      identity,
+      message,
+      beforeCommit: input.beforeCommit,
+    }));
   }
 
   /** One commit, authored by `user`, removing tracked memory files: all of them or none. */
@@ -3157,26 +3115,14 @@ export class StoreGit {
       });
     }
 
-    const probeState = await this.probeOrFail();
-    if (probeState.state === "unavailable") {
-      return { status: "unavailable" };
-    }
-    if (probeState.state === "failed") {
-      return { status: "failed", error: probeState.error };
-    }
-
-    return this.withWorkspaceOrFail(
-      (error) => ({ status: "failed", error }),
-      (workspace) =>
-        this.commitWithWorkspace(resolvedStore, workspace, {
-          expectedPresentPaths: [],
-          removedPaths: removed,
-          requireTracked: true,
-          identity,
-          message,
-          beforeCommit: input.beforeCommit,
-        }),
-    );
+    return this.commitOnce(resolvedStore, () => ({
+      expectedPresentPaths: [],
+      removedPaths: removed,
+      requireTracked: true,
+      identity,
+      message,
+      beforeCommit: input.beforeCommit,
+    }));
   }
 
   async getReconciliationFacts(
