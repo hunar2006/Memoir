@@ -13,8 +13,6 @@ export interface FileEntry {
 export interface PackageJsonLike {
   name?: string;
   productName?: string;
-  packageManager?: string;
-  engines?: Record<string, string>;
   bin?: Record<string, string>;
   repository?: { url?: string };
   homepage?: string;
@@ -22,14 +20,6 @@ export interface PackageJsonLike {
   scripts?: Record<string, string>;
   dependencies?: Record<string, string>;
   [key: string]: unknown;
-}
-
-export interface CommitInfo {
-  sha: string;
-  subject: string;
-  body: string;
-  authorName: string;
-  authorEmail: string;
 }
 
 export declare function checkProtectedAgentsSection(
