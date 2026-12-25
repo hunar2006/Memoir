@@ -50,6 +50,8 @@ try {
 
 $memoir = Join-Path (& $npm.Source prefix -g).Trim() "memoir.cmd"
 if (-not (Test-Path -LiteralPath $memoir)) { throw "Memoir installed, but $memoir is missing. Open a new terminal and run: memoir setup" }
+# npm also writes memoir.ps1, which the default policy refuses to run. Without it, plain memoir runs memoir.cmd.
+Remove-Item -LiteralPath (Join-Path (Split-Path $memoir) "memoir.ps1") -Force -ErrorAction SilentlyContinue
 if ($Yes) {
     & $memoir setup --yes
 } elseif (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {

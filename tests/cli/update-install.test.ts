@@ -25,6 +25,7 @@ const argv1 = process.argv[1]!;
 let root: string;
 afterEach(async () => {
   process.argv[1] = argv1;
+  spawnSync.mockReset();
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -51,4 +52,59 @@ it("runs npm from the download folder, not the folder the user is in", async () 
     path.join(options.cwd, "memoir.tgz"),
   );
   expect(path.basename(options.cwd)).toMatch(/^memoir-update-/u);
+});
+
+/** A global npm prefix holding these files, and an update run from inside it. */
+async function updateWithPrefix(files: string[]): Promise<number> {
+  root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "memoir-update-install-")),
+  );
+  const entry = path.join(root, "node_modules", "memoir", "main.js");
+  await fs.mkdir(path.dirname(entry), { recursive: true });
+  await fs.writeFile(entry, "");
+  process.argv[1] = entry;
+  for (const file of files) await fs.writeFile(path.join(root, file), "");
+  spawnSync.mockImplementation((_command: string, args: string[]) => ({
+    status: 0,
+    stdout: args[0] === "prefix" ? `${root}\n` : undefined,
+  }));
+  const sink = { write: () => true } as unknown as NodeJS.WritableStream;
+  return runUpdateCommand([], sink, sink);
+}
+
+const onWindows = it.runIf(process.platform === "win32");
+
+onWindows("removes only npm's memoir.ps1 after installing", async () => {
+  expect(
+    await updateWithPrefix(["memoir", "memoir.cmd", "memoir.ps1", "a.ps1"]),
+  ).toBe(0);
+  expect((await fs.readdir(root)).sort()).toEqual([
+    "a.ps1",
+    "memoir",
+    "memoir.cmd",
+    "node_modules",
+  ]);
+  // Asked from the download folder, like the install.
+  const [install, prefix] = spawnSync.mock.calls as [
+    string,
+    string[],
+    { cwd: string },
+  ][];
+  expect(prefix![1]).toEqual(["prefix", "-g"]);
+  expect(prefix![2].cwd).toBe(install![2].cwd);
+});
+
+onWindows("keeps memoir.ps1 when there is no memoir.cmd", async () => {
+  expect(await updateWithPrefix(["memoir.ps1"])).toBe(0);
+  expect(await fs.readdir(root)).toContain("memoir.ps1");
+});
+
+onWindows("still updates when memoir.ps1 cannot be removed", async () => {
+  const rm = vi.spyOn(fs, "rm").mockRejectedValueOnce(new Error("EPERM"));
+  try {
+    expect(await updateWithPrefix(["memoir.cmd", "memoir.ps1"])).toBe(0);
+    expect(rm.mock.calls[0]![0]).toBe(path.join(root, "memoir.ps1"));
+  } finally {
+    rm.mockRestore();
+  }
 });
