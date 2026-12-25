@@ -39,17 +39,18 @@ Or ask a connected tool to save it.
 ## Add another tool by hand
 
 1. Give the tool an id, such as `vscode` or `gemini-cli`. Use lowercase letters, digits and dashes.
-2. Add that id to `permissions.yaml` in your store:
+2. Open `permissions.yaml` in your store and add these lines under the existing `clients:` line:
 
    ```yaml
-   clients:
      vscode:
        read: true
        write: true
        projects: ["*"]
    ```
 
-3. Copy the `memoir` entry from a config `memoir setup` already wrote, such as `%APPDATA%\Claude\claude_desktop_config.json` for Claude Desktop. It looks like this:
+   `vscode:` starts two spaces in, level with the other app ids, and the three lines under it start four spaces in. Do not add a second `clients:` line: that makes the file invalid, and every app is denied. If the line reads `clients: {}`, delete the `{}` first.
+
+3. Copy the `memoir` entry from any config file `memoir setup` printed a path for, such as the path after `Claude Code: added`. Codex's file is TOML; the others are JSON and look like this:
 
    ```json
    {
