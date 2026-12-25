@@ -88,7 +88,7 @@ evals/            evaluation set, Supervisor only (docs/evals/README.md)
 
 ## 3.1 Project detection
 
-Automatic project detection uses a stable identity rather than only the folder name: the repository's first remote URL when one exists, otherwise the resolved git root path. The first use stores the identity-to-slug mapping in `project-identities.yaml`; same-named unrelated repositories receive distinct slugs rather than sharing notes. A valid linked git worktree resolves to its main checkout, while submodules and malformed `.git` files keep the nearest-folder behavior. When explicit and stored identities conflict, nothing is detected automatically and the user is told to run `memoir link`.
+Automatic project detection uses a stable identity rather than only the folder name: the repository's first remote URL when one exists, otherwise the resolved git root path. The first use stores the identity-to-slug mapping in `project-identities.yaml`; same-named unrelated repositories receive distinct slugs rather than sharing notes. A valid linked git worktree resolves to its main checkout, while submodules and malformed `.git` files keep the nearest-folder behavior. When explicit and stored identities conflict, nothing is detected automatically and the user is told to run `memoir link`. An unreadable or invalid `project-identities.yaml` blocks automatic detection for unlinked folders, and updates to either project mapping file require a successful read unless the file is missing.
 
 ## 4. Memory file format
 

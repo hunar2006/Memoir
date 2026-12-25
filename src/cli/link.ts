@@ -5,6 +5,7 @@ import {
   isValidSlug,
   linksFilePath,
   resolveStorePath,
+  StoreFileError,
   writeLink,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
@@ -50,7 +51,17 @@ export async function runLinkCommand(
   await assertStoreAvailable(store);
   const folder = (await gitTopLevel(cwd)) ?? cwd;
   if (remove || slug !== undefined) {
-    await writeLink(store, folder, remove ? null : slug!);
+    try {
+      await writeLink(store, folder, remove ? null : slug!);
+    } catch (error) {
+      if (
+        !(error instanceof StoreFileError) ||
+        error.code !== "FILE_READ_FAILED"
+      )
+        throw error;
+      err(`[memoir] ${error.code}: ${error.message}\n`);
+      return 1;
+    }
     out(
       remove
         ? `Removed the link for ${folder}.\n`

@@ -7,7 +7,10 @@ import { runLinkCommand } from "../../src/cli/link.js";
 import {
   detectProject,
   folderSlug,
+  identitiesFilePath,
+  linksFilePath,
   readLinks,
+  readProjectIdentities,
   resolveStorePath,
   serverCandidates,
   writeLink,
@@ -31,6 +34,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -74,6 +78,36 @@ describe("project detection (D-74)", () => {
     expect(await fromFolder(one)).toMatchObject({ ok: true, project: "api" });
     expect(await fromFolder(two)).toMatchObject({ ok: true, project: "api-2" });
     expect(await fromFolder(one)).toMatchObject({ ok: true, project: "api" });
+  });
+
+  it("keeps an identity recorded between the initial read and the write", async () => {
+    const file = identitiesFilePath(store);
+    const otherKey = "remote:https://example.test/other/my-repo.git";
+    await fs.writeFile(file, "identities: {}\n");
+    const readFile = fs.readFile;
+    let replacement = JSON.stringify({ identities: { [otherKey]: "my-repo" } });
+    vi.spyOn(fs, "readFile").mockImplementation(async (...args) => {
+      const snapshot = await readFile(...args);
+      if (args[0] === file && replacement) {
+        await fs.writeFile(file, replacement);
+        replacement = "";
+      }
+      return snapshot;
+    });
+
+    expect(await fromFolder(repo)).toMatchObject({
+      ok: true,
+      project: "my-repo-2",
+    });
+    expect((await readProjectIdentities(store)).get(otherKey)).toBe("my-repo");
+
+    const broken = "identities: [unclosed\n";
+    replacement = broken;
+    expect(await fromFolder(path.join(root, "third", "My Repo"))).toEqual({
+      ok: false,
+      reason: "Invalid YAML in project-identities.yaml.",
+    });
+    expect(await fs.readFile(file, "utf8")).toBe(broken);
   });
 
   it("never copies a token from a clone URL into the store", async () => {
@@ -221,6 +255,101 @@ describe("project detection (D-74)", () => {
     expect(await fromFolder(crafted)).toMatchObject({ folder: crafted });
   }, 30_000);
 
+  describe.each([
+    ["broken YAML", "  broken: [unclosed\n"],
+    ["an invalid mapping value", "  broken: 42\n"],
+  ])("with %s", (_description, invalidEntry) => {
+    it("preserves existing links and still detects by identity", async () => {
+      await writeLink(store, repo, "custom");
+      const file = linksFilePath(store);
+      await fs.appendFile(file, invalidEntry);
+      const before = await fs.readFile(file);
+      await expect(writeLink(store, repo, "new-link")).rejects.toThrow(
+        "links.yaml",
+      );
+      await expect(writeLink(store, repo, null)).rejects.toThrow("links.yaml");
+      expect(await fs.readFile(file)).toEqual(before);
+      expect(await readLinks(store)).toEqual(new Map());
+      expect(await fromFolder(repo)).toMatchObject({
+        ok: true,
+        project: "my-repo",
+      });
+    });
+
+    it("preserves identities and refuses to choose a new project", async () => {
+      const other = path.join(root, "elsewhere", "My Repo");
+      expect(await fromFolder(repo)).toMatchObject({ project: "my-repo" });
+      expect(await fromFolder(other)).toMatchObject({ project: "my-repo-2" });
+      const file = identitiesFilePath(store);
+      await fs.appendFile(file, invalidEntry);
+      const before = await fs.readFile(file);
+      expect(await fromFolder(other)).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining("project-identities.yaml"),
+      });
+      await writeLink(store, other, "custom");
+      expect(await fromFolder(other)).toMatchObject({
+        ok: true,
+        project: "custom",
+      });
+      expect(await fs.readFile(file)).toEqual(before);
+    });
+  });
+
+  it.each(["links", "identities"])(
+    "retries an unreadable %s file and preserves its original bytes",
+    async (field) => {
+      const file =
+        field === "links" ? linksFilePath(store) : identitiesFilePath(store);
+      await writeLink(store, repo, "my-repo");
+      const other = path.join(root, "first", "My Repo");
+      await fromFolder(other);
+      const before = await fs.readFile(file);
+      const readFile = fs.readFile;
+      let attempts = 0;
+      const read = vi
+        .spyOn(fs, "readFile")
+        .mockImplementation(async (...args) => {
+          if (args[0] === file) {
+            attempts += 1;
+            throw Object.assign(new Error("File is busy"), { code: "EBUSY" });
+          }
+          return readFile(...args);
+        });
+
+      if (field === "links")
+        await expect(writeLink(store, repo, "custom")).rejects.toThrow(
+          "links.yaml",
+        );
+      else
+        expect(await fromFolder(other)).toMatchObject({
+          ok: false,
+          reason: expect.stringContaining("project-identities.yaml"),
+        });
+
+      expect(attempts).toBeGreaterThan(1);
+      read.mockRestore();
+      expect(await fs.readFile(file)).toEqual(before);
+    },
+  );
+
+  it.each([undefined, "", "# a comment\n"])(
+    "accepts missing, empty or comment-only maps (%j)",
+    async (content) => {
+      if (content !== undefined) {
+        await fs.writeFile(linksFilePath(store), content);
+        await fs.writeFile(identitiesFilePath(store), content);
+      }
+      await writeLink(store, repo, "custom");
+      expect([...(await readLinks(store)).values()]).toEqual(["custom"]);
+      const other = path.join(root, "other", "Custom");
+      expect(await fromFolder(other)).toMatchObject({
+        ok: true,
+        project: "custom-2",
+      });
+    },
+  );
+
   it("uses the server's working folder only inside git", async () => {
     const plain = path.join(root, "plain");
     await fs.mkdir(plain);
@@ -273,6 +402,27 @@ describe("tools with the project left out", () => {
 });
 
 describe("memoir link", () => {
+  it("reports a broken links file and exits with an error", async () => {
+    const file = linksFilePath(store);
+    const before = Buffer.from("links: [unclosed\n");
+    await fs.writeFile(file, before);
+
+    vi.stubEnv("MEMOIR_HOME", store);
+    let stderr = "";
+    const out = vi.fn();
+    const code = await runLinkCommand(["custom"], {
+      cwd: repo,
+      out,
+      err: (text) => (stderr += text),
+    });
+    expect(code).toBe(1);
+    expect(out).not.toHaveBeenCalled();
+    expect(stderr).toBe(
+      "[memoir] FILE_READ_FAILED: Invalid YAML in links.yaml.\n",
+    );
+    expect(await fs.readFile(file)).toEqual(before);
+  });
+
   it("links, shows and removes", async () => {
     vi.stubEnv("MEMOIR_HOME", store);
     let out = "";

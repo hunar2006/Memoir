@@ -40,7 +40,8 @@ async function detectProjectReadOnly(
   if (!root) return undefined;
   for (const [folder, slug] of await readLinks(store))
     if (samePath(folder, root)) return { project: slug, root };
-  const identities = await readProjectIdentities(store);
+  const identities = await readProjectIdentities(store).catch(() => undefined);
+  if (!identities) return undefined;
   for (const key of (await projectIdentity(root)).keys) {
     const slug = identities.get(key);
     if (slug) return { project: slug, root };
