@@ -1,10 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import {
-  openIndex,
-  type IndexedMemory,
-  type MemoryIndex,
-} from "../index/index.js";
+import type { IndexedMemory, MemoryIndex } from "../index/index.js";
 import {
   displayHiddenCodePoints,
   flattenDisplayLine,
@@ -73,12 +69,7 @@ export interface QualityReport {
   readonly notes: Record<string, { writer: string; created: string }>;
 }
 
-export interface StoreQualityReport {
-  readonly projects: QualityReport[];
-}
-
 export interface AnalyzeOptions {
-  readonly store: string;
   readonly project: string;
   readonly repoRoot?: string;
   /** The branch checked out at `repoRoot`. */
@@ -161,7 +152,6 @@ function shingles(list: readonly string[]): Set<string> {
 
 export function findDuplicates(
   notes: readonly IndexedMemory[],
-  threshold = DUPLICATE_THRESHOLD,
 ): DuplicateCluster[] {
   const sets: Set<string>[] = [];
   const kept: IndexedMemory[] = [];
@@ -198,7 +188,7 @@ export function findDuplicates(
     for (const [j, count] of shared) {
       const sim = count / (set.size + sets[j]!.size - count);
       if (
-        sim >= threshold &&
+        sim >= DUPLICATE_THRESHOLD &&
         !equivalentOppositeDirectives(kept[i]!.content, kept[j]!.content)
       )
         edges.push([i, j, sim]);
@@ -537,7 +527,7 @@ function loadNotes(
 /** Analyzes one project on an open index. Reads only. */
 export async function analyzeIndexedProject(
   index: MemoryIndex,
-  options: Omit<AnalyzeOptions, "store">,
+  options: AnalyzeOptions,
 ): Promise<QualityReport> {
   const now = options.now ?? Date.now();
   const maxNotes = options.maxNotes ?? DEFAULT_MAX_NOTES;
@@ -575,35 +565,6 @@ export async function analyzeIndexedProject(
     briefSuggestion,
     notes: meta,
   };
-}
-
-/** Quality findings for one project. Opens the index read only; changes nothing. */
-export async function analyzeProjectQuality(
-  options: AnalyzeOptions,
-): Promise<QualityReport> {
-  const index = await openIndex(options.store, { mode: "readonly" });
-  try {
-    return await analyzeIndexedProject(index, options);
-  } finally {
-    index.close();
-  }
-}
-
-/** Quality findings for every project in the store. File checks need a repo, so they are skipped. */
-export async function analyzeStoreQuality(
-  options: Omit<AnalyzeOptions, "project" | "repoRoot" | "branch">,
-): Promise<StoreQualityReport> {
-  const index = await openIndex(options.store, { mode: "readonly" });
-  try {
-    const projects: QualityReport[] = [];
-    for (const project of index.listProjects())
-      projects.push(
-        await analyzeIndexedProject(index, { ...options, project }),
-      );
-    return { projects };
-  } finally {
-    index.close();
-  }
 }
 
 export const hasFindings = (report: QualityReport): boolean =>
