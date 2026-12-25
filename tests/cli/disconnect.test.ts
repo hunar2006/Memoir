@@ -101,6 +101,65 @@ afterEach(async () => {
 });
 
 describe("memoir disconnect", () => {
+  it("connects and disconnects Claude Code in CLAUDE_CONFIG_DIR", async () => {
+    const claude = path.join(root, "my-claude");
+    await fs.mkdir(claude);
+    extraEnv = { CLAUDE_CONFIG_DIR: claude };
+    expect(await setup(["--hooks"])).toBe(0);
+    const skill = path.join(claude, "skills", "memoir", "SKILL.md");
+    expect(
+      (await json(path.join(claude, ".claude.json"))).mcpServers.memoir.env
+        .MEMOIR_CLIENT,
+    ).toBe("claude-code");
+    expect(await read(path.join(claude, "settings.json"))).toContain("--hook");
+    expect(await exists(skill)).toBe(true);
+    expect(await exists(file(".claude"))).toBe(false);
+    expect(await exists(file(".claude.json"))).toBe(false);
+
+    expect(await disconnect()).toBe(0);
+    expect(await read(path.join(claude, ".claude.json"))).not.toContain(
+      "memoir",
+    );
+    expect(await read(path.join(claude, "settings.json"))).not.toContain(
+      "--hook",
+    );
+    expect(await exists(skill)).toBe(false);
+  });
+
+  it("also clears what older versions put in ~/.claude", async () => {
+    await fs.mkdir(file(".claude"));
+    expect(await setup(["--hooks"])).toBe(0);
+    const claude = path.join(root, "my-claude");
+    await fs.mkdir(claude);
+    extraEnv = { CLAUDE_CONFIG_DIR: claude };
+    expect(await setup(["--hooks"])).toBe(0);
+
+    expect(await disconnect()).toBe(0);
+    for (const dir of [claude, file(".claude")]) {
+      expect(await read(path.join(dir, "settings.json"))).not.toContain(
+        "--hook",
+      );
+      expect(await exists(path.join(dir, "skills", "memoir"))).toBe(false);
+    }
+    for (const config of [
+      path.join(claude, ".claude.json"),
+      file(".claude.json"),
+    ])
+      expect(await read(config)).not.toContain("memoir");
+  });
+
+  it("reports each file once when CLAUDE_CONFIG_DIR names a default folder", async () => {
+    await fs.mkdir(file(".claude"));
+    expect(await setup(["--hooks"])).toBe(0);
+    for (const dir of [file(".claude") + path.sep, home]) {
+      extraEnv = { CLAUDE_CONFIG_DIR: dir };
+      expect(await disconnect(["--dry-run"])).toBe(0);
+      const lines = out.split("\n").filter((line) => line.includes("would"));
+      expect(lines.length).toBeGreaterThan(0);
+      expect(new Set(lines).size).toBe(lines.length);
+    }
+  });
+
   it("removes the Codex session hook from CODEX_HOME", async () => {
     const codexHome = path.join(root, "codex-home");
     await fs.mkdir(codexHome);

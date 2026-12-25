@@ -12,7 +12,7 @@ claude mcp add --scope user --transport stdio --env MEMOIR_CLIENT=claude-code --
 
 The part after `--` is the command and its arguments, exactly as `init` printed them. Quote any path with spaces.
 
-You can instead paste the printed `memoir` entry into the top level `mcpServers` object of `~/.claude.json` (Windows: `%USERPROFILE%\.claude.json`).
+You can instead paste the printed `memoir` entry into the top level `mcpServers` object of `~/.claude.json` (Windows: `%USERPROFILE%\.claude.json`). If you set `CLAUDE_CONFIG_DIR`, Claude Code keeps that file, its settings and its skills in that folder, and `memoir setup` follows it.
 
 Avoid `--scope project` for Memoir. It writes `.mcp.json` into the repo, which shares your store path with everyone who clones it.
 

@@ -41,6 +41,17 @@ it("finds the Codex session hook under CODEX_HOME", async () => {
   expect(await status()).toContain("Session start rules: off");
 });
 
+it("finds the Claude Code session hook under CLAUDE_CONFIG_DIR", async () => {
+  const dir = path.join(home, "my-claude");
+  await fs.mkdir(dir);
+  await fs.writeFile(
+    path.join(dir, "settings.json"),
+    '{"command":"memoir context --hook"}',
+  );
+  vi.stubEnv("CLAUDE_CONFIG_DIR", dir);
+  expect(await status()).toContain("Session start rules: on (claude-code)");
+});
+
 it("treats an empty CODEX_HOME as not set", async () => {
   const codex = path.join(home, ".codex");
   await hooksIn(codex);
