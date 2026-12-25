@@ -120,8 +120,11 @@ export function scoreHeuristic(
   }
 
   if (onlyReadableQueryValues(matchingText)) {
-    matchedRules.delete("url-secret-query");
-    matchedRules.delete("query-secret-param");
+    const remaining = matchingText.replace(QUERY_SECRET_PARAM_RE, "");
+    const { labels } = detector.detect(remaining);
+    for (const label of ["url-secret-query", "query-secret-param"]) {
+      if (!labels.includes(label)) matchedRules.delete(label);
+    }
   }
 
   const labels = Object.keys(RULE_WEIGHTS).filter((label) =>
