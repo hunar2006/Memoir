@@ -247,6 +247,7 @@ describe("memoir setup", () => {
   it("fails with a hint when no supported tool is installed", async () => {
     expect(await run()).toBe(1);
     expect(err).toContain("No supported tools found");
+    expect(err).toContain("run memoir setup again after installing one");
     await expect(fs.stat(store)).rejects.toThrow();
   });
 

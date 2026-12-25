@@ -857,7 +857,7 @@ export async function runSetup(
       return 0;
     }
     stderr.write(
-      `[memoir] No supported tools found (${targets.map((t) => t.name).join(", ")}). Install one, or use memoir init --client <id> and add the printed config by hand.\n`,
+      `[memoir] No supported tools found (${targets.map((t) => t.name).join(", ")}). Memoir itself is installed: run memoir setup again after installing one, or use memoir init --client <id> and add the printed config by hand.\n`,
     );
     return 1;
   }
