@@ -7,7 +7,6 @@ import {
 } from "./types.js";
 
 export const CROCKFORD_BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-export const ULID_LENGTH = 26;
 export const MAX_ULID_TIME = 0xffffffffffff;
 export const ULID_PATTERN = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 

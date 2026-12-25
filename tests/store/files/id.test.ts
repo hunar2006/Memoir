@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_ULID_TIME,
-  ULID_LENGTH,
   generateId,
   isValidId,
   validateId,
@@ -15,7 +14,7 @@ describe("ULID generation and validation", () => {
   it("generates 26-character Crockford base32 ids without I, L, O, or U", () => {
     for (let i = 0; i < 100; i += 1) {
       const id = generateId();
-      expect(id).toHaveLength(ULID_LENGTH);
+      expect(id).toHaveLength(26);
       expect(id).toMatch(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
       expect(id).not.toMatch(/[ILOU]/);
       expect(isValidId(id)).toBe(true);

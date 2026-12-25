@@ -12,7 +12,6 @@ export {
 export {
   CROCKFORD_BASE32,
   MAX_ULID_TIME,
-  ULID_LENGTH,
   ULID_PATTERN,
   generateId,
   isValidId,

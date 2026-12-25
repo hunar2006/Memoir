@@ -115,27 +115,16 @@ export interface StoreFileErrorInfo {
   readonly message: string;
 }
 
-export function createStoreFileErrorInfo(
-  info: StoreFileErrorInfo,
-): StoreFileErrorInfo {
-  return {
-    code: info.code,
-    ...(info.osCode !== undefined ? { osCode: info.osCode } : {}),
-    message: info.message,
-  };
-}
-
 export class StoreFileError extends Error implements StoreFileErrorInfo {
   readonly code: StoreFileErrorCode;
   readonly osCode?: string;
 
   constructor(info: StoreFileErrorInfo) {
-    const normalized = createStoreFileErrorInfo(info);
-    super(normalized.message);
+    super(info.message);
     this.name = "StoreFileError";
-    this.code = normalized.code;
-    if (normalized.osCode !== undefined) {
-      this.osCode = normalized.osCode;
+    this.code = info.code;
+    if (info.osCode !== undefined) {
+      this.osCode = info.osCode;
     }
   }
 }
