@@ -427,11 +427,7 @@ function toGitFailure(
   message: string,
 ): GitError {
   if (result.missing) {
-    return new GitError({
-      code: GIT_ERROR_CODES.GIT_FAILED,
-      reason,
-      message,
-    });
+    return gitFailed(reason, message);
   }
   return result.error;
 }
@@ -562,11 +558,10 @@ export class StoreGit {
         return onWorkspaceError(error);
       }
       return onWorkspaceError(
-        new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.TEMP_DIR_FAILED,
-          message: "Failed to prepare temporary workspace for git operation",
-        }),
+        gitFailed(
+          GIT_FAILURE_REASONS.TEMP_DIR_FAILED,
+          "Failed to prepare temporary workspace for git operation",
+        ),
       );
     }
   }
@@ -621,22 +616,20 @@ export class StoreGit {
     } catch {
       return {
         ok: false,
-        error: new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-          message: "Store .git directory is missing or inaccessible",
-        }),
+        error: gitFailed(
+          GIT_FAILURE_REASONS.REPO_MISMATCH,
+          "Store .git directory is missing or inaccessible",
+        ),
       };
     }
 
     if (gitDirStat.isSymbolicLink() || !gitDirStat.isDirectory()) {
       return {
         ok: false,
-        error: new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-          message: "Store .git entry must be a real directory",
-        }),
+        error: gitFailed(
+          GIT_FAILURE_REASONS.REPO_MISMATCH,
+          "Store .git entry must be a real directory",
+        ),
       };
     }
 
@@ -648,22 +641,20 @@ export class StoreGit {
     } catch {
       return {
         ok: false,
-        error: new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-          message: "Failed to resolve store .git directory path",
-        }),
+        error: gitFailed(
+          GIT_FAILURE_REASONS.REPO_MISMATCH,
+          "Failed to resolve store .git directory path",
+        ),
       };
     }
 
     if (!normalizePathEqual(path.join(realStore, ".git"), realGitDir)) {
       return {
         ok: false,
-        error: new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-          message: "Store .git directory must belong directly to the store",
-        }),
+        error: gitFailed(
+          GIT_FAILURE_REASONS.REPO_MISMATCH,
+          "Store .git directory must belong directly to the store",
+        ),
       };
     }
 
@@ -677,12 +668,10 @@ export class StoreGit {
       if (check.error || check.exists) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message:
-              "Store .git directory must not redirect to another repository or object store",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Store .git directory must not redirect to another repository or object store",
+          ),
         };
       }
     }
@@ -698,21 +687,19 @@ export class StoreGit {
         }
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message: "Failed to inspect store git metadata directory",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Failed to inspect store git metadata directory",
+          ),
         };
       }
       if (stat.isSymbolicLink() || !stat.isDirectory()) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message: "Store git metadata directory must not be redirected",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Store git metadata directory must not be redirected",
+          ),
         };
       }
       try {
@@ -720,21 +707,19 @@ export class StoreGit {
         if (!isPathInsideRoot(realGitDir, realCandidate)) {
           return {
             ok: false,
-            error: new GitError({
-              code: GIT_ERROR_CODES.GIT_FAILED,
-              reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-              message: "Store git metadata directory resolves outside .git",
-            }),
+            error: gitFailed(
+              GIT_FAILURE_REASONS.REPO_MISMATCH,
+              "Store git metadata directory resolves outside .git",
+            ),
           };
         }
       } catch {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message: "Failed to resolve store git metadata directory",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Failed to resolve store git metadata directory",
+          ),
         };
       }
     }
@@ -750,21 +735,19 @@ export class StoreGit {
         }
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message: "Failed to inspect store git metadata file",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Failed to inspect store git metadata file",
+          ),
         };
       }
       if (stat.isSymbolicLink() || !stat.isFile()) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message: "Store git metadata file must not be redirected",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Store git metadata file must not be redirected",
+          ),
         };
       }
     }
@@ -779,12 +762,10 @@ export class StoreGit {
         ) {
           return {
             ok: false,
-            error: new GitError({
-              code: GIT_ERROR_CODES.GIT_FAILED,
-              reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-              message:
-                "Promisor pack files and symlinked packs are not allowed in the memory store",
-            }),
+            error: gitFailed(
+              GIT_FAILURE_REASONS.REPO_MISMATCH,
+              "Promisor pack files and symlinked packs are not allowed in the memory store",
+            ),
           };
         }
       }
@@ -792,11 +773,10 @@ export class StoreGit {
       if (extractOsCode(error) !== "ENOENT") {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message: "Failed to inspect store git pack directory",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Failed to inspect store git pack directory",
+          ),
         };
       }
     }
@@ -896,11 +876,10 @@ export class StoreGit {
     if (lines.length !== 6) {
       return {
         ok: false,
-        error: new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-          message: "Git repository root could not be resolved",
-        }),
+        error: gitFailed(
+          GIT_FAILURE_REASONS.REPO_MISMATCH,
+          "Git repository root could not be resolved",
+        ),
       };
     }
 
@@ -916,11 +895,10 @@ export class StoreGit {
     if (isBare !== "false" || isInsideWorkTree !== "true") {
       return {
         ok: false,
-        error: new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-          message: "Store directory must be a non-bare git working tree",
-        }),
+        error: gitFailed(
+          GIT_FAILURE_REASONS.REPO_MISMATCH,
+          "Store directory must be a non-bare git working tree",
+        ),
       };
     }
 
@@ -942,21 +920,19 @@ export class StoreGit {
       ) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message: "Store directory is not an isolated git repository root",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Store directory is not an isolated git repository root",
+          ),
         };
       }
     } catch {
       return {
         ok: false,
-        error: new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-          message: "Failed to confirm git repository root path",
-        }),
+        error: gitFailed(
+          GIT_FAILURE_REASONS.REPO_MISMATCH,
+          "Failed to confirm git repository root path",
+        ),
       };
     }
 
@@ -980,11 +956,10 @@ export class StoreGit {
       if (stat.isSymbolicLink() || !stat.isDirectory()) {
         return {
           status: "failed",
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message: "Store .git entry must be a real directory",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Store .git entry must be a real directory",
+          ),
         };
       }
     } catch (error) {
@@ -993,11 +968,10 @@ export class StoreGit {
       } else {
         return {
           status: "failed",
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_INIT_FAILED,
-            message: "Failed to inspect store git directory",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_INIT_FAILED,
+            "Failed to inspect store git directory",
+          ),
         };
       }
     }
@@ -1015,11 +989,10 @@ export class StoreGit {
       if (bareProbe.ok && bareProbe.stdout.trim() === "true") {
         return {
           status: "failed",
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.REPO_MISMATCH,
-            message: "Bare git repository cannot be used as a memory store",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.REPO_MISMATCH,
+            "Bare git repository cannot be used as a memory store",
+          ),
         };
       }
 
@@ -1089,12 +1062,10 @@ export class StoreGit {
     for (const marker of IN_PROGRESS_GIT_MARKERS) {
       const check = await pathExistsOnDisk(path.join(gitDir, marker));
       if (check.error || check.exists) {
-        return new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.REPO_STATE_IN_PROGRESS,
-          message:
-            "Store repository has an in-progress git operation and cannot be committed to",
-        });
+        return gitFailed(
+          GIT_FAILURE_REASONS.REPO_STATE_IN_PROGRESS,
+          "Store repository has an in-progress git operation and cannot be committed to",
+        );
       }
     }
 
@@ -1124,11 +1095,10 @@ export class StoreGit {
         !unmergedResult.missing &&
         unmergedResult.error.reason === GIT_FAILURE_REASONS.OUTPUT_TOO_LARGE
       ) {
-        return new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.INDEX_UNMERGED,
-          message: "Git index contains unmerged conflict entries",
-        });
+        return gitFailed(
+          GIT_FAILURE_REASONS.INDEX_UNMERGED,
+          "Git index contains unmerged conflict entries",
+        );
       }
       return toGitFailure(
         unmergedResult,
@@ -1138,11 +1108,10 @@ export class StoreGit {
     }
 
     if (unmergedResult.stdout.length > 0) {
-      return new GitError({
-        code: GIT_ERROR_CODES.GIT_FAILED,
-        reason: GIT_FAILURE_REASONS.INDEX_UNMERGED,
-        message: "Git index contains unmerged conflict entries",
-      });
+      return gitFailed(
+        GIT_FAILURE_REASONS.INDEX_UNMERGED,
+        "Git index contains unmerged conflict entries",
+      );
     }
 
     return null;
@@ -1173,11 +1142,10 @@ export class StoreGit {
       if (!COMMIT_OID_PATTERN.test(oid)) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-            message: "Git returned an invalid reference identifier",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.STATUS_FAILED,
+            "Git returned an invalid reference identifier",
+          ),
         };
       }
       return { ok: true, oid };
@@ -1225,11 +1193,10 @@ export class StoreGit {
       ) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-            message: "Git returned an invalid symbolic HEAD reference",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.STATUS_FAILED,
+            "Git returned an invalid symbolic HEAD reference",
+          ),
         };
       }
       const refOidRes = await this.readRefOid(
@@ -1264,11 +1231,10 @@ export class StoreGit {
       if (detachedOidRes.oid === null) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-            message: "Detached HEAD does not point to a valid commit",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.STATUS_FAILED,
+            "Detached HEAD does not point to a valid commit",
+          ),
         };
       }
       return {
@@ -1349,11 +1315,10 @@ export class StoreGit {
     if (!COMMIT_OID_PATTERN.test(treeOid)) {
       return {
         ok: false,
-        error: new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-          message: "Git returned an invalid tree identifier",
-        }),
+        error: gitFailed(
+          GIT_FAILURE_REASONS.STATUS_FAILED,
+          "Git returned an invalid tree identifier",
+        ),
       };
     }
     return { ok: true, treeOid };
@@ -1592,11 +1557,10 @@ export class StoreGit {
       if (!parsed.ok) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-            message: "Failed to parse git tree entries",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.STATUS_FAILED,
+            "Failed to parse git tree entries",
+          ),
         };
       }
       for (const [k, v] of parsed.entries) {
@@ -1630,11 +1594,10 @@ export class StoreGit {
       ) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
-            message: "Target path is already staged with different content",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+            "Target path is already staged with different content",
+          ),
         };
       }
     }
@@ -1650,24 +1613,20 @@ export class StoreGit {
         if (remIdx !== undefined && !entriesEqual(remIdx, remHead)) {
           return {
             ok: false,
-            error: new GitError({
-              code: GIT_ERROR_CODES.GIT_FAILED,
-              reason: GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
-              message:
-                "Removed review path is already staged with modified content",
-            }),
+            error: gitFailed(
+              GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+              "Removed review path is already staged with modified content",
+            ),
           };
         }
         removals.push(removed);
       } else if (remIdx !== undefined) {
         return {
           ok: false,
-          error: new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
-            message:
-              "Removed review path is staged as uncommitted content in index",
-          }),
+          error: gitFailed(
+            GIT_FAILURE_REASONS.INDEX_CONFLICTING_STAGED,
+            "Removed review path is staged as uncommitted content in index",
+          ),
         };
       }
     }
@@ -1837,21 +1796,19 @@ export class StoreGit {
         .split("\n")
         .filter((line) => line.length > 0);
       if (oids.length !== chunk.length) {
-        return new GitError({
-          code: GIT_ERROR_CODES.GIT_FAILED,
-          reason: GIT_FAILURE_REASONS.STAGE_FAILED,
-          message: "Git returned an unexpected number of blob identifiers",
-        });
+        return gitFailed(
+          GIT_FAILURE_REASONS.STAGE_FAILED,
+          "Git returned an unexpected number of blob identifiers",
+        );
       }
 
       for (let i = 0; i < chunk.length; i += 1) {
         const expected = byPath.get(chunk[i]!)!.expectedBlobOid;
         if (oids[i] !== expected) {
-          return new GitError({
-            code: GIT_ERROR_CODES.GIT_FAILED,
-            reason: GIT_FAILURE_REASONS.TARGET_CHANGED,
-            message: "Target memory file changed while staging for git commit",
-          });
+          return gitFailed(
+            GIT_FAILURE_REASONS.TARGET_CHANGED,
+            "Target memory file changed while staging for git commit",
+          );
         }
       }
     }
@@ -3294,11 +3251,10 @@ export class StoreGit {
           if (!parsedTree.ok) {
             return {
               status: "failed",
-              error: new GitError({
-                code: GIT_ERROR_CODES.GIT_FAILED,
-                reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-                message: "Failed to parse committed store files",
-              }),
+              error: gitFailed(
+                GIT_FAILURE_REASONS.STATUS_FAILED,
+                "Failed to parse committed store files",
+              ),
             };
           }
           headBlobs = new Map<string, TreeOrIndexEntry>();
@@ -3315,11 +3271,10 @@ export class StoreGit {
         } catch {
           return {
             status: "failed",
-            error: new GitError({
-              code: GIT_ERROR_CODES.GIT_FAILED,
-              reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-              message: "Failed to scan store files for reconciliation",
-            }),
+            error: gitFailed(
+              GIT_FAILURE_REASONS.STATUS_FAILED,
+              "Failed to scan store files for reconciliation",
+            ),
           };
         }
 
@@ -3351,11 +3306,10 @@ export class StoreGit {
             } else {
               return {
                 status: "failed",
-                error: new GitError({
-                  code: GIT_ERROR_CODES.GIT_FAILED,
-                  reason: GIT_FAILURE_REASONS.STATUS_FAILED,
-                  message: "Failed to read store file during reconciliation",
-                }),
+                error: gitFailed(
+                  GIT_FAILURE_REASONS.STATUS_FAILED,
+                  "Failed to read store file during reconciliation",
+                ),
               };
             }
           }
