@@ -58,6 +58,14 @@ export async function openReadableIndex(store: string): Promise<MemoryIndex> {
   }
 }
 
+/** True when the store has any project folder, so there are notes to index. */
+export function hasProjects(store: string): Promise<boolean> {
+  return fs.readdir(projectsDir(store)).then(
+    (names) => names.length > 0,
+    () => false,
+  );
+}
+
 /** Runs `fn` on a read only index, or returns `empty` when the store has no notes yet. */
 export async function readIndex<T>(
   store: string,
@@ -68,10 +76,7 @@ export async function readIndex<T>(
     () => true,
     () => false,
   );
-  const hasNotes = await fs.readdir(projectsDir(store)).then(
-    (names) => names.length > 0,
-    () => false,
-  );
+  const hasNotes = await hasProjects(store);
   if (!exists && !hasNotes) return empty;
   const index = await openReadableIndex(store);
   try {

@@ -4,7 +4,6 @@ import { indexFilePath, isIndexError, openIndex } from "../index/index.js";
 import {
   detectProject,
   isValidSlug,
-  projectsDir,
   resolveStorePath,
 } from "../store/index.js";
 import { branchStamp } from "../store/format.js";
@@ -15,6 +14,7 @@ import {
   type TimelineOptions,
   type TimelineResult,
 } from "../timeline/index.js";
+import { hasProjects } from "./context.js";
 
 export const TIMELINE_USAGE =
   "usage: memoir timeline [--project <slug> | --here] [--branch <name>] [--writer <client>] [--since <iso|24h|7d|today>] [--until <iso>] [--limit 1-200] [--cursor <token>] [--include-superseded] [--json] [--full]";
@@ -168,11 +168,7 @@ export async function runTimeline(
 
   let result: TimelineResult;
   if (!(await exists(indexFilePath(store)))) {
-    const hasNotes = await fs.readdir(projectsDir(store)).then(
-      (names) => names.length > 0,
-      () => false,
-    );
-    if (hasNotes) {
+    if (await hasProjects(store)) {
       err(
         "[memoir] INDEX_UNAVAILABLE: the index is not built yet. Run memoir reindex.\n",
       );

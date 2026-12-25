@@ -15,18 +15,8 @@ import {
   type PermissionsTemplateAccess,
 } from "../permissions/index.js";
 import { projectsDir, resolveStorePath, reviewDir } from "../store/index.js";
-
-function errorCode(error: unknown): string | undefined {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof (error as { code?: unknown }).code === "string"
-  ) {
-    return (error as { code: string }).code;
-  }
-  return undefined;
-}
+import { errorCode } from "../tools/errors.js";
+import { tomlString } from "./config-toml.js";
 
 const PROJECT_MARKERS = [
   "package.json",
@@ -61,13 +51,6 @@ export interface InitOptions {
   readonly git?: StoreGit;
 }
 
-function formatTomlString(value: string): string {
-  if (!value.includes("'") && !/[\x00-\x1f\x7f]/.test(value)) {
-    return `'${value}'`;
-  }
-  return JSON.stringify(value);
-}
-
 export interface LaunchCommand {
   readonly command: string;
   readonly args: readonly string[];
@@ -89,12 +72,12 @@ export function formatClientSnippet(
   if (clientId === "codex") {
     const envEntries = [`MEMOIR_CLIENT = ${JSON.stringify(clientId)}`];
     if (memoirHome !== undefined) {
-      envEntries.push(`MEMOIR_HOME = ${formatTomlString(memoirHome)}`);
+      envEntries.push(`MEMOIR_HOME = ${tomlString(memoirHome)}`);
     }
     return [
       "[mcp_servers.memoir]",
-      `command = ${formatTomlString(launch.command)}`,
-      `args = [${launch.args.map(formatTomlString).join(", ")}]`,
+      `command = ${tomlString(launch.command)}`,
+      `args = [${launch.args.map(tomlString).join(", ")}]`,
       `env = { ${envEntries.join(", ")} }`,
     ].join("\n");
   }

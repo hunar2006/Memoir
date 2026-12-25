@@ -13,7 +13,11 @@ import {
   permissionScopes,
   planFirstHandoff,
 } from "../ui/first-handoff.js";
-import { CLAUDE_PLUGIN_REUPLOAD, saveClaudePlugin } from "./claude-plugin.js";
+import {
+  CLAUDE_PLUGIN_REUPLOAD,
+  saveClaudePlugin,
+  SKILL_SOURCE,
+} from "./claude-plugin.js";
 import readline from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
@@ -339,12 +343,6 @@ async function configure(
   }
   return { outcome: current === null ? "added" : "updated" };
 }
-
-// Same relative path from src/cli and dist/cli; the skill folder ships in the package.
-export const SKILL_SOURCE = new URL(
-  "../../skill/memoir/SKILL.md",
-  import.meta.url,
-);
 
 // Every skill file Memoir has released, so an update can replace it. Add the new hash when it changes.
 const RELEASED_SKILLS = new Set([
