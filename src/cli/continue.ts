@@ -1,9 +1,9 @@
 import { branchStamp } from "../store/format.js";
 import { selectHandoff } from "../tools/handoffs.js";
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs } from "node:util";
+import { runGitRead } from "../git/runner.js";
 import type { IndexedMemory } from "../index/index.js";
 import {
   detectProject,
@@ -35,8 +35,6 @@ import {
   trustedInstructions,
 } from "../tools/trusted.js";
 import { readIndex } from "./context.js";
-
-const run = promisify(execFile);
 
 export const CONTINUE_SHORT_LIMIT = 1_500;
 export const CONTINUE_FULL_LIMIT = 6_000;
@@ -99,10 +97,7 @@ export async function gitHere(
   cwd: string,
 ): Promise<{ root?: string; branch?: string; head?: string }> {
   const git = (args: string[]) =>
-    run("git", ["-C", cwd, ...args], { timeout: 2000, windowsHide: true }).then(
-      (r) => r.stdout.trim(),
-      () => "",
-    );
+    runGitRead(cwd, args, 2000).then((stdout) => stdout?.trim() ?? "");
   const [topAndBranch, head] = await Promise.all([
     git(["rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"]),
     git(["rev-parse", "HEAD"]),
@@ -120,17 +115,14 @@ async function commitsSince(
   commit: string,
 ): Promise<number | null> {
   if (!COMMIT.test(commit)) return null;
-  try {
-    const { stdout } = await run(
-      "git",
-      ["-C", root, "rev-list", "--count", `${commit}..HEAD`],
-      { timeout: 2000, windowsHide: true },
-    );
-    const count = Number(stdout.trim());
-    return Number.isInteger(count) ? count : null;
-  } catch {
-    return null;
-  }
+  const stdout = await runGitRead(
+    root,
+    ["rev-list", "--count", `${commit}..HEAD`],
+    2000,
+  );
+  if (stdout === undefined) return null;
+  const count = Number(stdout.trim());
+  return Number.isInteger(count) ? count : null;
 }
 
 /** Splits handoff paths into ones missing under `root` and ones that escape it. */

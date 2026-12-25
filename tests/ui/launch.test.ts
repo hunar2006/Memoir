@@ -62,7 +62,10 @@ describe("openPage", () => {
     const deps = fake("win32", []);
     expect(await openPage(URL, deps)).toBe("browser");
     expect(deps.calls).toEqual([
-      ["rundll32.exe", ["url.dll,FileProtocolHandler", URL]],
+      [
+        "C:\\Windows\\System32\\rundll32.exe",
+        ["url.dll,FileProtocolHandler", URL],
+      ],
     ]);
   });
 
@@ -82,7 +85,7 @@ describe("openPage", () => {
     expect(await openPage(URL, flaky)).toBe("browser");
     expect(deps.calls.map(([command]) => command)).toEqual([
       edge,
-      "rundll32.exe",
+      "C:\\Windows\\System32\\rundll32.exe",
     ]);
   });
 

@@ -92,7 +92,9 @@ export async function runUpdateCommand(
       ["install", "-g", windows ? `"${file}"` : file],
       // .cmd files need a shell on Windows; the only variable argument is the checked
       // package's temp path, quoted above.
-      { stdio: "inherit", shell: windows },
+      // Run from the download folder, which holds only that package: cmd.exe looks for
+      // npm.cmd in the current folder first.
+      { stdio: "inherit", shell: windows, cwd: dir },
     );
     if (install.status !== 0) {
       stderr.write(

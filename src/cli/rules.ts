@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs } from "node:util";
 import { createStoreGit } from "../git/index.js";
+import { runGitRead } from "../git/runner.js";
 import type { IndexedMemory } from "../index/index.js";
 import { importFailureLine, runImport } from "../importers/run.js";
 import {
@@ -20,7 +20,6 @@ import {
 } from "../tools/trusted.js";
 import { readIndex } from "./context.js";
 
-const run = promisify(execFile);
 export const MARK_START = "<!-- memoir:start -->";
 export const MARK_END = "<!-- memoir:end -->";
 export const EXPORT_LIMIT = 12_000;
@@ -89,23 +88,12 @@ export function spliceBlock(current: string, block: string): string {
 }
 
 async function tracked(file: string): Promise<boolean> {
-  return run(
-    "git",
-    [
-      "-C",
-      path.dirname(file),
-      "ls-files",
-      "--error-unmatch",
-      path.basename(file),
-    ],
-    {
-      timeout: 3000,
-      windowsHide: true,
-    },
-  ).then(
-    () => true,
-    () => false,
+  const listed = await runGitRead(
+    path.dirname(file),
+    ["ls-files", "--error-unmatch", path.basename(file)],
+    3000,
   );
+  return listed !== undefined;
 }
 
 /** `memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]` (D-81). */

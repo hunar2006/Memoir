@@ -3,6 +3,7 @@ import { previousHandoff } from "../tools/handoffs.js";
 import { execFile } from "node:child_process";
 import { parseArgs, promisify } from "node:util";
 import { createStoreGit } from "../git/index.js";
+import { resolveGitExecutable } from "../git/runner.js";
 import {
   importFailureLine,
   refusalReason,
@@ -25,8 +26,11 @@ const MAX_GIT_FILES = 15;
 
 /** Up to 15 repo-relative paths changed in the working tree or the last commit. */
 async function changedFiles(root: string): Promise<string[]> {
+  const executable = await resolveGitExecutable(root);
+  if (executable === undefined) return [];
+  // Keeps the user's own Git settings: global ignores and line endings decide what changed.
   const git = (args: string[]) =>
-    run("git", ["-C", root, ...args], {
+    run(executable, ["-C", root, "-c", "core.fsmonitor=false", ...args], {
       timeout: 3000,
       windowsHide: true,
     }).then(

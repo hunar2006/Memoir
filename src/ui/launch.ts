@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { system32 } from "../system32.js";
 
 // Open the page in an Edge app window with its own profile, so browser
 // extensions in the person's normal profile can't read it; else the default browser.
@@ -69,7 +70,7 @@ export async function openPage(
       ]);
       if (started) return "edge";
     }
-    return (await deps.start("rundll32.exe", [
+    return (await deps.start(system32("rundll32.exe", deps.env), [
       "url.dll,FileProtocolHandler",
       url,
     ]))

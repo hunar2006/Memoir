@@ -107,7 +107,8 @@ describe(
         string[],
         Record<string, unknown>,
       ];
-      expect(file).toBe("git");
+      expect(path.isAbsolute(file)).toBe(true);
+      expect(path.basename(file)).toMatch(/^git(\.exe)?$/iu);
       expect(args).toEqual(["--version"]);
       expect(options.shell).toBeUndefined();
       expect(options.windowsHide).toBe(true);

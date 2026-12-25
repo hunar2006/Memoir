@@ -160,10 +160,10 @@ export function buildHermeticGitEnv(
 /** Resolve Git from absolute PATH entries without searching the working folders. */
 export async function resolveGitExecutable(
   folder: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<string | undefined> {
   const windows = process.platform === "win32";
-  const searchPath =
-    process.env.PATH ?? (windows ? process.env.Path : undefined);
+  const searchPath = env.PATH ?? (windows ? env.Path : undefined);
   const workingFolders = await Promise.all(
     [process.cwd(), path.resolve(folder)].map((dir) =>
       fs.realpath(dir).catch(() => dir),
@@ -454,7 +454,7 @@ function classifyExecError(
 export async function runHermeticGit(
   options: HermeticGitRunOptions,
 ): Promise<HermeticGitRunResult> {
-  const gitExecutable = validateGitExecutable(
+  const requested = validateGitExecutable(
     options.gitExecutable ?? DEFAULT_GIT_EXECUTABLE,
   );
   const timeoutMs = validatePositiveLimit(
@@ -465,6 +465,13 @@ export async function runHermeticGit(
     options.maxBufferBytes ?? DEFAULT_GIT_MAX_BUFFER_BYTES,
     "Git maxBuffer must be a positive integer",
   );
+
+  // A bare name would be looked up in the working folder first on Windows.
+  const gitExecutable =
+    requested === DEFAULT_GIT_EXECUTABLE
+      ? await resolveGitExecutable(options.cwd ?? process.cwd(), options.env)
+      : requested;
+  if (gitExecutable === undefined) return { ok: false, missing: true };
 
   const includeRepoOverrides = options.includeRepoOverrides ?? true;
   const env = buildHermeticGitEnv(

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { POWERSHELL, system32 } from "../system32.js";
 import type { LaunchCommand } from "./init.js";
 
 const ICON = fileURLToPath(new URL("../../ui/memoir.ico", import.meta.url));
@@ -46,7 +47,7 @@ export function shortcutScript(
     "$shell = New-Object -ComObject WScript.Shell",
     ...lnkPaths.flatMap((lnk) => [
       `$s = $shell.CreateShortcut(${ps(lnk)})`,
-      `$s.TargetPath = 'powershell.exe'`,
+      `$s.TargetPath = ${ps(system32(POWERSHELL))}`,
       `$s.Arguments = ${ps(args)}`,
       `$s.IconLocation = ${ps(ICON)}`,
       `$s.Description = 'Open Memoir'`,
@@ -60,7 +61,7 @@ export type ScriptRunner = (script: string) => Promise<void>;
 
 export const runPowerShell: ScriptRunner = async (script) => {
   await promisify(execFile)(
-    "powershell.exe",
+    system32(POWERSHELL),
     ["-NoProfile", "-NonInteractive", "-Command", script],
     { windowsHide: true, timeout: 30_000 },
   );
