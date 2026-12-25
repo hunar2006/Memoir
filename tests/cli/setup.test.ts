@@ -352,6 +352,14 @@ describe("memoir setup", () => {
     expect(err).not.toContain("skipped");
   });
 
+  it("says once that Claude Desktop alone has no session hook", async () => {
+    await fs.mkdir(path.join(home, ".config", "Claude"), { recursive: true });
+    expect(await run(["--yes", "--hooks"])).toBe(0);
+    expect(out.match(/^Session hook.*$/gmu)).toEqual([
+      "Session hook: Claude Desktop has no session-start hook; nothing was installed for it",
+    ]);
+  });
+
   it("puts the Codex session hook next to the config under CODEX_HOME", async () => {
     const codexHome = path.join(root, "codex-home");
     await fs.mkdir(codexHome);
