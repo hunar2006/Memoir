@@ -537,10 +537,6 @@
   max-width: 560px;
 }
 
-.ask .ask-skeleton-compact {
-  gap: 8px;
-}
-
 .ask .ask-skel-title,
 .ask .ask-skel-line {
   display: block;

@@ -15,9 +15,6 @@ export { Stat } from "./cards/Stat";
 export { ToolStatus } from "./cards/ToolStatus";
 
 export type {
-  AskActionArgs,
-  AskActionKind,
-  AskContextValue,
   ChangesSinceProps,
   DecisionTimelineProps,
   DuplicatePairsProps,

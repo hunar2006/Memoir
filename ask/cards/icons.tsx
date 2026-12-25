@@ -4,7 +4,6 @@ export type IconName =
   | "branch"
   | "check"
   | "clock"
-  | "code"
   | "copy"
   | "download"
   | "eye"
@@ -12,7 +11,6 @@ export type IconName =
   | "flag"
   | "folder"
   | "git"
-  | "history"
   | "inbox"
   | "library"
   | "merge"
@@ -21,15 +19,11 @@ export type IconName =
   | "pin"
   | "plug"
   | "plus"
-  | "pointer"
   | "refresh"
-  | "search"
   | "swap"
-  | "terminal"
   | "trash"
   | "user"
   | "warn"
-  | "window"
   | "x";
 
 interface IconProps {
@@ -80,43 +74,6 @@ function renderShapes(name: IconName) {
         <>
           <path d="M5 12h14" />
           <path d="M12 5v14" />
-        </>
-      );
-    case "history":
-      return (
-        <>
-          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-          <path d="M3 3v5h5" />
-          <path d="M12 7v5l4 2" />
-        </>
-      );
-    case "window":
-      return (
-        <>
-          <rect x="2" y="4" width="20" height="16" rx="2" />
-          <path d="M14 4v4" />
-          <path d="M18 4v4" />
-          <path d="M2 8h20" />
-        </>
-      );
-    case "terminal":
-      return (
-        <>
-          <path d="m7 11 2-2-2-2" />
-          <path d="M11 13h4" />
-          <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-        </>
-      );
-    case "pointer":
-      return (
-        <path d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z" />
-      );
-    case "code":
-      return (
-        <>
-          <path d="m18 16 4-4-4-4" />
-          <path d="m6 8-4 4 4 4" />
-          <path d="m14.5 4-5 16" />
         </>
       );
     case "user":
@@ -247,13 +204,6 @@ function renderShapes(name: IconName) {
       return (
         <path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" />
       );
-    case "search":
-      return (
-        <>
-          <path d="m21 21-4.34-4.34" />
-          <circle cx="11" cy="11" r="8" />
-        </>
-      );
     case "minus":
       return <path d="M5 12h14" />;
     case "warn":
@@ -300,10 +250,6 @@ function renderShapes(name: IconName) {
 }
 
 const WRITER_ICONS: Readonly<Record<string, IconName>> = {
-  "claude-desktop": "window",
-  "claude-code": "terminal",
-  cursor: "pointer",
-  codex: "code",
   user: "user",
   "import-claude": "download",
   "import-chatgpt": "download",
