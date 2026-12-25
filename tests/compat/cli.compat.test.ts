@@ -377,5 +377,4 @@ it("matches the v0.2.3 golden snapshots", async () => {
   }
 
   golden.verify();
-  expect(true).toBe(true);
 }, 300_000);
