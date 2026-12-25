@@ -16,6 +16,7 @@ import {
 import { readTomlConfig } from "./config-toml.js";
 import { launcherRemovals } from "./shortcut.js";
 import {
+  claudeDir,
   clientTargets,
   editSessionHook,
   hookFile,
@@ -159,7 +160,25 @@ export async function runDisconnect(
       detail: "could not read or write it",
     }));
 
-  for (const target of clientTargets(homeDir, env, platform)) {
+  // With CLAUDE_CONFIG_DIR set, Memoir up to 0.5.2 still wrote to ~/.claude, so clean both.
+  const claudeEnvs = env.CLAUDE_CONFIG_DIR
+    ? [env, { ...env, CLAUDE_CONFIG_DIR: undefined }]
+    : [env];
+  // The variable can name ~/.claude itself, so handle each file once.
+  const seen = new Set<string>();
+  const first = (file: string) => {
+    const full = path.resolve(file);
+    const key = process.platform === "win32" ? full.toLowerCase() : full;
+    return !seen.has(key) && seen.add(key);
+  };
+  for (const target of [
+    ...clientTargets(homeDir, env, platform),
+    ...claudeEnvs
+      .slice(1)
+      .flatMap((e) => clientTargets(homeDir, e, platform))
+      .filter((t) => t.id === "claude-code"),
+  ]) {
+    if (!first(target.configFile)) continue;
     report(
       target.name,
       target.configFile,
@@ -170,15 +189,25 @@ export async function runDisconnect(
   }
 
   if (!values["keep-skills"]) {
-    for (const folder of [".claude", ".agents"]) {
-      const file = path.join(homeDir, folder, "skills", "memoir", "SKILL.md");
+    for (const folder of [
+      ...claudeEnvs.map((e) => claudeDir(homeDir, e)),
+      path.join(homeDir, ".agents"),
+    ]) {
+      const file = path.join(folder, "skills", "memoir", "SKILL.md");
+      if (!first(file)) continue;
       report("Skill", file, await attempt(() => removeSkill(file, dryRun)));
     }
   }
 
   if (!values["keep-hooks"]) {
-    for (const client of ["claude-code", "cursor", "codex"] as const) {
-      const file = hookFile(client, homeDir, env);
+    for (const [client, file] of [
+      ...claudeEnvs.map(
+        (e) => ["claude-code", hookFile("claude-code", homeDir, e)] as const,
+      ),
+      ["cursor", hookFile("cursor", homeDir, env)],
+      ["codex", hookFile("codex", homeDir, env)],
+    ] as const) {
+      if (!first(file)) continue;
       const hook = await editSessionHook(
         file,
         client,

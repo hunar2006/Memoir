@@ -191,8 +191,8 @@ export function clientTargets(
     {
       id: "claude-code",
       name: "Claude Code",
-      marker: path.join(homeDir, ".claude"),
-      configFile: path.join(homeDir, ".claude.json"),
+      marker: claudeDir(homeDir, env),
+      configFile: path.join(env.CLAUDE_CONFIG_DIR || homeDir, ".claude.json"),
       format: "json",
     },
     {
@@ -362,6 +362,7 @@ export function isReleasedSkill(text: string): boolean {
 /** D-70: copy the Memoir skill where skill reading tools look; never overwrite a file the user changed. */
 async function installSkill(
   homeDir: string,
+  env: Readonly<Record<string, string | undefined>>,
   found: readonly ClientTarget[],
   dryRun: boolean,
   stdout: OutputStream,
@@ -369,8 +370,10 @@ async function installSkill(
   const ids = new Set(found.map((t) => t.id));
   // Only folders a found tool reads: creating ~/.claude would make setup think Claude Code is installed.
   const folders = [
-    ...(ids.has("claude-code") ? [".claude"] : []),
-    ...(ids.has("codex") || ids.has("cursor") ? [".agents"] : []),
+    ...(ids.has("claude-code") ? [claudeDir(homeDir, env)] : []),
+    ...(ids.has("codex") || ids.has("cursor")
+      ? [path.join(homeDir, ".agents")]
+      : []),
   ];
   const text = await readOptional(fileURLToPath(SKILL_SOURCE)).catch(
     () => null,
@@ -380,7 +383,7 @@ async function installSkill(
     return;
   }
   for (const folder of folders) {
-    const dir = path.join(homeDir, folder, "skills", "memoir");
+    const dir = path.join(folder, "skills", "memoir");
     const file = path.join(dir, "SKILL.md");
     let verb: string;
     try {
@@ -505,6 +508,14 @@ function memoirHookCommand(
   });
 }
 
+/** Claude Code's own folder. With CLAUDE_CONFIG_DIR, .claude.json is in there too. */
+export function claudeDir(
+  homeDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+): string {
+  return env.CLAUDE_CONFIG_DIR || path.join(homeDir, ".claude");
+}
+
 /** Codex's own folder. Like Codex, an empty CODEX_HOME counts as not set. */
 function codexDir(
   homeDir: string,
@@ -520,7 +531,7 @@ export function hookFile(
   env: Readonly<Record<string, string | undefined>>,
 ): string {
   if (client === "claude-code")
-    return path.join(homeDir, ".claude", "settings.json");
+    return path.join(claudeDir(homeDir, env), "settings.json");
   const dir =
     client === "codex" ? codexDir(homeDir, env) : path.join(homeDir, ".cursor");
   return path.join(dir, "hooks.json");
@@ -1067,7 +1078,7 @@ export async function runSetup(
     if (result.outcome === "added" || result.outcome === "updated")
       restart.push(target.name);
   }
-  if (skill) await installSkill(homeDir, found, dryRun, stdout);
+  if (skill) await installSkill(homeDir, env, found, dryRun, stdout);
   if (found.some((t) => t.id === "claude-desktop"))
     await writeClaudePlugin(
       env,
