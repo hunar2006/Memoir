@@ -12,6 +12,7 @@ import {
 import { formatStoreStatus, readStoreStatus } from "../../src/cli/status.js";
 import { createStoreGit } from "../../src/git/index.js";
 import { Child, launchCli } from "../tools/wire.js";
+import { commitOldHold } from "../git/old-hold-commit.js";
 import { sha256Text } from "../../src/index/hash.js";
 import { openIndex, rebuildIndex } from "../../src/index/index.js";
 import { checkMemoryCandidate } from "../../src/index/scan.js";
@@ -118,14 +119,13 @@ async function holdCommitted(body = ATTACK): Promise<string> {
     flags: ["ignore-instructions"],
     body,
   });
-  const result = await createStoreGit().commitHold(store, {
+  commitOldHold(store, {
     filePath: reviewFilePath(store, id),
     writer: "cursor",
     id,
     project: "garden",
     flags: ["ignore-instructions"],
   });
-  expect(result.status).toBe("committed");
   return id;
 }
 

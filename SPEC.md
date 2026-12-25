@@ -560,11 +560,11 @@ save(<writer>): <id> to <project> [<status>]
 
 writer: <writer>
 project: <project>
-status: <active|flagged|review>
+status: <active|flagged>
 flags: <comma separated labels or none>
 ```
 
-Saves to review use `hold(<writer>): <id> to review [review]`. Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body. External files (10.1) use `adopt(external): <id> in <project> [<status>]`. User decisions (D-68, UI-01) are authored by `user`: `memoir approve` uses `approve(user): <id> to <project> [flagged]`, `memoir reject` uses `reject(user): <id>` for a held note deleted from `review/`, and `memoir delete` uses `delete(user): <id> from <project>` for a note deleted from `projects/`; versions it replaced that go with it are in the same commit, listed under `older versions:` in the body. Making a suggested rule a rule uses `review(user): marked <id> in <project> as a rule`. Reject and delete commit only the removal, so git can restore the note; they refuse when git cannot record it.
+Import runs use `import(<importer-id>): <n> memories to <project>` with per tier counts in the body. External files (10.1) use `adopt(external): <id> in <project> [<status>]`. User decisions (D-68, UI-01) are authored by `user`: `memoir approve` uses `approve(user): <id> to <project> [flagged]`, `memoir reject` uses `reject(user): <id>` for a held note deleted from `review/`, and `memoir delete` uses `delete(user): <id> from <project>` for a note deleted from `projects/`; versions it replaced that go with it are in the same commit, listed under `older versions:` in the body. Making a suggested rule a rule uses `review(user): marked <id> in <project> as a rule`. Reject and delete commit only the removal, so git can restore the note; they refuse when git cannot record it. Older versions wrote `hold(<writer>): <id> to review [review]` when they held a save; nothing writes it now, and stores that contain it still read the same.
 
 5. Run git with `execFile` and an argument array, never a shell string.
 6. If git is present and the commit fails: delete the just written file, return `GIT_FAILED`. The save is reported as failed, nothing half stored.
