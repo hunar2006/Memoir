@@ -91,8 +91,70 @@ it.runIf(process.platform === "win32")(
     await expect(
       runPowerShell(shortcutScript(launch, store, [blocked, desktop])),
     ).rejects.toThrow();
+    // Running setup again edits the icon that is there.
+    await runPowerShell(shortcutScript(launch, store, [menu, desktop]));
+    expect((await fs.stat(menu)).size).toBeGreaterThan(0);
   },
   30_000,
+);
+
+it.runIf(process.platform === "win32")(
+  "saves a shortcut that runs exactly, whatever characters are in the paths",
+  async () => {
+    const odd = path.join(home, "中 日本 é ’ ' & $x `n 100%");
+    const oddStore = path.join(odd, "store");
+    const main = path.join(odd, "install", "main.js");
+    const icon = path.join(odd, "install", "memoir.ico");
+    const lnk = path.join(odd, "Desktop", "Memoir.lnk");
+    const program = path.join(home, "a[1]``b", "node.exe");
+    await fs.mkdir(path.dirname(main), { recursive: true });
+    await fs.mkdir(path.dirname(program));
+    await fs.copyFile(process.execPath, program);
+    await fs.writeFile(
+      main,
+      `require("node:fs").writeFileSync(require("node:path").join(__dirname, "out.json"), JSON.stringify([process.execPath, process.argv.slice(1), process.env.MEMOIR_HOME]));`,
+    );
+    await runPowerShell(
+      shortcutScript({ command: program, args: [main] }, oddStore, [lnk], icon),
+    );
+
+    // Read it back, then open the shortcut itself, as a double click would.
+    const { execFileSync } = await import("node:child_process");
+    const saved = execFileSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-Command",
+        [
+          "$ErrorActionPreference = 'Stop'",
+          "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+          "$dir = (New-Object -ComObject Shell.Application).NameSpace([IO.Path]::GetDirectoryName($env:LNK))",
+          "$icon = ''",
+          "[void]$dir.ParseName('Memoir.lnk').GetLink.GetIconLocation([ref]$icon)",
+          "$icon",
+          "Start-Process -FilePath $env:LNK -Wait",
+        ].join("; "),
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          LNK: lnk,
+          HOME: home,
+          USERPROFILE: home,
+          APPDATA: home,
+          LOCALAPPDATA: home,
+        },
+      },
+    );
+    expect(saved.trim()).toBe(icon);
+    const ran = await fs.readFile(
+      path.join(path.dirname(main), "out.json"),
+      "utf8",
+    );
+    expect(JSON.parse(ran)).toEqual([program, [main, "ui"], oddStore]);
+  },
+  60_000,
 );
 
 it.skipIf(process.platform === "win32")(
