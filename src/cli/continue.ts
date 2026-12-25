@@ -199,9 +199,6 @@ export async function buildContinueBriefing(
     const selected = selectHandoff(index, project, branch, {
       includeFlagged: true,
     });
-    const picked = selected.handoff
-      ? { note: selected.handoff, otherBranch: selected.otherBranch }
-      : undefined;
     const decisions = index
       .list({ project, tags: ["decision"], status: "active", limit: 50 })
       .items.filter(
@@ -216,12 +213,12 @@ export async function buildContinueBriefing(
         .filter((n) => !isUserConfirmedInstruction(n))
         .map(entry),
       ...(briefNote ? { brief: entry(briefNote) } : {}),
-      ...(picked
+      ...(selected.handoff
         ? {
             handoff: {
-              ...entry(picked.note),
-              otherBranch: picked.otherBranch,
-              flagged: picked.note.status === "flagged",
+              ...entry(selected.handoff),
+              otherBranch: selected.otherBranch,
+              flagged: selected.handoff.status === "flagged",
             },
           }
         : {}),

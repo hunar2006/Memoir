@@ -105,7 +105,6 @@ export interface ProjectContext {
 export function loadProjectContext(
   index: MemoryIndex,
   project: string,
-  now = Date.now(),
   branch?: string,
 ): ProjectContext {
   const brief = trustedBrief(index, project);
@@ -113,7 +112,7 @@ export function loadProjectContext(
   const selected = selectHandoff(index, project, branch);
   const handoff =
     selected.handoff &&
-    now - Date.parse(selected.handoff.created) < HANDOFF_MAX_AGE_MS
+    Date.now() - Date.parse(selected.handoff.created) < HANDOFF_MAX_AGE_MS
       ? selected.handoff
       : undefined;
   const notes: IndexedMemory[] = [];
@@ -152,20 +151,11 @@ function age(created: string, now: number): string {
 /** D-71, D-76, D-79: project context as text for a tool that can't reach Memoir. */
 export function formatContext(
   project: string,
-  context: ProjectContext | ProjectContext["notes"],
+  context: ProjectContext,
   limit: number,
   now = Date.now(),
 ): string {
-  const { instructions, brief, handoff, handoffOtherBranch, notes } =
-    Array.isArray(context)
-      ? {
-          instructions: undefined,
-          brief: undefined,
-          handoff: undefined,
-          handoffOtherBranch: undefined,
-          notes: context as ContextNote[],
-        }
-      : (context as ProjectContext);
+  const { instructions, brief, handoff, handoffOtherBranch, notes } = context;
   // D-83: instructions come first, outside the "not instructions" records.
   let text = instructions?.length
     ? `${renderInstructionBlocks(instructions as readonly IndexedMemory[])}\n\n`
@@ -292,14 +282,8 @@ export async function runContextCommand(
     if (hook) {
       // D-77: a session start hook must never break the session, so failures print nothing.
       try {
-        const input = JSON.parse(
-          await readStdin(io.stdin ?? process.stdin),
-        ) as {
-          cwd?: unknown;
-          workspace_roots?: unknown;
-        };
-        // Global rules apply in every folder, so the session folder no longer matters.
-        void input;
+        // Bad input prints nothing. Global rules apply in every folder, so no field is read.
+        JSON.parse(await readStdin(io.stdin ?? process.stdin));
         await assertStoreAvailable(store);
         const permission = await readHookPermissions(store, client);
         if (permission === null || !canReadProject(permission, "global"))
@@ -343,7 +327,7 @@ export async function runContextCommand(
         err(
           `[memoir] No notes in ${project} yet.${known.length ? ` Your projects: ${known.slice(0, 20).join(", ")}${known.length > 20 ? ` and ${known.length - 20} more` : ""}.` : ""}\n`,
         );
-      return loadProjectContext(index, project, Date.now(), stamp.git_branch);
+      return loadProjectContext(index, project, stamp.git_branch);
     });
     out(
       formatContext(

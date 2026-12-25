@@ -61,7 +61,10 @@ const files = (dir: string) => fs.readdir(dir).catch(() => [] as string[]);
 describe("memoir add", { timeout: 30_000 }, () => {
   it("saves a note as the user, skips an exact repeat, and refuses a secret", async () => {
     const saved = await add("The showcase is on December 7.");
-    expect(saved).toMatchObject({ code: 0, out: "Saved to fec. fec is a new project.\n" });
+    expect(saved).toMatchObject({
+      code: 0,
+      out: "Saved to fec. fec is a new project.\n",
+    });
     const [file] = await files(projectDir(store, "fec"));
     const text = await fs.readFile(
       path.join(projectDir(store, "fec"), file!),
@@ -175,7 +178,7 @@ describe("memoir context", { timeout: 30_000 }, () => {
       writer: "codex",
       created: "2026-12-05T10:00:00Z",
     }));
-    const text = formatContext("fec", notes, CONTEXT_SHORT_LIMIT);
+    const text = formatContext("fec", { notes }, CONTEXT_SHORT_LIMIT);
     expect(text.length).toBeLessThanOrEqual(CONTEXT_SHORT_LIMIT);
     expect(text).toMatch(/\d+ more notes not shown\.\n$/u);
     expect(text).toContain("- Fact number 0 about");
