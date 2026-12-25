@@ -460,6 +460,10 @@ const psQuote = (arg: string) => {
 const PS_HOOK = ' -NoProfile -NonInteractive -Command "& ';
 const quote = (arg: string) => `"${arg.replace(/"/gu, '\\"')}"`;
 
+/** Double quoted for sh, with the characters it would still act on escaped. */
+const shQuote = (arg: string) =>
+  `"${arg.replace(/["$`]|\\(?=["$`\\]|$)/gu, "\\$&")}"`;
+
 /** D-77: add or refresh Memoir's SessionStart hook in Claude Code's user settings. */
 function sessionHookCommand(
   launch: LaunchCommand,
@@ -490,7 +494,7 @@ function sessionHookCommand(
     );
     return `${system32(POWERSHELL).replaceAll("\\", "/")}${PS_HOOK}${[literal, ...args].map(psQuote).join(" ")}"`;
   }
-  return argv.map(quote).join(" ");
+  return argv.map(platform === "win32" ? quote : shQuote).join(" ");
 }
 
 export type HookClient = "claude-code" | "cursor" | "codex";

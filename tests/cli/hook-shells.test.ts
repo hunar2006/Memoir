@@ -170,6 +170,24 @@ describe.runIf(process.platform === "win32")("PowerShell's own rules", () => {
   });
 });
 
+it
+  .skipIf(process.platform === "win32")
+  .each(["claude-code", "cursor", "codex"] as const)(
+  "%s's hook treats shell characters in a path as text",
+  async (client) => {
+    const odd = `/tmp/$(echo RAN)/$HOME/\`echo RAN\`/it's "x"/a\\\\b\\$c\\`;
+    await edit(client, "install", process.platform, odd);
+    const result = spawnSync("sh", ["-c", await command(client)], { input });
+    expect(result.stderr.toString()).toBe("");
+    expect(
+      (JSON.parse(result.stdout.toString()) as { args: string[] }).args[3],
+    ).toBe(odd);
+    expect((await edit(client, "remove", process.platform)).outcome).toBe(
+      "updated",
+    );
+  },
+);
+
 it.each(["claude-code", "cursor", "codex"] as const)(
   "replaces and removes %s's hook in the older form",
   async (client) => {
