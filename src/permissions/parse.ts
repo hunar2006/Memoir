@@ -98,7 +98,6 @@ function validateProjectsField(
   mapOffset: number | undefined,
   lineCounter: LineCounter,
   field: "projects" | "write_projects" = "projects",
-  required = true,
 ):
   | {
       readonly ok: true;
@@ -108,9 +107,6 @@ function validateProjectsField(
   | { readonly ok: false; readonly error: PermissionsErrorInfo } {
   const pair = pairs.get(field);
   if (!pair) {
-    if (!required) {
-      return { ok: true, wildcard: false, projects: new Set<string>() };
-    }
     return {
       ok: false,
       error: withPosition(
@@ -239,13 +235,7 @@ function validatePermissionEntry(
   const projects = validateProjectsField(pairs, mapOffset, lineCounter);
   if (!projects.ok) return projects;
   const writeProjects = pairs.has("write_projects")
-    ? validateProjectsField(
-        pairs,
-        mapOffset,
-        lineCounter,
-        "write_projects",
-        false,
-      )
+    ? validateProjectsField(pairs, mapOffset, lineCounter, "write_projects")
     : null;
   if (writeProjects !== null && !writeProjects.ok) return writeProjects;
 
