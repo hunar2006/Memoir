@@ -2820,7 +2820,10 @@ export class StoreGit {
         message,
         beforeCommit: input.beforeCommit,
       }),
-      input.userDecision ? undefined : () => this.handleSaveUnavailable(),
+      () =>
+        input.userDecision
+          ? { status: "unavailable" }
+          : this.handleSaveUnavailable(),
     );
   }
 
