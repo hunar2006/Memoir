@@ -466,7 +466,7 @@ function sessionHookCommand(
     .join(" ");
 }
 
-type HookClient = "claude-code" | "cursor" | "codex";
+export type HookClient = "claude-code" | "cursor" | "codex";
 type HookOutcome = { outcome: Outcome; file: string; detail?: string };
 
 function hookEntry(client: HookClient, command: string) {
@@ -507,7 +507,22 @@ function memoirHookCommand(
   });
 }
 
-async function editSessionHook(
+/** The user settings file that holds a tool's session start hooks. */
+export function hookFile(
+  client: HookClient,
+  homeDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+): string {
+  if (client === "claude-code")
+    return path.join(homeDir, ".claude", "settings.json");
+  const dir =
+    client === "codex"
+      ? (env.CODEX_HOME ?? path.join(homeDir, ".codex"))
+      : path.join(homeDir, ".cursor");
+  return path.join(dir, "hooks.json");
+}
+
+export async function editSessionHook(
   file: string,
   client: HookClient,
   launch: LaunchCommand,
@@ -587,35 +602,6 @@ async function editSessionHook(
     );
   }
   return { outcome: current === null ? "added" : "updated", file };
-}
-
-export function installNativeHook(
-  file: string,
-  client: "cursor" | "codex",
-  launch: LaunchCommand,
-  storePath: string,
-  dryRun: boolean,
-  change: HookChange = "install",
-): Promise<HookOutcome> {
-  return editSessionHook(file, client, launch, storePath, dryRun, change);
-}
-
-export function installHook(
-  homeDir: string,
-  launch: LaunchCommand,
-  storePath: string,
-  dryRun: boolean,
-  change: HookChange = "install",
-): Promise<HookOutcome> {
-  const file = path.join(homeDir, ".claude", "settings.json");
-  return editSessionHook(
-    file,
-    "claude-code",
-    launch,
-    storePath,
-    dryRun,
-    change,
-  );
 }
 
 export type VerifyResult =
@@ -1088,34 +1074,32 @@ export async function runSetup(
       dryRun,
       stdout,
     );
+  const supported = found.filter((t) =>
+    ["claude-code", "cursor", "codex"].includes(t.id),
+  );
+  const applyHook = (
+    client: HookClient,
+    change: HookChange,
+    detail: string,
+  ) => {
+    const file = hookFile(client, homeDir, env);
+    return editSessionHook(
+      file,
+      client,
+      launch,
+      storePath,
+      dryRun,
+      change,
+    ).catch(() => ({ outcome: "skipped" as const, file, detail }));
+  };
   if (hooks) {
     const change = refresh ? "refresh" : "install";
-    const supported = found.filter((t) =>
-      ["claude-code", "cursor", "codex"].includes(t.id),
-    );
     for (const target of supported) {
-      const file =
-        target.id === "claude-code"
-          ? path.join(homeDir, ".claude", "settings.json")
-          : target.id === "cursor"
-            ? path.join(homeDir, ".cursor", "hooks.json")
-            : path.join(path.dirname(target.configFile), "hooks.json");
-      const hook = await (
-        target.id === "claude-code"
-          ? installHook(homeDir, launch, storePath, dryRun, change)
-          : installNativeHook(
-              file,
-              target.id as "cursor" | "codex",
-              launch,
-              storePath,
-              dryRun,
-              change,
-            )
-      ).catch(() => ({
-        outcome: "skipped" as const,
-        file,
-        detail: "could not read or write the settings",
-      }));
+      const hook = await applyHook(
+        target.id as HookClient,
+        change,
+        "could not read or write the settings",
+      );
       const verb = {
         added: dryRun ? "would add" : "added",
         updated: dryRun ? "would update" : "updated",
@@ -1140,32 +1124,12 @@ export async function runSetup(
       );
   } else {
     let skipped = false;
-    const supported = found.filter((t) =>
-      ["claude-code", "cursor", "codex"].includes(t.id),
-    );
     for (const target of supported) {
-      const file =
-        target.id === "claude-code"
-          ? path.join(homeDir, ".claude", "settings.json")
-          : target.id === "cursor"
-            ? path.join(homeDir, ".cursor", "hooks.json")
-            : path.join(path.dirname(target.configFile), "hooks.json");
-      const hook = await (
-        target.id === "claude-code"
-          ? installHook(homeDir, launch, storePath, dryRun, "remove")
-          : installNativeHook(
-              file,
-              target.id as "cursor" | "codex",
-              launch,
-              storePath,
-              dryRun,
-              "remove",
-            )
-      ).catch(() => ({
-        outcome: "skipped" as const,
-        file,
-        detail: "could not edit the settings. Remove the Memoir hook manually.",
-      }));
+      const hook = await applyHook(
+        target.id as HookClient,
+        "remove",
+        "could not edit the settings. Remove the Memoir hook manually.",
+      );
       if (hook.outcome === "updated" || hook.outcome === "added")
         stdout.write(
           `Session hook (${target.id}): ${dryRun ? "would remove" : "removed"}\n`,

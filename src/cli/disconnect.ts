@@ -17,8 +17,8 @@ import { readTomlConfig } from "./config-toml.js";
 import { launcherRemovals } from "./shortcut.js";
 import {
   clientTargets,
-  installHook,
-  installNativeHook,
+  editSessionHook,
+  hookFile,
   readOptional,
   isReleasedSkill,
   type SetupOptions,
@@ -178,26 +178,14 @@ export async function runDisconnect(
 
   if (!values["keep-hooks"]) {
     for (const client of ["claude-code", "cursor", "codex"] as const) {
-      const file =
-        client === "claude-code"
-          ? path.join(homeDir, ".claude", "settings.json")
-          : client === "codex"
-            ? path.join(
-                env.CODEX_HOME ?? path.join(homeDir, ".codex"),
-                "hooks.json",
-              )
-            : path.join(homeDir, `.${client}`, "hooks.json");
-      const hook = await (
-        client === "claude-code"
-          ? installHook(homeDir, NO_LAUNCH, storePath, dryRun, "remove")
-          : installNativeHook(
-              file,
-              client,
-              NO_LAUNCH,
-              storePath,
-              dryRun,
-              "remove",
-            )
+      const file = hookFile(client, homeDir, env);
+      const hook = await editSessionHook(
+        file,
+        client,
+        NO_LAUNCH,
+        storePath,
+        dryRun,
+        "remove",
       ).catch(() => ({
         outcome: "skipped" as const,
         file,
