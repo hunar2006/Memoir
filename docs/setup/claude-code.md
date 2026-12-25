@@ -7,7 +7,7 @@
 Use user scope, so every project shares one memory. Take the `command` and `args` from the block `memoir init --client claude-code` prints, and run:
 
 ```powershell
-claude mcp add --scope user --transport stdio --env MEMOIR_CLIENT=claude-code --env "MEMOIR_HOME=C:\Users\you\Memoir" memoir -- "C:\Program Files\nodejs\node.exe" "C:\Users\you\AppData\Roaming\npm\node_modules\@hunar2006\memoir\dist\cli\main.js"
+claude mcp add --env MEMOIR_CLIENT=claude-code --env "MEMOIR_HOME=C:\Users\you\Memoir" --scope user --transport stdio memoir -- "C:\Program Files\nodejs\node.exe" "C:\Users\you\AppData\Roaming\npm\node_modules\@hunar2006\memoir\dist\cli\main.js"
 ```
 
 The part after `--` is the command and its arguments, exactly as `init` printed them. Quote any path with spaces.
