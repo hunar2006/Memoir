@@ -71,6 +71,9 @@ async function runInstaller(
       path.join(bin, "memoir.cmd"),
       `@echo off\r\necho memoir %*>>"${log}"\r\n`,
     );
+    // npm writes these beside memoir.cmd.
+    for (const shim of ["memoir.ps1", "other.ps1"])
+      await fs.writeFile(path.join(bin, shim), "");
   } else {
     for (const tool of ["npm", "memoir"])
       await fs.writeFile(
@@ -111,6 +114,13 @@ describe.each(installers)("%s", (name) => {
       expect(ok).toBe(true);
       expect(log).toMatch(/npm install -g .*memoir\.tgz/u);
       expect(log).toMatch(/memoir setup --yes/u);
+      if (name === "install.ps1") {
+        const left = await fs.readdir(path.join(dir, "bin"));
+        expect(left).not.toContain("memoir.ps1");
+        expect(left).toEqual(
+          expect.arrayContaining(["memoir.cmd", "other.ps1"]),
+        );
+      }
     },
     90_000,
   );

@@ -23,6 +23,25 @@ export function installedByNpm(entry = process.argv[1] ?? ""): boolean {
 }
 
 /**
+ * npm writes memoir.ps1 beside memoir.cmd on every install, and Windows PowerShell's
+ * default policy refuses to run it. Without it, plain `memoir` runs memoir.cmd.
+ */
+async function removePowerShellShim(cwd: string): Promise<void> {
+  const prefix = spawnSync("npm.cmd", ["prefix", "-g"], {
+    encoding: "utf8",
+    shell: true,
+    cwd,
+  }).stdout?.trim();
+  if (!prefix || !path.isAbsolute(prefix)) return;
+  try {
+    await fs.access(path.join(prefix, "memoir.cmd"));
+    await fs.rm(path.join(prefix, "memoir.ps1"), { force: true });
+  } catch {
+    // The new version is installed either way.
+  }
+}
+
+/**
  * `memoir update` installs the latest release the same way the installer does, then runs
  * setup to refresh existing connections. `--check` only reports.
  */
@@ -102,6 +121,7 @@ export async function runUpdateCommand(
       );
       return 1;
     }
+    if (windows) await removePowerShellShim(dir);
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
