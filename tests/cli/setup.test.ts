@@ -328,6 +328,14 @@ describe("memoir setup", () => {
     expect(await readJson(`${file}.memoir-backup`)).toEqual(original);
   });
 
+  it("treats an empty XDG_CONFIG_HOME as not set", async () => {
+    const dir = path.join(home, ".config", "Claude");
+    await fs.mkdir(dir, { recursive: true });
+    expect(await run(["--yes"], current, { XDG_CONFIG_HOME: "" })).toBe(0);
+    const config = await readJson(path.join(dir, "claude_desktop_config.json"));
+    expect(config.mcpServers.memoir!.env.MEMOIR_CLIENT).toBe("claude-desktop");
+  });
+
   it("reads JSON configs and settings saved with a BOM or left empty", async () => {
     await fs.mkdir(path.join(home, ".cursor"));
     await fs.writeFile(
