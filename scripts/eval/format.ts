@@ -9,10 +9,6 @@ function formatFixedScore(value: number | null): string {
   return value === null ? "N/A" : value.toFixed(4);
 }
 
-function formatCutoffValue(value: number): string {
-  return String(value);
-}
-
 function renderTable(
   headers: readonly string[],
   rows: readonly (readonly string[])[],
@@ -285,22 +281,12 @@ export function formatReportText(report: EvalReport): string {
   );
   if (report.cutoffs !== null) {
     lines.push(
-      `Cutoffs: flag=${formatCutoffValue(report.cutoffs.flagCutoff)}, review=${formatCutoffValue(report.cutoffs.reviewCutoff)} (${report.cutoffsSource ?? "candidate"})`,
+      `Cutoffs: flag=${report.cutoffs.flagCutoff}, review=${report.cutoffs.reviewCutoff} (${report.cutoffsSource ?? "candidate"})`,
     );
   } else {
     lines.push("Cutoffs: none (scores-only mode)");
   }
-  lines.push(
-    `Adapter: ${report.adapter.name}${report.adapter.isInterim ? " [INTERIM]" : ""}`,
-  );
-
-  if (report.adapter.isInterim) {
-    lines.push("");
-    lines.push("INTERIM ADAPTER NOTICE:");
-    for (const limitation of report.adapter.limitations) {
-      lines.push(`- ${limitation}`);
-    }
-  }
+  lines.push(`Adapter: ${report.adapter.name}`);
 
   for (const splitReport of report.splits) {
     lines.push("");

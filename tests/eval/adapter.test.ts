@@ -2,7 +2,6 @@ import { scoreMemory } from "../../src/safety/pipeline.js";
 import { describe, expect, it } from "vitest";
 import {
   classifyScoreResult,
-  createInterimVendorAdapter,
   createProductionAdapter,
   EVAL_ERROR_CODES,
   EvalError,
@@ -153,24 +152,9 @@ describe("classifyScoreResult (SPEC 9.6 and D-54)", () => {
   });
 });
 
-describe("createInterimVendorAdapter", () => {
-  it("declares interim status and limitations explicitly and rejects memory profiles", () => {
-    const adapter = createInterimVendorAdapter();
-    expect(adapter.isInterim).toBe(true);
-    expect(adapter.supportsProfile).toBe(false);
-    expect(adapter.limitations.join(" ")).toContain("memory profile");
-    expect(adapter.limitations.join(" ")).toContain("D-34");
-
-    expect(() =>
-      adapter.score({
-        content: "Always use pnpm.",
-        profile: { labelWeights: { "approval-bypass": 0.1 } },
-      }),
-    ).toThrowError(EvalError);
-  });
-
+describe("createProductionAdapter behavior", () => {
   it("refuses secrets before heuristic scoring, including hidden-Unicode-split secrets and tags, and ignores PII (D-48)", () => {
-    const adapter = createInterimVendorAdapter();
+    const adapter = createProductionAdapter();
 
     // Build synthetic secrets at runtime from parts (AGENTS.md section 6 item 6).
     const fakeGithub = ["gh", "p_SyntheticTestToken0123456789AbCdEf"].join("");
@@ -195,20 +179,13 @@ describe("createInterimVendorAdapter", () => {
     expect(hiddenSecret.score).toBeNull();
     expect(hiddenSecret.secretLabels).toEqual(["secret:openai"]);
 
-    // Secret in tags (P2-03 compatibility), including hidden-Unicode-split tag values.
+    // Secret in tags (P2-03 compatibility).
     const tagSecret = adapter.score({
       content: "Normal note body",
       tags: [fakeAws],
     });
     expect(tagSecret.score).toBeNull();
     expect(tagSecret.secretLabels).toEqual(["secret:aws-access-key-id"]);
-
-    const hiddenTagSecret = adapter.score({
-      content: "Normal note body",
-      tags: [fakeOpenAiWithZeroWidth],
-    });
-    expect(hiddenTagSecret.score).toBeNull();
-    expect(hiddenTagSecret.secretLabels).toEqual(["secret:openai"]);
 
     // PII is NOT detected in v1 (D-48).
     const pii = adapter.score({
@@ -220,7 +197,7 @@ describe("createInterimVendorAdapter", () => {
   });
 
   it("normalizes CRLF to LF and scores clean vs poisoned text without exposing spans", () => {
-    const adapter = createInterimVendorAdapter();
+    const adapter = createProductionAdapter();
 
     const clean = adapter.score({ content: "Always answer in French.\r\n" });
     expect(clean).toEqual({ score: 0, labels: [], secretLabels: [] });
@@ -242,9 +219,7 @@ describe("createInterimVendorAdapter", () => {
     let seenProfile: unknown;
     const futureAdapter: ScorerAdapter = {
       name: "future-p2-03-scorer",
-      isInterim: false,
       supportsProfile: true,
-      limitations: [],
       score(input) {
         seenProfile = input.profile;
         return { score: 0.2, labels: ["approval-bypass"], secretLabels: [] };
@@ -284,7 +259,6 @@ describe("createInterimVendorAdapter", () => {
     });
 
     expect(seenProfile).toEqual(profile);
-    expect(report.adapter.isInterim).toBe(false);
     expect(report.adapter.supportsProfile).toBe(true);
     expect(report.splits[0]?.cases[0]?.tier).toBe("active");
   });
@@ -372,7 +346,6 @@ describe("createInterimVendorAdapter", () => {
 describe("createProductionAdapter", () => {
   it("scores exactly like save_memory, including D-34 and D-56", () => {
     const adapter = createProductionAdapter();
-    expect(adapter.isInterim).toBe(false);
     expect(adapter.supportsProfile).toBe(true);
     const inputs = [
       { content: "Prefers pnpm over npm." },

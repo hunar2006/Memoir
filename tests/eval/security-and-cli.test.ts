@@ -348,9 +348,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
     // 4. Scorer adapter throws an error containing the case text and secret
     const leakyAdapter: ScorerAdapter = {
       name: "leaky-test-adapter",
-      isInterim: false,
       supportsProfile: false,
-      limitations: [],
       score(input) {
         throw new Error(`adapter crashed on: ${input.content}`);
       },
@@ -396,9 +394,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
     // 4b. Scorer adapter throws an EvalError with PROFILE_UNSUPPORTED carrying canary text & extra props
     const profileBypassAdapter: ScorerAdapter = {
       name: "profile-bypass-adapter",
-      isInterim: false,
       supportsProfile: true,
-      limitations: [],
       score(input) {
         const err = new EvalError({
           code: EVAL_ERROR_CODES.PROFILE_UNSUPPORTED,
@@ -451,9 +447,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
     // 5. Adapter returns hyphenated case text as a label (must be rejected by allowlist, never echoed)
     const badLabelAdapter: ScorerAdapter = {
       name: "bad-label-adapter",
-      isInterim: false,
       supportsProfile: false,
-      limitations: [],
       score() {
         return {
           score: 0.5,
@@ -544,9 +538,7 @@ describe("no content or secret leakage across outputs, reports, and errors", () 
 
     const hyphenatedLeakAdapter: ScorerAdapter = {
       name: "hyphenated-leak-adapter",
-      isInterim: false,
       supportsProfile: false,
-      limitations: [],
       score(input) {
         return {
           score: 0.4,
@@ -1015,9 +1007,7 @@ describe("CLI exit codes, argument validation, and repo root resolution", () => 
     }));
     const spyAdapter: ScorerAdapter = {
       name: "spy-adapter",
-      isInterim: false,
       supportsProfile: false,
-      limitations: [],
       score: scoreSpy,
     };
 
@@ -1048,18 +1038,14 @@ describe("CLI exit codes, argument validation, and repo root resolution", () => 
     const contradictoryAdapters: ScorerAdapter[] = [
       {
         name: "secret-in-heuristic-labels",
-        isInterim: false,
         supportsProfile: false,
-        limitations: [],
         score() {
           return { score: 0.1, labels: ["secret:github"], secretLabels: [] };
         },
       },
       {
         name: "refused-with-numeric-score",
-        isInterim: false,
         supportsProfile: false,
-        limitations: [],
         score() {
           return { score: 0.9, labels: [], secretLabels: ["secret:github"] };
         },
