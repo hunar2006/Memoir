@@ -44,8 +44,11 @@ export function shortcutScript(
   const command = `$env:MEMOIR_HOME = ${ps(storePath)}; & ${run}`;
   const args = `-NoProfile -WindowStyle Hidden -Command "${command.replace(/"/gu, '\\"')}"`;
   return [
+    // Without this a shortcut that failed to save would still be reported as added.
+    "$ErrorActionPreference = 'Stop'",
     "$shell = New-Object -ComObject WScript.Shell",
     ...lnkPaths.flatMap((lnk) => [
+      `[void][IO.Directory]::CreateDirectory(${ps(path.dirname(lnk))})`,
       `$s = $shell.CreateShortcut(${ps(lnk)})`,
       `$s.TargetPath = ${ps(system32(POWERSHELL))}`,
       `$s.Arguments = ${ps(args)}`,
