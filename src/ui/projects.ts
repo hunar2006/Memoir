@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import {
   CONTEXT_FULL_LIMIT,
   CONTEXT_SHORT_LIMIT,
@@ -8,6 +6,7 @@ import {
   readIndex,
 } from "../cli/context.js";
 import type { StoreGit } from "../git/index.js";
+import { runGitRead } from "../git/runner.js";
 import {
   MAX_BRIEF_CODE_POINTS,
   refusalReason,
@@ -22,8 +21,6 @@ import {
   trustedInstructions,
 } from "../tools/trusted.js";
 import { readStoredNote, UserActionError } from "../store/user-actions.js";
-
-const run = promisify(execFile);
 
 // D-80: the Projects view, copy context, add, edit, pin and activity. Writes go through the
 // import pipeline as `user`, so they get the same checks as `memoir add`.
@@ -303,11 +300,9 @@ export async function activity(
   // Paged callers pass limit + 1 to learn whether another page exists.
   const count = page.limit ?? 60;
   try {
-    const { stdout } = await run(
-      "git",
+    const stdout = await runGitRead(
+      store,
       [
-        "-C",
-        store,
         "log",
         "--no-show-signature",
         ...(page.offset ? [`--skip=${page.offset}`] : []),
@@ -315,9 +310,9 @@ export async function activity(
         String(count),
         "--format=%an%x1f%aI%x1f%s%x1f%(trailers:key=Memoir-Kind,valueonly,separator=%x2C)",
       ],
-      { timeout: 5000, windowsHide: true, maxBuffer: 1 << 20 },
+      5000,
     );
-    return stdout
+    return (stdout ?? "")
       .split("\n")
       .filter(Boolean)
       .map((line) => {
