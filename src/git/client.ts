@@ -2774,7 +2774,8 @@ export class StoreGit {
 
   private async commitOnce(
     resolvedStore: string,
-    options: Parameters<StoreGit["commitWithWorkspace"]>[2],
+    // Built inside the workspace, so callers' inputs are read only once Git is ready.
+    options: () => Parameters<StoreGit["commitWithWorkspace"]>[2],
     onUnavailable: () => GitCommitResult = () => ({ status: "unavailable" }),
   ): Promise<GitCommitResult> {
     const probeState = await this.probeOrFail();
@@ -2788,7 +2789,7 @@ export class StoreGit {
     return this.withWorkspaceOrFail(
       (error) => ({ status: "failed", error }),
       (workspace) =>
-        this.commitWithWorkspace(resolvedStore, workspace, options),
+        this.commitWithWorkspace(resolvedStore, workspace, options()),
     );
   }
 
@@ -2813,12 +2814,12 @@ export class StoreGit {
 
     return this.commitOnce(
       resolvedStore,
-      {
+      () => ({
         expectedPresentPaths: [inspected],
         identity,
         message,
         beforeCommit: input.beforeCommit,
-      },
+      }),
       input.userDecision ? undefined : () => this.handleSaveUnavailable(),
     );
   }
@@ -2839,12 +2840,12 @@ export class StoreGit {
 
     return this.commitOnce(
       resolvedStore,
-      {
+      () => ({
         expectedPresentPaths: [inspected],
         identity,
         message,
         beforeCommit: input.beforeCommit,
-      },
+      }),
       () => this.handleSaveUnavailable(),
     );
   }
@@ -2909,12 +2910,12 @@ export class StoreGit {
         : importMessage;
     const identity = formatAuthorIdentity(importerId, { allowReserved: true });
 
-    return this.commitOnce(resolvedStore, {
+    return this.commitOnce(resolvedStore, () => ({
       expectedPresentPaths: inspectedPaths,
       identity,
       message,
       beforeCommit: input.beforeCommit,
-    });
+    }));
   }
 
   async commitAdopt(
@@ -2929,12 +2930,12 @@ export class StoreGit {
     const identity = formatAuthorIdentity("external", { allowReserved: true });
     const inspected = await inspectStoreFilePath(resolvedStore, input.filePath);
 
-    return this.commitOnce(resolvedStore, {
+    return this.commitOnce(resolvedStore, () => ({
       expectedPresentPaths: [inspected],
       identity,
       message,
       beforeCommit: input.beforeCommit,
-    });
+    }));
   }
 
   /** Commits the files `memoir init` writes, authored by `user`. */
@@ -2950,11 +2951,11 @@ export class StoreGit {
       ),
     );
 
-    return this.commitOnce(resolvedStore, {
+    return this.commitOnce(resolvedStore, () => ({
       expectedPresentPaths: inspected,
       identity,
       message: INIT_COMMIT_MESSAGE,
-    });
+    }));
   }
 
   async commitCatchup(
@@ -3126,13 +3127,13 @@ export class StoreGit {
       }
     }
 
-    return this.commitOnce(resolvedStore, {
+    return this.commitOnce(resolvedStore, () => ({
       expectedPresentPaths: [inspectedTarget],
       removedPaths: optionalRemovedPath ? [optionalRemovedPath] : [],
       identity,
       message,
       beforeCommit: input.beforeCommit,
-    });
+    }));
   }
 
   /** One commit, authored by `user`, removing tracked memory files: all of them or none. */
@@ -3161,14 +3162,14 @@ export class StoreGit {
       });
     }
 
-    return this.commitOnce(resolvedStore, {
+    return this.commitOnce(resolvedStore, () => ({
       expectedPresentPaths: [],
       removedPaths: removed,
       requireTracked: true,
       identity,
       message,
       beforeCommit: input.beforeCommit,
-    });
+    }));
   }
 
   async getReconciliationFacts(
