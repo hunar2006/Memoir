@@ -154,6 +154,29 @@ describe("memoir setup", () => {
     },
   );
 
+  it("asks again after an answer it doesn't know", async () => {
+    await fs.mkdir(path.join(home, ".cursor"));
+    await fs.mkdir(path.join(home, ".codex"));
+
+    expect(await runPrompt(["y", "C", "maybe", "y", "n"])).toBe(0);
+
+    expect(out.match(/Press Enter to connect/gu)).toHaveLength(2);
+    expect(out.match(/Connect Grok Build\?/gu)).toHaveLength(2);
+    expect(await fs.readdir(path.join(home, ".cursor"))).toContain("mcp.json");
+    expect(await fs.readdir(path.join(home, ".codex"))).toEqual([]);
+  });
+
+  it("cancels when pasted answers end the input early", async () => {
+    await fs.mkdir(path.join(home, ".cursor"));
+    const input = new PassThrough();
+    input.end("c\ny\n");
+    expect(
+      await run([], current, {}, { input, output: new PassThrough() }),
+    ).toBe(0);
+    expect(out).toContain("Setup canceled");
+    await expect(fs.readdir(path.join(home, ".cursor"))).resolves.toEqual([]);
+  });
+
   it("requires --yes for unattended changes", async () => {
     await fs.mkdir(path.join(home, ".cursor"));
     expect(await run([])).toBe(1);
