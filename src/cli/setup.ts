@@ -742,21 +742,37 @@ async function chooseApps(
 ): Promise<ClientTarget[]> {
   const prompt = readline.createInterface(terminal);
   const lines = prompt[Symbol.asyncIterator]();
-  const ask = async (question: string) => {
+  let closed = false;
+  prompt.once("close", () => (closed = true));
+  // Asks again after a typo. Input that ends cancels, since missing input is not consent.
+  const ask = async (question: string, answers: readonly string[]) => {
     prompt.setPrompt(question);
-    prompt.prompt();
-    const answer = await lines.next();
-    return answer.done ? undefined : answer.value.trim().toLowerCase();
+    while (!closed) {
+      prompt.prompt();
+      const line = await lines.next();
+      if (line.done) return undefined;
+      const answer = line.value.trim().toLowerCase();
+      if (answers.includes(answer)) return answer;
+    }
+    return undefined;
   };
   try {
     const answer = await ask(
       "Press Enter to connect these apps, C to choose per app, or Q to cancel: ",
+      ["", "c", "q"],
     );
     if (answer === "") return targets;
     if (answer !== "c") return [];
     const selected: ClientTarget[] = [];
     for (const target of targets) {
-      const choice = await ask(`Connect ${target.name}? [y/N, Q to cancel] `);
+      const choice = await ask(`Connect ${target.name}? [y/N, Q to cancel] `, [
+        "",
+        "n",
+        "no",
+        "q",
+        "y",
+        "yes",
+      ]);
       if (choice === undefined || choice === "q") return [];
       if (choice === "y" || choice === "yes") selected.push(target);
     }
