@@ -8,7 +8,7 @@ Open `memoir ui` for your memory or `memoir ui --demo` for a fictional store. Th
 2. Use **Back to home** and select a project. Open its decisions, inspect the older choice and follow the replacement.
 3. Select **Find duplicate notes**. Compare the two notes, edit the proposed wording and confirm a merge. The originals remain in history.
 
-Home groups changes since the previous visit by project and tool. Your first visit shows a week. The shortcut buttons work without a model. Without a model, Ask still answers what it can: "Where did I leave off?" opens the latest handoff, decision questions list decisions, and any other question shows the notes its search found, with one line offering to connect a model. Press / to focus the question field and j or k to move between actions when outside a text field.
+Under This week, Home groups the last seven days of changes by project and tool. The shortcut buttons work without a model. Without a model, Ask still answers what it can: "Where did I leave off?" opens the latest handoff, decision questions list decisions, and any other question shows the notes its search found, with one line offering to connect a model. Press / to focus the question field and j or k to move between actions when outside a text field.
 
 ## Use a local model
 

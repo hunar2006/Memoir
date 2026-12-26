@@ -776,7 +776,7 @@ export async function demoToolsInfo(
   };
 }
 
-// The port changes between launches, so the choice lives beside ui-visit, not in the page.
+// The port changes between launches, so the choice lives in the store, not in the page.
 const dismissedFile = (store: string) =>
   path.join(store, ".index", "ui-first-handoff-dismissed");
 
