@@ -177,7 +177,7 @@ export function clientTargets(
       : platform === "darwin"
         ? path.join(homeDir, "Library", "Application Support", "Claude")
         : path.join(
-            env.XDG_CONFIG_HOME ?? path.join(homeDir, ".config"),
+            env.XDG_CONFIG_HOME || path.join(homeDir, ".config"),
             "Claude",
           );
   const codexDir = env.CODEX_HOME ?? path.join(homeDir, ".codex");
