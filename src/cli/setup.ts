@@ -180,7 +180,7 @@ export function clientTargets(
             env.XDG_CONFIG_HOME ?? path.join(homeDir, ".config"),
             "Claude",
           );
-  const codexDir = env.CODEX_HOME ?? path.join(homeDir, ".codex");
+  const codex = codexDir(homeDir, env);
   return [
     {
       id: "claude-desktop",
@@ -207,8 +207,8 @@ export function clientTargets(
       id: "codex",
       // The ChatGPT desktop app shares Codex's config.toml.
       name: "Codex (and the ChatGPT app)",
-      marker: codexDir,
-      configFile: path.join(codexDir, "config.toml"),
+      marker: codex,
+      configFile: path.join(codex, "config.toml"),
       format: "toml",
     },
     {
@@ -549,6 +549,14 @@ function memoirHookCommand(
   });
 }
 
+/** Codex's own folder. Like Codex, an empty CODEX_HOME counts as not set. */
+function codexDir(
+  homeDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+): string {
+  return env.CODEX_HOME || path.join(homeDir, ".codex");
+}
+
 /** The user settings file that holds a tool's session start hooks. */
 export function hookFile(
   client: HookClient,
@@ -558,9 +566,7 @@ export function hookFile(
   if (client === "claude-code")
     return path.join(homeDir, ".claude", "settings.json");
   const dir =
-    client === "codex"
-      ? (env.CODEX_HOME ?? path.join(homeDir, ".codex"))
-      : path.join(homeDir, ".cursor");
+    client === "codex" ? codexDir(homeDir, env) : path.join(homeDir, ".cursor");
   return path.join(dir, "hooks.json");
 }
 

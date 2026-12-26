@@ -10,6 +10,7 @@ import {
   reviewDir,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
+import { hookFile } from "./setup.js";
 
 export interface StoreStatus {
   readonly store: string;
@@ -117,16 +118,10 @@ export function formatStoreStatus(status: StoreStatus): string {
   return `${lines.join("\n")}\n`;
 }
 
-async function sessionStartHookState(
-  homeDir = os.homedir(),
-): Promise<string[]> {
-  const files: [string, string][] = [
-    ["claude-code", path.join(homeDir, ".claude", "settings.json")],
-    ["cursor", path.join(homeDir, ".cursor", "hooks.json")],
-    ["codex", path.join(homeDir, ".codex", "hooks.json")],
-  ];
+async function sessionStartHookState(): Promise<string[]> {
   const enabled: string[] = [];
-  for (const [id, file] of files) {
+  for (const id of ["claude-code", "cursor", "codex"] as const) {
+    const file = hookFile(id, os.homedir(), process.env);
     const text = await fs.readFile(file, "utf8").catch(() => "");
     if (text.includes("context") && text.includes("--hook")) enabled.push(id);
   }
