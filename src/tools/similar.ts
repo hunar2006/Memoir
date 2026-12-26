@@ -1,6 +1,7 @@
 import type { MemoryIndex } from "../index/index.js";
 import {
   findContradictions,
+  MAX_CHOICE_NOTES,
   type ContradictionKind,
 } from "../quality/analyze.js";
 
@@ -70,7 +71,7 @@ export function findRelated(
     const special = (t: readonly string[]) =>
       t.includes("brief") || t.includes("handoff");
     // The new note has no id yet and is newer than every hit, so it is always idB.
-    const conflicts = special(tags)
+    const found = special(tags)
       ? []
       : hits
           .filter((hit) => !special(hit.tags))
@@ -78,8 +79,13 @@ export function findRelated(
             findContradictions([
               { id: "", content: body, created: "9999" },
               hit,
-            ]).map((c) => ({ id: hit.id, reason: CONFLICT_REASONS[c.kind] })),
+            ]).map((c) => ({ id: hit.id, kind: c.kind })),
           );
+    const choices = found.filter((c) => c.kind === "choice").length;
+    const conflicts = found
+      // With the new note this is a list of notes, not rival choices.
+      .filter((c) => c.kind !== "choice" || choices < MAX_CHOICE_NOTES)
+      .map((c) => ({ id: c.id, reason: CONFLICT_REASONS[c.kind] }));
     return {
       similar: similar.slice(0, MAX_RELATED).map((hit) => hit.id),
       conflicts: conflicts.slice(0, MAX_RELATED),

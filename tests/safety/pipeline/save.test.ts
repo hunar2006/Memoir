@@ -537,6 +537,13 @@ it("points at notes that may disagree and lets one replace the other (D-137)", a
   });
 }, 30_000);
 
+it("stops warning once notes with one opening are a list", async () => {
+  const warned: boolean[] = [];
+  for (const n of ["src", "packages", "apps", "libs", "docs", "scripts"])
+    warned.push(!!(await save(`Unit tests live in ${n}.`)).warnings);
+  expect(warned).toEqual([false, true, true, true, false, false]);
+}, 30_000);
+
 it("keeps a decision that changed back while the index is down", async () => {
   const first = await save("We store photos in S3.");
   await dispatchToolCall(context, "save_memory", {
@@ -562,6 +569,7 @@ it("does not warn when a note only adds to another", async () => {
     "Fixed login bug in session.ts",
     "Login page uses React",
     "Login page uses Tailwind",
+    "We keep logs in the Loki cluster.",
     "We store photos in S3 in the first region",
     "We store photos in S3 in private buckets",
   ])

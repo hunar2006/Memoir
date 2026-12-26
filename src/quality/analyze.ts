@@ -262,7 +262,7 @@ const CHOICE_LINKS = new Set(
 const FINISHED_WORK = /^(?!need|speed|feed|seed|embed)\p{L}+ed$/u;
 const MAX_CHOICE_WORDS = 6;
 // More notes than this with one opening are a list, not rival choices.
-const MAX_CHOICE_NOTES = 4;
+export const MAX_CHOICE_NOTES = 4;
 
 function choiceOf(
   content: string,
@@ -270,12 +270,15 @@ function choiceOf(
   const sentence = words(content.trim().split(/[.!?](?:\s|$)|\n/u, 1)[0] ?? "");
   const link = sentence.findIndex((w) => CHOICE_LINKS.has(w));
   const key = sentence.slice(0, link + 1).join(" ");
-  const rest = sentence.slice(link + 1);
+  const after = sentence.slice(link + 1);
+  // "in the S3 bucket" and "in S3" name the same choice.
+  const first = after.findIndex((w) => !STOPWORDS.has(w));
+  const rest = after.slice(first);
   return link > 0 &&
     !FINISHED_WORK.test(sentence[0]!) &&
     meaningful(key).size >= 2 &&
-    rest.length <= MAX_CHOICE_WORDS &&
-    rest.some((w) => !STOPWORDS.has(w))
+    first >= 0 &&
+    rest.length <= MAX_CHOICE_WORDS
     ? { key, rest }
     : undefined;
 }
