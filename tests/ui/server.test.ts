@@ -171,6 +171,8 @@ beforeEach(async () => {
   store = await fs.mkdtemp(path.join(os.tmpdir(), "memoir-ui-"));
   await fs.mkdir(path.join(store, "projects"));
   await fs.mkdir(path.join(store, "review"));
+  // T3 Code on the computer running the tests must not change what the page offers.
+  vi.stubEnv("T3CODE_HOME", path.join(store, "no-t3-code"));
   server = await startUiServer({ store });
   token = new URL(server.url).hash.slice("#t=".length);
   session = "";
@@ -180,6 +182,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   server.close();
   await server.closed;
   await fs.rm(store, { recursive: true, force: true });
