@@ -655,6 +655,9 @@ describe("credentials written in a sentence (D-138)", () => {
     expect(scoreMemory({ content }).score).not.toBeNull();
   });
   it.each([
+    "Setup:\nThe API key is required\n1. Open settings\n2. Paste it",
+    "The API key is optional\r\n2. Next step",
+    "password is hashed\nbcrypt12 is used",
     "token: steps.s1.outputs.token",
     "password: getSecret1",
     "The access token is v4-signed",

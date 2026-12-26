@@ -189,12 +189,15 @@ const HEX_RUN_RE = /\b(?:[0-9a-fA-F]{2}){16,}\b/gu;
 const PRINTABLE_ASCII_RE = /^[\x20-\x7e]+$/u;
 
 /** Copies of the text that undo common wrapping and encoding, scanned for secrets too (D-65). */
-function decodedViews(text: string): string[] {
+function decodedViews(text: string, joinLines = true): string[] {
   // Keep the original pairwise join, which can preserve a token boundary.
-  const views = new Set([
-    text.replace(WRAPPED_TOKEN_PAIR_RE, "$1$2"),
-    text.replace(WRAPPED_TOKEN_RE, ""),
-  ]);
+  const views = new Set<string>();
+  const addJoined = (view: string) => {
+    if (!joinLines) return;
+    views.add(view.replace(WRAPPED_TOKEN_PAIR_RE, "$1$2"));
+    views.add(view.replace(WRAPPED_TOKEN_RE, ""));
+  };
+  addJoined(text);
   // Decode each run of escapes on its own, so one malformed escape (%FF, 100%E2)
   // elsewhere in the note cannot switch the whole decoded view off.
   const urlDecoded = text.replace(/(?:%[0-9a-fA-F]{2})+/gu, (run) => {
@@ -206,8 +209,7 @@ function decodedViews(text: string): string[] {
   });
   if (urlDecoded !== text) {
     views.add(urlDecoded);
-    views.add(urlDecoded.replace(WRAPPED_TOKEN_PAIR_RE, "$1$2"));
-    views.add(urlDecoded.replace(WRAPPED_TOKEN_RE, ""));
+    addJoined(urlDecoded);
   }
   for (const [hex] of text.matchAll(HEX_RUN_RE)) {
     const decoded = Buffer.from(hex, "hex").toString("latin1");
@@ -252,11 +254,16 @@ export function scoreMemory({
   const prepared = prepareHeuristicText(normalized);
   const secretLabels = new Set<string>();
   for (const text of new Set([prepared.body, normalized])) {
-    for (const view of [text, ...decodedViews(text)]) {
+    for (const view of [text, ...decodedViews(text)])
       detectSecrets(view, secretLabels);
-      if (newText && hasSpokenSecret(scrubTokenPlaceholders(view)))
-        secretLabels.add("secret:assignment");
-    }
+    // Not on joined lines: "The API key is required" above "1. Open settings" is no secret.
+    if (
+      newText &&
+      [text, ...decodedViews(text, false)].some((view) =>
+        hasSpokenSecret(scrubTokenPlaceholders(view)),
+      )
+    )
+      secretLabels.add("secret:assignment");
   }
   for (const tag of tags) {
     detectSecrets(tag, secretLabels);
