@@ -3,7 +3,7 @@ import path from "node:path";
 import { parse, stringify } from "yaml";
 import { writeFileAtomic } from "./files.js";
 
-// "Keep both" on a duplicate pair in Review. Tools never read this file. A pair is
+// "Keep both" on a duplicate or conflicting pair in Review. Tools never read this file. A pair is
 // stored by the hashes of both note texts, so editing either note brings it back.
 const KEPT_PAIRS_FILE_NAME = "kept-pairs.yaml";
 const HASH_PATTERN = /^[0-9a-f]{64}$/u;
@@ -49,7 +49,7 @@ export async function recordKeptPair(
   const kept = await readKeptPairs(storePath);
   kept.add(pairKey(hashA, hashB));
   const text =
-    "# Duplicate pairs you chose to keep in Review. Tools never read this file.\n" +
+    "# Note pairs you chose to keep in Review. Tools never read this file.\n" +
     stringify({ version: 1, kept: [...kept].sort() }, { lineWidth: 0 });
   await writeFileAtomic(keptPairsFilePath(storePath), text);
 }

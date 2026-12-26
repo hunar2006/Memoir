@@ -253,35 +253,31 @@ const CATEGORIES: Record<string, readonly string[]> = {
 // ~1,800 pairs per key; widen if an older contradiction matters more than speed.
 const MAX_PER_KEY = 60;
 
-// "We store photos in S3." and "We store photos in R2.": one sentence up to a linking word,
-// then another choice. "is" and "for" are left out, since those notes usually add up.
+// "We store photos in S3." and "We store photos in R2.": one sentence up to its first linking
+// word, then another choice. "is", "for", "with" and "uses" are left out, since those notes
+// usually add up, and so are logs of finished work ("Fixed login bug in auth.ts").
 const CHOICE_LINKS = new Set(
-  "in on with to at as by from into via through use uses using".split(" "),
+  "in on to at as by from into via through".split(" "),
 );
-const CHOICE_KEY_WORDS = 3;
+const FINISHED_WORK = /^(?!need|speed|feed|seed|embed)\p{L}+ed$/u;
 const MAX_CHOICE_WORDS = 6;
+// More notes than this with one opening are a list, not rival choices.
+const MAX_CHOICE_NOTES = 4;
 
-function firstSentence(content: string): string[] {
-  return words(content.trim().split(/[.!?](?:\s|$)|\n/u, 1)[0] ?? "");
-}
-
-function choiceKey(sentence: readonly string[]): string | undefined {
-  const start = sentence.slice(0, CHOICE_KEY_WORDS).join(" ");
-  return sentence.length > CHOICE_KEY_WORDS && meaningful(start).size >= 2
-    ? start
+function choiceOf(
+  content: string,
+): { readonly key: string; readonly rest: readonly string[] } | undefined {
+  const sentence = words(content.trim().split(/[.!?](?:\s|$)|\n/u, 1)[0] ?? "");
+  const link = sentence.findIndex((w) => CHOICE_LINKS.has(w));
+  const key = sentence.slice(0, link + 1).join(" ");
+  const rest = sentence.slice(link + 1);
+  return link > 0 &&
+    !FINISHED_WORK.test(sentence[0]!) &&
+    meaningful(key).size >= 2 &&
+    rest.length <= MAX_CHOICE_WORDS &&
+    rest.some((w) => !STOPWORDS.has(w))
+    ? { key, rest }
     : undefined;
-}
-
-function differentChoice(a: readonly string[], b: readonly string[]): boolean {
-  let same = 0;
-  while (same < a.length && a[same] === b[same]) same += 1;
-  const isChoice = (rest: readonly string[]) =>
-    rest.length <= MAX_CHOICE_WORDS && rest.some((w) => !STOPWORDS.has(w));
-  return (
-    CHOICE_LINKS.has(a[same - 1] ?? "") &&
-    isChoice(a.slice(same)) &&
-    isChoice(b.slice(same))
-  );
 }
 
 interface Claims {
@@ -324,15 +320,14 @@ export function findContradictions(
 ): Contradiction[] {
   const claims = notes.map((n) => extractClaims(n.content));
   const tokens = notes.map((n) => meaningful(n.content));
-  const sentences = notes.map((n) => firstSentence(n.content));
+  const choices = notes.map((n) => choiceOf(n.content));
   // Bucket by claim key so only notes talking about the same thing are compared.
   const byKey = new Map<string, number[]>();
   claims.forEach((c, i) => {
-    const choice = choiceKey(sentences[i]!);
     for (const key of [
       ...[...c.polarity.keys()].map((k) => `p:${k}`),
       ...[...c.values.keys()].map((k) => `v:${k}`),
-      ...(choice ? [`c:${choice}`] : []),
+      ...(choices[i] ? [`c:${choices[i].key}`] : []),
     ]) {
       const list = byKey.get(key);
       if (list) list.push(i);
@@ -342,6 +337,7 @@ export function findContradictions(
 
   const found = new Map<string, Contradiction & { score: number }>();
   for (const [key, all] of byKey) {
+    if (key.startsWith("c:") && all.length > MAX_CHOICE_NOTES) continue;
     const name = key.slice(2);
     const list = all.slice(0, MAX_PER_KEY);
     for (let x = 0; x < list.length; x += 1)
@@ -358,7 +354,7 @@ export function findContradictions(
             reason = `One note says to use ${name}, the other says not to.`;
         } else if (key.startsWith("c:")) {
           kind = "choice";
-          if (differentChoice(sentences[i]!, sentences[j]!))
+          if (choices[i]!.rest[0] !== choices[j]!.rest[0])
             reason = "Both start the same way, then say something different.";
         } else {
           kind = "value";
@@ -392,7 +388,12 @@ export function findContradictions(
       }
   }
   return [...found.values()]
-    .sort((a, b) => b.score - a.score || (a.idA < b.idA ? -1 : 1))
+    .sort(
+      (a, b) =>
+        Number(a.kind === "choice") - Number(b.kind === "choice") ||
+        b.score - a.score ||
+        (a.idA < b.idA ? -1 : 1),
+    )
     .slice(0, MAX_CONTRADICTIONS)
     .map((c) => ({
       kind: c.kind,

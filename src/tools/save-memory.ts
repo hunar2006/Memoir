@@ -160,6 +160,7 @@ export async function saveMemory(
     content: input.content,
     tags,
     profile: safety.profile,
+    newText: true,
   });
   if (scored.score === null)
     throw new ToolError("SECRET_DETECTED", scored.secretLabels);
@@ -247,12 +248,18 @@ export async function saveMemory(
         const replacesMore =
           existing !== undefined &&
           existing !== null &&
-          supersedes.length < 5 &&
           supersedes.some(
             (id) => id !== existing!.id && !existing!.supersedes?.includes(id),
           );
-        if (existing && replacesMore && !supersedes.includes(existing.id))
+        if (existing && replacesMore && !supersedes.includes(existing.id)) {
+          if (supersedes.length >= 5)
+            throw new ToolError(
+              "INVALID_INPUT",
+              undefined,
+              `This text is already saved as ${existing.id}. Replacing it too makes more than 5 notes; pass 4 or fewer ids in supersedes.`,
+            );
           supersedes = [...supersedes, existing.id];
+        }
 
         if (existing && !replacesMore) {
           await lock.assertHeld();
@@ -290,13 +297,20 @@ export async function saveMemory(
               "Agents may not replace a user-written or user-promoted instruction or brief.",
             );
           // Two apps replaced one note without seeing each other's answer.
-          for (const { superseded_by: other } of found)
+          for (const { superseded_by } of found) {
+            // Name the note the user can see, not one that was itself replaced.
+            let other = superseded_by;
+            for (const seen = new Set<string>(); other && !seen.has(other);) {
+              seen.add(other);
+              other = index.getById(other)?.superseded_by ?? other;
+            }
             if (
               other &&
               !supersedes.includes(other) &&
               !conflicts.some((c) => c.id === other)
             )
               conflicts.push({ id: other, reason: SAME_TARGET_REASON });
+          }
         }
         // D-87: a new handoff replaces the previous one on the same branch only.
         if (index && tags.includes("handoff") && checkDuplicates) {
@@ -410,19 +424,22 @@ async function findDuplicateOnDisk(
     if (errorCode(error) === "ENOENT") return undefined;
     throw error;
   }
+  const replaced = new Set<string>();
+  const matches: SavedMemory[] = [];
   for (const name of names.sort()) {
     if (!name.endsWith(".md")) continue;
     const parsed = await readMemoryFile(path.join(dir, name)).catch(() => null);
     if (!parsed?.ok) continue;
     const { memory } = parsed;
+    for (const id of memory.supersedes ?? []) replaced.add(id);
     if (
       memory.project === project &&
       memory.body === body &&
       haveSameTagSet(memory.tags, tags)
     )
-      return memory as SavedMemory;
+      matches.push(memory as SavedMemory);
   }
-  return undefined;
+  return matches.find((memory) => !replaced.has(memory.id));
 }
 
 async function commitWrittenMemory(

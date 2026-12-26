@@ -629,13 +629,35 @@ describe("credentials written in a sentence (D-138)", () => {
     `password: ${value}`,
     `our db password is now "${value}".`,
     `The client secret is \`${value}\``,
+    `**password**: ${value}`,
+    `The password is **${value}**`,
+    `password: (${value})`,
+    `The password for staging is ${value}`,
+    `The password is set to ${value}`,
+    `pwd: ${value}`,
+    `password: ${["aes7Gk", "q9Zm2"].join("")}`,
+    `password: ${["P@ss/", "w0rd99"].join("")}`,
+    `password: ${["abc$", "123def"].join("")}`,
   ])("refuses %s", (content) => {
-    expect(scoreMemory({ content })).toMatchObject({
+    expect(scoreMemory({ content, newText: true })).toMatchObject({
       score: null,
       secretLabels: ["secret:assignment"],
     });
   });
+  it("leaves a stored note alone, so an update never hides it", () => {
+    const content = `The API_KEY is ${value}`;
+    expect(scoreMemory({ content }).score).not.toBeNull();
+  });
   it.each([
+    "token: steps.s1.outputs.token",
+    "password: getSecret1",
+    "The access token is v4-signed",
+    "The secret is s3-backed",
+    "The passphrase is 12-word",
+    "The token is rfc7519",
+    "secret is ConfigMap2",
+    "The access key is Alt+Shift+1",
+    "The secret is secret/data/garden2",
     "password: argon2id",
     "The API key is base64-encoded.",
     "The token is stored in 1Password.",
@@ -645,6 +667,6 @@ describe("credentials written in a sentence (D-138)", () => {
     "token: your_token_123",
     "password: process.env.DB_PASS1",
   ])("saves %s", (content) => {
-    expect(scoreMemory({ content }).score).not.toBeNull();
+    expect(scoreMemory({ content, newText: true }).score).not.toBeNull();
   });
 });

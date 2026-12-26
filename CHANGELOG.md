@@ -4,7 +4,7 @@
 
 Mostly from your feedback after launch.
 
-- **Memoir warns when notes may disagree.** If a new note seems to contradict an older one, or two apps replace the same note with different answers, the app is told which notes to show you so you can pick one. It matches words, so it can miss contradictions that are worded differently.
+- **Memoir warns when notes may disagree.** If a new note seems to contradict an older one, or two apps replace the same note with different answers, the app is told which notes to show you so you can pick one. It matches words, so it can miss contradictions that are worded differently. If both notes are right, choose Keep both in Review.
 - **Fixed: a decision that changed back was lost.** Going from S3 to R2 and back to S3 said "Already saved" and search kept showing R2.
 - **More passwords are refused,** such as "The API key is ..." written in a sentence. Passwords made only of letters or only of numbers can still get through, so don't put them in notes.
 - Notes show which git branch they came from.

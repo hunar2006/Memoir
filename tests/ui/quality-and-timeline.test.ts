@@ -209,6 +209,33 @@ describe("POST /api/quality", () => {
       .toBe(400);
   });
 
+  it("drops a pair that may disagree once the user keeps both", async () => {
+    await note("photos", "We store photos in S3.", "2026-12-01T10:00:00Z");
+    await note("photos", "We store photos in R2.", "2026-12-02T10:00:00Z");
+    await rebuildIndex(store, { logger: () => {} });
+    const read = async () =>
+      (
+        await post("/api/quality", {
+          project: "photos",
+          includeDuplicateNotes: true,
+        })
+      ).body as unknown as {
+        reports: { contradictions: { idA: string; idB: string }[] }[];
+        duplicateNotes: Record<string, { bodySha256: string }>;
+      };
+    const before = await read();
+    const [{ idA, idB }] = before.reports[0]!.contradictions as [
+      { idA: string; idB: string },
+    ];
+    await post("/api/keep-both", {
+      id: idA,
+      bodySha256: before.duplicateNotes[idA]!.bodySha256,
+      otherId: idB,
+      otherSha256: before.duplicateNotes[idB]!.bodySha256,
+    });
+    expect((await read()).reports[0]!.contradictions).toEqual([]);
+  });
+
   it("refuses an invalid project with 400", async () => {
     for (const project of ["../etc", "Has Space", 7]) {
       const r = await post("/api/quality", { project });

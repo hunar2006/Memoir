@@ -509,6 +509,47 @@ it("points at notes that may disagree and lets one replace the other (D-137)", a
     warnings: ["CONFLICT"],
     conflicts: [{ reason: "both replaced the same note" }],
   });
+  // The conflict names the note that is visible now, not one replaced since.
+  const latest = await save("Photos live in Backblaze.");
+  await replace("Photos live in a shared drive.", [
+    (third.structuredContent as { id: string }).id,
+    latest.id,
+  ]);
+  const visibleIds = (
+    (
+      await dispatchToolCall(context, "search_memory", {
+        query: "photos",
+        project: "garden",
+      })
+    ).structuredContent as { results: { id: string }[] }
+  ).results.map((r) => r.id);
+  const late = (await replace("Pictures go to tape.", [chosenId]))
+    .structuredContent as { conflicts: { id: string }[] };
+  for (const { id } of late.conflicts) expect(visibleIds).toContain(id);
+
+  // Five replacements plus the same text is one too many: say so, do not ignore them.
+  const extra: string[] = [];
+  for (const n of ["one", "two", "three", "four", "five"])
+    extra.push((await save(`Filler note ${n}.`)).id);
+  await save("Filler summary.");
+  expect(await replace("Filler summary.", extra)).toMatchObject({
+    isError: true,
+  });
+}, 30_000);
+
+it("keeps a decision that changed back while the index is down", async () => {
+  const first = await save("We store photos in S3.");
+  await dispatchToolCall(context, "save_memory", {
+    content: "We store photos in R2.",
+    project: "garden",
+    supersedes: [first.id],
+  });
+  vi.spyOn(context, "writableIndex").mockRejectedValue(new Error("down"));
+  const back = await save("We store photos in S3.");
+  expect(back.id).not.toBe(first.id);
+  expect(back.warnings).toEqual(["INDEX_STALE"]);
+  // A retry still writes nothing.
+  expect((await save("We store photos in S3.")).id).toBe(back.id);
 }, 30_000);
 
 it("does not warn when a note only adds to another", async () => {
@@ -517,6 +558,12 @@ it("does not warn when a note only adds to another", async () => {
   for (const text of [
     "The garden API uses Redis for sessions.",
     "We keep logs in Loki for 30 days.",
+    "Fixed login bug in auth.ts",
+    "Fixed login bug in session.ts",
+    "Login page uses React",
+    "Login page uses Tailwind",
+    "We store photos in S3 in the first region",
+    "We store photos in S3 in private buckets",
   ])
     expect((await save(text)).warnings).toBeUndefined();
 }, 30_000);

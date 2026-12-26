@@ -89,6 +89,7 @@ function plan(raw: string | ImportItem): Planned {
     content: item.text,
     tags,
     profile: PACKAGE_SAFETY_CONFIG.profile,
+    newText: true,
   });
   // Secret values are never printed, only their labels.
   if (scored.score === null)

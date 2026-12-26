@@ -247,11 +247,11 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
       ) : null}
 
       {tidy > 0 && !project ? (
-        <p className="ask-caption">
+        <p className="ask-muted">
           {formatCount(
             tidy,
-            "old or conflicting note is",
-            "old or conflicting notes are",
+            "old note or possible conflict is",
+            "old notes or possible conflicts are",
           )}{" "}
           worth a look when you have time.{" "}
           <button type="button" className="ask-link-btn" onClick={openReview}>
@@ -260,7 +260,8 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
         </p>
       ) : null}
 
-      {totalCount === 0 && other > 0 ? null : totalCount === 0 ? (
+      {totalCount === 0 &&
+      (other > 0 || (tidy > 0 && !project)) ? null : totalCount === 0 ? (
         <EmptyBlock
           title="Nothing to review"
           body={

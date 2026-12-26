@@ -533,13 +533,23 @@ export async function qualityView(
                 };
               })
               .filter((cluster) => cluster.suggestedSupersedeIds.length > 0);
+      const contradictions =
+        kept.size === 0
+          ? report.contradictions
+          : report.contradictions.filter(
+              ({ idA, idB }) =>
+                !kept.has(
+                  pairKey(lookup(idA)?.hash ?? idA, lookup(idB)?.hash ?? idB),
+                ),
+            );
       if (includeDuplicateNotes) {
-        const ids = new Set(
-          duplicates.flatMap((cluster) => [
+        const ids = new Set([
+          ...duplicates.flatMap((cluster) => [
             cluster.suggestedKeepId,
             ...cluster.suggestedSupersedeIds,
           ]),
-        );
+          ...contradictions.flatMap(({ idA, idB }) => [idA, idB]),
+        ]);
         for (const id of ids) {
           const note = lookup(id);
           if (!note) continue;
@@ -552,7 +562,7 @@ export async function qualityView(
           };
         }
       }
-      reports.push({ ...report, duplicates });
+      reports.push({ ...report, duplicates, contradictions });
     }
     return { projects, reports };
   });
