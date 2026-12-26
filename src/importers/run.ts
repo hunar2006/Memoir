@@ -192,7 +192,11 @@ export async function runImport(options: ImportRunOptions) {
               p.item.supersedes?.length;
             if (
               seen.has(key) ||
-              (!replacing && index.findDuplicate(project, p.body, tags))
+              (!replacing &&
+                index.findDuplicate(project, p.body, tags, {
+                  // A file imported twice must not bring back a note the user replaced.
+                  visibleOnly: importer === "user",
+                }))
             ) {
               counts.duplicate += 1;
               continue;

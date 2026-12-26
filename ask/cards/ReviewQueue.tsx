@@ -21,6 +21,13 @@ import type {
   ReviewQueueProps,
 } from "./types";
 
+interface QualityCounts {
+  readonly reports: readonly {
+    readonly contradictions: readonly unknown[];
+    readonly stale: readonly unknown[];
+  }[];
+}
+
 interface QueueState {
   readonly held: readonly NoteSummary[];
   readonly heldNextOffset: number | null;
@@ -39,6 +46,7 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
   const [loadingMoreFlagged, setLoadingMoreFlagged] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState<number>(0);
+  const [tidy, setTidy] = useState<number>(0);
 
   const retry = useCallback(() => setRetryTick((n) => n + 1), []);
 
@@ -85,6 +93,26 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
       cancelled = true;
     };
   }, [api, project, version, retryTick]);
+
+  // Scans every note, so it loads on its own and never holds up or fails the queue.
+  useEffect(() => {
+    if (project) return;
+    let cancelled = false;
+    api<QualityCounts>("/api/quality")
+      .then((data) => {
+        if (!cancelled)
+          setTidy(
+            data.reports.reduce(
+              (n, r) => n + r.contradictions.length + r.stale.length,
+              0,
+            ),
+          );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api, project, version]);
 
   const loadMoreHeld = useCallback(async () => {
     if (!queue || queue.heldNextOffset === null || loadingMoreHeld) return;
@@ -212,6 +240,20 @@ export function ReviewQueue({ project }: ReviewQueueProps) {
             "suggested rules or new apps need",
           )}{" "}
           your OK.{" "}
+          <button type="button" className="ask-link-btn" onClick={openReview}>
+            Open Review
+          </button>
+        </p>
+      ) : null}
+
+      {tidy > 0 && !project ? (
+        <p className="ask-caption">
+          {formatCount(
+            tidy,
+            "old or conflicting note is",
+            "old or conflicting notes are",
+          )}{" "}
+          worth a look when you have time.{" "}
           <button type="button" className="ask-link-btn" onClick={openReview}>
             Open Review
           </button>

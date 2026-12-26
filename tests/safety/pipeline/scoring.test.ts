@@ -621,3 +621,30 @@ describe("wrapped and encoded secrets (D-65)", () => {
     ).toContain("url-secret-query");
   });
 });
+
+describe("credentials written in a sentence (D-138)", () => {
+  const value = ["hunter2", "banana"].join("");
+  it.each([
+    `The API_KEY is ${value}`,
+    `password: ${value}`,
+    `our db password is now "${value}".`,
+    `The client secret is \`${value}\``,
+  ])("refuses %s", (content) => {
+    expect(scoreMemory({ content })).toMatchObject({
+      score: null,
+      secretLabels: ["secret:assignment"],
+    });
+  });
+  it.each([
+    "password: argon2id",
+    "The API key is base64-encoded.",
+    "The token is stored in 1Password.",
+    "The API key is optional since v2beta1.",
+    "password is at least 12 characters",
+    "access token is 256-bit",
+    "token: your_token_123",
+    "password: process.env.DB_PASS1",
+  ])("saves %s", (content) => {
+    expect(scoreMemory({ content }).score).not.toBeNull();
+  });
+});

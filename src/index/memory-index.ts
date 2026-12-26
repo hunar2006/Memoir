@@ -1934,6 +1934,8 @@ export class MemoryIndex {
     project: string,
     body: string,
     tags: readonly string[],
+    /** A save ignores replaced notes, so a decision can change back. */
+    options: { readonly visibleOnly?: boolean } = {},
   ): IndexedMemory | null {
     const db = this.requireDb();
     if (typeof project !== "string" || typeof body !== "string") {
@@ -1948,6 +1950,7 @@ export class MemoryIndex {
         `
           ${SELECT_MEMORIES}
           WHERE m.project = ? AND m.body_hash = ?
+          ${options.visibleOnly ? `AND ${NOT_SUPERSEDED}` : ""}
           ORDER BY m.created ASC, m.id ASC
           `,
       ).all(project, bodyHash) as unknown as RawMemoryRow[];

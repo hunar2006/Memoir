@@ -76,13 +76,13 @@ export interface NoteSummary {
   readonly status: string;
   readonly labels: readonly string[];
   readonly firstLine: Segments;
+  readonly git_branch?: string;
   /** The first label's plain sentence, for the list row; null when there are no labels. */
   readonly reason: string | null;
 }
 
 export interface NoteDetail extends Omit<NoteSummary, "firstLine" | "reason"> {
   readonly reviewHash?: string;
-  readonly git_branch?: string;
   /** Links into T3 Code, when it is set up on this computer. */
   readonly t3?: T3Links;
   readonly tags: readonly string[];
@@ -132,6 +132,7 @@ function summary(memory: MemoryFile): NoteSummary {
     labels: memory.flags ?? [],
     firstLine: firstLine(memory.body),
     reason: rowReason(memory.flags ?? []),
+    ...(memory.git_branch ? { git_branch: memory.git_branch } : {}),
   };
 }
 
@@ -145,6 +146,7 @@ function indexedSummary(record: IndexedMemory, reviewed: boolean): NoteSummary {
     labels: reviewed ? [] : record.flags,
     firstLine: firstLine(record.content),
     reason: reviewed ? null : rowReason(record.flags),
+    ...(record.git_branch ? { git_branch: record.git_branch } : {}),
   };
 }
 
@@ -158,6 +160,8 @@ function modelView(record: Omit<IndexedMemory, "tags">): string {
       status: record.status,
       flags: record.flags,
       content: record.content,
+      git_branch: record.git_branch,
+      git_commit: record.git_commit,
       t3_thread: record.t3_thread,
     },
   ]);
@@ -171,7 +175,6 @@ function detail(
   const { memory } = note;
   return {
     ...summary(memory),
-    git_branch: memory.git_branch,
     labels,
     tags: memory.tags,
     why: labels.map((label) => ({ label, sentence: whyHeld(label) })),

@@ -23,6 +23,7 @@ export interface NoteSummary {
   readonly status: string;
   readonly labels: readonly string[];
   readonly firstLine: readonly TextSegment[];
+  readonly git_branch?: string;
   readonly reason: string | null;
 }
 

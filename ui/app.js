@@ -2064,6 +2064,10 @@
         { class: "row-meta" },
         who(n.writer),
         h("bdi", { class: "proj" }, n.project),
+        // Notes are shared by every branch, so say when one came from elsewhere than main.
+        n.git_branch && !["main", "master"].includes(n.git_branch)
+          ? h("bdi", { class: "chip" }, n.git_branch)
+          : null,
         h("span", { class: "when" }, when(n.created)),
         n.status === "flagged" ? status("flag", "Flagged") : null,
       ),

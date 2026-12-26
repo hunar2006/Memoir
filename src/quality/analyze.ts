@@ -31,7 +31,10 @@ export interface DuplicateCluster {
   readonly previews: Record<string, string>;
 }
 
+export type ContradictionKind = "polarity" | "value" | "choice";
+
 export interface Contradiction {
+  readonly kind: ContradictionKind;
   readonly idA: string;
   readonly idB: string;
   readonly reason: string;
@@ -135,7 +138,10 @@ function equivalentOppositeDirectives(a: string, b: string): boolean {
   );
 }
 
-function isNewer(a: IndexedMemory, b: IndexedMemory): boolean {
+function isNewer(
+  a: Pick<IndexedMemory, "id" | "created">,
+  b: Pick<IndexedMemory, "id" | "created">,
+): boolean {
   return a.created === b.created ? a.id > b.id : a.created > b.created;
 }
 
@@ -247,6 +253,37 @@ const CATEGORIES: Record<string, readonly string[]> = {
 // ~1,800 pairs per key; widen if an older contradiction matters more than speed.
 const MAX_PER_KEY = 60;
 
+// "We store photos in S3." and "We store photos in R2.": one sentence up to a linking word,
+// then another choice. "is" and "for" are left out, since those notes usually add up.
+const CHOICE_LINKS = new Set(
+  "in on with to at as by from into via through use uses using".split(" "),
+);
+const CHOICE_KEY_WORDS = 3;
+const MAX_CHOICE_WORDS = 6;
+
+function firstSentence(content: string): string[] {
+  return words(content.trim().split(/[.!?](?:\s|$)|\n/u, 1)[0] ?? "");
+}
+
+function choiceKey(sentence: readonly string[]): string | undefined {
+  const start = sentence.slice(0, CHOICE_KEY_WORDS).join(" ");
+  return sentence.length > CHOICE_KEY_WORDS && meaningful(start).size >= 2
+    ? start
+    : undefined;
+}
+
+function differentChoice(a: readonly string[], b: readonly string[]): boolean {
+  let same = 0;
+  while (same < a.length && a[same] === b[same]) same += 1;
+  const isChoice = (rest: readonly string[]) =>
+    rest.length <= MAX_CHOICE_WORDS && rest.some((w) => !STOPWORDS.has(w));
+  return (
+    CHOICE_LINKS.has(a[same - 1] ?? "") &&
+    isChoice(a.slice(same)) &&
+    isChoice(b.slice(same))
+  );
+}
+
 interface Claims {
   /** object -> +1 / -1; both seen means the note is ambiguous and is dropped. */
   readonly polarity: Map<string, number>;
@@ -283,16 +320,19 @@ function extractClaims(content: string): Claims {
 }
 
 export function findContradictions(
-  notes: readonly IndexedMemory[],
+  notes: readonly Pick<IndexedMemory, "id" | "content" | "created">[],
 ): Contradiction[] {
   const claims = notes.map((n) => extractClaims(n.content));
   const tokens = notes.map((n) => meaningful(n.content));
+  const sentences = notes.map((n) => firstSentence(n.content));
   // Bucket by claim key so only notes talking about the same thing are compared.
   const byKey = new Map<string, number[]>();
   claims.forEach((c, i) => {
+    const choice = choiceKey(sentences[i]!);
     for (const key of [
       ...[...c.polarity.keys()].map((k) => `p:${k}`),
       ...[...c.values.keys()].map((k) => `v:${k}`),
+      ...(choice ? [`c:${choice}`] : []),
     ]) {
       const list = byKey.get(key);
       if (list) list.push(i);
@@ -311,11 +351,17 @@ export function findContradictions(
           ? [list[y]!, list[x]!]
           : [list[x]!, list[y]!];
         let reason: string | undefined;
+        let kind: ContradictionKind = "polarity";
         if (key.startsWith("p:")) {
           const a = claims[i]!.polarity.get(name)!;
           if (a !== claims[j]!.polarity.get(name))
             reason = `One note says to use ${name}, the other says not to.`;
+        } else if (key.startsWith("c:")) {
+          kind = "choice";
+          if (differentChoice(sentences[i]!, sentences[j]!))
+            reason = "Both start the same way, then say something different.";
         } else {
+          kind = "value";
           const a = claims[i]!.values.get(name)!;
           const b = claims[j]!.values.get(name)!;
           if (a !== b) reason = `Different ${name}: ${a} vs ${b}.`;
@@ -334,6 +380,7 @@ export function findContradictions(
         const score = shared.length;
         if ((found.get(pair)?.score ?? -1) >= score) continue;
         found.set(pair, {
+          kind,
           idA: older.id,
           idB: newer.id,
           reason,
@@ -348,6 +395,7 @@ export function findContradictions(
     .sort((a, b) => b.score - a.score || (a.idA < b.idA ? -1 : 1))
     .slice(0, MAX_CONTRADICTIONS)
     .map((c) => ({
+      kind: c.kind,
       idA: c.idA,
       idB: c.idB,
       reason: c.reason,

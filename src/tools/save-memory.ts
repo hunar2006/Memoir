@@ -34,12 +34,21 @@ import { currentT3Thread } from "../store/t3-code.js";
 import { gitStamp } from "./git-stamp.js";
 import { GIT_BRANCH_PATTERN } from "../store/format.js";
 import { escapedDisplayLine } from "./render-memory.js";
-import { findSimilar } from "./similar.js";
+import {
+  findRelated,
+  SAME_TARGET_REASON,
+  type NoteConflict,
+} from "./similar.js";
 import { haveSameTagSet } from "../index/hash.js";
 import path from "node:path";
 
 type SaveWarning =
-  "DUPLICATE" | "INDEX_STALE" | "GIT_UNAVAILABLE" | "SIMILAR" | "LONG";
+  | "DUPLICATE"
+  | "INDEX_STALE"
+  | "GIT_UNAVAILABLE"
+  | "SIMILAR"
+  | "CONFLICT"
+  | "LONG";
 
 // D-107: every read pays for these characters again, so long saves are capped or flagged.
 export const MAX_HANDOFF_CODE_POINTS = 2_000;
@@ -61,19 +70,22 @@ function saveResult(
     commit?: string;
     warnings?: readonly SaveWarning[];
     similar?: readonly string[];
+    conflicts?: readonly NoteConflict[];
     long?: boolean;
   },
 ) {
   const { id, project, status, flags = [] } = record;
   const similar = options?.similar ?? [];
+  const conflicts = options?.conflicts ?? [];
   const warnings: SaveWarning[] = [
     ...(options?.warnings ?? []),
     ...(similar.length > 0 ? (["SIMILAR"] as const) : []),
+    ...(conflicts.length > 0 ? (["CONFLICT"] as const) : []),
     ...(options?.long ? (["LONG"] as const) : []),
   ];
   const summary = `${saveReceipt(record, warnings)}\nMemory ${id} in ${project}.`;
   return toolSuccess(
-    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}${options?.long ? " It is over 600 characters; a shorter note costs less to read next time, so do not save another copy." : ""}`,
+    `${summary}${warnings.length ? ` ${warnings.join(", ")}.` : ""}${similar.length ? ` Similar notes: ${similar.join(", ")}.` : ""}${conflicts.length ? ` May disagree with: ${conflicts.map((c) => `${c.id} (${c.reason})`).join(", ")}. Ask the user which is right.` : ""}${options?.long ? " It is over 600 characters; a shorter note costs less to read next time, so do not save another copy." : ""}`,
     {
       id,
       project,
@@ -83,6 +95,7 @@ function saveResult(
       ...(options?.commit !== undefined ? { commit: options.commit } : {}),
       ...(warnings.length > 0 ? { warnings: [...warnings] } : {}),
       ...(similar.length > 0 ? { similar: [...similar] } : {}),
+      ...(conflicts.length > 0 ? { conflicts: [...conflicts] } : {}),
     },
   );
 }
@@ -201,13 +214,17 @@ export async function saveMemory(
             index = await context.writableIndex(lock);
             try {
               if (checkDuplicates)
-                existing = index.findDuplicate(input.project, body, tags);
+                existing = index.findDuplicate(input.project, body, tags, {
+                  visibleOnly: true,
+                });
             } catch (error) {
               if (errorCode(error) !== "INDEX_CLOSED") throw error;
               context.invalidateIndex();
               index = await context.writableIndex(lock);
               if (checkDuplicates)
-                existing = index.findDuplicate(input.project, body, tags);
+                existing = index.findDuplicate(input.project, body, tags, {
+                  visibleOnly: true,
+                });
             }
           } catch (error) {
             context.invalidateIndex();
@@ -225,14 +242,25 @@ export async function saveMemory(
             tags,
           );
 
-        if (existing) {
+        let supersedes = input.supersedes ?? [];
+        // Saving the same text again to replace an older note: the new copy replaces both.
+        const replacesMore =
+          existing !== undefined &&
+          existing !== null &&
+          supersedes.length < 5 &&
+          supersedes.some(
+            (id) => id !== existing!.id && !existing!.supersedes?.includes(id),
+          );
+        if (existing && replacesMore && !supersedes.includes(existing.id))
+          supersedes = [...supersedes, existing.id];
+
+        if (existing && !replacesMore) {
           await lock.assertHeld();
           return (completed = saveResult(existing, {
             warnings: ["DUPLICATE"],
           }));
         }
 
-        let supersedes = input.supersedes ?? [];
         // Without the index we cannot tell whether a target is a protected rule.
         if (!index && supersedes.length > 0)
           throw new ToolError(
@@ -240,6 +268,7 @@ export async function saveMemory(
             undefined,
             "Cannot check what supersedes replaces while the index is unavailable. Run memoir reindex and try again.",
           );
+        const conflicts: NoteConflict[] = [];
         if (index && supersedes.length > 0) {
           const found = index.findInProject(input.project, supersedes);
           if (found.length !== supersedes.length)
@@ -260,6 +289,14 @@ export async function saveMemory(
               undefined,
               "Agents may not replace a user-written or user-promoted instruction or brief.",
             );
+          // Two apps replaced one note without seeing each other's answer.
+          for (const { superseded_by: other } of found)
+            if (
+              other &&
+              !supersedes.includes(other) &&
+              !conflicts.some((c) => c.id === other)
+            )
+              conflicts.push({ id: other, reason: SAME_TARGET_REASON });
         }
         // D-87: a new handoff replaces the previous one on the same branch only.
         if (index && tags.includes("handoff") && checkDuplicates) {
@@ -277,10 +314,17 @@ export async function saveMemory(
         }
 
         // D-73: looked up before the new note is indexed, so it can't match itself.
-        const similar =
+        const related =
           index && checkDuplicates
-            ? findSimilar(index, input.project, body)
-            : [];
+            ? findRelated(index, input.project, body, tags)
+            : { similar: [], conflicts: [] };
+        for (const conflict of related.conflicts)
+          if (
+            conflicts.length < 5 &&
+            !supersedes.includes(conflict.id) &&
+            !conflicts.some((c) => c.id === conflict.id)
+          )
+            conflicts.push(conflict);
 
         const memory: SavedMemory = {
           id: generateId(),
@@ -323,7 +367,8 @@ export async function saveMemory(
         return (completed = saveResult(memory, {
           commit,
           warnings: gitWarning ? [gitWarning] : undefined,
-          similar,
+          similar: related.similar.filter((id) => !supersedes.includes(id)),
+          conflicts,
           long,
         }));
       },

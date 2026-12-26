@@ -135,6 +135,40 @@ function detectSecrets(rawText: string, into: Set<string>): void {
   if (sawAssignment && hasNonPlaceholderAssignment(text)) {
     into.add("secret:assignment");
   }
+  if (hasSpokenSecret(text)) into.add("secret:assignment");
+}
+
+// "The API_KEY is hunter2banana": credentials written as a sentence, or too short or too
+// plain for the ported assignment rule. The value must mix letters and digits.
+// shortcut: a password of only letters or only digits is missed; plain words are too
+// common after "password is" to refuse.
+const SPOKEN_SECRET_RE =
+  /(?<![A-Za-z0-9])(?:pass(?:word|wd|code|phrase)|(?:api|access|secret|private)[ _-]?key|(?:access|auth|bearer|api)[ _-]?token|client[ _-]?secret|secret|token)["'`]?[ \t]*(?:[:=]|\bis\b(?:[ \t]+now\b)?[ \t]*:?)[ \t]*["'`]?([^\s"'`,;<>(){}[\]]{6,200})/giu;
+// Names of formats, units and versions, which also mix letters and digits.
+const TECHNICAL_VALUE_RE =
+  /base\d\d|sha-?\d|md5|argon2|bcrypt|scrypt|pbkdf2|oauth|ed25519|x25519|secp\d|p-?256|[rehp]s(?:256|384|512)|aes|rsa|utf-?\d|k8s|uuid|^v?\d+(?:[.-]\d+)*(?:$|[a-z]{0,4}$|-?(?:bit|byte|char|digit|day|hour|min|sec|week|month|year))/iu;
+// garden-prod-2 names a secret; it is not one.
+const NUMBERED_NAME_RE = /^[a-z]+(?:[-_.][a-z]+)*[-_.]v?\d{1,3}$/u;
+const REFERENCE_RE =
+  /:\/\/|[\\/]|\$|\*{2,}|\.{2,}|env\.|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u;
+
+function hasSpokenSecret(text: string): boolean {
+  for (const match of text.matchAll(SPOKEN_SECRET_RE)) {
+    const value = match[1]!.replace(/[.!?:]+$/u, "");
+    if (
+      value.length >= 6 &&
+      /[A-Za-z]/u.test(value) &&
+      /\d/u.test(value) &&
+      !isAssignmentPlaceholder(value) &&
+      // What scrubTokenPlaceholders writes over a documentation token.
+      !value.startsWith("placeholder") &&
+      !TECHNICAL_VALUE_RE.test(value) &&
+      !NUMBERED_NAME_RE.test(value) &&
+      !REFERENCE_RE.test(value)
+    )
+      return true;
+  }
+  return false;
 }
 
 const WRAPPED_TOKEN_PAIR_RE = /([A-Za-z0-9_-])\r?\n([A-Za-z0-9_-])/gu;
