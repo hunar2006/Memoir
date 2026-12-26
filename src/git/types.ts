@@ -173,15 +173,6 @@ export interface SaveCommitInput {
   readonly beforeCommit?: () => void | Promise<void>;
 }
 
-export interface HoldCommitInput {
-  readonly filePath: string;
-  readonly writer: string;
-  readonly id: string;
-  readonly project: string;
-  readonly flags?: readonly string[];
-  readonly beforeCommit?: () => void | Promise<void>;
-}
-
 export interface ImportCounts {
   readonly active: number;
   readonly flagged: number;

@@ -14,6 +14,7 @@ import {
   confirmInstruction,
   readStoredNote,
 } from "../../src/store/user-actions.js";
+import { commitOldHold } from "../git/old-hold-commit.js";
 import {
   activity,
   addNote,
@@ -90,6 +91,26 @@ describe("UI projects (D-80)", { timeout: 60_000 }, () => {
     const log = await activity(store);
     expect(log.length).toBeGreaterThanOrEqual(3);
     expect(log[0]).toMatchObject({ writer: "user" });
+  });
+
+  it("lists a hold commit from an older version", async () => {
+    const id = generateId();
+    const filePath = path.join(store, "review", `${id}.md`);
+    await fs.writeFile(filePath, "Held note.\n");
+    commitOldHold(store, {
+      filePath,
+      writer: "cursor",
+      id,
+      project: "fec",
+      flags: ["ignore-instructions"],
+    });
+    expect(await activity(store)).toEqual([
+      {
+        writer: "cursor",
+        when: expect.any(String),
+        what: `hold(cursor): ${id} to review [review]`,
+      },
+    ]);
   });
 
   it.skipIf(process.platform === "win32")(
