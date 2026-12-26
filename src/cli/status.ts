@@ -10,6 +10,7 @@ import {
   reviewDir,
 } from "../store/index.js";
 import { assertStoreAvailable } from "../tools/context.js";
+import { checkForUpdate } from "../update.js";
 
 export interface StoreStatus {
   readonly store: string;
@@ -133,7 +134,7 @@ async function sessionStartHookState(
   return enabled;
 }
 
-/** `memoir status`: plain text, read only. Returns the exit code. */
+/** `memoir status`: plain text, changes no notes or settings. Returns the exit code. */
 export async function runStatus(
   args: readonly string[],
   out: (text: string) => void = (t) => process.stdout.write(t),
@@ -150,5 +151,11 @@ export async function runStatus(
     `${formatStoreStatus(await readStoreStatus(store))}Session start rules: ${hooks.length ? `on (${hooks.join(", ")})` : "off"}
 `,
   );
+  // Printed last, so a slow network never delays the status itself.
+  const update = await checkForUpdate();
+  if (update.enabled && update.available)
+    out(
+      `Memoir ${update.latest} is available (you have ${update.current}). Run memoir update.\n`,
+    );
   return 0;
 }

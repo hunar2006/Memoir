@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runStatus } from "../src/cli/status.js";
 import {
   checkForUpdate,
   downloadVerifiedPackage,
@@ -125,6 +126,32 @@ it.each(["darwin", "win32", "linux"] as const)(
     expect(calls).toBe(0);
   },
 );
+
+it("memoir status names a newer release, unless update checks are off", async () => {
+  const store = path.join(home, "store");
+  await fs.mkdir(store);
+  const vars = { ...env(), HOME: home, MEMOIR_HOME: store };
+  for (const [name, value] of Object.entries(vars)) vi.stubEnv(name, value);
+  vi.stubEnv("MEMOIR_NO_UPDATE_CHECK", undefined);
+  vi.stubGlobal("fetch", reply("v99.0.0"));
+  const status = async () => {
+    let text = "";
+    expect(await runStatus([], (part) => (text += part))).toBe(0);
+    return text;
+  };
+  try {
+    expect(await status()).toMatch(
+      /Session start rules: .*\nMemoir 99\.0\.0 is available \(you have .+\)\. Run memoir update\.\n$/u,
+    );
+    await status();
+    expect(calls).toBe(1);
+    await setUpdateCheck(false);
+    expect(await status()).not.toContain("available");
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});
 
 it("ignores a tag that is not a version", async () => {
   const status = await checkForUpdate({

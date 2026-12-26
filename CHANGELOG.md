@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `memoir status` tells you when a newer Memoir is available.
+
 ## 0.5.4 (2026-12-26)
 
 - **Project links are safe when a file is damaged or busy.** If Memoir could not read `links.yaml` or `project-identities.yaml`, the next change could erase the links already in it. Now Memoir leaves the file alone and tells you which one to fix.

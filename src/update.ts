@@ -7,7 +7,7 @@ import { defaultAskConfigPath } from "./ui/ask/settings.js";
 import { packageVersion } from "./version.js";
 
 // D-122: Memoir asks GitHub for the latest release number at most once a day, only while
-// `memoir ui` runs or when asked. Nothing about the user is sent. Off in the page's
+// `memoir ui` runs, on `memoir status`, or when asked. Nothing about the user is sent. Off in the page's
 // Settings, or with MEMOIR_NO_UPDATE_CHECK=1.
 
 export const LATEST_RELEASE_API =
