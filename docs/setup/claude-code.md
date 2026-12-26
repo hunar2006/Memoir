@@ -10,7 +10,7 @@ Use user scope, so every project shares one memory. Take the `command` and `args
 claude mcp add --env MEMOIR_CLIENT=claude-code --env "MEMOIR_HOME=C:\Users\you\Memoir" --scope user --transport stdio memoir -- "C:\Program Files\nodejs\node.exe" "C:\Users\you\AppData\Roaming\npm\node_modules\@hunar2006\memoir\dist\cli\main.js"
 ```
 
-The part after `--` is the command and its arguments, exactly as `init` printed them. Quote any path with spaces.
+The part after `--` is the command and its arguments, exactly as `init` printed them. Quote any path with spaces. `init` prints `MEMOIR_HOME` only when you have set it, for a store in another folder; otherwise leave out that `--env`.
 
 You can instead paste the printed `memoir` entry into the top level `mcpServers` object of `~/.claude.json` (Windows: `%USERPROFILE%\.claude.json`).
 
