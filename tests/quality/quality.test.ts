@@ -388,6 +388,30 @@ describe("memory quality analyzer", { timeout: 30_000 }, () => {
     expect(findContradictions([always, otherContext])).toEqual([]);
   });
 
+  it("pairs rival choices but not a list of notes with one opening", () => {
+    const notes = (texts: string[]) =>
+      texts.map((text, i) =>
+        qualityNote(`N000000000000000000000001${i}`, text, NOW - i * 1000),
+      );
+    expect(
+      findContradictions(
+        notes([
+          "The backend is written in Go.",
+          "The backend is written in Rust.",
+        ]),
+      ),
+    ).toMatchObject([{ kind: "choice" }]);
+    expect(
+      findContradictions(
+        notes(
+          ["one", "two", "three", "four", "five"].map(
+            (n) => `Unit tests live in ${n}.`,
+          ),
+        ),
+      ),
+    ).toEqual([]);
+  });
+
   it("flags only notes whose referenced repo files are gone, and never follows traversal", () => {
     const missing = report.stale.filter((s) => s.reason === "missing_files");
     expect(missing.map((s) => s.id).sort()).toEqual(

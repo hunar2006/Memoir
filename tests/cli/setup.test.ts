@@ -563,6 +563,14 @@ describe("memoir setup", () => {
 
     // The 0.4.0 to 0.4.6 file.
     const old = text
+      .replace(
+        /- `SIMILAR` and `CONFLICT` name .*\n/u,
+        "- A save that returns `SIMILAR` lists close notes that already exist. Ask the user whether yours should replace one.\n",
+      )
+      .replace(
+        "`LONG` means the note was saved; do not save another copy.",
+        "`LONG` and `SIMILAR` mean the note was saved; do not save another copy to fix the warning.",
+      )
       .replaceAll(", directly or through an agent working on their request", "")
       .replaceAll(
         ", directly or through an agent working on the user's request",

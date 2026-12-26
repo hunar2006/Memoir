@@ -106,5 +106,8 @@ export async function recordContact(
   const plugin = found.find((entry) => entry.kind === PLUGIN);
   for (const old of found)
     if (old !== plugin && (old !== found[0] || old.ms === plugin?.ms))
-      await fs.rm(path.join(contactsDir(storePath), old.name), { force: true });
+      // Windows can refuse while another server removes the same file; the next call prunes it.
+      await fs
+        .rm(path.join(contactsDir(storePath), old.name), { force: true })
+        .catch(() => undefined);
 }

@@ -22,7 +22,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | `memoir link [<slug>] [--remove]` | Ties the current folder (its git repo) to a project, or shows which project it gets. |
 | `memoir export --project <slug> --to <file> [--yes] [--include-notes] [--include-agents]` | Writes the brief and user-approved instructions into a rules file such as AGENTS.md, inside a Memoir block. |
 | `memoir import repo [<dir>] --project <slug> [--yes]` | Imports a repo's AGENTS.md, CLAUDE.md, GEMINI.md, Copilot, Cline and Cursor rules, one note per section. |
-| `memoir status` | Shows the store path, whether session-start rules are on, how many notes are active, flagged and held, and the state of the index and git. Changes nothing. |
+| `memoir status` | Shows the store path, whether session-start rules are on, how many notes are active, flagged and held, and the state of the index and git. Says when a newer Memoir is available. Changes none of your notes or settings. |
 | `memoir approve <id>` | Releases a memory held in `review/` into its project as flagged. Asks you to type `y`. |
 | `memoir reject <id>` | Deletes a memory held in `review/`. Asks you to type `y`. |
 | `memoir delete <id>` | Deletes an active or flagged memory from its project. Asks you to type `y`. |
@@ -44,7 +44,7 @@ Setup also copies the Memoir skill to `~/.claude/skills/memoir/` for Claude Code
 
 ## update
 
-`memoir update` checks GitHub for the latest release, downloads its `memoir.tgz`, installs it only if it matches the release's `SHA256SUMS`, then runs `memoir setup` again so every app keeps working. `memoir update --check` only says whether a newer release exists. `memoir ui` also checks at most once a day and shows "Memoir x.y.z is available" in the sidebar and in Settings, where Update now does the same as `memoir update`. The check asks GitHub for the latest release number and sends nothing else; turn it off in Settings or set `MEMOIR_NO_UPDATE_CHECK=1`.
+`memoir update` checks GitHub for the latest release, downloads its `memoir.tgz`, installs it only if it matches the release's `SHA256SUMS`, then runs `memoir setup` again so every app keeps working. `memoir update --check` only says whether a newer release exists. `memoir ui` and `memoir status` also check, together at most once a day. The page shows "Memoir x.y.z is available" in the sidebar and in Settings, where Update now does the same as `memoir update`, and `memoir status` adds a line. The check asks GitHub for the latest release number and sends nothing else; turn it off in Settings or set `MEMOIR_NO_UPDATE_CHECK=1`.
 
 ## disconnect
 

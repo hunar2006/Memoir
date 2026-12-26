@@ -1250,7 +1250,9 @@
     review.rules = projects.items.flatMap((p) =>
       p.instructions.map((rule) => ({ ...rule, project: p.project })),
     );
-    review.looks = (quality.reports ?? []).flatMap(worthALook);
+    review.looks = (quality.reports ?? []).flatMap((r) =>
+      worthALook(r, quality.duplicateNotes ?? {}),
+    );
     review.pairs = (quality.reports ?? []).flatMap((r) =>
       r.duplicates.flatMap((c) =>
         c.suggestedSupersedeIds.flatMap((other) => {
@@ -1264,11 +1266,12 @@
   }
 
   /** Findings that never need you but may be worth opening. */
-  function worthALook(report) {
+  function worthALook(report, notes) {
     const looks = report.contradictions.map((c) => ({
       id: c.idA,
       title: "These two notes may disagree",
       text: c.previewA + " / " + c.previewB,
+      pair: notes[c.idA] && notes[c.idB] ? [notes[c.idA], notes[c.idB]] : null,
     }));
     for (const stale of report.stale)
       looks.push({
@@ -1724,6 +1727,19 @@
   }
 
   /** Duplicate pairs; words only one of the two notes has are marked. */
+  function keepBothButton(a, b) {
+    return actionButton("Keep both", async () => {
+      await call("/api/keep-both", {
+        id: a.id,
+        bodySha256: a.bodySha256,
+        otherId: b.id,
+        otherSha256: b.bodySha256,
+      });
+      say("Kept both notes.", "done");
+      await loadReview({ refreshBadge: false });
+    });
+  }
+
   function duplicateItems() {
     return review.pairs.map(({ project, a, b }) => {
       const [older, newer] = a.created <= b.created ? [a, b] : [b, a];
@@ -1756,16 +1772,7 @@
               otherSha256: older.bodySha256,
             }),
           ),
-          actionButton("Keep both", async () => {
-            await call("/api/keep-both", {
-              id: a.id,
-              bodySha256: a.bodySha256,
-              otherId: b.id,
-              otherSha256: b.bodySha256,
-            });
-            say("Kept both notes.", "done");
-            await loadReview({ refreshBadge: false });
-          }),
+          keepBothButton(a, b),
         ),
       );
     });
@@ -1789,6 +1796,7 @@
               await show("projects");
             }
           }),
+          look.pair ? keepBothButton(...look.pair) : null,
         ]),
       );
     return reviewSection(
@@ -2064,6 +2072,10 @@
         { class: "row-meta" },
         who(n.writer),
         h("bdi", { class: "proj" }, n.project),
+        // Notes are shared by every branch, so say when one came from elsewhere than main.
+        n.git_branch && !["main", "master"].includes(n.git_branch)
+          ? h("bdi", { class: "proj", title: "Git branch" }, n.git_branch)
+          : null,
         h("span", { class: "when" }, when(n.created)),
         n.status === "flagged" ? status("flag", "Flagged") : null,
       ),

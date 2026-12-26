@@ -621,3 +621,70 @@ describe("wrapped and encoded secrets (D-65)", () => {
     ).toContain("url-secret-query");
   });
 });
+
+describe("credentials written in a sentence (D-138)", () => {
+  const value = ["hunter2", "banana"].join("");
+  it.each([
+    `The API_KEY is ${value}`,
+    `password: ${value}`,
+    `our db password is now "${value}".`,
+    `The client secret is \`${value}\``,
+    `**password**: ${value}`,
+    `The password is **${value}**`,
+    `password: (${value})`,
+    `The password for staging is ${value}`,
+    `The password is set to ${value}`,
+    `pwd: ${value}`,
+    `pass\u200bword is ${value}`,
+    `password%20is%20${value}`,
+    `password: ${["$ecr", "et123"].join("")}`,
+    `password: ${["qwe+", "123rty"].join("")}`,
+    `password: ${["x9..", "k2Lp7"].join("")}`,
+    `password: ${["99days", "later"].join("")}`,
+    `password: ${["aes7Gk", "q9Zm2"].join("")}`,
+    `password: ${["P@ss/", "w0rd99"].join("")}`,
+    `password: ${["abc$", "123def"].join("")}`,
+  ])("refuses %s", (content) => {
+    expect(scoreMemory({ content, newText: true })).toMatchObject({
+      score: null,
+      secretLabels: ["secret:assignment"],
+    });
+  });
+  it("leaves a stored note alone, so an update never hides it", () => {
+    const content = `The API_KEY is ${value}`;
+    expect(scoreMemory({ content }).score).not.toBeNull();
+  });
+  it.each([
+    "Setup:\nThe API key is required\n1. Open settings\n2. Paste it",
+    "The API key is optional\r\n2. Next step",
+    "password is hashed\nbcrypt12 is used",
+    "token: steps.s1.outputs.token",
+    "password: getSecret1",
+    "The access token is v4-signed",
+    "The secret is s3-backed",
+    "The passphrase is 12-word",
+    "The token is rfc7519",
+    "The token is OAuth2.0",
+    "The token is ERC-20",
+    "The token is Base64URL",
+    "The token is ES2022-only",
+    "token: token1",
+    "token: user1Token",
+    "The secret for prod is vault2-managed",
+    "token: sk1234...",
+    "password: $DB_PASS1",
+    "secret is ConfigMap2",
+    "The access key is Alt+Shift+1",
+    "The secret is secret/data/garden2",
+    "password: argon2id",
+    "The API key is base64-encoded.",
+    "The token is stored in 1Password.",
+    "The API key is optional since v2beta1.",
+    "password is at least 12 characters",
+    "access token is 256-bit",
+    "token: your_token_123",
+    "password: process.env.DB_PASS1",
+  ])("saves %s", (content) => {
+    expect(scoreMemory({ content, newText: true }).score).not.toBeNull();
+  });
+});

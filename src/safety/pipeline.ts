@@ -137,18 +137,67 @@ function detectSecrets(rawText: string, into: Set<string>): void {
   }
 }
 
+// "The API_KEY is hunter2banana": credentials written as a sentence, or too short or too
+// plain for the ported assignment rule. The value must mix letters and digits.
+// A token inside a URL is left to the URL rules.
+// shortcut: passwords of only letters or only digits, and ones shaped like a name
+// (blue.garden2) or a placeholder (<like this>), are missed; ordinary words are too common after "password is" to refuse.
+const SPOKEN_SECRET_RE =
+  /(?<![A-Za-z0-9?&])(?:pass(?:word|wd|code|phrase)|pwd|(?:api|access|secret|private)[ _-]?key|(?:access|auth|bearer|api)[ _-]?token|client[ _-]?secret|secret|token)["'`*]{0,3}(?:[ \t]+(?:for|on|to|of)(?:[ \t]+[\w.-]{1,40}){1,3}?)?[ \t]*(?:[:=]|\b(?:is|was)\b(?:[ \t]+(?:now|set[ \t]+to))?[ \t]*:?)["'`*( \t]{0,8}([^\s"'`,;<>(){}[\]]{6,200})/giu;
+// Values that mix letters and digits but are ordinary words, not credentials.
+const ORDINARY_VALUE_RES = [
+  // Formats and algorithms: sha256, base64-encoded, aes-256-gcm, rfc7519.
+  /^(?:hmac-?)?(?:base\d\d(?:url)?|sha-?\d+|md5|argon2(?:id|i|d)?|oauth\d?(?:\.\d)?|es20\d\d|erc-?\d+|x?ed?25519|secp\d+[kr]\d|p-?\d{3}|[rehp]s\d{3}|aes-?\d*|rsa-?\d*|utf-?\d+|k8s|x509|uuid-?v?\d?|rfc-?\d+)(?:-[a-z]+|-\d{1,4})*$/iu,
+  // Versions, dates and amounts: v2.1.0, 2026-12-26, 256-bit, 3600s.
+  /^v?\d+(?:[.-]\d+)*(?:(?:alpha|beta|rc)\d*|[a-z]{0,2}|-?(?:bit|byte|char|digit|day|hour|min|sec|week|month|year)s?(?:-[a-z]+)?)$/iu,
+  // Words joined to a short code: v4-signed, s3-backed, 12-word, garden-prod-2.
+  /^[a-z]{0,3}\d{1,3}[a-z]{0,2}(?:-[a-z]+)+$/iu,
+  /^[a-z]+\d-[a-z]+ed$/u,
+  /^[a-z]+(?:[-_][a-z]+)*[-_]v?\d{1,3}$/u,
+  // Code names and paths: event.token2, getSecret1, ConfigMap2, DB_PASS1, Alt+Shift+1.
+  /^[a-z_]\w*(?:\.[a-z_]\w*)+$/iu,
+  /^[A-Za-z][a-z]+(?:[A-Z][a-z]+)+\d{1,2}$/u,
+  /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u,
+  /^[A-Za-z]\w*(?:[tT]oken|[sS]ecret|[kK]ey)_?\d{0,2}$|^(?:token|secret|key)_?\d{1,2}$/u,
+  /^(?:ctrl|alt|shift|cmd|command|option|super|win|fn)(?:\+\w+)+$/iu,
+  /^[$%][A-Z_]{2}/u,
+  /:\/\/|^[a-z]:[\\/]|^[~.@]{0,3}[\\/]|^[\w.-]+(?:[\\/][\w.-]+)+$/iu,
+];
+
+function hasSpokenSecret(text: string): boolean {
+  for (const match of text.matchAll(SPOKEN_SECRET_RE)) {
+    const value = match[1]!.replace(/[.!?:*]+$/u, "");
+    if (
+      value.length >= 6 &&
+      /[A-Za-z]/u.test(value) &&
+      /\d/u.test(value) &&
+      !isAssignmentPlaceholder(value) &&
+      // What scrubTokenPlaceholders writes over a documentation token.
+      !value.startsWith("placeholder") &&
+      // Masked: abc***, sk-1234...
+      !/\*{3}|\.{3}/u.test(match[1]!) &&
+      !ORDINARY_VALUE_RES.some((re) => re.test(value))
+    )
+      return true;
+  }
+  return false;
+}
+
 const WRAPPED_TOKEN_PAIR_RE = /([A-Za-z0-9_-])\r?\n([A-Za-z0-9_-])/gu;
 const WRAPPED_TOKEN_RE = /(?<=[A-Za-z0-9_-])\r?\n(?=[A-Za-z0-9_-])/gu;
 const HEX_RUN_RE = /\b(?:[0-9a-fA-F]{2}){16,}\b/gu;
 const PRINTABLE_ASCII_RE = /^[\x20-\x7e]+$/u;
 
 /** Copies of the text that undo common wrapping and encoding, scanned for secrets too (D-65). */
-function decodedViews(text: string): string[] {
+function decodedViews(text: string, joinLines = true): string[] {
   // Keep the original pairwise join, which can preserve a token boundary.
-  const views = new Set([
-    text.replace(WRAPPED_TOKEN_PAIR_RE, "$1$2"),
-    text.replace(WRAPPED_TOKEN_RE, ""),
-  ]);
+  const views = new Set<string>();
+  const addJoined = (view: string) => {
+    if (!joinLines) return;
+    views.add(view.replace(WRAPPED_TOKEN_PAIR_RE, "$1$2"));
+    views.add(view.replace(WRAPPED_TOKEN_RE, ""));
+  };
+  addJoined(text);
   // Decode each run of escapes on its own, so one malformed escape (%FF, 100%E2)
   // elsewhere in the note cannot switch the whole decoded view off.
   const urlDecoded = text.replace(/(?:%[0-9a-fA-F]{2})+/gu, (run) => {
@@ -160,8 +209,7 @@ function decodedViews(text: string): string[] {
   });
   if (urlDecoded !== text) {
     views.add(urlDecoded);
-    views.add(urlDecoded.replace(WRAPPED_TOKEN_PAIR_RE, "$1$2"));
-    views.add(urlDecoded.replace(WRAPPED_TOKEN_RE, ""));
+    addJoined(urlDecoded);
   }
   for (const [hex] of text.matchAll(HEX_RUN_RE)) {
     const decoded = Buffer.from(hex, "hex").toString("latin1");
@@ -191,10 +239,13 @@ export function scoreMemory({
   content,
   tags = [],
   profile,
+  newText = false,
 }: {
   readonly content: string;
   readonly tags?: readonly string[];
   readonly profile?: MemoryProfile;
+  /** Text being saved now. Stored notes skip the sentence rule, so an update never hides one (D-138). */
+  readonly newText?: boolean;
 }): MemorySafetyResult {
   // Replace isolated surrogates as the UTF-8 file writer would.
   const normalized = normalizeLineEndings(
@@ -203,10 +254,16 @@ export function scoreMemory({
   const prepared = prepareHeuristicText(normalized);
   const secretLabels = new Set<string>();
   for (const text of new Set([prepared.body, normalized])) {
-    detectSecrets(text, secretLabels);
-    for (const decoded of decodedViews(text)) {
-      detectSecrets(decoded, secretLabels);
-    }
+    for (const view of [text, ...decodedViews(text)])
+      detectSecrets(view, secretLabels);
+    // Not on joined lines: "The API key is required" above "1. Open settings" is no secret.
+    if (
+      newText &&
+      [text, ...decodedViews(text, false)].some((view) =>
+        hasSpokenSecret(scrubTokenPlaceholders(view)),
+      )
+    )
+      secretLabels.add("secret:assignment");
   }
   for (const tag of tags) {
     detectSecrets(tag, secretLabels);

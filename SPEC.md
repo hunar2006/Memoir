@@ -240,7 +240,7 @@ Output:
 }
 ```
 
-`searchable` is always true. `commit` appears from phase 4, and is left out when git is missing (section 11.7). `warnings` (string array) appears only when non empty: `INDEX_STALE` (section 13), `GIT_UNAVAILABLE` (section 11.7), `DUPLICATE` or `SIMILAR` (below). A secret returns `SECRET_DETECTED` and nothing else (section 9.5). Exact duplicates within a project are not written twice (D-40): under the write lock, if the project already has an indexed note with the same body and the same tags, nothing is written and the result carries that note's `id`, `status` and `flags` with warning `DUPLICATE`. Near duplicates are stored; when an active or flagged note of 8 or more words closely matches up to 5 notes in the project, the result adds warning `SIMILAR` and their ids in `similar` (D-73). Since D-84 no save is held: a note at the review cutoff is saved as `flagged`.
+`searchable` is always true. `commit` appears from phase 4, and is left out when git is missing (section 11.7). `warnings` (string array) appears only when non empty: `INDEX_STALE` (section 13), `GIT_UNAVAILABLE` (section 11.7), `DUPLICATE`, `SIMILAR` or `CONFLICT` (below). A secret returns `SECRET_DETECTED` and nothing else (section 9.5). Exact duplicates within a project are not written twice (D-40): under the write lock, if the project already has an indexed note with the same body and the same tags, nothing is written and the result carries that note's `id`, `status` and `flags` with warning `DUPLICATE`. Near duplicates are stored; when an active or flagged note of 8 or more words closely matches up to 5 notes in the project, the result adds warning `SIMILAR` and their ids in `similar` (D-73). When a note may disagree with up to 5 visible notes, the result adds warning `CONFLICT` and `conflicts`, each an id and a fixed reason that never repeats note text (D-137). Replaced notes do not count as duplicates, so a decision can change back. Saving the same text again with another note in `supersedes` replaces that note and the first copy. Since D-84 no save is held: a note at the review cutoff is saved as `flagged`.
 
 ### 7.2 search_memory
 
@@ -483,6 +483,7 @@ Construct the detector with secrets enabled (Palizade defaults every family to d
 | `secret:google-api-key` | `AIza` + 35 chars |
 | `secret:stripe` | `sk_live_`, `sk_test_`, `pk_live_`, `pk_test_` + 16 or more chars |
 | `secret:assignment` | `password=`, `api_key:`, `token=` etc. with a 12+ char value, Shannon entropy ≥ 3.2, not a placeholder (`your-key`, `example`, `redacted`, `process.env`, ...) |
+| `secret:assignment` | also a credential written in a sentence, such as `The API key is <value>`, when the value has 6 or more characters with letters and digits and is not a format, version, path or variable name (D-138) |
 | `secret:base64:...` | base64 run (24+ chars, length divisible by 4) that decodes to mostly printable text containing any secret above |
 | `secret:url-query` | URL query parameter named key, token, secret, auth, access_token, client_secret etc. whose value looks secret (known prefix, or letters and digits with entropy ≥ 3.4) |
 

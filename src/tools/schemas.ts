@@ -209,6 +209,7 @@ const SAVE_MEMORY_OUTPUT_SCHEMA = {
           "GIT_UNAVAILABLE",
           "DUPLICATE",
           "SIMILAR",
+          "CONFLICT",
           "LONG",
         ],
       },
@@ -218,6 +219,17 @@ const SAVE_MEMORY_OUTPUT_SCHEMA = {
       minItems: 1,
       maxItems: 5,
       items: { type: "string" },
+    },
+    conflicts: {
+      type: "array",
+      minItems: 1,
+      maxItems: 5,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "reason"],
+        properties: { id: { type: "string" }, reason: { type: "string" } },
+      },
     },
   },
 };

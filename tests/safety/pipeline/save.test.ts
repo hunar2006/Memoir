@@ -457,6 +457,125 @@ it("saves a near duplicate anyway and points at the close notes (D-73)", async (
     expect(unrelated.warnings).toBeUndefined();
 }, 30_000);
 
+it("points at notes that may disagree and lets one replace the other (D-137)", async () => {
+  const old = await save("We store photos in S3.");
+  const next = await dispatchToolCall(context, "save_memory", {
+    content: "We store photos in R2 now.",
+    project: "garden",
+  });
+  if ("isError" in next) throw new Error("save failed");
+  const newId = (next.structuredContent as { id: string }).id;
+  expect(next.structuredContent).toMatchObject({
+    warnings: ["CONFLICT"],
+    conflicts: [{ id: old.id }],
+  });
+  const reply = (next.content as { text: string }[])[0]!.text;
+  expect(reply).toContain(`May disagree with: ${old.id}`);
+  expect(reply).not.toContain("S3");
+
+  // The user picks the new one: the same text again, replacing both copies.
+  const replace = (content: string, supersedes: string[]) =>
+    dispatchToolCall(context, "save_memory", {
+      content,
+      project: "garden",
+      supersedes,
+    });
+  const chosen = await replace("We store photos in R2 now.", [old.id]);
+  const chosenId = (chosen.structuredContent as { id: string }).id;
+  expect(chosenId).not.toBe(newId);
+  expect(chosen.structuredContent).not.toHaveProperty("warnings");
+  const visible = async () => {
+    const found = await dispatchToolCall(context, "search_memory", {
+      query: "photos",
+      project: "garden",
+    });
+    return (
+      found.structuredContent as { results: { content: string }[] }
+    ).results.map((r) => r.content);
+  };
+  expect(await visible()).toEqual(["We store photos in R2 now."]);
+  // A retry writes nothing.
+  expect(
+    (await replace("We store photos in R2 now.", [old.id])).structuredContent,
+  ).toMatchObject({ id: chosenId, warnings: ["DUPLICATE"] });
+
+  // Changing back is a new decision, not a duplicate of the replaced note.
+  await replace("We store photos in S3.", [chosenId]);
+  expect(await visible()).toEqual(["We store photos in S3."]);
+
+  // Two apps replace the same note with different answers.
+  const third = await replace("Photos live on the local disk.", [chosenId]);
+  expect(third.structuredContent).toMatchObject({
+    warnings: ["CONFLICT"],
+    conflicts: [{ reason: "both replaced the same note" }],
+  });
+  // The conflict names the note that is visible now, not one replaced since.
+  const latest = await save("Photos live in Backblaze.");
+  await replace("Photos live in a shared drive.", [
+    (third.structuredContent as { id: string }).id,
+    latest.id,
+  ]);
+  const visibleIds = (
+    (
+      await dispatchToolCall(context, "search_memory", {
+        query: "photos",
+        project: "garden",
+      })
+    ).structuredContent as { results: { id: string }[] }
+  ).results.map((r) => r.id);
+  const late = (await replace("Pictures go to tape.", [chosenId]))
+    .structuredContent as { conflicts: { id: string }[] };
+  for (const { id } of late.conflicts) expect(visibleIds).toContain(id);
+
+  // Five replacements plus the same text is one too many: say so, do not ignore them.
+  const extra: string[] = [];
+  for (const n of ["one", "two", "three", "four", "five"])
+    extra.push((await save(`Filler note ${n}.`)).id);
+  await save("Filler summary.");
+  expect(await replace("Filler summary.", extra)).toMatchObject({
+    isError: true,
+  });
+}, 30_000);
+
+it("stops warning once notes with one opening are a list", async () => {
+  const warned: boolean[] = [];
+  for (const n of ["src", "packages", "apps", "libs", "docs", "scripts"])
+    warned.push(!!(await save(`Unit tests live in ${n}.`)).warnings);
+  expect(warned).toEqual([false, true, true, true, false, false]);
+}, 30_000);
+
+it("keeps a decision that changed back while the index is down", async () => {
+  const first = await save("We store photos in S3.");
+  await dispatchToolCall(context, "save_memory", {
+    content: "We store photos in R2.",
+    project: "garden",
+    supersedes: [first.id],
+  });
+  vi.spyOn(context, "writableIndex").mockRejectedValue(new Error("down"));
+  const back = await save("We store photos in S3.");
+  expect(back.id).not.toBe(first.id);
+  expect(back.warnings).toEqual(["INDEX_STALE"]);
+  // A retry still writes nothing.
+  expect((await save("We store photos in S3.")).id).toBe(back.id);
+}, 30_000);
+
+it("does not warn when a note only adds to another", async () => {
+  await save("The garden API uses Redis for caching.");
+  await save("We keep logs in Loki.");
+  for (const text of [
+    "The garden API uses Redis for sessions.",
+    "We keep logs in Loki for 30 days.",
+    "Fixed login bug in auth.ts",
+    "Fixed login bug in session.ts",
+    "Login page uses React",
+    "Login page uses Tailwind",
+    "We keep logs in the Loki cluster.",
+    "We store photos in S3 in the first region",
+    "We store photos in S3 in private buckets",
+  ])
+    expect((await save(text)).warnings).toBeUndefined();
+}, 30_000);
+
 it("skips the similar check for a client that can write but not read the project", async () => {
   await writeSyntheticPermissions(store, {
     clients: {

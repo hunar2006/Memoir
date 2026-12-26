@@ -89,6 +89,7 @@ function plan(raw: string | ImportItem): Planned {
     content: item.text,
     tags,
     profile: PACKAGE_SAFETY_CONFIG.profile,
+    newText: true,
   });
   // Secret values are never printed, only their labels.
   if (scored.score === null)
@@ -192,7 +193,11 @@ export async function runImport(options: ImportRunOptions) {
               p.item.supersedes?.length;
             if (
               seen.has(key) ||
-              (!replacing && index.findDuplicate(project, p.body, tags))
+              (!replacing &&
+                index.findDuplicate(project, p.body, tags, {
+                  // A file imported twice must not bring back a note the user replaced.
+                  visibleOnly: importer === "user",
+                }))
             ) {
               counts.duplicate += 1;
               continue;

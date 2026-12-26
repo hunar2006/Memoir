@@ -11,14 +11,14 @@ Updating from 0.4.4 or older, or from 0.4.5 on macOS or Linux? Run the installer
 One line installs Memoir and asks which apps to connect:
 
 ```powershell
-irm https://github.com/hunar2006/Memoir/releases/download/v0.5.4/install.ps1 | iex
+irm https://github.com/hunar2006/Memoir/releases/download/v0.5.5/install.ps1 | iex
 ```
 
-On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.5.4/install.sh | sh`. The installer comes from the release itself and installs that release. It checks the package against the release's `SHA256SUMS` and installs nothing if they differ. Or run the steps yourself:
+On macOS or Linux: `curl -fsSL https://github.com/hunar2006/Memoir/releases/download/v0.5.5/install.sh | sh`. The installer comes from the release itself and installs that release. It checks the package against the release's `SHA256SUMS` and installs nothing if they differ. Or run the steps yourself:
 
 ```powershell
-irm https://github.com/hunar2006/Memoir/releases/download/v0.5.4/SHA256SUMS -OutFile SHA256SUMS
-irm https://github.com/hunar2006/Memoir/releases/download/v0.5.4/memoir.tgz -OutFile memoir.tgz
+irm https://github.com/hunar2006/Memoir/releases/download/v0.5.5/SHA256SUMS -OutFile SHA256SUMS
+irm https://github.com/hunar2006/Memoir/releases/download/v0.5.5/memoir.tgz -OutFile memoir.tgz
 $expected = @(Get-Content SHA256SUMS | ForEach-Object { if ($_ -cmatch '^([0-9a-f]{64})  memoir\.tgz$') { $Matches[1] } })
 if ($expected.Count -eq 1 -and (Get-FileHash memoir.tgz).Hash -eq $expected[0]) {
     npm.cmd install -g .\memoir.tgz
@@ -61,6 +61,23 @@ Memoir keeps two things apart.
 
 1. **Notes** are what happened: facts, decisions, handoffs. Any connected tool can save one when you ask.
 2. **Rules** are what agents should follow, such as "use pnpm". You add them with `memoir instruct` or in the UI. When an agent saves a rule, it stays a suggestion until you click Make it a rule.
+
+Every app saves the same simple thing, a small markdown file you can open and read:
+
+```markdown
+---
+id: 01MASC9W6N4X5T1V0R8QZ2K7HD
+project: recipe-app
+tags: [decision]
+writer: codex
+created: 2026-12-26T12:07:22Z
+status: active
+git_branch: main
+---
+Photos are stored in S3.
+```
+
+When a decision changes, the new note replaces the old one, which stays in history but out of search. If a new note may disagree with an older one, Memoir points at both so your agent can ask you which is right.
 
 In a code repo you don't name the project; Memoir works it out from the repo, so two repos with the same folder name never share notes.
 
