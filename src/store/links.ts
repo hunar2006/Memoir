@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { parse, stringify } from "yaml";
+import { parseDocument, stringify } from "yaml";
 import { runGitRead } from "../git/runner.js";
-import { writeFileAtomic } from "./files.js";
+import { StoreFileError, writeFileAtomic } from "./files.js";
+import { readTextFileWithRetry } from "./fs-retry.js";
 import { isValidSlug } from "./validate.js";
 
 export const LINKS_FILE_NAME = "links.yaml";
@@ -29,26 +30,59 @@ async function readSlugMap(
   field: string,
 ): Promise<Map<string, string>> {
   const entries = new Map<string, string>();
-  const text = await fs.readFile(file, "utf8").catch(() => "");
+  const readError = (message: string, osCode?: string) =>
+    new StoreFileError({
+      code: "FILE_READ_FAILED",
+      osCode,
+      message: `${message} ${path.basename(file)}.`,
+    });
+
+  let text: string;
+  try {
+    text = await readTextFileWithRetry(file);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT") return entries;
+    throw readError("Could not read", code);
+  }
+
   let parsed: unknown;
   try {
-    parsed = parse(text);
+    const doc = parseDocument(text);
+    if (doc.errors.length || doc.warnings.length)
+      throw doc.errors[0] ?? doc.warnings[0];
+    if (doc.contents === null) return entries;
+    parsed = doc.toJS({ mapAsMap: true });
   } catch {
-    return entries;
+    throw readError("Invalid YAML in");
   }
-  const values = (parsed as Record<string, unknown> | null)?.[field];
-  if (typeof values !== "object" || values === null) return entries;
-  for (const [id, slug] of Object.entries(values))
-    if (typeof slug === "string" && isValidSlug(slug)) entries.set(id, slug);
+
+  const values: unknown = parsed instanceof Map ? parsed.get(field) : undefined;
+  const invalidMap = () =>
+    readError(`Expected a ${field} mapping with valid project slugs in`);
+  if (!(values instanceof Map)) throw invalidMap();
+  for (const [id, slug] of values) {
+    if (
+      typeof id !== "string" ||
+      typeof slug !== "string" ||
+      !isValidSlug(slug)
+    )
+      throw invalidMap();
+    entries.set(id, slug);
+  }
   return entries;
 }
 
-/** D-74: folder to slug, written only by `memoir link`. A missing or broken file means no links. */
-export async function readLinks(store: string): Promise<Map<string, string>> {
+async function readLinkMap(store: string): Promise<Map<string, string>> {
   const raw = await readSlugMap(linksFilePath(store), "links");
   const links = new Map<string, string>();
   for (const [folder, slug] of raw) links.set(key(folder), slug);
   return links;
+}
+
+/** D-74: folder to slug, written only by `memoir link`. A missing or broken file means no links. */
+export async function readLinks(store: string): Promise<Map<string, string>> {
+  return readLinkMap(store).catch(() => new Map<string, string>());
 }
 
 /** Stable project identity to slug, written the first time an identity is seen. */
@@ -73,7 +107,7 @@ export async function writeLink(
   folder: string,
   slug: string | null,
 ): Promise<void> {
-  const links = await readLinks(store);
+  const links = await readLinkMap(store);
   if (slug === null) links.delete(key(folder));
   else links.set(key(folder), slug);
   await writeSlugMap(
@@ -299,8 +333,13 @@ export async function detectProject(
     const linked = links.get(key(root));
     if (!linked && !top && !explicit) continue;
     const identity = await projectIdentity(root);
-    const known = await readProjectIdentities(store);
-    const mapped = lookup(known, identity);
+    const known = await readProjectIdentities(store).catch((error: unknown) => {
+      if (!(error instanceof StoreFileError)) throw error;
+      return error;
+    });
+    if (known instanceof StoreFileError && !linked)
+      return { ok: false, reason: known.message };
+    const mapped = known instanceof Map ? lookup(known, identity) : undefined;
     if (linked && mapped && linked !== mapped) {
       return {
         ok: false,
@@ -314,21 +353,7 @@ export async function detectProject(
         folder: root,
         how: `linked in ${LINKS_FILE_NAME} (${source})`,
       };
-    if (mapped) {
-      // A key this repo is newly known by (a remote added later, a moved folder) is recorded.
-      const project = identity.keys.every((k) => known.has(k))
-        ? mapped
-        : await projectForIdentity(store, identity, mapped, links).catch(
-            () => mapped,
-          );
-      return {
-        ok: true,
-        project,
-        folder: root,
-        how: `${identity.how} (${source})`,
-      };
-    }
-    const slug = folderSlug(root);
+    const slug = mapped ?? folderSlug(root);
     if (!slug)
       return {
         ok: false,
@@ -336,12 +361,22 @@ export async function detectProject(
       };
     let project: string;
     try {
-      project = await projectForIdentity(store, identity, slug, links);
-    } catch {
-      return {
-        ok: false,
-        reason: `Memoir could not record this folder's project identity. Run memoir link <name> in ${root}.`,
-      };
+      // Record new keys for known identities, such as an added remote or a moved folder.
+      project =
+        mapped &&
+        known instanceof Map &&
+        identity.keys.every((k) => known.has(k))
+          ? mapped
+          : await projectForIdentity(store, identity, slug, links);
+    } catch (error) {
+      if (error instanceof StoreFileError && error.code === "FILE_READ_FAILED")
+        return { ok: false, reason: error.message };
+      if (!mapped)
+        return {
+          ok: false,
+          reason: `Memoir could not record this folder's project identity. Run memoir link <name> in ${root}.`,
+        };
+      project = mapped;
     }
     return {
       ok: true,

@@ -17,11 +17,10 @@ const osCode = (error: unknown): string | undefined => {
   return typeof code === "string" ? code : undefined;
 };
 
-async function withRetry(op: () => Promise<void>): Promise<void> {
+async function withRetry<T>(op: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await op();
-      return;
+      return await op();
     } catch (error) {
       const code = osCode(error);
       const delay = FS_RETRY_DELAYS_MS[attempt];
@@ -35,6 +34,9 @@ async function withRetry(op: () => Promise<void>): Promise<void> {
     }
   }
 }
+
+export const readTextFileWithRetry = (file: string) =>
+  withRetry(() => fs.readFile(file, "utf8"));
 
 export const renameWithRetry = (from: string, to: string) =>
   withRetry(() => fs.rename(from, to));

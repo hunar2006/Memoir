@@ -17,7 +17,13 @@ import {
   type AnalyzeOptions,
   type QualityReport,
 } from "../../src/quality/index.js";
-import { generateId, writeMemoryFile } from "../../src/store/index.js";
+import {
+  generateId,
+  identitiesFilePath,
+  linksFilePath,
+  writeLink,
+  writeMemoryFile,
+} from "../../src/store/index.js";
 import { snapshotDiskFiles } from "../compat/helpers.js";
 
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0);
@@ -478,12 +484,12 @@ describe("memory quality analyzer", { timeout: 30_000 }, () => {
 });
 
 describe("memoir doctor", { timeout: 30_000 }, () => {
-  const run = async (args: string[]) => {
+  const run = async (args: string[], cwd = root) => {
     const r = { out: "", err: "" };
     const code = await runDoctorCommand(args, {
       out: (t) => (r.out += t),
       err: (t) => (r.err += t),
-      cwd: root,
+      cwd,
       now: NOW,
     });
     return { code, ...r };
@@ -539,6 +545,28 @@ describe("memoir doctor", { timeout: 30_000 }, () => {
     expect(r.out).toContain("messy: ");
     expect(r.out).toContain("nobrief: ");
     expect(r.out).not.toContain("tiny: ");
+  });
+
+  it("uses an explicit link but skips folder-name detection when identities are broken", async () => {
+    const cwd = path.join(root, "tiny");
+    await fs.mkdir(path.join(cwd, ".git"), { recursive: true });
+    const file = identitiesFilePath(store);
+    const broken = "identities: [unclosed\n";
+    await fs.writeFile(file, broken);
+    try {
+      const unlinked = await run(["--json"], cwd);
+      expect(unlinked.code).toBe(0);
+      expect(JSON.parse(unlinked.out)).toHaveProperty("projects");
+
+      await writeLink(store, cwd, "fresh");
+      const linked = await run(["--json"], cwd);
+      expect(linked.code).toBe(0);
+      expect(JSON.parse(linked.out)).toMatchObject({ project: "fresh" });
+      expect(await fs.readFile(file, "utf8")).toBe(broken);
+    } finally {
+      await fs.rm(file, { force: true });
+      await fs.rm(linksFilePath(store), { force: true });
+    }
   });
 
   it("rejects bad input with INVALID_INPUT", async () => {

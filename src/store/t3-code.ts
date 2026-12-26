@@ -68,7 +68,10 @@ export async function t3Links(
     prompt: `Pick up where I left off in the Memoir project ${note.project}. Read handoff ${note.id} with search_memory (ids). If a newer handoff replaced it, use that one.`,
   });
   let repo: string | null = null;
-  for (const [key, project] of await readProjectIdentities(store)) {
+  const identities = await readProjectIdentities(store).catch(
+    () => new Map<string, string>(),
+  );
+  for (const [key, project] of identities) {
     repo =
       project === note.project && key.startsWith("remote:")
         ? repoParameter(key.slice(7))
