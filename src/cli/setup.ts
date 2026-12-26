@@ -1177,7 +1177,7 @@ export async function runSetup(
         "Session hook: Claude Desktop has no session-start hook; nothing was installed for it" +
           String.fromCharCode(10),
       );
-    if (supported.length === 0)
+    else if (supported.length === 0)
       stdout.write(
         "Session hook: no tool with a session-start hook was found" +
           String.fromCharCode(10),
