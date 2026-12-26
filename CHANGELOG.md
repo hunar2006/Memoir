@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.4 (2026-12-26)
+
+- **Project links are safe when a file is damaged or busy.** If Memoir could not read `links.yaml` or `project-identities.yaml`, the next change could erase the links already in it. Now Memoir leaves the file alone and tells you which one to fix.
+- If you edit one of these files by hand and leave a bad entry, Memoir stops updating it until you fix the entry. Before, it skipped the entry.
+
 ## 0.5.3 (2026-12-25)
 
 If you use Memoir on Windows, please update.
