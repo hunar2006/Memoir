@@ -63,10 +63,18 @@ export function intent(
     return screen("ReviewQueue", "Needs your attention");
   if (/\b(duplicates?|similar|overlap\w*|merge)\b/.test(q))
     return screen("DuplicatePairs", "Similar notes");
+  // A connection problem in an app is a note topic, not an app setup request.
+  const database =
+    /\b(databases?|db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|mongodb)\b/.test(
+      q,
+    );
+  const connectionProblem =
+    /\bconnect\w*\b/.test(q) &&
+    /\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*)\b/.test(q);
   if (
-    (/\b(tools?|apps?)\b/.test(q) ||
-      (/\b(set up|setup|access|permissions?|connect\w*)\b/.test(q) &&
-        !/\b(databases?|db|postgres(?:ql)?|mysql|sqlite|mongodb)\b/.test(q))) &&
+    /\b(set up|setup|connect\w*|access|permissions?|tools?|apps?)\b/.test(q) &&
+    !database &&
+    !connectionProblem &&
     !/\b(rules?|suggestions?)\b/.test(q)
   )
     return screen("ToolStatus", "Apps and access");

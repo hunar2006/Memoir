@@ -43,5 +43,11 @@ it("leaves database connectivity to search and keeps app setup in Apps", () => {
   ).toBeNull();
   expect(intent("Which database permissions did we use?", projects)).toBeNull();
   expect(intent("Why did the Postgres connection fail?", projects)).toBeNull();
+  expect(
+    intent("Why does my app fail to connect to Postgres?", projects),
+  ).toBeNull();
+  expect(
+    intent("Why did the SQL Server connection fail?", projects),
+  ).toBeNull();
   expect(intent("Connect my editor app", projects)?.name).toBe("ToolStatus");
 });
