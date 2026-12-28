@@ -64,8 +64,9 @@ export function intent(
   if (/\b(duplicates?|similar|overlap\w*|merge)\b/.test(q))
     return screen("DuplicatePairs", "Similar notes");
   if (
-    (/\b(set up|setup|access|permissions?|tools?|apps?)\b/.test(q) ||
-      (/\bconnect\w*\b/.test(q) && !/\b(databases?|db)\b/.test(q))) &&
+    (/\b(tools?|apps?)\b/.test(q) ||
+      (/\b(set up|setup|access|permissions?|connect\w*)\b/.test(q) &&
+        !/\b(databases?|db|postgres(?:ql)?|mysql|sqlite|mongodb)\b/.test(q))) &&
     !/\b(rules?|suggestions?)\b/.test(q)
   )
     return screen("ToolStatus", "Apps and access");

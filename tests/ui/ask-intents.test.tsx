@@ -38,5 +38,10 @@ it("widens a decision search that finds nothing", () => {
 
 it("leaves database connectivity to search and keeps app setup in Apps", () => {
   expect(intent("Why can't I connect to the database?", projects)).toBeNull();
+  expect(
+    intent("How did we set up the database connection?", projects),
+  ).toBeNull();
+  expect(intent("Which database permissions did we use?", projects)).toBeNull();
+  expect(intent("Why did the Postgres connection fail?", projects)).toBeNull();
   expect(intent("Connect my editor app", projects)?.name).toBe("ToolStatus");
 });

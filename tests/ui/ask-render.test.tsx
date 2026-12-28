@@ -259,6 +259,16 @@ describe("local note matches for typed questions", () => {
     },
   );
 
+  it("lists named projects without terms but never lists the whole store", async () => {
+    const { start, api, show } = setup();
+    api.mockResolvedValueOnce({ ...reply, query: "" });
+    await start("local").preview;
+    expect(show).toHaveBeenCalledWith({ query: "", projects: reply.projects });
+    api.mockResolvedValueOnce({ ...reply, query: "", projects: [] });
+    await start("local").preview;
+    expect(show).toHaveBeenCalledOnce();
+  });
+
   it("ignores a previous question's late preview", async () => {
     const { start, controller, show } = setup();
     const { preview } = start("local");

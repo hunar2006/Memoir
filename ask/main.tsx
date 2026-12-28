@@ -89,7 +89,8 @@ export function startQuestion(
   const preview = bridge
     .api<Preview>("/api/ask/preview", body, signal)
     .then(({ text, query, projects }) => {
-      if (!signal.aborted && query) show({ query, projects });
+      if (!signal.aborted && (query || projects.length > 0))
+        show({ query, projects });
       return text;
     })
     .catch(() => null);
@@ -103,7 +104,7 @@ export function MatchingNotes({ query, projects }: Matches) {
   // MemoryList accepts a single project. Never drop a multi-project filter.
   return (
     <section className="ask-screen">
-      <h1>Notes that match</h1>
+      <h1>{query ? "Notes that match" : "Project notes"}</h1>
       {projects.length ? (
         projects.map((project) => (
           <Cards.MemoryList key={project} query={query} project={project} />
