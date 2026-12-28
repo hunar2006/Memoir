@@ -215,7 +215,12 @@ export async function runDoctorCommand(
             repo = detected.root;
         }
         reports = [];
-        const keptPairs = await readKeptPairs(store);
+        const keptPairs = await readKeptPairs(store).catch(() => {
+          err(
+            "[memoir] Could not read Keep both choices. Dismissed pairs may appear again.\n",
+          );
+          return new Set<string>();
+        });
         for (const project of targets)
           reports.push(
             await analyzeIndexedProject(index, {

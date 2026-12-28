@@ -13,7 +13,10 @@ import {
   memoryFilePath,
   writeMemoryFile,
 } from "../../src/store/index.js";
-import { recordKeptPair } from "../../src/store/kept-pairs.js";
+import {
+  keptPairsFilePath,
+  recordKeptPair,
+} from "../../src/store/kept-pairs.js";
 import { qualityView } from "../../src/ui/data.js";
 
 const reason = "Both replaced the same older note.";
@@ -38,11 +41,12 @@ async function note(
   supersedes: string[] = [],
   project = "photos",
   id = generateId(),
+  tags: string[] = [],
 ) {
   await writeMemoryFile(store, {
     id,
     project,
-    tags: [],
+    tags,
     writer: "codex",
     created: new Date(Date.UTC(2026, 11, 1, 0, minute++))
       .toISOString()
@@ -64,14 +68,16 @@ async function report(project = "photos", maxNotes?: number) {
   }
 }
 
-async function doctor() {
+async function doctor(
+  err: (text: string) => void = (text: string) => {
+    throw new Error(text);
+  },
+) {
   let output = "";
   const code = await runDoctorCommand(["--project", "photos"], {
     cwd: store,
     out: (text) => (output += text),
-    err: (text) => {
-      throw new Error(text);
-    },
+    err,
   });
   expect(code).toBe(0);
   return output;
@@ -136,6 +142,31 @@ it("ignores links to another project, even if two notes name the same foreign id
   await note("Use local storage.", [root], "other");
   expect((await report()).contradictions).toEqual([]);
   expect((await report("other")).contradictions).toEqual([]);
+});
+
+it("includes current instructions even though the wording scan excludes them", async () => {
+  const root = await note("Old rule.");
+  const a = await note(s3, [root], "photos", generateId(), ["instruction"]);
+  const b = await note(gcs, [root], "photos", generateId(), ["instruction"]);
+  expect((await report()).contradictions).toMatchObject([
+    { idA: a, idB: b, reason },
+  ]);
+});
+
+it("still reports conflicts when doctor cannot read Keep both choices", async () => {
+  const root = await note("Old bucket.");
+  await note(s3, [root]);
+  await note(gcs, [root]);
+  await report();
+  const file = keptPairsFilePath(store);
+  const broken = "kept: [unclosed";
+  await fs.writeFile(file, broken);
+  const warn = vi.fn();
+  expect(await doctor(warn)).toContain(reason);
+  expect(warn).toHaveBeenCalledWith(
+    expect.stringContaining("Could not read Keep both choices"),
+  );
+  expect(await fs.readFile(file, "utf8")).toBe(broken);
 });
 
 it("hides the pair in Review and doctor after Keep both", async () => {

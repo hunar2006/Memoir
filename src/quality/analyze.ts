@@ -625,12 +625,7 @@ function projectContradictions(
   // A current note can fall outside the wording scan. Fetch only matched notes.
   const current = (id: string) => {
     const note = byId.get(id) ?? index.getById(id);
-    if (
-      note?.project !== project ||
-      note.superseded_by ||
-      note.tags.includes("instruction")
-    )
-      return;
+    if (note?.project !== project || note.superseded_by) return;
     byId.set(id, note);
     return note;
   };
