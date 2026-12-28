@@ -17,6 +17,7 @@ import {
   resolveStorePath,
   samePath,
 } from "../store/index.js";
+import { readKeptPairs } from "../store/kept-pairs.js";
 import { assertStoreAvailable } from "../tools/context.js";
 import { cliFailure } from "../tools/errors.js";
 import { gitStateForFolder } from "../tools/git-stamp.js";
@@ -78,7 +79,9 @@ function formatReport(report: QualityReport): string {
       `Potential contradictions (${report.contradictions.length})`,
     );
     for (const c of report.contradictions) {
-      lines.push(`  ${c.reason} (subject: ${c.subject})`);
+      lines.push(
+        c.subject ? `  ${c.reason} (subject: ${c.subject})` : `  ${c.reason}`,
+      );
       lines.push(`    ${who(c.idA)}  ${c.previewA}`);
       lines.push(`    ${who(c.idB)}  ${c.previewB}`);
       lines.push(
@@ -212,10 +215,12 @@ export async function runDoctorCommand(
             repo = detected.root;
         }
         reports = [];
+        const keptPairs = await readKeptPairs(store);
         for (const project of targets)
           reports.push(
             await analyzeIndexedProject(index, {
               project,
+              keptPairs,
               ...(targets.length === 1 && repo !== undefined
                 ? {
                     repoRoot: repo,

@@ -561,8 +561,25 @@ describe("memoir setup", () => {
     // Add the hash of a changed skill to RELEASED_SKILLS, or later updates will not replace it.
     expect(isReleasedSkill(text)).toBe(true);
 
+    // Restore the 0.5.5 Writing section before reconstructing older releases.
+    const previous = text.replace(
+      /## Writing\n\n[\s\S]*?\n\n## Reading what/u,
+      [
+        "## Writing",
+        "",
+        "- Save what the user asked for as one self contained sentence that makes sense with no chat around it. Save decisions, constraints and next steps, never transcripts; one short note per fact, under 600 characters.",
+        "- To replace an outdated note, pass its id in `supersedes`.",
+        "- A handoff is one note tagged `handoff`: the goal, what changed, what remains and any blocker (`Goal:`, `Done:`, `Next:`, `Open:`). It replaces the previous handoff on the same git branch only.",
+        "- If the user asks you to add an instruction, save it with the tag `instruction`. It is a suggestion until the user makes it a rule in `memoir ui`; agents cannot add global instructions.",
+        "- If the user asks you to set the project brief, save it with the tag `brief`. It replaces the previous brief.",
+        "",
+        "## Reading what",
+      ].join("\n"),
+    );
+    expect(isReleasedSkill(previous)).toBe(true);
+
     // The 0.4.0 to 0.4.6 file.
-    const old = text
+    const old = previous
       .replace(
         /- `SIMILAR` and `CONFLICT` name .*\n/u,
         "- A save that returns `SIMILAR` lists close notes that already exist. Ask the user whether yours should replace one.\n",

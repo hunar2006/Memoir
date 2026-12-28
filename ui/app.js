@@ -1269,7 +1269,7 @@
   function worthALook(report, notes) {
     const looks = report.contradictions.map((c) => ({
       id: c.idA,
-      title: "These two notes may disagree",
+      title: c.kind === "replacement" ? c.reason : "These two notes may disagree",
       text: c.previewA + " / " + c.previewB,
       pair: notes[c.idA] && notes[c.idB] ? [notes[c.idA], notes[c.idB]] : null,
     }));
@@ -2886,8 +2886,8 @@
         h(
           "p",
           { class: "muted small" },
-          `${c.reason}: `,
-          h("bdi", null, c.subject),
+          c.reason,
+          c.subject ? h("bdi", null, " " + c.subject) : null,
         ),
         h(
           "ul",
