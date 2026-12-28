@@ -277,11 +277,19 @@ describe("local note matches for typed questions", () => {
     expect(show).not.toHaveBeenCalled();
   });
 
+  it("allows a generic notes request to list only the named projects when empty", () => {
+    const lists = MatchingNotes({ ...reply, query: "notes" }).props.children[1];
+    expect(lists.map((list: { props: unknown }) => list.props)).toEqual([
+      { project: "clay", query: "notes", widen: true },
+      { project: "slip", query: "notes", widen: true },
+    ]);
+  });
+
   it("renders only the named project lists, with the same search in each", () => {
     const lists = MatchingNotes(reply).props.children[1];
     expect(lists.map((list: { props: unknown }) => list.props)).toEqual([
-      { project: "clay", query: reply.query },
-      { project: "slip", query: reply.query },
+      { project: "clay", query: reply.query, widen: false },
+      { project: "slip", query: reply.query, widen: false },
     ]);
   });
 });

@@ -68,12 +68,16 @@ export function intent(
     /\b(databases?|db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|mongodb)\b/.test(
       q,
     );
+  const appSetup =
+    /\b(?:connect|set up|setup)\b.*\b(?:apps?|tools?)\b.*\b(?:to|with|in) memoir\b/.test(
+      q,
+    );
   const connectionProblem =
     /\bconnect\w*\b/.test(q) &&
     /\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*)\b/.test(q);
   if (
     /\b(set up|setup|connect\w*|access|permissions?|tools?|apps?)\b/.test(q) &&
-    !database &&
+    (!database || appSetup) &&
     !connectionProblem &&
     !/\b(rules?|suggestions?)\b/.test(q)
   )

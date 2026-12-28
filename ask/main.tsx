@@ -101,13 +101,20 @@ export function startQuestion(
 }
 
 export function MatchingNotes({ query, projects }: Matches) {
-  // MemoryList accepts a single project. Never drop a multi-project filter.
+  // A request for a project's notes can leave only the word "notes" after
+  // project detection. Keep the search first, then list only that project.
+  const browse = /^(?:notes?|memories)$/iu.test(query);
   return (
     <section className="ask-screen">
       <h1>{query ? "Notes that match" : "Project notes"}</h1>
       {projects.length ? (
         projects.map((project) => (
-          <Cards.MemoryList key={project} query={query} project={project} />
+          <Cards.MemoryList
+            key={project}
+            query={query}
+            project={project}
+            widen={browse}
+          />
         ))
       ) : (
         <Cards.MemoryList query={query} />

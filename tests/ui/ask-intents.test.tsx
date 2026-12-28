@@ -49,5 +49,11 @@ it("leaves database connectivity to search and keeps app setup in Apps", () => {
   expect(
     intent("Why did the SQL Server connection fail?", projects),
   ).toBeNull();
+  expect(
+    intent(
+      "How do I connect my editor app to Memoir so it can read my database notes?",
+      projects,
+    )?.name,
+  ).toBe("ToolStatus");
   expect(intent("Connect my editor app", projects)?.name).toBe("ToolStatus");
 });
