@@ -35,3 +35,8 @@ it("widens a decision search that finds nothing", () => {
   const destination = intent("What did we decide about pricing?", projects);
   expect(destination?.props).toMatchObject({ query: "pricing", widen: true });
 });
+
+it("leaves database connectivity to search and keeps app setup in Apps", () => {
+  expect(intent("Why can't I connect to the database?", projects)).toBeNull();
+  expect(intent("Connect my editor app", projects)?.name).toBe("ToolStatus");
+});

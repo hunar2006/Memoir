@@ -5,7 +5,7 @@ import { Context } from "../../ask/context";
 import { library, parseScreen } from "../../ask/library";
 import { intent } from "../../ask/intents";
 import { PlainTextWithHidden } from "../../ask/cards/shared";
-import { App } from "../../ask/main";
+import { App, MatchingNotes, startQuestion } from "../../ask/main";
 import { LatestHandoffCard } from "../../ask/LatestHandoff";
 
 const bridge = {
@@ -18,7 +18,7 @@ const bridge = {
 it("puts the Home sections and question box in reading order", () => {
   const html = renderToStaticMarkup(<App bridge={bridge} version={1} />);
   const sections = [
-    "<h2 id=\"ask-latest-heading\">Latest handoff</h2>",
+    '<h2 id="ask-latest-heading">Latest handoff</h2>',
     "<h2>Needs your attention</h2>",
     'aria-label="Ask your memory"',
     "<h2>This week</h2>",
@@ -202,5 +202,76 @@ describe("Ask uses inert references and text", () => {
     ["Set up a tool", "ToolStatus"],
   ])("understands %s offline", (question, name) => {
     expect(intent(question, ["orchard"])?.name).toBe(name);
+  });
+});
+
+describe("local note matches for typed questions", () => {
+  const question = "Which kiln changes need a second glaze?";
+  const reply = {
+    text: "local preview",
+    query: "kiln glaze",
+    projects: ["clay", "slip"],
+  };
+  function setup() {
+    const api = vi.fn().mockResolvedValue(reply);
+    const stream = vi.fn();
+    const show = vi.fn();
+    const controller = new AbortController();
+    const start = (mode: "local" | "confirm" | "stream") =>
+      startQuestion(
+        { ...bridge, api, stream },
+        question,
+        "revision",
+        controller.signal,
+        show,
+        mode,
+      );
+    return { api, stream, show, controller, start };
+  }
+
+  it("shows the scoped search while the local provider is still pending", async () => {
+    const { start, show, stream, api } = setup();
+    stream.mockReturnValue(new Promise(() => {}));
+    await start("stream").preview;
+    expect(api).toHaveBeenCalledBefore(stream);
+    expect(show).toHaveBeenCalledWith({
+      query: reply.query,
+      projects: reply.projects,
+    });
+  });
+
+  it("keeps the search if the provider is unavailable", async () => {
+    const { start, show, stream } = setup();
+    stream.mockRejectedValue(new Error("offline"));
+    const lookup = start("stream");
+    await expect(lookup.result).rejects.toThrow("offline");
+    await lookup.preview;
+    expect(show).toHaveBeenCalledOnce();
+  });
+
+  it.each(["local", "confirm"] as const)(
+    "searches without sending in %s mode",
+    async (mode) => {
+      const { start, show, stream } = setup();
+      expect(await start(mode).preview).toBe(reply.text);
+      expect(show).toHaveBeenCalledOnce();
+      expect(stream).not.toHaveBeenCalled();
+    },
+  );
+
+  it("ignores a previous question's late preview", async () => {
+    const { start, controller, show } = setup();
+    const { preview } = start("local");
+    controller.abort();
+    await preview;
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it("renders only the named project lists, with the same search in each", () => {
+    const lists = MatchingNotes(reply).props.children[1];
+    expect(lists.map((list: { props: unknown }) => list.props)).toEqual([
+      { project: "clay", query: reply.query },
+      { project: "slip", query: reply.query },
+    ]);
   });
 });
