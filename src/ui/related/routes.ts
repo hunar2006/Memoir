@@ -4,7 +4,13 @@ import {
   detectProjectsFromQuestion,
   MAX_QUESTION_CODE_POINTS,
 } from "../ask/retrieval.js";
-import { DOWNLOAD_BYTES, installed, install, remove } from "./bundle.js";
+import {
+  DOWNLOAD_BYTES,
+  installed,
+  hasRelatedFiles,
+  install,
+  remove,
+} from "./bundle.js";
 import { RelatedService } from "./service.js";
 
 const operator = new RegExp(
@@ -19,6 +25,7 @@ export function relatedRoutes(store: string) {
   const status = async () => ({
     installed: installed(store),
     bytes: DOWNLOAD_BYTES,
+    removable: hasRelatedFiles(store),
   });
   async function change(enable: boolean) {
     if (changing || closed) throw new Error("Home settings busy");

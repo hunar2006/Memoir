@@ -16,6 +16,7 @@ import { library, Missing, parseScreen } from "./library";
 import {
   answersLocally,
   detectProject,
+  isFreeQuestion,
   intent,
   type Destination,
 } from "./intents";
@@ -349,7 +350,8 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
       return;
     }
     // Keep the submitted text separate from the editable search field.
-    if (!local && !fallback && !bridge.screen) setFreeQuestion(text);
+    if (!local && !bridge.screen && isFreeQuestion(text, fallback))
+      setFreeQuestion(text);
     const mode =
       !settings || answersLocally(fallback)
         ? "local"
@@ -466,6 +468,8 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
     freeQuestion &&
       matches &&
       !destination &&
+      (!detectProject(freeQuestion, projects?.map((p) => p.project) ?? []) ||
+        matches.projects.length > 0) &&
       (status === "done" ||
         status === "offline" ||
         status === "error" ||

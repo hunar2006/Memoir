@@ -3,7 +3,7 @@ import type { ElementNode } from "@openuidev/react-lang";
 import { useAsk, type Bridge } from "./context";
 import { PlainTextWithHidden, StatusBadge } from "./cards/shared";
 
-type Status = { installed: boolean; bytes: number };
+type Status = { installed: boolean; bytes: number; removable?: boolean };
 type Suggestion = {
   id: string;
   project: string;
@@ -49,7 +49,8 @@ export function RelatedSettings() {
         installed ? "/api/related/remove" : "/api/related/install",
         {},
       ).then(checkedStatus);
-      if (result.installed === installed) throw new Error();
+      if (result.installed === installed || (installed && result.removable))
+        throw new Error();
       setStatus(result);
     } catch {
       setError(
@@ -116,6 +117,16 @@ export function RelatedControl({
             ? "Downloading…"
             : "Download and turn on"}
       </button>
+      {!status.installed && status.removable && (
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => change(true)}
+        >
+          Remove remaining files
+        </button>
+      )}
     </>
   );
 }

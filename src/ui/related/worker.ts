@@ -1,6 +1,8 @@
+import path from "node:path";
 import { statSync } from "node:fs";
 import { parentPort, workerData } from "node:worker_threads";
 import {
+  indexDir,
   indexFilePath,
   openIndex,
   shareReadonlyIndex,
@@ -11,7 +13,7 @@ import { loadModel } from "./model.js";
 import { bestPassage, dot, type Embed } from "./passages.js";
 import type { Match, Request } from "./service.js";
 
-const store: string = workerData;
+const { store, staging }: { store: string; staging: string } = workerData;
 const port = parentPort!;
 let model: Embed | undefined;
 
@@ -37,9 +39,12 @@ async function snapshot(projects: string[]) {
   }
 }
 
-function revision() {
+function revision(includeCache = false) {
   const file = indexFilePath(store);
-  return [file, file + "-wal"]
+  const files = [file, file + "-wal"];
+  if (includeCache)
+    files.push(path.join(indexDir(store), "related", "vectors.bin"));
+  return files
     .map((name) => {
       const s = statSync(name, { bigint: true, throwIfNoEntry: false });
       return s && [s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":");
@@ -52,7 +57,8 @@ let cleaned: string | undefined;
 // Also run while idle so that a deletion after the last question retires
 // its vector. A scoped search must not evict other projects' live entries.
 async function prune() {
-  const stamp = revision();
+  // A second UI can replace the cache even when the database is unchanged.
+  const stamp = revision(true);
   if (stamp === cleaned) return;
   const vectors = readVectors(store);
   if (vectors.size) {
@@ -75,7 +81,7 @@ async function find({
   const { stamp, notes: scoped } = await snapshot(projects);
   const notes = scoped.filter((note) => !omitted.has(note.id));
   if (!notes.length || stamp !== revision()) return [];
-  const encode = (model ??= await loadModel(store));
+  const encode = (model ??= await loadModel(store, staging));
   const embed: Embed = async (text) => {
     if (!installed(store)) throw new Error("Model removed");
     return checked(await encode(text));

@@ -1,3 +1,7 @@
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { parseSearchQuery } from "../../index/query.js";
 import { installed } from "./bundle.js";
@@ -15,6 +19,7 @@ export type Request = {
 export class RelatedService {
   private worker?: Worker;
   private stopping?: Promise<void>;
+  private cleanup?: Promise<void>;
   private serial = 0;
   private readonly pending = new Map<number, (matches: Match[]) => void>();
   private readonly storeRoot: string;
@@ -31,16 +36,33 @@ export class RelatedService {
   }
 
   private start() {
-    const worker = new Worker(new URL("./worker.js", import.meta.url), {
-      workerData: this.storeRoot,
-      stdout: true,
-      stderr: true,
-      execArgv: [],
-    });
+    // Termination can skip a worker's finally block during WASM startup.
+    const staging = mkdtempSync(path.join(os.tmpdir(), "memoir-ort-"));
+    const cleanup = () =>
+      rm(staging, { recursive: true, force: true, maxRetries: 3 }).catch(
+        () => {},
+      );
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./worker.js", import.meta.url), {
+        workerData: { store: this.storeRoot, staging },
+        stdout: true,
+        stderr: true,
+        execArgv: [],
+      });
+    } catch (error) {
+      void cleanup();
+      throw error;
+    }
     worker.stdout.resume();
     worker.stderr.resume();
     worker.on("error", () => this.clear(worker));
-    worker.on("exit", () => this.clear(worker));
+    this.cleanup = new Promise<void>((resolve) =>
+      worker.once("exit", () => {
+        this.clear(worker);
+        void cleanup().then(resolve);
+      }),
+    );
     worker.on(
       "message",
       ({ token, matches }: { token: number; matches: Match[] }) => {
@@ -87,11 +109,12 @@ export class RelatedService {
   async stop(): Promise<void> {
     if (this.stopping) return this.stopping;
     const worker = this.worker;
-    if (!worker) return;
+    if (!worker) return this.cleanup;
+    const cleanup = this.cleanup;
     this.clear(worker);
     this.stopping = worker
       .terminate()
-      .then(() => {})
+      .then(() => cleanup)
       .finally(() => {
         this.stopping = undefined;
       });

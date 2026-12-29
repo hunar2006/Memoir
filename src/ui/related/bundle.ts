@@ -1,5 +1,5 @@
 ﻿import { createHash, randomUUID } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -59,6 +59,15 @@ export async function readBundle(store: string) {
 
 const notices = (store: string) =>
   path.join(indexDir(store), "home-minilm-notices.txt");
+
+// Allow cleanup after truncation or a partial uninstall, even when inference is off.
+export function hasRelatedFiles(store: string) {
+  return [
+    bundle(store),
+    notices(store),
+    path.join(indexDir(store), "related"),
+  ].some((file) => existsSync(file));
+}
 
 export async function install(store: string, request: typeof fetch = fetch) {
   const response = await request(URL, {

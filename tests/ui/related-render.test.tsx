@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { Context } from "../../ask/context";
+import { intent, isFreeQuestion } from "../../ask/intents";
 import { parseScreen } from "../../ask/library";
 import { App, startQuestion } from "../../ask/main";
 import {
@@ -28,6 +29,27 @@ const note = (id: string) => ({
   project: "clay",
   passage: "A vent opened.",
   flagged: false,
+});
+
+it("distinguishes a project topic from an offline draft and a project command", () => {
+  const eligible = (q: string) => isFreeQuestion(q, intent(q, ["clay"]));
+  expect(eligible("Why did the kiln cool in clay?")).toBe(true);
+  for (const q of [
+    "Show me clay",
+    "Draft a note that the kiln cooled",
+    "Could you please write a rule for clay?",
+    "Remember the new firing schedule",
+  ])
+    expect(eligible(q)).toBe(false);
+  expect(
+    renderToStaticMarkup(
+      <RelatedControl
+        status={{ installed: false, bytes, removable: true }}
+        busy={false}
+        change={vi.fn()}
+      />,
+    ),
+  ).toContain("Remove remaining files");
 });
 
 it("requires a valid size for consent and keeps an installed model removable", () => {

@@ -46,6 +46,7 @@ it("stays off until a complete, authenticated download and rechecks before loadi
   const find = vi.spyOn(RelatedService.prototype, "find");
   expect(await api.routes["/api/related/status"]()).toEqual({
     installed: false,
+    removable: false,
     bytes: DOWNLOAD_BYTES,
   });
   expect(
@@ -66,6 +67,12 @@ it("stays off until a complete, authenticated download and rechecks before loadi
   const cache = path.join(indexDir(root), "related");
   await mkdir(cache);
   await writeFile(path.join(cache, "cache"), "test");
+  const file = path.join(indexDir(root), "home-minilm-v1.gz");
+  await truncate(file, 1);
+  const status = api.routes["/api/related/status"];
+  expect(await status()).toMatchObject({ installed: false, removable: true });
+  await rm(file);
+  expect(await status()).toMatchObject({ installed: false, removable: true });
   const other = path.join(indexDir(root), "keep");
   await writeFile(other, "test");
   await api.routes["/api/related/remove"]();
@@ -73,6 +80,7 @@ it("stays off until a complete, authenticated download and rechecks before loadi
     code: "ENOENT",
   });
   expect(await readFile(other, "utf8")).toBe("test");
+  expect((await status()).removable).toBe(false);
   expect(installed(root)).toBe(false);
   await api.close();
 });
@@ -95,14 +103,12 @@ it("scopes before lookup, rechecks visibility, and omits stale, excluded or unsu
   (await openIndex(root)).close();
   await fakeBundle();
   const api = relatedRoutes(root);
-  const find = vi
-    .spyOn(RelatedService.prototype, "find")
-    .mockResolvedValue(
-      ids.map((id, i) => ({
-        id,
-        passage: i === 5 ? "An obsolete sentence." : passage,
-      })),
-    );
+  const find = vi.spyOn(RelatedService.prototype, "find").mockResolvedValue(
+    ids.map((id, i) => ({
+      id,
+      passage: i === 5 ? "An obsolete sentence." : passage,
+    })),
+  );
   const ask = api.routes["/api/related/find"];
   const args = {
     question: "Where does pine source its paper?",

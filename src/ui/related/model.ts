@@ -1,5 +1,4 @@
 ﻿import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readBundle } from "./bundle.js";
@@ -24,7 +23,7 @@ type Runtime = {
 
 // Only the UI worker imports this module. Avoid resolving imports out of
 // a writable store. Node's Emscripten companion needs a real file URL.
-export async function loadModel(storeRoot: string) {
+export async function loadModel(storeRoot: string, staging: string) {
   const {
     model,
     tokenizer: spec,
@@ -33,7 +32,7 @@ export async function loadModel(storeRoot: string) {
     wasm,
   } = await readBundle(storeRoot);
   const tokens = tokenizer(spec);
-  const dir = await mkdtemp(path.join(os.tmpdir(), "memoir-ort-"));
+  const dir = await mkdtemp(path.join(staging, "runtime-"));
   const file = async (name: string, data: Buffer) => {
     const dest = path.join(dir, name);
     await writeFile(dest, data, { flag: "wx", mode: 0o600 });

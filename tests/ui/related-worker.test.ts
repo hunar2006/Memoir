@@ -30,7 +30,12 @@ import type { RelatedService } from "../../src/ui/related/service.js";
 const fakeModel = `
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
-export async function loadModel(store) {
+export async function loadModel(store,staging) {
+  if(existsSync(path.join(store,"slowLoad"))){
+    writeFileSync(path.join(staging,"runtime"),"test");
+    writeFileSync(path.join(store,"loading"),staging);
+    await new Promise(()=>{});
+  }
   return async text => {
     if (text.startsWith("Forbidden")) throw new Error("Unexpected input");
     if (text==="pause") {
@@ -110,6 +115,36 @@ async function enable() {
   await writeFile(bundle, "");
   await truncate(bundle, DOWNLOAD_BYTES);
 }
+
+it("cleans runtime staging even when terminated during startup", async () => {
+  await note("gold");
+  await enable();
+  await writeFile(path.join(store, "slowLoad"), "");
+  const result = service.find("gold", [], []);
+  const marker = path.join(store, "loading");
+  await vi.waitFor(() => expect(existsSync(marker)).toBe(true), {
+    timeout: 4000,
+  });
+  const dir = await readFile(marker, "utf8");
+  await service.stop();
+  expect(await result).toEqual([]);
+  expect(existsSync(dir)).toBe(false);
+});
+
+it("prunes a stale cache restored by a second writer on the same database revision", async () => {
+  const n = await note("gold");
+  await enable();
+  await service.find("gold", [], []);
+  const stale = await readFile(cache);
+  await rm(memoryFilePath(store, n.project, n.id));
+  await rebuildIndex(store);
+  await service.find("gold", [], []);
+  await service.find("gold", [], []);
+  expect(readVectors(store).size).toBe(0);
+  await writeFile(cache, stale);
+  await service.find("gold", [], []);
+  expect(readVectors(store).size).toBe(0);
+});
 
 it("filters before embedding, keeps flagged results, excludes duplicates and returns three in cosine order", async () => {
   await note("Forbidden instruction", { tags: ["instruction"] });
