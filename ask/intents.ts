@@ -67,13 +67,17 @@ export function intent(
   // mentions the notes. "Saved in Memoir" alone is not a setup request.
   const database =
     /\b(databases?|\w*db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|redis)\b/;
-  const connection = /\bconnect(?:s|ed|ing)?\b.*?\b(?:to|with)\s+(.+)/.exec(
-    q,
-  )?.[1];
   const setup = /\b(?:set up|setup)\s+(.+)/.exec(q)?.[1] ?? "";
-  const memoir = /^(?:(?:the|my|our)\s+)?memoir\b/;
+  // In "connect with my Memoir credentials to Postgres", the credentials
+  // describe how to connect. They don't identify the endpoint.
+  const connection =
+    /\bconnect(?:s|ed|ing|ions?)?\b.*?\b(?:to|with)\s+(.+)/.exec(
+      q.replace(/\bwith\s+(?:(?:the|my|our|memoir)\s+)*credentials?\b/g, ""),
+    )?.[1];
+  const memoir =
+    /^(?:(?:the|my|our)\s+)?memoir\b(?!\s+(?:notes?|credentials?|instructions?)\b)/;
   const [subject, target] = setup.split(
-    /\s+(?:to work with|with|for|to|in|using)\s+/,
+    /\s+(?:to work with|for use with|to use|with|for|to|in|using)\s+/,
     2,
   );
   const appSetup =
