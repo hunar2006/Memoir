@@ -63,30 +63,34 @@ export function intent(
     return screen("ReviewQueue", "Needs your attention");
   if (/\b(duplicates?|similar|overlap\w*|merge)\b/.test(q))
     return screen("DuplicatePairs", "Similar notes");
-  // "Set up Cursor with Memoir to read database notes" is app setup.
-  // In "set up Postgres using credentials saved in Memoir", the setup
-  // subject is already known before Memoir is mentioned.
-  const databaseAt = q.search(
-    /\b(databases?|\w*db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|redis)\b/,
+  // Identify the object of the request independently of where the user
+  // mentions the notes. "Saved in Memoir" alone is not a setup request.
+  const database =
+    /\b(databases?|\w*db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|redis)\b/;
+  const connection = /\bconnect(?:s|ed|ing)?\b.*?\b(?:to|with)\s+(.+)/.exec(
+    q,
+  )?.[1];
+  const setup = /\b(?:set up|setup)\s+(.+)/.exec(q)?.[1] ?? "";
+  const memoir = /^(?:(?:the|my|our)\s+)?memoir\b/;
+  const [subject, target] = setup.split(
+    /\s+(?:to work with|with|for|to|in|using)\s+/,
+    2,
   );
-  const setup = databaseAt < 0 ? q : q.slice(0, databaseAt);
-  const connection = /\bconnect\w*\b.*?\b(?:to|with)\s+/;
   const appSetup =
-    /\b(?:set up|setup)\s+(?:.*\b(?:with|for|to|in)\s+)?(?:(?:the|my|our)\s+)?memoir\b/.test(
-      setup,
-    ) ||
-    /\bmemoir (?:mcp )?connections?\b/.test(setup) ||
-    /^(?:(?:the|my|our)\s+)?memoir\b/.test(setup.split(connection, 2)[1] ?? "");
+    /\bmemoir (?:mcp )?connections?\b/.test(q) ||
+    memoir.test(connection ?? "") ||
+    memoir.test(setup) ||
+    (!database.test(subject ?? "") && memoir.test(target ?? ""));
   // A failed connection to a named service is a note topic. Keep a bare
   // "Why can't I connect?" available for help connecting Memoir.
   const connectionProblem =
-    connection.test(q) &&
+    connection !== undefined &&
     /\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*|can['’]t|cannot|couldn['’]t|unable to)\b/.test(
       q,
     );
   if (
     /\b(set up|setup|connect\w*|access|permissions?|tools?|apps?)\b/.test(q) &&
-    (appSetup || (databaseAt < 0 && !connectionProblem)) &&
+    (appSetup || (!database.test(q) && !connectionProblem)) &&
     !/\b(rules?|suggestions?)\b/.test(q)
   )
     return screen("ToolStatus", "Apps and access");

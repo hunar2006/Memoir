@@ -71,6 +71,9 @@ it.each([
   "How did we set up the Postgres connection with the credentials I saved in Memoir?",
   "How did we set up Redis using the instructions I copied to Memoir?",
   "How did we set up the Postgres connection with Memoir credentials?",
+  "How did we set up the connection with the credentials I saved in Memoir for Postgres?",
+  "With credentials saved in Memoir, how did we set up Postgres?",
+  "Why can't I connect to the database with Memoir credentials?",
 ])("leaves a connection to another service in search: %s", (question) => {
   expect(intent(question, projects)).toBeNull();
 });
@@ -86,6 +89,10 @@ it.each([
   "Why can't I connect Cursor to Memoir?",
   "Why can’t I connect to Memoir?",
   "Why can’t I connect?",
+  "To read my database notes, how do I connect Cursor to Memoir?",
+  "To read my database notes, how do I set up Cursor to work with Memoir?",
+  "To read my database notes, how do I set up Memoir for Cursor?",
+  "To read my database notes, why did my Memoir connection fail?",
 ])("keeps app connection help in Apps: %s", (question) => {
   expect(intent(question, projects)?.name).toBe("ToolStatus");
 });
