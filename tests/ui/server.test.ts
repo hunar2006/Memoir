@@ -304,6 +304,13 @@ describe("Memoir updates", () => {
 });
 
 describe("memoir ui server: every request", () => {
+  it("lets both Home containers shrink when matching notes have long rows", async () => {
+    const app = (await send({ path: "/app.css" })).body;
+    const ask = (await send({ path: "/ask.css" })).body;
+    expect(app).toMatch(/\.main\s*\{[^}]*\bmin-width:\s*0\b/);
+    expect(ask).toMatch(/\.main\s*>\s*\.ask\s*\{[^}]*\bmin-width:\s*0\b/);
+  });
+
   it("keeps Ask assets local and all Ask routes behind the same session", async () => {
     for (const path of ["/ask.js", "/ask.css"]) {
       const result = await send({ path });
