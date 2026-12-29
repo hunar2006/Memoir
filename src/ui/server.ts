@@ -383,13 +383,20 @@ export async function startUiServer(
         required(b, "bodySha256", (v) => HASH.test(v)),
         { git },
       ),
-    "/api/delete": (b) =>
-      deleteMemory(
+    "/api/delete": (b) => {
+      const { older = [] } = b;
+      if (
+        !Array.isArray(older) ||
+        !older.every((v) => typeof v === "string" && isValidId(v))
+      )
+        throw new HttpError(400, "INVALID_INPUT");
+      return deleteMemory(
         store,
         required(b, "id", isValidId),
         required(b, "bodySha256", (v) => HASH.test(v)),
-        { git, older: b.older === true },
-      ),
+        { git, older },
+      );
+    },
     "/api/rebuild": () =>
       withWriteLock(store, async (lock) => {
         await lock.assertHeld();

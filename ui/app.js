@@ -752,11 +752,11 @@
       "label",
       { class: "check-row" },
       box,
-      d.older === 1
+      d.older.length === 1
         ? "Also delete the older version it replaced. Otherwise that one shows again."
-        : `Also delete the ${d.older} older versions it replaced. Otherwise the last one shows again.`,
+        : `Also delete the ${d.older.length} older versions it replaced. Otherwise the last one shows again.`,
     );
-    return { node, older: () => (box.checked ? { older: true } : {}) };
+    return { node, older: () => (box.checked ? { older: d.older } : {}) };
   }
 
   // Only these handlers can request a write. Resolve the target afresh and

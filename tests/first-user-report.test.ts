@@ -75,8 +75,9 @@ async function versions() {
 
 it("deletes the versions a note replaced, so none comes back", async () => {
   const { a, b, c, sha } = await versions();
-  expect((await memoryDetail(store, c)).older).toBe(2);
-  await deleteMemory(store, c, sha, { older: true });
+  const { older } = await memoryDetail(store, c);
+  expect(older).toEqual([b, a]);
+  await deleteMemory(store, c, sha, { older });
   expect(await search("deploy")).toEqual([]);
   for (const id of [a, b, c])
     await expect(readStoredNote(store, id)).rejects.toThrow();
@@ -97,15 +98,35 @@ it("deletes a chain in one commit, and all of it or none", async () => {
     commitRemove: async () => ({ status: "failed", error: {} }),
   });
   await expect(
-    deleteMemory(store, last, sha, { git: broken, older: true }),
+    deleteMemory(store, last, sha, { git: broken, older: ids.slice(0, -1) }),
   ).rejects.toMatchObject({ code: "GIT_FAILED" });
   expect(await files()).toHaveLength(4);
   const commits = () =>
     Number(execFileSync("git", ["-C", store, "rev-list", "--count", "HEAD"]));
   const before = commits();
-  await deleteMemory(store, last, sha, { older: true });
+  await deleteMemory(store, last, sha, { older: ids.slice(0, -1) });
   expect(commits()).toBe(before + 1);
   expect(await files().catch(() => [])).toEqual([]);
+});
+
+it("asks again when the older versions changed after they were shown", async () => {
+  const { a, b, c, sha } = await versions();
+  // Shown before another app replaced the first note too, which keeps it out of the list.
+  const other = await save("We deploy with Buildkite.", { supersedes: [a] });
+  await expect(
+    deleteMemory(store, c, sha, { older: [b, a] }),
+  ).rejects.toMatchObject({ code: "BODY_CHANGED" });
+  // And the other way round: a version the user was not told about.
+  await deleteMemory(
+    store,
+    other,
+    (await readStoredNote(store, other)).bodySha256,
+  );
+  await expect(
+    deleteMemory(store, c, sha, { older: [b] }),
+  ).rejects.toMatchObject({ code: "BODY_CHANGED" });
+  for (const id of [a, b, c])
+    await expect(readStoredNote(store, id)).resolves.toBeDefined();
 });
 
 it("deletes only one note when asked, and the older one shows again", async () => {
@@ -315,7 +336,7 @@ it("counts versions left by edits on the page", async () => {
   const { bodySha256 } = await readStoredNote(store, first!);
   await editNote(store, git, first!, bodySha256, "Water at ten.");
   const [second] = await search("water");
-  expect((await memoryDetail(store, second!)).older).toBe(1);
+  expect((await memoryDetail(store, second!)).older).toHaveLength(1);
 });
 
 it("leaves replaced notes out of the counts agents and status show", async () => {

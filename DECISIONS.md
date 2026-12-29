@@ -146,6 +146,7 @@ Spec level open questions (OQ-1 to OQ-25) live in [SPEC.md section 16](SPEC.md#1
 | D-139 | 2026-12-26 | Hunar, 0.5.5: search and project results show each note's branch in text, as the structured result already did, and the Notes list labels notes from branches other than main or master. Home links to old and conflicting notes in Review; it stays out of the Review badge (D-127). |
 | D-140 | 2026-12-28 | Hunar, 0.5.6. Review, Home and `memoir doctor` use the links already in the index to find current notes that replaced the same older note in one project. The links can span several changes. These pairs come first because the wording check can miss them. Keep both dismisses the pair until either text changes. |
 | D-141 | 2026-12-28 | Hunar, 0.5.6. The skill tells apps to save a decision with a short reason when the user gives one and never invent a reason. This keeps the reason with the decision without changing how Memoir stores notes. |
+| D-142 | 2026-12-30 | From launch feedback. Deleting a note with its older versions sends the ids the user was shown, not just yes. If that list no longer matches under the write lock, nothing is deleted and `BODY_CHANGED` asks the user to look again. |
 
 ## Open
 

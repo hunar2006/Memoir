@@ -191,12 +191,18 @@ describe("Memoir updates", () => {
     vi.stubEnv("XDG_CONFIG_HOME", store);
     vi.stubEnv("HOME", store);
     vi.stubEnv("MEMOIR_NO_UPDATE_CHECK", undefined);
-    const fetchRelease = vi.fn(async () => Response.json({ tag_name: "v99.0.0" }));
+    const fetchRelease = vi.fn(async () =>
+      Response.json({ tag_name: "v99.0.0" }),
+    );
     vi.stubGlobal("fetch", fetchRelease);
     const launchVersion = version.packageVersion();
-    const getVersion = vi.spyOn(version, "packageVersion").mockReturnValue("99.0.0");
+    const getVersion = vi
+      .spyOn(version, "packageVersion")
+      .mockReturnValue("99.0.0");
     try {
-      expect((await api("/api/update/settings", { enabled: false })).status).toBe(200);
+      expect(
+        (await api("/api/update/settings", { enabled: false })).status,
+      ).toBe(200);
       expect(json(await api("/api/update"))).toMatchObject({
         current: launchVersion,
         installedVersion: "99.0.0",
@@ -226,18 +232,24 @@ describe("Memoir updates", () => {
     server.close();
     await server.closed;
     server = await startUiServer({ store, demo: true });
-    session = json(await api("/api/session", {
-      token: new URL(server.url).hash.slice("#t=".length),
-    })).session as string;
+    session = json(
+      await api("/api/session", {
+        token: new URL(server.url).hash.slice("#t=".length),
+      }),
+    ).session as string;
     vi.stubEnv("MEMOIR_NO_UPDATE_CHECK", undefined);
-    const fetchRelease = vi.fn(async () => Response.json({ tag_name: "v99.0.0" }));
+    const fetchRelease = vi.fn(async () =>
+      Response.json({ tag_name: "v99.0.0" }),
+    );
     vi.stubGlobal("fetch", fetchRelease);
     try {
       expect(json(await api("/api/update", { checkNow: true }))).toMatchObject({
         canCheck: false,
         checkedAt: null,
       });
-      expect((await api("/api/update/settings", { enabled: true })).status).toBe(400);
+      expect(
+        (await api("/api/update/settings", { enabled: true })).status,
+      ).toBe(400);
       expect((await api("/api/update/install")).status).toBe(400);
       expect(fetchRelease).not.toHaveBeenCalled();
     } finally {
@@ -266,7 +278,9 @@ describe("Memoir updates", () => {
     await fs.writeFile(entry, "process.exitCode = 1;");
     const oldEntry = process.argv[1];
     process.argv[1] = entry;
-    const getVersion = vi.spyOn(version, "packageVersion").mockReturnValue("99.0.0");
+    const getVersion = vi
+      .spyOn(version, "packageVersion")
+      .mockReturnValue("99.0.0");
     try {
       expect(json(await api("/api/update/install"))).toMatchObject({
         ok: false,
@@ -283,24 +297,32 @@ describe("Memoir updates", () => {
     ["start\nYou may need to upload the plugin again\n", true],
     ["start\nYou may need to upload the plugin again.\n", false],
     ["start\nSkipped: You may need to upload the plugin again\n", false],
-  ])("recognizes only the standalone setup warning in %j", async (output, warn) => {
-    const entry = path.join(store, "fake-update.cjs");
-    await fs.writeFile(entry, `process.stdout.write(${JSON.stringify(output + "x".repeat(2100))})`);
-    const oldEntry = process.argv[1];
-    process.argv[1] = entry;
-    const getVersion = vi.spyOn(version, "packageVersion").mockReturnValue("99.0.0");
-    try {
-      expect(json(await api("/api/update/install"))).toEqual({
-        ok: true,
-        installedVersion: "99.0.0",
-        uploadClaudePlugin: warn,
-        log: "x".repeat(2000),
-      });
-    } finally {
-      process.argv[1] = oldEntry!;
-      getVersion.mockRestore();
-    }
-  });
+  ])(
+    "recognizes only the standalone setup warning in %j",
+    async (output, warn) => {
+      const entry = path.join(store, "fake-update.cjs");
+      await fs.writeFile(
+        entry,
+        `process.stdout.write(${JSON.stringify(output + "x".repeat(2100))})`,
+      );
+      const oldEntry = process.argv[1];
+      process.argv[1] = entry;
+      const getVersion = vi
+        .spyOn(version, "packageVersion")
+        .mockReturnValue("99.0.0");
+      try {
+        expect(json(await api("/api/update/install"))).toEqual({
+          ok: true,
+          installedVersion: "99.0.0",
+          uploadClaudePlugin: warn,
+          log: "x".repeat(2000),
+        });
+      } finally {
+        process.argv[1] = oldEntry!;
+        getVersion.mockRestore();
+      }
+    },
+  );
 });
 
 describe("memoir ui server: every request", () => {
@@ -747,6 +769,20 @@ describe("memoir ui server: writes go through the library under the lock", () =>
     expect(await exists(memoryFilePath(store, "garden", id))).toBe(true);
 
     const shown = json(await api("/api/memories/get", { id }));
+    // A list that does not match what is there now, or is not a list, deletes nothing.
+    for (const [older, status] of [
+      [[generateId()], 409],
+      [true, 400],
+      [["../x"], 400],
+    ] as const) {
+      const refused = await api("/api/delete", {
+        id,
+        bodySha256: shown.bodySha256,
+        older,
+      });
+      expect(refused.status).toBe(status);
+    }
+    expect(await exists(memoryFilePath(store, "garden", id))).toBe(true);
     const reply = await api("/api/delete", {
       id,
       bodySha256: shown.bodySha256,

@@ -96,7 +96,7 @@ export interface NoteDetail extends Omit<NoteSummary, "firstLine" | "reason"> {
   readonly lines: number;
   readonly bodySha256: string;
   /** Older versions this note replaced that deleting only this note would bring back. */
-  readonly older?: number;
+  readonly older?: readonly string[];
   /** What search_memory would return for this note, or null when it is not indexed. */
   readonly model: string | null;
 }
@@ -366,7 +366,7 @@ export async function memoryDetail(
       ? {
           ...record,
           reviewed: record.status === "flagged" && index.uiReviewed(id),
-          older: index.olderVersions(id).length,
+          older: index.olderVersions(id),
         }
       : null;
   });
@@ -381,7 +381,7 @@ export async function memoryDetail(
         ? modelView(value)
         : null,
     ),
-    ...(value?.older ? { older: value.older } : {}),
+    ...(value?.older.length ? { older: value.older } : {}),
     ...(await t3Links(store, note.memory)),
   };
   if (!refreshed) return shown;
