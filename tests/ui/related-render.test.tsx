@@ -52,6 +52,29 @@ it("distinguishes a project topic from an offline draft and a project command", 
   ).toContain("Remove remaining files");
 });
 
+it("allows a leading project topic when the final screen is a plain answer", () => {
+  const q = "In clay, why did the kiln cool?";
+  const fallback = intent(q, ["clay"]);
+  expect(fallback?.name).toBe("ProjectOverview");
+  expect(isFreeQuestion(q, fallback)).toBe(true);
+  const answer = parseScreen('root = Screen("Kiln", [Summary("Cool")])');
+  expect(answer).not.toBeNull();
+  expect(searchListCount(answer!.root, ["clay"])).toBe(1);
+});
+
+it.each([
+  "Can you help me draft a note about the kiln?",
+  "Please help me write a rule",
+  "I would like you to create a note about the kiln.",
+])("does not start a related lookup offline for %s", (q) => {
+  const fallback = intent(q, []);
+  expect(fallback).toBeNull();
+  const lists = isFreeQuestion(q, fallback)
+    ? searchListCount(undefined, [])
+    : 0;
+  expect(lists).toBe(0);
+});
+
 it("requires a valid size for consent and keeps an installed model removable", () => {
   for (const bytes of [0, -1, NaN, 1.5]) {
     expect(() => checkedStatus({ installed: false, bytes })).toThrow();
