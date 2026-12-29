@@ -38,6 +38,8 @@ it("widens a decision search that finds nothing", () => {
 
 it("leaves database connectivity to search and keeps app setup in Apps", () => {
   expect(intent("Why can't I connect to the database?", projects)).toBeNull();
+  expect(intent("Why can't I connect to MariaDB?", projects)).toBeNull();
+  expect(intent("Why can’t I connect to MariaDB?", projects)).toBeNull();
   expect(
     intent("How did we set up the database connection?", projects),
   ).toBeNull();

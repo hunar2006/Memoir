@@ -65,7 +65,7 @@ export function intent(
     return screen("DuplicatePairs", "Similar notes");
   // A connection problem in an app is a note topic, not an app setup request.
   const database =
-    /\b(databases?|db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|mongodb)\b/.test(
+    /\b(databases?|db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|mongodb|mariadb)\b/.test(
       q,
     );
   const appSetup =

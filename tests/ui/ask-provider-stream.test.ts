@@ -125,6 +125,9 @@ afterEach(async () => {
 describe("ask provider retrieval, privacy, and streaming", () => {
   it.each([
     ["Why can't I connect", "connect"],
+    ["Why ain't the database connecting?", "database connecting"],
+    ["Why ain’t the database connecting?", "database connecting"],
+    ["Why ain't AI enabled?", "AI enabled"],
     ["Why can’t I connect to the database?", "connect database"],
     ["Why doesn’t it sync? Why won't it retry?", "sync retry"],
     ["What's next? We’ve tried T and we’ll try R.", "next tried T try R"],

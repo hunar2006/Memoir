@@ -179,7 +179,7 @@ export function buildBoundedFtsQuery(
   // stray terms. Keep genuine short terms such as a standalone "T".
   const rawTokens =
     question
-      .replace(/\b(?:can|won|shan)['’]t\b/giu, " ")
+      .replace(/\b(?:ain|can|won|shan)['’]t\b/giu, " ")
       .replace(
         /(?<=\p{L})(?:n['’]t|['’](?:s|d|m|re|ve|ll))(?![\p{L}\p{N}_])/giu,
         " ",
