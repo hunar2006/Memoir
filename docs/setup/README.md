@@ -53,6 +53,7 @@ Fully quit and reopen each tool `setup` listed. Each client's page says how to c
 | Claude Code | [claude-code.md](claude-code.md) |
 | Grok Build | [cursor.md](cursor.md) |
 | Codex and the ChatGPT desktop app | [codex.md](codex.md) |
+| Antigravity | Config: `~/.gemini/config/mcp_config.json` (Windows: `%USERPROFILE%\.gemini\config\mcp_config.json`). Check that `memoir` is in its MCP server list. |
 | T3 Code | [t3-code.md](t3-code.md) |
 | Anything else, or a tool that does not see Memoir | [other-apps.md](other-apps.md) |
 
@@ -107,7 +108,7 @@ Memoir acts only when you ask, for example "use Memoir and check the fec project
 
 ## Uninstall
 
-See [Disconnect or uninstall](../getting-started.md#disconnect-or-uninstall) for the commands, Claude Desktop plugin removal and optional store deletion. To remove a manual MCP configuration, remove its `memoir` entry or restore the app's `.memoir-backup` file.
+See [Disconnect or uninstall](../getting-started.md#disconnect-or-uninstall) for the commands, Claude Desktop plugin removal and optional store deletion. To remove an app you added by hand, delete the `memoir` entry from its MCP config.
 
 ## If something goes wrong
 

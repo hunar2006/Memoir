@@ -14,6 +14,8 @@
    env = { MEMOIR_CLIENT = "codex", MEMOIR_HOME = 'C:\Users\you\Memoir' }
    ```
 
+   `init` includes `MEMOIR_HOME` only when you have set it, for a store in another folder.
+
    Single quoted TOML strings keep backslashes as they are, so Windows paths need no doubling.
 
 3. Restart Codex.
@@ -26,6 +28,6 @@ Run `/mcp` in Codex. `memoir` should be listed with four tools. Then try [step 5
 
 ## Remove
 
-Delete the `[mcp_servers.memoir]` table, or restore `config.toml.memoir-backup`, and restart. Your store is untouched.
+Delete the `[mcp_servers.memoir]` table here, or run `memoir disconnect` to remove Memoir from every app setup connected, then restart. Your store is untouched.
 
 Source: [Model Context Protocol in Codex](https://learn.chatgpt.com/docs/extend/mcp), read 2026-12-03.

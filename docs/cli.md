@@ -5,6 +5,7 @@ Every command reads the store location from `MEMOIR_HOME` (default: a `Memoir` f
 | Command | What it does |
 |---|---|
 | `memoir setup [--dry-run] [--yes] [--no-skill] [--hooks] [--no-session-start] [--scoped] [--verify]` | Asks which apps to connect, creates the store if needed, backs up and updates the selected apps' configs, and prepares their skills and the Claude Desktop plugin. `--yes` opts into unattended setup. `--verify` runs an isolated cross-app save and read check. |
+| `memoir update [--check]` | Installs the latest release and reconnects your apps. `--check` only looks. Without it, exits with code 2 when already up to date. |
 | `memoir disconnect [--dry-run] [--keep-skills] [--keep-hooks] [--keep-shortcuts]` | Removes Memoir's MCP entries, unmodified shipped skill files, session hooks, shortcuts and the generated Claude plugin file while keeping your store. Remove any uploaded plugin in Claude itself. |
 | `memoir init --client <id> [--client <id> ...]` | Creates the store and a `permissions.yaml` that gives the named clients full access and denies everyone else. Never overwrites an existing permissions file. |
 | `memoir` or `memoir serve` | Runs the MCP server over stdio. Your AI tool starts this; you rarely run it yourself. Needs `MEMOIR_CLIENT`. |
@@ -40,7 +41,7 @@ memoir setup
 A tool counts as installed when its config folder exists. For each one, setup adds or updates the `memoir` server entry, pointing at this install's node and `main.js` and at your store, and leaves every other setting alone. JSON configs are merged; in Codex's `config.toml` only the `[mcp_servers.memoir]` tables are replaced. The previous file is kept as `<file>.memoir-backup`. A config it cannot parse is skipped and reported, never overwritten. Before writing configs, setup prints what each connected app may read and write. For a new store the default is full access to every project, so saving works in any repo; `--scoped` instead gives new tools read and write on the current project plus read access to `global`. If the store already exists, setup does not change `permissions.yaml`; it says so and warns about any detected tool that has no entry there.
 
 
-Setup also copies the Memoir skill to `~/.claude/skills/memoir/` for Claude Code and to `~/.agents/skills/memoir/` for Codex or Cursor. A skill file you changed is never overwritten. `--no-skill` skips the skill. For Claude Desktop, setup writes `memoir.plugin` with the local server configuration and, by default, the skill. [Upload it in Claude](getting-started.md#upload-the-claude-desktop-plugin). Passing `--verify` saves as one app and searches as another in a throwaway store. To check that your apps loaded their configs, restart them and [try a handoff](getting-started.md#try-your-first-handoff).
+Setup also copies the Memoir skill to `~/.claude/skills/memoir/` for Claude Code and to `~/.agents/skills/memoir/` for Codex or Grok Build. A skill file you changed is never overwritten. `--no-skill` skips the skill. For Claude Desktop, setup writes `memoir.plugin` with the local server configuration and, by default, the skill. [Upload it in Claude](getting-started.md#upload-the-claude-desktop-plugin). Passing `--verify` saves as one app and searches as another in a throwaway store. To check that your apps loaded their configs, restart them and [try a handoff](getting-started.md#try-your-first-handoff).
 
 ## update
 
@@ -62,7 +63,7 @@ $env:MEMOIR_HOME = 'C:\Users\you\Memoir'
 memoir init --client claude-desktop --client claude-code
 ```
 
-Prints the config snippet for each client. Warns if the store is inside a git working tree; keep it outside any folder a coding agent works in. Refuses if the store folder is itself a git repository that already holds other files.
+Prints the config snippet for each client, with `MEMOIR_HOME` in it only when you have set it. Warns if the store is inside a git working tree; keep it outside any folder a coding agent works in. Refuses if the store folder is itself a git repository that already holds other files.
 
 ## import claude
 
@@ -148,7 +149,7 @@ Agents in a code repo can leave out `project`: Memoir detects the repository fro
 
 ## Session start
 
-`memoir setup` asks whether your global rules should load when a session starts (default yes) and adds a hook for Claude Code, Cursor and Codex. The hook sends only the global rules you wrote or promoted, at most 4,000 characters. Project briefs, handoffs and notes load only when you ask, for example "continue from the last Memoir handoff". `memoir setup --no-session-start` removes the hooks.
+`memoir setup` turns on loading your global rules when a session starts, says so, and adds a hook for Claude Code, Grok Build and Codex. The hook sends only the global rules you wrote or promoted, at most 4,000 characters. Project briefs, handoffs and notes load only when you ask, for example "continue from the last Memoir handoff". `memoir setup --no-session-start` removes the hooks.
 
 ## status
 

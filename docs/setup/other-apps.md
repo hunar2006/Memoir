@@ -67,7 +67,7 @@ Or ask a connected tool to save it.
 4. Paste it into the new tool's MCP config and change `MEMOIR_CLIENT` to the new id. Keep `MEMOIR_HOME` the same, so every tool shares one store. Some tools name the outer key differently (VS Code uses `servers`); follow that tool's MCP docs.
 5. Restart the tool.
 
-On a fresh store, `memoir init --client <id>` prints this block for you.
+On a fresh store, `memoir init --client <id>` prints this block for you. It includes `MEMOIR_HOME` only when you have set it, for a store in another folder.
 
 ## When a tool does not see Memoir
 
@@ -77,7 +77,7 @@ Try these in order.
 2. **Run setup again.** `memoir setup --dry-run` shows what it finds. If your tool is missing, its config folder does not exist yet: open the tool once, then run `memoir setup`.
 3. **ChatGPT app not found.** Open one Codex thread in the app, so it creates its config folder, then run `memoir setup` again. Memoir works in Codex threads, not in normal chats.
 4. **"skipped" in setup's output.** That tool's config file has a syntax error. Fix it, or restore the `.memoir-backup` file next to it, and run setup again.
-5. **Tools load but return nothing or `PERMISSION_DENIED`.** The tool's id is missing from `permissions.yaml`, or lacks read, write or that project. `memoir ui`, then Tools, shows what each one may do.
+5. **Tools load but return nothing or `PERMISSION_DENIED`.** The tool's id is missing from `permissions.yaml`, or lacks read, write or that project. `memoir ui`, then Apps, shows what each one may do.
 6. **Windows: the server fails to start.** If the config uses `npx` instead of a full path to `node.exe`, some tools need `cmd` as the command with `/c npx ...` as the arguments. Running `memoir setup` again writes full paths, which avoids this.
 7. **Node moved or was updated.** The config points at the old `node.exe`. Run `memoir setup` again.
 8. **The agent ignores Memoir.** Memoir acts only when you ask. Say "use Memoir" in your request, for example "use Memoir and check the fec project".
