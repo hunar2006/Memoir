@@ -59,3 +59,21 @@ it("leaves database connectivity to search and keeps app setup in Apps", () => {
   ).toBe("ToolStatus");
   expect(intent("Connect my editor app", projects)?.name).toBe("ToolStatus");
 });
+
+it.each([
+  "Why can’t I connect to Redis?",
+  "Why can't I connect to DuckDB?",
+  "Why can't I connect to the staging cluster?",
+  "Why can't my app connect to the queue?",
+])("leaves a connection to another service in search: %s", (question) => {
+  expect(intent(question, projects)).toBeNull();
+});
+
+it.each([
+  "How do I connect Cursor to Memoir to read my database notes?",
+  "Why can't I connect Cursor to Memoir?",
+  "Why can’t I connect to Memoir?",
+  "Why can’t I connect?",
+])("keeps app connection help in Apps: %s", (question) => {
+  expect(intent(question, projects)?.name).toBe("ToolStatus");
+});

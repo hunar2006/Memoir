@@ -63,22 +63,23 @@ export function intent(
     return screen("ReviewQueue", "Needs your attention");
   if (/\b(duplicates?|similar|overlap\w*|merge)\b/.test(q))
     return screen("DuplicatePairs", "Similar notes");
-  // A connection problem in an app is a note topic, not an app setup request.
-  const database =
-    /\b(databases?|db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|mongodb|mariadb)\b/.test(
-      q,
-    );
+  // Explicit Memoir setup takes precedence over the subject of the notes.
   const appSetup =
-    /\b(?:connect|set up|setup)\b.*\b(?:apps?|tools?)\b.*\b(?:to|with|in) memoir\b/.test(
+    /\b(?:connect\w*|set up|setup)\b.*\b(?:to|with|in)\s+memoir\b/.test(q);
+  const database =
+    /\b(databases?|\w*db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|redis)\b/.test(
       q,
     );
+  // A failed connection to a named service is a note topic. Keep a bare
+  // "Why can't I connect?" available for help connecting Memoir.
   const connectionProblem =
     /\bconnect\w*\b/.test(q) &&
-    /\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*)\b/.test(q);
+    (/\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*)\b/.test(q) ||
+      (/\b(?:can['’]t|cannot|couldn['’]t|unable to)\b/.test(q) &&
+        /\bconnect\s+to\s+\S/.test(q)));
   if (
     /\b(set up|setup|connect\w*|access|permissions?|tools?|apps?)\b/.test(q) &&
-    (!database || appSetup) &&
-    !connectionProblem &&
+    (appSetup || (!database && !connectionProblem)) &&
     !/\b(rules?|suggestions?)\b/.test(q)
   )
     return screen("ToolStatus", "Apps and access");
