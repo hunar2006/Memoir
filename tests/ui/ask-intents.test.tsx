@@ -67,6 +67,10 @@ it.each([
   "Why can't my app connect to the queue?",
   "Why can’t I connect to the database with the credentials I saved in Memoir?",
   "Why can't I connect to the staging cluster with my notes in Memoir?",
+  "How did we set up the database connection with the credentials I saved in Memoir?",
+  "How did we set up the Postgres connection with the credentials I saved in Memoir?",
+  "How did we set up Redis using the instructions I copied to Memoir?",
+  "How did we set up the Postgres connection with Memoir credentials?",
 ])("leaves a connection to another service in search: %s", (question) => {
   expect(intent(question, projects)).toBeNull();
 });

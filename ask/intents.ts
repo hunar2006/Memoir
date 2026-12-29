@@ -63,30 +63,30 @@ export function intent(
     return screen("ReviewQueue", "Needs your attention");
   if (/\b(duplicates?|similar|overlap\w*|merge)\b/.test(q))
     return screen("DuplicatePairs", "Similar notes");
-  // Setup may describe a goal ("set up Cursor to work with Memoir").
-  // For connection problems only the first target matters. A later
-  // "saved in Memoir" describes where the notes live.
-  const connection = /\bconnect\w*\b.*?\b(?:to|with)\s+(.+)/.exec(q)?.[1];
+  // "Set up Cursor with Memoir to read database notes" is app setup.
+  // In "set up Postgres using credentials saved in Memoir", the setup
+  // subject is already known before Memoir is mentioned.
+  const databaseAt = q.search(
+    /\b(databases?|\w*db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|redis)\b/,
+  );
+  const setup = databaseAt < 0 ? q : q.slice(0, databaseAt);
+  const connection = /\bconnect\w*\b.*?\b(?:to|with)\s+/;
   const appSetup =
     /\b(?:set up|setup)\s+(?:.*\b(?:with|for|to|in)\s+)?(?:(?:the|my|our)\s+)?memoir\b/.test(
-      q,
+      setup,
     ) ||
-    /\bmemoir (?:mcp )?connections?\b/.test(q) ||
-    /^(?:(?:the|my|our)\s+)?memoir\b/.test(connection ?? "");
-  const database =
-    /\b(databases?|\w*db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|redis)\b/.test(
-      q,
-    );
+    /\bmemoir (?:mcp )?connections?\b/.test(setup) ||
+    /^(?:(?:the|my|our)\s+)?memoir\b/.test(setup.split(connection, 2)[1] ?? "");
   // A failed connection to a named service is a note topic. Keep a bare
   // "Why can't I connect?" available for help connecting Memoir.
   const connectionProblem =
-    connection !== undefined &&
+    connection.test(q) &&
     /\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*|can['’]t|cannot|couldn['’]t|unable to)\b/.test(
       q,
     );
   if (
     /\b(set up|setup|connect\w*|access|permissions?|tools?|apps?)\b/.test(q) &&
-    (appSetup || (!database && !connectionProblem)) &&
+    (appSetup || (databaseAt < 0 && !connectionProblem)) &&
     !/\b(rules?|suggestions?)\b/.test(q)
   )
     return screen("ToolStatus", "Apps and access");
