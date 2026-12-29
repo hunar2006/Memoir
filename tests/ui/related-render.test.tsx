@@ -65,6 +65,10 @@ it("allows a leading project topic when the final screen is a plain answer", () 
 it.each([
   "Can you help me draft a note about the kiln?",
   "Please help me write a rule",
+  "Please, draft a note about the kiln.",
+  "Could you, please: write a note?",
+  "Please\u2014help me, draft a note.",
+  "I\u2019d like you to, please, write a note.",
   "I would like you to create a note about the kiln.",
 ])("does not start a related lookup offline for %s", (q) => {
   const fallback = intent(q, []);

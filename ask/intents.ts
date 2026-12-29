@@ -45,9 +45,11 @@ export function isFreeQuestion(text: string, fallback: Destination | null) {
   // A provider might normally render a draft. Keep explicit requests out
   // of search even if the provider fails before it produces a screen.
   const request = text
+    .replace(/\bi[\u2019\x27]d\b/giu, "I would")
+    .replace(/[\p{P}\s]+/gu, " ")
     .trim()
     .replace(
-      /^(?:(?:please|(?:can|could|would|will) you|help (?:me|us)(?: to)?|i(?: would|['\u2019]d) like (?:you )?to|i (?:need|want) (?:you )?to)\s+)+/iu,
+      /^(?:(?:please|(?:can|could|would|will) you|help (?:me|us)(?: to)?|i would like (?:you )?to|i (?:need|want) (?:you )?to)\s+)+/iu,
       "",
     );
   if (
