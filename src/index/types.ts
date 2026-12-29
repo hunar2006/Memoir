@@ -86,8 +86,6 @@ export interface SearchMemoriesOptions extends MemoryFilter {
   /** Free text plus inline file:, symbol:, decision:, branch:, tag:, writer: operators. */
   query: string;
   limit?: number;
-  /** Notes on this git branch get a small ranking boost. */
-  currentBranch?: string;
   /** Request time in epoch ms for recency (default Date.now()). */
   now?: number;
   /** "smart" (default) reranks bm25 candidates; "text" keeps pure bm25 order. */

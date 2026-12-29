@@ -1393,8 +1393,6 @@ export class MemoryIndex {
     const rank = options.rank ?? "smart";
     if (
       (rank !== "smart" && rank !== "text") ||
-      (options.currentBranch !== undefined &&
-        typeof options.currentBranch !== "string") ||
       (options.now !== undefined && !Number.isFinite(options.now))
     ) {
       throw new IndexError(INDEX_ERROR_CODES.INVALID_FILTER);
@@ -1514,10 +1512,7 @@ export class MemoryIndex {
         }
       });
 
-      const context = {
-        nowMs: options.now ?? Date.now(),
-        currentBranch: options.currentBranch,
-      };
+      const context = { nowMs: options.now ?? Date.now() };
       const ordered = tiered.flatMap((rows) =>
         rank === "text" ? rows : sortBySmartRank(rows, context),
       );
