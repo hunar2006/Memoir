@@ -63,9 +63,15 @@ export function intent(
     return screen("ReviewQueue", "Needs your attention");
   if (/\b(duplicates?|similar|overlap\w*|merge)\b/.test(q))
     return screen("DuplicatePairs", "Similar notes");
-  // Explicit Memoir setup takes precedence over the subject of the notes.
-  const appSetup =
-    /\b(?:connect\w*|set up|setup)\b.*\b(?:to|with|in)\s+memoir\b/.test(q);
+  // Use the first target. In "connect to the database with credentials
+  // saved in Memoir", Memoir is where the notes live.
+  const target =
+    /\b(?:connect\w*|set up|setup)\b.*?\b(?:to|with|in)\s+(?:(?:the|my|our|an?)\s+)?(\S+)/.exec(
+      q,
+    )?.[1];
+  const appSetup = target
+    ? /^memoir\b/.test(target)
+    : /\bmemoir (?:mcp )?connections?\b/.test(q);
   const database =
     /\b(databases?|\w*db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|redis)\b/.test(
       q,
@@ -73,10 +79,11 @@ export function intent(
   // A failed connection to a named service is a note topic. Keep a bare
   // "Why can't I connect?" available for help connecting Memoir.
   const connectionProblem =
+    target !== undefined &&
     /\bconnect\w*\b/.test(q) &&
-    (/\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*)\b/.test(q) ||
-      (/\b(?:can['’]t|cannot|couldn['’]t|unable to)\b/.test(q) &&
-        /\bconnect\s+to\s+\S/.test(q)));
+    /\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*|can['’]t|cannot|couldn['’]t|unable to)\b/.test(
+      q,
+    );
   if (
     /\b(set up|setup|connect\w*|access|permissions?|tools?|apps?)\b/.test(q) &&
     (appSetup || (!database && !connectionProblem)) &&

@@ -65,12 +65,17 @@ it.each([
   "Why can't I connect to DuckDB?",
   "Why can't I connect to the staging cluster?",
   "Why can't my app connect to the queue?",
+  "Why can’t I connect to the database with the credentials I saved in Memoir?",
+  "Why can't I connect to the staging cluster with my notes in Memoir?",
 ])("leaves a connection to another service in search: %s", (question) => {
   expect(intent(question, projects)).toBeNull();
 });
 
 it.each([
   "How do I connect Cursor to Memoir to read my database notes?",
+  "How do I connect Cursor to the Memoir MCP server to read my database notes?",
+  "Why did the Memoir connection fail?",
+  "Why did my editor fail to connect to Memoir?",
   "Why can't I connect Cursor to Memoir?",
   "Why can’t I connect to Memoir?",
   "Why can’t I connect?",
