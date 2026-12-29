@@ -2,13 +2,13 @@
 
 This optional English search is off by default. The download is pending publication. Settings will download the bundle from Memoir's GitHub Releases only when you select **Download and turn on**. The model does not write answers. Its suggestions can be irrelevant even when the passages sound convincing.
 
-After a free question, Home keeps the full word list and skips any note already displayed. Only the local UI starts the background worker. It can take time to build the first index. A command screen, a filtered search, a missing index or a failed worker can leave you with just the usual results. A long note is ranked using its first 254 word pieces. The worker searches the winning notes for a relevant passage and expands it to sentence boundaries. Open the passage to read the original.
+After a free question, Home keeps the full word list and skips any note already displayed. Only the local UI starts the background worker. It can take time to build the first index. If the index changes during that build, Home skips suggestions for that question. It keeps finished vectors for unchanged notes that are still eligible. A command screen, a filtered search, a missing index or a failed worker can leave you with just the usual results. A long note is ranked using its first 254 word pieces. The worker searches the winning notes for a relevant passage and expands it to sentence boundaries. Open the passage to read the original.
 
 ## Local files
 
 Memoir checks the compressed bundle against SHA256 at installation and each time a worker loads it. Only the fixed runtime files are staged in a private temporary directory during session creation. Note text and queries stay out of that directory. No extra npm packages are installed.
 
-The store's ignored `.index` directory contains the bundle, `home-minilm-notices.txt` and `related/vectors.bin`. Treat vectors like the notes themselves, including in backups. A changed note has a different cache key. The worker discards obsolete entries when the index changes, including while idle. If the UI is closed, cleanup runs on the next related lookup. Settings removes the bundle, notices and cache. The ordinary index and Markdown stay intact.
+The store's ignored `.index` directory contains the bundle, `home-minilm-notices.txt` and `related/vectors.bin`. Treat vectors like the notes themselves, including in backups. A changed note has a different cache key. The worker checks for obsolete entries on each related lookup and periodically while running. It stops after about two minutes without a related search to release the model from memory. The next lookup starts it again and cleans up entries that became obsolete while it was stopped. Settings removes the bundle, notices and cache. The ordinary index and Markdown stay intact.
 
 ## Components and notices
 

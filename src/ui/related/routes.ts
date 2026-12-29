@@ -1,4 +1,4 @@
-﻿import { openIndex, INLINE_OPERATOR_KEYS } from "../../index/index.js";
+import { openIndex, INLINE_OPERATOR_KEYS } from "../../index/index.js";
 import { isValidId } from "../../store/index.js";
 import {
   detectProjectsFromQuestion,

@@ -1,4 +1,4 @@
-﻿import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readBundle } from "./bundle.js";
@@ -48,25 +48,39 @@ export async function loadModel(storeRoot: string, staging: string) {
     const session = await ort.InferenceSession.create(model, {
       executionProviders: ["wasm"],
     });
-    return async (text: string) => {
-      const input = [101, ...tokens(text).slice(0, 254), 102],
-        n = input.length;
-      const tensor = (d: bigint[]) =>
-        new ort.Tensor("int64", BigInt64Array.from(d), [1, n]);
-      const y = (
-        await session.run({
-          input_ids: tensor(input.map(BigInt)),
-          attention_mask: tensor(Array(n).fill(1n)),
-          token_type_ids: tensor(Array(n).fill(0n)),
-        })
-      ).last_hidden_state.data;
-      const output = new Float32Array(384);
-      for (let i = 0; i < y.length; i++) output[i % 384] += y[i];
-      return norm(output);
-    };
+    // Every unpacked file is a view into the same gunzip allocation. ORT
+    // has copied the model to WASM, so even retained views can release it.
+    const raw = model.buffer;
+    if ("transfer" in raw && typeof raw.transfer === "function")
+      raw.transfer(0);
+    return encoder(ort, session, tokens);
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 2 });
   }
+}
+
+// Keep the inference closure outside the scope holding the bundle.
+function encoder(
+  ort: Runtime,
+  session: Awaited<ReturnType<Runtime["InferenceSession"]["create"]>>,
+  tokens: ReturnType<typeof tokenizer>,
+) {
+  return async (text: string) => {
+    const input = [101, ...tokens(text).slice(0, 254), 102],
+      n = input.length;
+    const tensor = (d: bigint[]) =>
+      new ort.Tensor("int64", BigInt64Array.from(d), [1, n]);
+    const y = (
+      await session.run({
+        input_ids: tensor(input.map(BigInt)),
+        attention_mask: tensor(Array(n).fill(1n)),
+        token_type_ids: tensor(Array(n).fill(0n)),
+      })
+    ).last_hidden_state.data;
+    const output = new Float32Array(384);
+    for (let i = 0; i < y.length; i++) output[i % 384] += y[i];
+    return norm(output);
+  };
 }
 
 // BERT uncased basic tokenization, then greedy WordPiece on Unicode code points.

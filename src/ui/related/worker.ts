@@ -54,6 +54,20 @@ function revision(includeCache = false) {
 
 let cleaned: string | undefined;
 
+// Revalidate the whole cache, including other projects, before publishing
+// work from an interrupted build. Skip the write if this snapshot races too.
+async function retainLive(
+  vectors: ReturnType<typeof readVectors>,
+  changed: boolean,
+) {
+  const { stamp, notes } = await snapshot([]);
+  const live = new Set(notes.map((note) => note.key));
+  const before = vectors.size;
+  for (const key of vectors.keys()) if (!live.has(key)) vectors.delete(key);
+  if ((changed || vectors.size !== before) && stamp === revision())
+    writeVectors(store, vectors);
+}
+
 // Also run while idle so that a deletion after the last question retires
 // its vector. A scoped search must not evict other projects' live entries.
 async function prune() {
@@ -61,13 +75,7 @@ async function prune() {
   const stamp = revision(true);
   if (stamp === cleaned) return;
   const vectors = readVectors(store);
-  if (vectors.size) {
-    const { notes } = await snapshot([]);
-    const live = new Set(notes.map((note) => note.key));
-    const before = vectors.size;
-    for (const key of vectors.keys()) if (!live.has(key)) vectors.delete(key);
-    if (vectors.size !== before) writeVectors(store, vectors);
-  }
+  if (vectors.size) await retainLive(vectors, false);
   cleaned = stamp;
 }
 
@@ -91,12 +99,14 @@ async function find({
   const before = vectors.size;
   for (const note of notes) {
     if (vectors.has(note.key)) continue;
-    if ((vectors.size - before) % 32 === 0 && stamp !== revision()) return [];
+    if ((vectors.size - before) % 32 === 0 && stamp !== revision()) break;
     vectors.set(note.key, await embed(note.content));
   }
-  // A cold build may take minutes. Drop it if the index changed during that
-  // time, before either publishing the cache or scoring the old candidates.
-  if (!installed(store) || stamp !== revision()) return [];
+  if (!installed(store)) return [];
+  if (stamp !== revision()) {
+    if (vectors.size !== before) await retainLive(vectors, true);
+    return [];
+  }
   if (vectors.size !== before) writeVectors(store, vectors);
   const ranked = notes
     .map((note) => ({ ...note, score: dot(query, vectors.get(note.key)!) }))

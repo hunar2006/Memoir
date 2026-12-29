@@ -1,12 +1,12 @@
 # Releasing
 
-Memoir ships as a package attached to each GitHub release, not on npm (D-67). Users install a release with the installer attached to it:
+Memoir ships as a package attached to each versioned GitHub release, not on npm (D-67). Users install a release with the installer attached to it:
 
 ```powershell
 irm https://github.com/hunar2006/Memoir/releases/download/v<version>/install.ps1 | iex
 ```
 
-## Each release
+## Each application release
 
 1. In a PR: bump `version` in `package.json` and add a section to [CHANGELOG.md](../CHANGELOG.md). Merge it.
 2. On GitHub, go to Releases > Draft a new release. Create the tag `v<version>` on `main`, paste the changelog section as the notes, and publish.
@@ -16,3 +16,7 @@ irm https://github.com/hunar2006/Memoir/releases/download/v<version>/install.ps1
 If the workflow fails, fix the cause in a PR, delete the release and its tag, and publish again on the new commit.
 
 No tokens or secrets are needed; the workflow uses the repository's own token to upload.
+
+## Optional Home model
+
+The package job runs only for tags starting with `v`. The [Home model](home-related.md) requires separate publication approval. If approved, attach `home-minilm-v1.gz` to the `home-minilm-v1` tag as a **prerelease** and explicitly disable **Set as the latest release**. Keep it a prerelease and never mark it latest. The installers and `memoir update` rely on `releases/latest` pointing to the application.

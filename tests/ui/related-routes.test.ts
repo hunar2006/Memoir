@@ -21,7 +21,8 @@ import {
   installed,
   readBundle,
 } from "../../src/ui/related/bundle.js";
-import { tokenizer } from "../../src/ui/related/model.js";
+import * as bundle from "../../src/ui/related/bundle.js";
+import { loadModel, tokenizer } from "../../src/ui/related/model.js";
 import { relatedRoutes } from "../../src/ui/related/routes.js";
 import { RelatedService } from "../../src/ui/related/service.js";
 
@@ -127,6 +128,37 @@ it("scopes before lookup, rechecks visibility, and omits stale, excluded or unsu
   find.mockRejectedValue(new Error("Worker unavailable"));
   expect(await ask(args)).toEqual({ items: [] });
   await api.close();
+});
+
+it("detaches the unpacked bundle even if the runtime retains a model view", async () => {
+  const raw = Buffer.alloc(1024);
+  const spec = Buffer.from('{"model":{"vocab":{"[UNK]":1}},"added_tokens":[]}');
+  spec.copy(raw);
+  const empty = raw.subarray(0, 0);
+  vi.spyOn(bundle, "readBundle").mockResolvedValue({
+    model: raw.subarray(spec.length),
+    tokenizer: raw.subarray(0, spec.length),
+    loader: Buffer.from(`
+      export const env = { wasm: {} };
+      export class Tensor {}
+      export const InferenceSession = {
+        async create(view) {
+          return { async run() {
+            if (view.byteLength) throw Error("Bundle retained");
+            return {last_hidden_state:{data:new Float32Array([1])}};
+          }};
+        }
+      };
+    `),
+    glue: empty,
+    wasm: empty,
+    apache: empty,
+    mit: empty,
+    thirdParty: empty,
+  });
+  const embed = await loadModel(root, root);
+  expect(raw.byteLength).toBe(0);
+  expect((await embed("test"))[0]).toBe(1);
 });
 
 it("segments uncased WordPiece, special tokens, punctuation and unknown words", () => {

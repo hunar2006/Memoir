@@ -1,6 +1,6 @@
 name: Release
 
-# When a GitHub release is published, run every check, build the package and
+# When a versioned GitHub release is published, run every check, build the package and
 # attach it to the release as memoir.tgz, with install.ps1 and install.sh pinned to
 # this version and SHA256SUMS. The installers and `memoir update` refuse a memoir.tgz
 # that does not match SHA256SUMS (D-67). Nothing is published to npm.
@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   package:
+    if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

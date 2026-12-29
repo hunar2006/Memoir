@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -13,7 +14,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { indexDir, rebuildIndex } from "../../src/index/index.js";
+import { indexDir, openIndex, rebuildIndex } from "../../src/index/index.js";
 import {
   generateId,
   memoryFilePath,
@@ -21,7 +22,7 @@ import {
   type MemoryFile,
 } from "../../src/store/index.js";
 import { DOWNLOAD_BYTES } from "../../src/ui/related/bundle.js";
-import { readVectors } from "../../src/ui/related/cache.js";
+import { readVectors, vectorKey } from "../../src/ui/related/cache.js";
 import { bestPassage } from "../../src/ui/related/passages.js";
 import type { RelatedService } from "../../src/ui/related/service.js";
 
@@ -91,6 +92,7 @@ beforeEach(async () => {
   service = new Service(store);
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await service.stop();
   await rm(store, { recursive: true, force: true, maxRetries: 3 });
 });
@@ -129,6 +131,53 @@ it("cleans runtime staging even when terminated during startup", async () => {
   await service.stop();
   expect(await result).toEqual([]);
   expect(existsSync(dir)).toBe(false);
+});
+
+it("stays alive for pending work, then stops and prunes on the next lookup", async () => {
+  const gold = await note("Cached gold");
+  const stale = await note("silver", { project: "sand" });
+  await enable();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await service.find("gold", [], []);
+  const worker = service["worker"]!;
+  vi.advanceTimersByTime(119_999);
+  expect(service["worker"]).toBe(worker);
+  const pending = service.find("pause", [], []);
+  await vi.waitFor(() =>
+    expect(existsSync(path.join(store, "started"))).toBe(true),
+  );
+  vi.advanceTimersByTime(120_000);
+  expect(service["worker"]).toBe(worker);
+  await writeFile(path.join(store, "resume"), "");
+  expect(await pending).toHaveLength(2);
+  const exited = once(worker, "exit");
+  vi.advanceTimersByTime(120_000);
+  expect(service["worker"]).toBeUndefined();
+  await exited;
+  await rm(memoryFilePath(store, stale.project, stale.id));
+  await rebuildIndex(store);
+  expect(readVectors(store).size).toBe(2);
+  await writeFile(path.join(store, "warm"), "");
+  expect(await service.find("gold", ["clay"], [])).toEqual([
+    { id: gold.id, passage: gold.body },
+  ]);
+  expect(service["worker"]).not.toBe(worker);
+  expect(readVectors(store).size).toBe(1);
+});
+
+it("waits for idle teardown on demand but cancels a restart on explicit stop", async () => {
+  await note("gold");
+  await enable();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const find = () => service.find("gold", [], []);
+  expect(await find()).toHaveLength(1);
+  vi.advanceTimersByTime(120_000);
+  expect(await find()).toHaveLength(1);
+  vi.advanceTimersByTime(120_000);
+  const waiting = find();
+  await service.stop();
+  expect(await waiting).toEqual([]);
+  expect(service["worker"]).toBeUndefined();
 });
 
 it("prunes a stale cache restored by a second writer on the same database revision", async () => {
@@ -259,7 +308,62 @@ it("fails closed when disabled or inference fails and cannot republish after rem
   expect(existsSync(cache)).toBe(false);
 });
 
-it("settles pending searches on shutdown and discards a build raced by a save", async () => {
+it.each([0, 26])(
+  "keeps only live finished vectors when a save interrupts indexing with %i extra notes",
+  async (extra) => {
+    const keep = await note("Cached gold");
+    const edit = await note("edit");
+    const deleted = await note("deleted");
+    const instruction = await note("rule");
+    const replaced = await note("old");
+    for (let i = 0; i < extra; i++) await note("Cached " + i);
+    // Newest first. Pause on the final note or just before the 32-vector check.
+    await note("pause", { created: "2026-12-04T00:00:00Z" });
+    if (extra) await note("bronze", { created: "2026-12-03T00:00:00Z" });
+    await enable();
+    const find = () => service.find("gold", [], []);
+    const pending = find();
+    await vi.waitFor(
+      () => expect(existsSync(path.join(store, "started"))).toBe(true),
+      { timeout: 4000 },
+    );
+    await writeMemoryFile(
+      store,
+      { ...edit, body: "silver" },
+      { replacing: true },
+    );
+    await rm(memoryFilePath(store, deleted.project, deleted.id));
+    await writeMemoryFile(
+      store,
+      { ...instruction, tags: ["instruction"] },
+      { replacing: true },
+    );
+    await note("replacement", { supersedes: [replaced.id] });
+    await rebuildIndex(store);
+    await writeFile(path.join(store, "resume"), "");
+    expect(await pending).toEqual([]);
+    const fresh = await openIndex(store, { mode: "readonly" });
+    try {
+      const finished = fresh
+        .list({ limit: 50 })
+        .items.filter(
+          (n) => n.content.startsWith("Cached") || n.content === "pause",
+        );
+      expect(finished).toHaveLength(2 + extra);
+      expect(new Set(readVectors(store).keys())).toEqual(
+        new Set(finished.map(vectorKey)),
+      );
+    } finally {
+      fresh.close();
+    }
+    await writeFile(path.join(store, "warm"), "");
+    expect((await find())[0]).toEqual({ id: keep.id, passage: keep.body });
+    expect(readVectors(store).size).toBe(4 + extra + (extra ? 1 : 0));
+  },
+  10_000,
+);
+
+it("settles pending searches on shutdown and skips a build raced before its first vector", async () => {
   const n = await note("gold");
   await enable();
   const started = path.join(store, "started"),
