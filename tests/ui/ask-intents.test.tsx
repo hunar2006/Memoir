@@ -72,6 +72,9 @@ it.each([
 });
 
 it.each([
+  "How do I set up Cursor to work with Memoir and read my database notes?",
+  "How do I set up Cursor on Windows to connect to Memoir and read my database notes?",
+  "How do I set up Memoir for my editor to read database notes?",
   "How do I connect Cursor to Memoir to read my database notes?",
   "How do I connect Cursor to the Memoir MCP server to read my database notes?",
   "Why did the Memoir connection fail?",

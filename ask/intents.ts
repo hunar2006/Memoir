@@ -63,15 +63,16 @@ export function intent(
     return screen("ReviewQueue", "Needs your attention");
   if (/\b(duplicates?|similar|overlap\w*|merge)\b/.test(q))
     return screen("DuplicatePairs", "Similar notes");
-  // Use the first target. In "connect to the database with credentials
-  // saved in Memoir", Memoir is where the notes live.
-  const target =
-    /\b(?:connect\w*|set up|setup)\b.*?\b(?:to|with|in)\s+(?:(?:the|my|our|an?)\s+)?(\S+)/.exec(
+  // Setup may describe a goal ("set up Cursor to work with Memoir").
+  // For connection problems only the first target matters. A later
+  // "saved in Memoir" describes where the notes live.
+  const connection = /\bconnect\w*\b.*?\b(?:to|with)\s+(.+)/.exec(q)?.[1];
+  const appSetup =
+    /\b(?:set up|setup)\s+(?:.*\b(?:with|for|to|in)\s+)?(?:(?:the|my|our)\s+)?memoir\b/.test(
       q,
-    )?.[1];
-  const appSetup = target
-    ? /^memoir\b/.test(target)
-    : /\bmemoir (?:mcp )?connections?\b/.test(q);
+    ) ||
+    /\bmemoir (?:mcp )?connections?\b/.test(q) ||
+    /^(?:(?:the|my|our)\s+)?memoir\b/.test(connection ?? "");
   const database =
     /\b(databases?|\w*db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|redis)\b/.test(
       q,
@@ -79,8 +80,7 @@ export function intent(
   // A failed connection to a named service is a note topic. Keep a bare
   // "Why can't I connect?" available for help connecting Memoir.
   const connectionProblem =
-    target !== undefined &&
-    /\bconnect\w*\b/.test(q) &&
+    connection !== undefined &&
     /\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*|can['’]t|cannot|couldn['’]t|unable to)\b/.test(
       q,
     );
