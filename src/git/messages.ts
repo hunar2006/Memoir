@@ -23,13 +23,6 @@ export interface SaveMessageInput {
   readonly flags?: readonly string[];
 }
 
-export interface HoldMessageInput {
-  readonly writer: string;
-  readonly id: string;
-  readonly project: string;
-  readonly flags?: readonly string[];
-}
-
 export interface ImportMessageInput {
   readonly importerId: ImporterId;
   readonly project: string;
@@ -82,22 +75,6 @@ export function formatSaveCommitMessage(input: SaveMessageInput): string {
     `writer: ${writer}`,
     `project: ${project}`,
     `status: ${status}`,
-    `flags: ${formatFlagsLine(flags)}`,
-  ].join("\n");
-}
-
-export function formatHoldCommitMessage(input: HoldMessageInput): string {
-  const writer = assertValidWriter(input.writer);
-  const id = assertValidMemoryId(input.id);
-  const project = assertValidProject(input.project);
-  const flags = assertValidFlags(input.flags, { allowNonEmpty: true });
-
-  return [
-    `hold(${writer}): ${id} to review [review]`,
-    "",
-    `writer: ${writer}`,
-    `project: ${project}`,
-    "status: review",
     `flags: ${formatFlagsLine(flags)}`,
   ].join("\n");
 }

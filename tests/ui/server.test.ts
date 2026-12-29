@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStoreGit } from "../../src/git/index.js";
+import { commitOldHold } from "../git/old-hold-commit.js";
 import { sha256Text } from "../../src/index/hash.js";
 import { openIndex, rebuildIndex } from "../../src/index/index.js";
 import {
@@ -128,14 +129,13 @@ async function held(body = ATTACK): Promise<string> {
     flags: ["ignore-instructions"],
     body,
   });
-  const result = await createStoreGit().commitHold(store, {
+  commitOldHold(store, {
     filePath: reviewFilePath(store, id),
     writer: "cursor",
     id,
     project: "garden",
     flags: ["ignore-instructions"],
   });
-  expect(result.status).toBe("committed");
   return id;
 }
 

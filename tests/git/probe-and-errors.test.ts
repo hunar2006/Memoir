@@ -169,14 +169,15 @@ describe(
       expect("warning" in secondClientSave).toBe(false);
       expect(stderrLines).toEqual([GIT_UNAVAILABLE_STDERR_LINE]);
 
-      const thirdHold = await clientA.commitHold(store, {
+      const third = await clientA.commitSave(store, {
         filePath: notePath,
         writer: "cursor",
         id: VALID_ID,
         project: "alpha",
+        status: "flagged",
         flags: ["approval-bypass"],
       });
-      expect(thirdHold).toEqual({ status: "unavailable" });
+      expect(third).toEqual({ status: "unavailable" });
       expect(stderrLines).toEqual([GIT_UNAVAILABLE_STDERR_LINE]);
 
       // Still only a single git --version probe across both process-default clients.

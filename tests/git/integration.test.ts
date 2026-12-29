@@ -15,6 +15,7 @@ import {
   resetProcessGitState,
 } from "../../src/git/index.js";
 import { runHermeticGit } from "../../src/git/runner.js";
+import { commitOldHold } from "./old-hold-commit.js";
 import { generateId } from "../../src/store/index.js";
 import { withWriteLock } from "../../src/store/lock.js";
 
@@ -394,39 +395,21 @@ describe(
       expect(statusAfterSecond).toContain("?? unrelated-untracked.txt");
     });
 
-    it("supports hold, import, adopt, catchup, and approve commits with exact messages and authorship", async () => {
+    it("supports approving an old held note, import, adopt and catchup commits with exact messages and authorship", async () => {
       const store = await makeTempDir("memoir-git-all-ops-");
       const git = createStoreGit();
 
-      // 1. Hold
+      // 1. A held note committed by an older version
       const holdId = generateId();
       const holdRel = `review/${holdId}.md`;
       const holdPath = await writeNoteFile(store, holdRel, "Held note.\n");
-      const holdRes = await git.commitHold(store, {
+      commitOldHold(store, {
         filePath: holdPath,
         writer: "claude-code",
         id: holdId,
         project: "palizade",
         flags: ["dangerous-shell"],
       });
-      expect(holdRes.status).toBe("committed");
-      if (holdRes.status !== "committed") return;
-      const holdMeta = await readCommitMeta(store, holdRes.commit);
-      expect(holdMeta.authorName).toBe("claude-code");
-      expect(holdMeta.authorEmail).toBe("claude-code@memoir.invalid");
-      expect(holdMeta.committerName).toBe("claude-code");
-      expect(holdMeta.committerEmail).toBe("claude-code@memoir.invalid");
-      expect(holdMeta.fullMessage).toBe(
-        [
-          `hold(claude-code): ${holdId} to review [review]`,
-          "",
-          "writer: claude-code",
-          "project: palizade",
-          "status: review",
-          "flags: dangerous-shell",
-          "",
-        ].join("\n"),
-      );
 
       // 2. Approve (moves review/<id>.md -> projects/palizade/<id>.md)
       const approvedRel = `projects/palizade/${holdId}.md`;
@@ -948,7 +931,11 @@ describe(
         const id = generateId();
         return withWriteLock(store, async () =>
           git.commitSave(store, {
-            filePath: await writeNoteFile(store, `projects/crash/${id}.md`, body),
+            filePath: await writeNoteFile(
+              store,
+              `projects/crash/${id}.md`,
+              body,
+            ),
             writer: "claude-code",
             id,
             project: "crash",
@@ -2253,14 +2240,13 @@ describe(
         stagedDelReviewRel,
         "Held note staged-deleted before approve.\n",
       );
-      const holdRes = await git.commitHold(store, {
+      commitOldHold(store, {
         filePath: stagedDelReviewPath,
         writer: "claude-code",
         id: stagedDelId,
         project: "palizade",
         flags: ["dangerous-shell"],
       });
-      expect(holdRes.status).toBe("committed");
 
       // Stage the deletion of the tracked review file (`git rm`) and write approved copy.
       const rmRes = await runHermeticGit({

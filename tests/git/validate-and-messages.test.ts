@@ -13,7 +13,6 @@ import {
   formatAuthorIdentity,
   formatCatchupCommitMessage,
   formatDeleteCommitMessage,
-  formatHoldCommitMessage,
   formatImportCommitMessage,
   formatRejectCommitMessage,
   formatSaveCommitMessage,
@@ -158,25 +157,7 @@ describe("git metadata validators and message formatting", () => {
     ).toThrow(GitError);
   });
 
-  it("formats exact hold, import, adopt, catchup, and approve messages", () => {
-    expect(
-      formatHoldCommitMessage({
-        writer: "codex",
-        id: VALID_ID,
-        project: "memoir",
-        flags: ["dangerous-shell", "tool-control"],
-      }),
-    ).toBe(
-      [
-        `hold(codex): ${VALID_ID} to review [review]`,
-        "",
-        "writer: codex",
-        "project: memoir",
-        "status: review",
-        "flags: dangerous-shell, tool-control",
-      ].join("\n"),
-    );
-
+  it("formats exact import, adopt, catchup, and approve messages", () => {
     expect(
       formatImportCommitMessage({
         importerId: "import-chatgpt",

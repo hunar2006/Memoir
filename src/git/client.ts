@@ -18,7 +18,6 @@ import {
   formatAuthorIdentity,
   formatCatchupCommitMessage,
   formatDeleteCommitMessage,
-  formatHoldCommitMessage,
   formatImportCommitMessage,
   formatRejectCommitMessage,
   formatSaveCommitMessage,
@@ -52,7 +51,6 @@ import {
   type GitProbeResult,
   type GitProcessState,
   type GitReconciliationResult,
-  type HoldCommitInput,
   type ImportCommitInput,
   type RemoveCommitInput,
   type SaveCommitInput,
@@ -2774,32 +2772,6 @@ export class StoreGit {
         input.userDecision
           ? { status: "unavailable" }
           : this.handleSaveUnavailable(),
-    );
-  }
-
-  async commitHold(
-    storePath: string,
-    input: HoldCommitInput,
-  ): Promise<GitCommitResult> {
-    const resolvedStore = await assertStoreDirectoryExists(storePath);
-    const message = formatHoldCommitMessage({
-      writer: input.writer,
-      id: input.id,
-      project: input.project,
-      flags: input.flags,
-    });
-    const identity = formatAuthorIdentity(input.writer);
-    const inspected = await inspectStoreFilePath(resolvedStore, input.filePath);
-
-    return this.commitOnce(
-      resolvedStore,
-      () => ({
-        expectedPresentPaths: [inspected],
-        identity,
-        message,
-        beforeCommit: input.beforeCommit,
-      }),
-      () => this.handleSaveUnavailable(),
     );
   }
 

@@ -12,6 +12,7 @@ import {
   reviewFilePath,
   writeMemoryFile,
 } from "../../src/store/index.js";
+import { commitOldHold } from "../git/old-hold-commit.js";
 import { rebuildIndex } from "../../src/index/index.js";
 import { displayHiddenCodePoints } from "../../src/tools/render-memory.js";
 import { heldDetail } from "../../src/ui/data.js";
@@ -211,14 +212,13 @@ async function holdHostile(): Promise<string> {
     flags: ["ignore-instructions", "invisible-control-unicode"],
     body: hostileBody(),
   });
-  const result = await createStoreGit().commitHold(store, {
+  commitOldHold(store, {
     filePath: reviewFilePath(store, id),
     writer: "cursor",
     id,
     project: "garden",
     flags: ["ignore-instructions"],
   });
-  expect(result.status).toBe("committed");
   return id;
 }
 
