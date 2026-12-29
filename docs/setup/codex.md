@@ -18,6 +18,8 @@
 
 3. Restart Codex.
 
+`memoir setup` also adds a session start hook to `hooks.json`. Codex skips a new or changed hook until you trust it: run `/hooks` in Codex, or open **Settings > Hooks** in the desktop app.
+
 Use the user file, not a project's `.codex/config.toml`, so your store path stays out of repos.
 
 ## Check
@@ -28,4 +30,4 @@ Run `/mcp` in Codex. `memoir` should be listed with four tools. Then try [step 5
 
 Delete the `[mcp_servers.memoir]` table, or restore `config.toml.memoir-backup`, and restart. Your store is untouched.
 
-Source: [Model Context Protocol in Codex](https://learn.chatgpt.com/docs/extend/mcp), read 2026-12-03.
+Sources: [Model Context Protocol in Codex](https://learn.chatgpt.com/docs/extend/mcp), read 2026-12-03, and [Hooks](https://learn.chatgpt.com/docs/hooks), read 2026-12-25.
