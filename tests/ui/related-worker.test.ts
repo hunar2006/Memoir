@@ -22,7 +22,11 @@ import {
   type MemoryFile,
 } from "../../src/store/index.js";
 import { DOWNLOAD_BYTES } from "../../src/ui/related/bundle.js";
-import { readVectors, vectorKey } from "../../src/ui/related/cache.js";
+import {
+  readVectors,
+  vectorKey,
+  writeVectors,
+} from "../../src/ui/related/cache.js";
 import { bestPassage } from "../../src/ui/related/passages.js";
 import type { RelatedService } from "../../src/ui/related/service.js";
 
@@ -117,6 +121,18 @@ async function enable() {
   await writeFile(bundle, "");
   await truncate(bundle, DOWNLOAD_BYTES);
 }
+
+it("does not publish retained vectors if another UI removed the bundle during revalidation", async () => {
+  await note("gold");
+  await enable();
+  await service.find("gold", [], []);
+  const retained = readVectors(store);
+  expect(retained.size).toBe(1);
+  await rm(bundle);
+  await rm(cache);
+  writeVectors(store, retained);
+  expect(existsSync(cache)).toBe(false);
+});
 
 it("cleans runtime staging even when terminated during startup", async () => {
   await note("gold");

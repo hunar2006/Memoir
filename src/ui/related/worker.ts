@@ -64,7 +64,11 @@ async function retainLive(
   const live = new Set(notes.map((note) => note.key));
   const before = vectors.size;
   for (const key of vectors.keys()) if (!live.has(key)) vectors.delete(key);
-  if ((changed || vectors.size !== before) && stamp === revision())
+  if (
+    (changed || vectors.size !== before) &&
+    installed(store) &&
+    stamp === revision()
+  )
     writeVectors(store, vectors);
 }
 

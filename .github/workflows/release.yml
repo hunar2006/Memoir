@@ -12,8 +12,26 @@ permissions:
   contents: read
 
 jobs:
-  package:
+  # Actions string comparisons ignore case. Reject non-version tags before
+  # allocating a runner, then check for a literal lowercase v in Bash.
+  version:
     if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      publish: ${{ steps.prefix.outputs.publish }}
+    steps:
+      - id: prefix
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ "$TAG" == v* ]]; then
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  package:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
