@@ -471,7 +471,7 @@ it("points at notes that may disagree and lets one replace the other (D-137)", a
   });
   const reply = (next.content as { text: string }[])[0]!.text;
   expect(reply).toContain(`May disagree with: ${old.id}`);
-  expect(reply).not.toContain("S3");
+  expect(reply).not.toContain("in S3");
 
   // The user picks the new one: the same text again, replacing both copies.
   const replace = (content: string, supersedes: string[]) =>

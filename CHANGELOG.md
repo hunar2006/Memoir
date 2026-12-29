@@ -1,9 +1,11 @@
 # Changelog
 
-## 0.5.6 (2026-12-28)
+## 0.5.6 (2026-12-29)
 
 - Review and `memoir doctor` now show when two current notes replaced the same older note, even after several changes. Home points you to the pair. Choose Keep both to dismiss it.
 - When you ask an app to save a decision, the Memoir skill tells it to include your reason if you gave one.
+- Typing on Home shows matching notes right away, even when your question also opens another screen or a local model is slow.
+- Long notes no longer push the Ask button off the side of Home.
 
 ## 0.5.5 (2026-12-26)
 
