@@ -23,6 +23,7 @@ export {
   EvalError,
   extractSafeOsCode,
   formatSafeErrorLine,
+  SAFE_ID_PATTERN,
   type EvalErrorCode,
   type EvalErrorInfo,
 } from "./errors.js";
@@ -35,7 +36,6 @@ export {
   parseJsonlContent,
   resolveSelectedSplits,
   SAFE_FILE_REF_PATTERN,
-  SAFE_ID_PATTERN,
   type EvalInputLimits,
   type LoadedSplit,
   type LoadSplitsOptions,
