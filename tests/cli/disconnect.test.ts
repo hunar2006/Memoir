@@ -163,6 +163,49 @@ describe("memoir disconnect", () => {
     expect(out).not.toContain("removed");
   }, 60_000);
 
+  // Creating a file link on Windows needs a privilege.
+  it.skipIf(process.platform === "win32")(
+    "writes through symlinked configs and keeps the links",
+    async () => {
+      const dotfiles = path.join(root, "dotfiles");
+      await fs.mkdir(dotfiles);
+      await fs.mkdir(file(".claude"));
+      await fs.mkdir(file(".codex"));
+      const links = [
+        [file(".claude.json"), "claude.json", '{"keep":1}'],
+        [file(".claude", "settings.json"), "settings.json", '{"keep":1}'],
+        [file(".codex", "config.toml"), "config.toml", 'model = "x"\n'],
+      ] as const;
+      for (const [link, name, text] of links) {
+        await fs.writeFile(path.join(dotfiles, name), text);
+        await fs.symlink(path.join(dotfiles, name), link);
+      }
+
+      expect(await setup(["--hooks"])).toBe(0);
+      for (const [link, name] of links) {
+        expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
+        expect(await read(path.join(dotfiles, name))).toMatch(/memoir/u);
+      }
+      expect(await disconnect()).toBe(0);
+      for (const [link, name] of links) {
+        expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
+        expect(await read(path.join(dotfiles, name))).not.toMatch(/memoir/u);
+      }
+      // A link to a missing file is reported and left alone.
+      await fs.rm(path.join(dotfiles, "claude.json"));
+      expect(await setup()).toBe(1);
+      expect(out).toMatch(/Claude Code: skipped/u);
+      expect((await fs.lstat(file(".claude.json"))).isSymbolicLink()).toBe(
+        true,
+      );
+      // Backups stay beside the link, not in the dotfiles folder.
+      expect((await fs.readdir(dotfiles)).sort()).toEqual([
+        "config.toml",
+        "settings.json",
+      ]);
+    },
+  );
+
   it("changes nothing with --dry-run", async () => {
     await installEverything();
     const homeBefore = await snapshot(home);

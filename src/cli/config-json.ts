@@ -83,11 +83,19 @@ export async function writeConfigText(
   next: string,
   backup = false,
 ): Promise<void> {
+  // Write through a symlink, as dotfile managers use, instead of replacing it with a file.
+  // A link to a missing file throws, so the caller reports it and leaves the link alone.
+  const resolve = async () =>
+    (await fs.lstat(file).catch(() => null)) ? fs.realpath(file) : file;
+  const target = await resolve();
   const checkCurrent = async () => {
-    if ((await readConfigText(file)) !== current)
+    if (
+      (await resolve()) !== target ||
+      (await readConfigText(target)) !== current
+    )
       throw new Error("Config changed during edit");
   };
-  await writeFileAtomic(file, next, {
+  await writeFileAtomic(target, next, {
     beforeRename: async () => {
       await checkCurrent();
       if (backup && current !== null) {
