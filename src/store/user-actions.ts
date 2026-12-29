@@ -543,7 +543,7 @@ export async function deleteMemory(
   storePath: string,
   id: string,
   expectedBodySha256: string,
-  options?: UserActionOptions & { readonly older?: boolean },
+  options?: UserActionOptions & { readonly older?: readonly string[] },
 ): Promise<UserActionResult> {
   assertId(id);
   const git = gitFor(options);
@@ -552,7 +552,7 @@ export async function deleteMemory(
     assertSameBody(note, expectedBodySha256);
     const assertHeld = () => lock.assertHeld();
     let older: string[] = [];
-    if (options?.older) {
+    if (options?.older?.length) {
       const index = await openIndex(storePath, {
         git,
         assertWriteLock: assertHeld,
@@ -562,6 +562,12 @@ export async function deleteMemory(
       } finally {
         index.close();
       }
+      // The user agreed to delete exactly these. If the list changed while they decided, ask again.
+      if ([...older].sort().join() !== [...options.older].sort().join())
+        throw new UserActionError(
+          "BODY_CHANGED",
+          "the older versions changed since they were shown; look at it again",
+        );
     }
     const commit = await removeAndCommit(
       storePath,

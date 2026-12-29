@@ -57,7 +57,7 @@ interface NoteAction {
     store: string,
     id: string,
     bodySha256: string,
-    options: { stderr: (line: string) => void; older?: boolean },
+    options: { stderr: (line: string) => void; older?: readonly string[] },
   ) => Promise<UserActionResult>;
   readonly done: (result: UserActionResult) => string;
 }
@@ -112,21 +112,23 @@ async function runNoteAction(
     out(describe(note, action.heading(note)));
     const older =
       action.command === "delete"
-        ? await readIndex(store, 0, (index) => index.olderVersions(id).length)
-        : 0;
+        ? await readIndex(store, [] as string[], (index) =>
+            index.olderVersions(id),
+          )
+        : [];
     const answer = await io.ask(
-      older > 0
-        ? `It replaced ${older} older ${older === 1 ? "version" : "versions"}. Type y to delete ${older === 1 ? "both" : "them all"}, only to delete just this note and show the older one again, anything else to cancel: `
+      older.length > 0
+        ? `It replaced ${older.length} older ${older.length === 1 ? "version" : "versions"}. Type y to delete ${older.length === 1 ? "both" : "them all"}, only to delete just this note and show the older one again, anything else to cancel: `
         : `Type y to ${action.command}, anything else to cancel: `,
     );
-    const onlyThis = older > 0 && /^only$/iu.test(answer.trim());
+    const onlyThis = older.length > 0 && /^only$/iu.test(answer.trim());
     if (!onlyThis && !/^y(es)?$/iu.test(answer.trim())) {
       out("Cancelled. Nothing changed.\n");
       return 1;
     }
     const result = await action.act(store, id, note.bodySha256, {
       stderr: (line) => err(line),
-      older: older > 0 && !onlyThis,
+      older: onlyThis ? [] : older,
     });
     out(action.done(result));
     if (result.indexStale) err("[memoir] INDEX_STALE: run memoir reindex\n");
