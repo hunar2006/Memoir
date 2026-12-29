@@ -13,7 +13,7 @@ Claude Desktop versions such as 19.x on Windows use the uploaded plugin to start
    | Windows | `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\claude_desktop_config.json` for the usual install (from claude.ai, the Microsoft Store or WinGet); `%APPDATA%\Claude\claude_desktop_config.json` otherwise. The app's Edit Config button can open the wrong one. |
    | macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 
-2. Paste the `claude-desktop` block that `memoir init --client claude-desktop` prints. If the file already has an `mcpServers` object, add only the `"memoir": { ... }` entry inside it.
+2. Paste the `claude-desktop` block that `memoir init --client claude-desktop` prints. If the file already has an `mcpServers` object, add only the `"memoir": { ... }` entry inside it. `init` works only before the store exists. If you already have a store, follow [Add another tool by hand](other-apps.md#add-another-tool-by-hand) with the id `claude-desktop`.
 3. Save, then fully quit Claude Desktop (from the tray or menu bar, not just the window) and open it again.
 
 The block looks like this, with your own paths:

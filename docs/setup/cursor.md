@@ -4,6 +4,8 @@
 
 ## Add Memoir by hand
 
+`init` works only before the store exists. If you already have a store, follow [Add another tool by hand](other-apps.md#add-another-tool-by-hand) with the id `cursor`.
+
 1. Open the global config, `~/.cursor/mcp.json` (Windows: `%USERPROFILE%\.cursor\mcp.json`). Create it if it does not exist.
 2. Paste the `cursor` block that `memoir init --client cursor` prints. If the file already has an `mcpServers` object, add only the `"memoir": { ... }` entry inside it.
 3. Restart Cursor.
