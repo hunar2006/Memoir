@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
+import { relatedRoutes } from "./related/routes.js";
 import { createAsk } from "./ask/index.js";
 import { runSetup } from "../cli/setup.js";
 import { readStoreStatus } from "../cli/status.js";
@@ -280,6 +281,7 @@ export async function startUiServer(
   const files = new Map<string, Buffer>();
   for (const [, [name]] of Object.entries(STATIC_FILES))
     files.set(name, await fs.readFile(new URL(name, staticDir)));
+  const related = relatedRoutes(store);
   const ask = createAsk({
     store,
     configPath: options.askConfigPath,
@@ -300,6 +302,7 @@ export async function startUiServer(
 
   type Body = Record<string, unknown>;
   const routes: Readonly<Record<string, (body: Body) => Promise<unknown>>> = {
+    ...related.routes,
     "/api/overview": async () => ({
       ...(await readStoreStatus(store, git, true)),
       ...(options.demo ? { demo: true } : {}),
@@ -742,7 +745,8 @@ export async function startUiServer(
   const close = (): void => {
     clearTimeout(idle);
     unshareIndex();
-    server.close(() => resolveClosed());
+    const stopped = related.close().catch(() => {});
+    server.close(() => void stopped.then(resolveClosed));
     server.closeAllConnections();
   };
   function touch(): void {

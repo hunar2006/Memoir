@@ -13,6 +13,7 @@
     "./**/*.ts",
     "./**/*.tsx",
     "../tests/ui/ask-render.test.tsx",
+    "../tests/ui/related-render.test.tsx",
     "../tests/ui/ask-intents.test.tsx",
     "../tests/ui/first-handoff-watch.test.tsx"
   ],

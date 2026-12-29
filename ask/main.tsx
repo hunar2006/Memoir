@@ -31,6 +31,12 @@ import * as Cards from "./components";
 import { FirstHandoffGuide } from "./first-handoff";
 import { Icon, type IconName } from "./cards/icons";
 import { LatestHandoff } from "./LatestHandoff";
+import {
+  RelatedNotes,
+  RelatedSettings,
+  searchListCount,
+  useWordMatches,
+} from "./related";
 import "./ask.css";
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -142,7 +148,9 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
   const [question, setQuestion] = useState("");
   const [destination, setDestination] = useState<Destination | null>(null);
   const [matches, setMatches] = useState<Matches | null>(null);
-  const [response, setResponse] = useState("");
+  const [response, setResponse] =
+    useState<ReturnType<typeof parseScreen>>(null);
+  const [freeQuestion, setFreeQuestion] = useState("");
   const [status, setStatus] = useState<
     | "home"
     | "loading"
@@ -236,7 +244,8 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
     setDestination(null);
     setMatches(null);
     setPending(null);
-    setResponse("");
+    setResponse(null);
+    setFreeQuestion("");
     setConfig(false);
     area.current?.scrollTo(0, 0);
   }
@@ -339,6 +348,8 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
       setDestination(fallback);
       return;
     }
+    // Keep the submitted text separate from the editable search field.
+    if (!local && !fallback && !bridge.screen) setFreeQuestion(text);
     const mode =
       !settings || answersLocally(fallback)
         ? "local"
@@ -386,14 +397,14 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
         if (source.length > 12000) {
           await reader.cancel();
           if (signal.aborted) return;
-          setResponse("");
+          setResponse(null);
           setStatus("invalid");
           return;
         }
         if (!/[)\n]/u.test(value)) continue;
         const part = parseScreen(source, true);
         if (!part) continue;
-        setResponse(part.text);
+        setResponse(part);
         if (!painted) {
           painted = true;
           requestAnimationFrame(() =>
@@ -408,11 +419,11 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
       }
       if (signal.aborted) return;
       const parsed = parseScreen(source);
-      setResponse(parsed?.text ?? "");
+      setResponse(parsed);
       setStatus(parsed ? "done" : "invalid");
     } catch (error) {
       if (signal.aborted) return;
-      setResponse("");
+      setResponse(null);
       setDestination(fallback);
       if ((error as { code?: string }).code === "SETTINGS_CHANGED") {
         setStatus("changed");
@@ -449,6 +460,19 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
     : choices;
   const onProjects = bridge.screen === "projects";
   const showHome = atHome && !onProjects;
+  // Wait for the final screen so a slow or streaming command cannot briefly
+  // show suggestions. Neither preview nor provider waits for related search.
+  const { reportMatches, exclude } = useWordMatches(
+    freeQuestion &&
+      matches &&
+      !destination &&
+      (status === "done" ||
+        status === "offline" ||
+        status === "error" ||
+        status === "invalid")
+      ? searchListCount(response?.root, matches.projects)
+      : 0,
+  );
   if (bridge.screen === "settings")
     return (
       <Context.Provider
@@ -459,11 +483,20 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
           current={settings}
           save={setSettings}
         />
+        <RelatedSettings />
       </Context.Provider>
     );
   return (
     <Context.Provider
-      value={{ ...bridge, api, version, open, follow: ask, renderCard }}
+      value={{
+        ...bridge,
+        api,
+        version,
+        open,
+        follow: ask,
+        renderCard,
+        reportMatches,
+      }}
     >
       <div
         className={showHome ? "ask-workspace ask-home" : "ask-workspace"}
@@ -617,7 +650,7 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
             )}
             {response && (
               <Renderer
-                response={response}
+                response={response.text}
                 library={library}
                 isStreaming={loading}
               />
@@ -701,6 +734,13 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
               <MatchingNotes
                 {...matches}
                 supplemental={loading || !!response || !!destination}
+              />
+            )}
+            {exclude && (
+              <RelatedNotes
+                key={JSON.stringify([version, freeQuestion, exclude])}
+                question={freeQuestion}
+                exclude={exclude}
               />
             )}
             {status === "invalid" && <Missing />}

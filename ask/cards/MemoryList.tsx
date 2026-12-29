@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useAsk } from "../context";
 import {
   EmptyBlock,
@@ -31,7 +37,7 @@ export function MemoryList({
   limit,
   widen,
 }: MemoryListProps) {
-  const { api, open, version } = useAsk();
+  const { api, open, version, reportMatches } = useAsk();
   const tagsKey = tags && tags.length > 0 ? tags.join("\u0000") : "";
   const normalizedTags = useMemo(
     () => (tagsKey ? tagsKey.split("\u0000").filter(Boolean) : []),
@@ -50,6 +56,12 @@ export function MemoryList({
   const [anyTag, setAnyTag] = useState<boolean>(false);
 
   const retry = useCallback(() => setRetryTick((n) => n + 1), []);
+
+  // Include widened results and every page, even for provider-rendered lists.
+  useLayoutEffect(() => {
+    if (reportMatches && items && !loading && indexState === "ready")
+      return reportMatches(items.map((item) => item.id));
+  }, [reportMatches, items, loading, indexState]);
 
   const buildRequest = useCallback(
     (cursor?: string, all = false, noTags = false): Record<string, unknown> => {

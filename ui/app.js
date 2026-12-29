@@ -332,7 +332,7 @@
   }
 
   async function call(path, body, signal) {
-    const passive = path === "/api/update/version";
+    const passive = path === "/api/update/version" || path.startsWith("/api/related/");
     let response;
     try {
       response = await fetch(path, {

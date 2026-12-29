@@ -27,7 +27,7 @@ export interface Bridge {
   action: (kind: Action, args: Target) => void;
   stream: (body: Props, signal: AbortSignal) => Promise<Response>;
   demo: boolean;
-  /** "settings" draws only the model settings; "projects" draws the Projects page. */
+  /** "settings" draws the Home settings; "projects" draws the Projects page. */
   screen?: "settings" | "projects";
   /** A card to open when the page mounts. */
   initial?: { name: string; props: Props };
@@ -41,6 +41,8 @@ export interface Bridge {
   openReview?: () => void;
 }
 export interface AskContext extends Bridge {
+  /** Register a displayed word list until its results change or it unmounts. */
+  reportMatches?: (ids: string[]) => () => void;
   open: (name: string, props: Props) => void;
   version: number;
   follow: (question: string) => void;
