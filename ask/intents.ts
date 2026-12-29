@@ -63,8 +63,38 @@ export function intent(
     return screen("ReviewQueue", "Needs your attention");
   if (/\b(duplicates?|similar|overlap\w*|merge)\b/.test(q))
     return screen("DuplicatePairs", "Similar notes");
+  // Identify the object of the request independently of where the user
+  // mentions the notes. "Saved in Memoir" alone is not a setup request.
+  const database =
+    /\b(databases?|\w*db|sql(?: server)?|postgres(?:ql)?|mysql|sqlite|redis)\b/;
+  const setup = /\b(?:set up|setup)\s+(.+)/.exec(q)?.[1] ?? "";
+  // In "connect with my Memoir credentials to Postgres", the credentials
+  // describe how to connect. They don't identify the endpoint.
+  const connection =
+    /\bconnect(?:s|ed|ing|ions?)?\b.*?\b(?:to|with)\s+(.+)/.exec(
+      q.replace(/\bwith\s+(?:(?:the|my|our|memoir)\s+)*credentials?\b/g, ""),
+    )?.[1];
+  const memoir =
+    /^(?:(?:the|my|our)\s+)?memoir\b(?!\s+(?:notes?|credentials?|instructions?)\b)/;
+  const [subject, target] = setup.split(
+    /\s+(?:to work with|for use with|to use|with|for|to|in|using)\s+/,
+    2,
+  );
+  const appSetup =
+    /\bmemoir (?:mcp )?connections?\b/.test(q) ||
+    memoir.test(connection ?? "") ||
+    memoir.test(setup) ||
+    (!database.test(subject ?? "") && memoir.test(target ?? ""));
+  // A failed connection to a named service is a note topic. Keep a bare
+  // "Why can't I connect?" available for help connecting Memoir.
+  const connectionProblem =
+    connection !== undefined &&
+    /\b(fail\w*|error\w*|broken|refused|timed? out|timeout\w*|can['’]t|cannot|couldn['’]t|unable to)\b/.test(
+      q,
+    );
   if (
     /\b(set up|setup|connect\w*|access|permissions?|tools?|apps?)\b/.test(q) &&
+    (appSetup || (!database.test(q) && !connectionProblem)) &&
     !/\b(rules?|suggestions?)\b/.test(q)
   )
     return screen("ToolStatus", "Apps and access");

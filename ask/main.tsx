@@ -72,6 +72,63 @@ function Chips({ items, run }: { items: string[]; run: (q: string) => void }) {
     </div>
   );
 }
+type Preview = { text: string; query: string; projects: string[] };
+type Matches = Pick<Preview, "query" | "projects">;
+
+// This request only reads the local index. A slow or absent provider must never
+// hold up these results. Reuse the very same preview for remote confirmation.
+export function startQuestion(
+  bridge: Bridge,
+  question: string,
+  revision: string,
+  signal: AbortSignal,
+  show: (matches: Matches) => void,
+  mode: "local" | "confirm" | "stream",
+) {
+  const body = { question, revision };
+  const preview = bridge
+    .api<Preview>("/api/ask/preview", body, signal)
+    .then(({ text, query, projects }) => {
+      if (!signal.aborted && (query || projects.length > 0))
+        show({ query, projects });
+      return text;
+    })
+    .catch(() => null);
+  return {
+    preview,
+    result: mode === "stream" ? bridge.stream(body, signal) : null,
+  };
+}
+
+export function MatchingNotes({
+  query,
+  projects,
+  supplemental = false,
+}: Matches & { supplemental?: boolean }) {
+  // A request for a project's notes can leave only the word "notes" after
+  // project detection. Keep the search first, then list only that project.
+  const browse = /^(?:notes?|memories)$/iu.test(query);
+  return (
+    <section
+      className={supplemental ? "ask-screen ask-supplemental" : "ask-screen"}
+    >
+      <h1>{query ? "Notes that match" : "Project notes"}</h1>
+      {projects.length ? (
+        projects.map((project) => (
+          <Cards.MemoryList
+            key={project}
+            query={query}
+            project={project}
+            widen={browse}
+          />
+        ))
+      ) : (
+        <Cards.MemoryList query={query} />
+      )}
+    </section>
+  );
+}
+
 export function App({ bridge, version }: { bridge: Bridge; version: number }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [config, setConfig] = useState(false);
@@ -84,6 +141,7 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
   );
   const [question, setQuestion] = useState("");
   const [destination, setDestination] = useState<Destination | null>(null);
+  const [matches, setMatches] = useState<Matches | null>(null);
   const [response, setResponse] = useState("");
   const [status, setStatus] = useState<
     | "home"
@@ -176,6 +234,8 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
     request.current = null;
     setSequence((n) => n + 1);
     setDestination(null);
+    setMatches(null);
+    setPending(null);
     setResponse("");
     setConfig(false);
     area.current?.scrollTo(0, 0);
@@ -247,34 +307,15 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
     .sort((a, b) =>
       (b.lastWrite ?? "").localeCompare(a.lastWrite ?? ""),
     )[0]?.project;
-  // Without a model, show the notes Ask's own search found for the question.
-  async function matches(text: string): Promise<Destination | null> {
-    try {
-      const found = await bridge.api<{ query: string; projects: string[] }>(
-        "/api/ask/preview",
-        { question: text, revision: settings?.revision ?? "local" },
-      );
-      if (!found.query) return null;
-      return {
-        name: "MemoryList",
-        title: "Notes that match",
-        props: {
-          query: found.query,
-          ...(found.projects.length === 1
-            ? { project: found.projects[0] }
-            : {}),
-        },
-      };
-    } catch {
-      return null;
-    }
-  }
   async function ask(q: string, local = false, confirmed = false) {
     if (config) return;
     const text = q.trim();
     if (!text || text.length > 500) return;
     reset();
     setQuestion(text);
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
     const names = projects?.map((p) => p.project) ?? [];
     let fallback = intent(text, names, recentProject);
     // "Where did I leave off?" means the handoff Home shows, whichever project it is in.
@@ -282,6 +323,7 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
       const latest = await bridge
         .api<HandoffResponse>("/api/handoff/latest")
         .catch(() => null);
+      if (signal.aborted) return;
       if (latest?.handoff) {
         const { project, git_branch: branch } = latest.handoff;
         fallback = {
@@ -292,43 +334,48 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
       }
     }
     // Shortcuts, and typed questions whose screen is unambiguous, never need a model.
-    if (fallback && (local || answersLocally(fallback))) {
+    if (local && fallback) {
       setStatus("done");
       setDestination(fallback);
       return;
     }
-    if (!settings) {
-      setStatus("offline");
-      setDestination(fallback ?? (await matches(text)));
+    const mode =
+      !settings || answersLocally(fallback)
+        ? "local"
+        : settings.provider !== "ollama" && !confirmed && !trusted
+          ? "confirm"
+          : "stream";
+    const lookup = startQuestion(
+      bridge,
+      text,
+      settings?.revision ?? "local",
+      signal,
+      setMatches,
+      mode,
+    );
+    if (mode === "local" || !settings) {
+      setStatus(answersLocally(fallback) ? "done" : "offline");
+      setDestination(fallback);
       return;
     }
-    if (settings.provider !== "ollama" && !confirmed && !trusted) {
-      try {
-        const { text: sent } = await bridge.api<{ text: string }>(
-          "/api/ask/preview",
-          { question: text, revision: settings.revision },
-        );
+    setStatus("loading");
+    if (mode === "confirm") {
+      const sent = await lookup.preview;
+      if (signal.aborted) return;
+      if (sent === null) {
+        setStatus("error");
+      } else {
         setPending({ q: text, text: sent });
         setStatus("confirm");
-      } catch {
-        setStatus("error");
       }
       return;
     }
-    setPending(null);
-    setStatus("loading");
-    const controller = new AbortController();
-    request.current = controller;
-    const { signal } = controller;
     let source = "";
     const started = performance.now();
     let painted = false;
     try {
-      const result = await bridge.stream(
-        { question: text, revision: settings.revision },
-        signal,
-      );
-      if (!result.body) throw new Error();
+      const result = await lookup.result;
+      if (!result?.body) throw new Error();
       const reader = result.body
         .pipeThrough(new TextDecoderStream())
         .getReader();
@@ -366,9 +413,7 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
     } catch (error) {
       if (signal.aborted) return;
       setResponse("");
-      const local = fallback ?? (await matches(text));
-      if (signal.aborted) return;
-      setDestination(local);
+      setDestination(fallback);
       if ((error as { code?: string }).code === "SETTINGS_CHANGED") {
         setStatus("changed");
         setSettings(null);
@@ -633,7 +678,7 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
                       : "Could not reach your provider"}
                   </h2>
                   <p>
-                    {destination
+                    {destination || matches
                       ? "Showing a local result."
                       : "Check your settings before asking again."}
                   </p>
@@ -652,10 +697,16 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
                 {renderCard(destination.name, destination.props)}
               </section>
             )}
+            {matches && (
+              <MatchingNotes
+                {...matches}
+                supplemental={loading || !!response || !!destination}
+              />
+            )}
             {status === "invalid" && <Missing />}
             {status === "offline" && (
               <Connect
-                compact={destination !== null}
+                compact={destination !== null || matches !== null}
                 model={settings?.model}
                 retry={() => void ask(question)}
                 settings={() => {
