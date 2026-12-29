@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rebuildIndex } from "../../src/index/index.js";
 import { generateId, writeMemoryFile } from "../../src/store/index.js";
 import { MEMORY_NOTICE } from "../../src/tools/render-memory.js";
+import { buildBoundedFtsQuery } from "../../src/ui/ask/retrieval.js";
 import {
   AskError,
   createAsk,
@@ -122,6 +123,16 @@ afterEach(async () => {
 });
 
 describe("ask provider retrieval, privacy, and streaming", () => {
+  it.each([
+    ["Why can't I connect", "connect"],
+    ["Why can’t I connect to the database?", "connect database"],
+    ["Why doesn’t it sync? Why won't it retry?", "sync retry"],
+    ["What's next? We’ve tried T and we’ll try R.", "next tried T try R"],
+    ["I'm sure they'd remember what you’re using", "sure remember using"],
+  ])("drops contraction fragments from %s", (question, query) => {
+    expect(buildBoundedFtsQuery(question, [])).toBe(query);
+  });
+
   it("performs bounded FTS with project detection, excludes held notes, sends preview only under MEMORY_NOTICE, and caps projects", async () => {
     const alphaId = generateId();
     const betaId = generateId();

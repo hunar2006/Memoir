@@ -100,12 +100,18 @@ export function startQuestion(
   };
 }
 
-export function MatchingNotes({ query, projects }: Matches) {
+export function MatchingNotes({
+  query,
+  projects,
+  supplemental = false,
+}: Matches & { supplemental?: boolean }) {
   // A request for a project's notes can leave only the word "notes" after
   // project detection. Keep the search first, then list only that project.
   const browse = /^(?:notes?|memories)$/iu.test(query);
   return (
-    <section className="ask-screen">
+    <section
+      className={supplemental ? "ask-screen ask-supplemental" : "ask-screen"}
+    >
       <h1>{query ? "Notes that match" : "Project notes"}</h1>
       {projects.length ? (
         projects.map((project) => (
@@ -691,7 +697,12 @@ export function App({ bridge, version }: { bridge: Bridge; version: number }) {
                 {renderCard(destination.name, destination.props)}
               </section>
             )}
-            {matches && <MatchingNotes {...matches} />}
+            {matches && (
+              <MatchingNotes
+                {...matches}
+                supplemental={loading || !!response || !!destination}
+              />
+            )}
             {status === "invalid" && <Missing />}
             {status === "offline" && (
               <Connect

@@ -175,7 +175,16 @@ export function buildBoundedFtsQuery(
   question: string,
   detectedProjects: readonly string[],
 ): string {
-  const rawTokens = question.match(QUERY_TOKEN) ?? [];
+  // Strip contractions before splitting so "can't" and "we’ve" don't add
+  // stray terms. Keep genuine short terms such as a standalone "T".
+  const rawTokens =
+    question
+      .replace(/\b(?:can|won|shan)['’]t\b/giu, " ")
+      .replace(
+        /(?<=\p{L})(?:n['’]t|['’](?:s|d|m|re|ve|ll))(?![\p{L}\p{N}_])/giu,
+        " ",
+      )
+      .match(QUERY_TOKEN) ?? [];
   if (rawTokens.length === 0) return "";
 
   const detectedSet = new Set<string>();

@@ -277,6 +277,37 @@ describe("local note matches for typed questions", () => {
     expect(show).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["Show me my projects", "projects", []],
+    ["Where did I leave off on Lantern?", "leave off", ["lantern"]],
+    ["What did we decide for Lantern?", "decide", ["lantern"]],
+    ["Find zirconium", "Find zirconium", []],
+  ] as const)(
+    "keeps the loading list supplemental only alongside a screen for %s",
+    (q, query, projects) => {
+      const destination = intent(q, ["lantern"]);
+      const html = renderToStaticMarkup(
+        <Context.Provider
+          value={{
+            ...bridge,
+            open: vi.fn(),
+            follow: vi.fn(),
+            renderCard: vi.fn(),
+            version: 1,
+          }}
+        >
+          <MatchingNotes
+            query={query}
+            projects={[...projects]}
+            supplemental={!!destination}
+          />
+        </Context.Provider>,
+      );
+      expect(html).toContain('aria-label="Loading"');
+      expect(html.includes("ask-supplemental")).toBe(q !== "Find zirconium");
+    },
+  );
+
   it("allows a generic notes request to list only the named projects when empty", () => {
     const lists = MatchingNotes({ ...reply, query: "notes" }).props.children[1];
     expect(lists.map((list: { props: unknown }) => list.props)).toEqual([
