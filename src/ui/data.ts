@@ -496,7 +496,10 @@ export async function qualityView(
     const projects = index.listProjects();
     const reports: QualityReport[] = [];
     for (const p of project === undefined ? projects : [project]) {
-      const report = await analyzeIndexedProject(index, { project: p });
+      const report = await analyzeIndexedProject(index, {
+        project: p,
+        keptPairs: kept,
+      });
       const notes = new Map<
         string,
         { record: IndexedMemory; hash: string } | null
@@ -533,15 +536,7 @@ export async function qualityView(
                 };
               })
               .filter((cluster) => cluster.suggestedSupersedeIds.length > 0);
-      const contradictions =
-        kept.size === 0
-          ? report.contradictions
-          : report.contradictions.filter(
-              ({ idA, idB }) =>
-                !kept.has(
-                  pairKey(lookup(idA)?.hash ?? idA, lookup(idB)?.hash ?? idB),
-                ),
-            );
+      const { contradictions } = report;
       if (includeDuplicateNotes) {
         const ids = new Set([
           ...duplicates.flatMap((cluster) => [
@@ -562,7 +557,7 @@ export async function qualityView(
           };
         }
       }
-      reports.push({ ...report, duplicates, contradictions });
+      reports.push({ ...report, duplicates });
     }
     return { projects, reports };
   });

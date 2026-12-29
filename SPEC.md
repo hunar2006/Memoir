@@ -549,6 +549,12 @@ Every file goes through the safety checks when it enters the index (D-27). A sav
 
 Files in `review/` are never indexed, whoever wrote them.
 
+### 10.2 Review and `memoir doctor`
+
+Review, Home and `memoir doctor` share one report for each project. The report checks `memory_supersedes` for pairs of current notes that lead back to the same older note in that project. It follows each chain until it ends or reaches a note already visited on that walk. This check covers the whole project even when the wording check reads only the newest notes.
+
+Each pair appears once with the reason "Both replaced the same older note." These pairs come first in the list of up to 50 possible contradictions. If the wording check also finds a pair, the reason stays the same. Keep both hides the pair until either text changes. Deleting either note or replacing both with the chosen version clears the pair.
+
 ## 11. Git history (phase 4)
 
 1. The store is its own git repo, created by `init` or on first save. At start the server checks for git once (`git --version` through `execFile`).

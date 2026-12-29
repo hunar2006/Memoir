@@ -354,6 +354,7 @@ const RELEASED_SKILLS = new Set([
   "e180c983091fc8a6ab336c4acf127495ecb5d78ac9348ff36c43b88cd29b2ad1", // 0.4.0
   "8928b53b867ee9d60812a4ef40309fb88418e5c954dcfd3329cce22ceda33640", // 0.4.7
   "a841ff9a36ebbd41aad11d1417210cd1a2238c66278fe1cbfd934b0200606487", // 0.5.5
+  "55f4b19ce10f4fda09913f035de812be26a2efc9552007ae2a9bb366dc2ce91f", // 0.5.6
 ]);
 
 /** False when the user changed the file: setup and disconnect leave those alone. */

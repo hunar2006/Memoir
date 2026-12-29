@@ -1530,6 +1530,22 @@ export class MemoryIndex {
     }
   }
 
+  /** Active replacement links with both ends still in this project. */
+  replacementLinks(project: string): { newer: string; older: string }[] {
+    try {
+      return prepareCached(
+        this.requireDb(),
+        `SELECT s.superseder_id AS newer, s.superseded_id AS older
+         FROM memory_supersedes s
+         JOIN memories m ON m.id = s.superseded_id AND m.project = s.project
+         WHERE s.project = ?
+         ORDER BY s.superseder_created DESC, s.superseder_id DESC, s.superseded_id`,
+      ).all(project) as { newer: string; older: string }[];
+    } catch (error) {
+      throw toIndexError(error);
+    }
+  }
+
   /**
    * The notes that only `id`, or a note it replaced, keeps hidden: deleting `id` alone
    * would bring the first of them back. Nearest version first.

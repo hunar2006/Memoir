@@ -1,5 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { sha256Text } from "../index/hash.js";
+import { pairKey } from "../store/kept-pairs.js";
 import type { IndexedMemory, MemoryIndex } from "../index/index.js";
 import {
   displayHiddenCodePoints,
@@ -31,10 +33,11 @@ export interface DuplicateCluster {
   readonly previews: Record<string, string>;
 }
 
+/** Kinds found by wording alone, including during a save. */
 export type ContradictionKind = "polarity" | "value" | "choice";
 
 export interface Contradiction {
-  readonly kind: ContradictionKind;
+  readonly kind: ContradictionKind | "replacement";
   readonly idA: string;
   readonly idB: string;
   readonly reason: string;
@@ -79,6 +82,7 @@ export interface AnalyzeOptions {
   readonly branch?: string;
   readonly now?: number;
   readonly maxNotes?: number;
+  readonly keptPairs?: ReadonlySet<string>;
 }
 
 const preview = (text: string): string => {
@@ -318,9 +322,13 @@ function extractClaims(content: string): Claims {
   return { polarity, values };
 }
 
+type WordingContradiction = Contradiction & {
+  readonly kind: ContradictionKind;
+};
+
 export function findContradictions(
   notes: readonly Pick<IndexedMemory, "id" | "content" | "created">[],
-): Contradiction[] {
+): WordingContradiction[] {
   const claims = notes.map((n) => extractClaims(n.content));
   const tokens = notes.map((n) => meaningful(n.content));
   const choices = notes.map((n) => choiceOf(n.content));
@@ -338,7 +346,7 @@ export function findContradictions(
     }
   });
 
-  const found = new Map<string, Contradiction & { score: number }>();
+  const found = new Map<string, WordingContradiction & { score: number }>();
   for (const [key, all] of byKey) {
     if (key.startsWith("c:") && all.length > MAX_CHOICE_NOTES) continue;
     const name = key.slice(2);
@@ -576,6 +584,81 @@ function loadNotes(
   return { notes, truncated: true };
 }
 
+// Walk backwards from current notes only. A set per walk handles loops and
+// multiple paths to the same ancestor. No older note bodies need to be loaded.
+function* replacementPairs(index: MemoryIndex, project: string) {
+  const parents = new Map<string, string[]>();
+  const replaced = new Set<string>();
+  for (const { newer, older } of index.replacementLinks(project)) {
+    const list = parents.get(newer);
+    if (list) list.push(older);
+    else parents.set(newer, [older]);
+    replaced.add(older);
+  }
+
+  const descendants = new Map<string, string[]>();
+  for (const [id, direct] of parents) {
+    if (replaced.has(id)) continue;
+    const ancestors = new Set(direct);
+    const paired = new Set<string>();
+    for (const ancestor of ancestors) {
+      const others = descendants.get(ancestor) ?? [];
+      for (const other of others) {
+        if (paired.has(other)) continue;
+        paired.add(other);
+        // Links arrive newest first, so the current walk has the older note.
+        yield [id, other] as const;
+      }
+      others.push(id);
+      descendants.set(ancestor, others);
+      for (const parent of parents.get(ancestor) ?? []) ancestors.add(parent);
+    }
+  }
+}
+
+function projectContradictions(
+  index: MemoryIndex,
+  { project, keptPairs }: AnalyzeOptions,
+  content: IndexedMemory[],
+  byId: Map<string, IndexedMemory>,
+): Contradiction[] {
+  // A current note can fall outside the wording scan. Fetch only matched notes.
+  const current = (id: string) => {
+    const note = byId.get(id) ?? index.getById(id);
+    if (note?.project !== project || note.superseded_by) return;
+    byId.set(id, note);
+    return note;
+  };
+  const kept = (a: IndexedMemory, b: IndexedMemory) =>
+    keptPairs?.size &&
+    keptPairs.has(pairKey(sha256Text(a.content), sha256Text(b.content)));
+
+  const pairs = new Map<string, Contradiction>();
+  for (const [idA, idB] of replacementPairs(index, project)) {
+    const a = current(idA);
+    const b = current(idB);
+    if (!a || !b || kept(a, b)) continue;
+    pairs.set(`${idA}|${idB}`, {
+      kind: "replacement",
+      idA,
+      idB,
+      reason: "Both replaced the same older note.",
+      subject: "",
+      previewA: preview(a.content),
+      previewB: preview(b.content),
+    });
+    if (pairs.size === MAX_CONTRADICTIONS) return [...pairs.values()];
+  }
+  for (const finding of findContradictions(content)) {
+    const { idA, idB } = finding;
+    const key = `${idA}|${idB}`;
+    if (pairs.has(key) || kept(byId.get(idA)!, byId.get(idB)!)) continue;
+    pairs.set(key, finding);
+    if (pairs.size === MAX_CONTRADICTIONS) break;
+  }
+  return [...pairs.values()];
+}
+
 /** Analyzes one project on an open index. Reads only. */
 export async function analyzeIndexedProject(
   index: MemoryIndex,
@@ -588,7 +671,8 @@ export async function analyzeIndexedProject(
     (n) => !n.tags.includes("brief") && !n.tags.includes("handoff"),
   );
   const duplicates = findDuplicates(content);
-  const contradictions = findContradictions(content);
+  const byId = new Map(notes.map((n) => [n.id, n]));
+  const contradictions = projectContradictions(index, options, content, byId);
   const stale = await findStale(notes, options.repoRoot, options.branch, now);
   const briefSuggestion = suggestBrief(
     options.project,
@@ -596,7 +680,6 @@ export async function analyzeIndexedProject(
     trustedBrief(index, options.project),
   );
 
-  const byId = new Map(notes.map((n) => [n.id, n]));
   const named = new Set<string>([
     ...duplicates.flatMap((d) => d.ids),
     ...contradictions.flatMap((c) => [c.idA, c.idB]),

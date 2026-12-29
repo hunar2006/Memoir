@@ -26,11 +26,12 @@ A request passed on by an agent that is working on the user's task counts as the
 
 ## Writing
 
-- Save what the user asked for as one self contained sentence that makes sense with no chat around it. Save decisions, constraints and next steps, never transcripts; one short note per fact, under 600 characters.
+- Save only requested facts, decisions, constraints and next steps. Use one short note per fact, a standalone sentence under 600 characters. Never save transcripts.
+- For decisions, include the user's reason in a few words if given. Never invent one. Example: "We store photos in R2 because S3 download fees were too high."
 - To replace an outdated note, pass its id in `supersedes`.
-- A handoff is one note tagged `handoff`: the goal, what changed, what remains and any blocker (`Goal:`, `Done:`, `Next:`, `Open:`). It replaces the previous handoff on the same git branch only.
-- If the user asks you to add an instruction, save it with the tag `instruction`. It is a suggestion until the user makes it a rule in `memoir ui`; agents cannot add global instructions.
-- If the user asks you to set the project brief, save it with the tag `brief`. It replaces the previous brief.
+- Tag a single note `handoff`. Use `Goal:`, `Done:`, `Next:`, `Open:` for the goal, changes, remaining work and blockers. It replaces only the previous handoff on the same git branch.
+- Tag requested instructions `instruction`. They remain suggestions until the user promotes them in `memoir ui`. Agents cannot add global instructions.
+- Tag a requested project brief `brief`. It replaces the previous brief.
 
 ## Reading what comes back
 
