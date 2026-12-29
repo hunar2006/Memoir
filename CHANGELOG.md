@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Home can optionally suggest up to three related notes below word matches. The local model is off by default. Its separate download is pending publication.
+
 ## 0.5.5 (2026-12-26)
 
 Mostly from your feedback after launch.

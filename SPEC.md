@@ -626,7 +626,7 @@ Warnings are not errors (the save succeeded): `INDEX_STALE`, and `GIT_UNAVAILABL
 ## 15. Out of scope for v1
 
 1. Remote or HTTP transport, OAuth, hosted service, sync across devices (phase 7 later).
-2. Embeddings or vector search.
+2. Embeddings or vector search, except for D-140. On explicit opt-in, only Home in `memoir ui` may use local MiniLM to suggest up to three additional eligible notes below unchanged word results for free questions. Suggestions never enter an answer prompt, MCP response, Notes search or save check.
 3. A hosted UI or browser extension. The local session UI is in scope under D-108.
 4. ChatGPT as a client.
 5. Palizade's ML scanner (phase 7 optional plugin), shell analysis, egress allowlist.

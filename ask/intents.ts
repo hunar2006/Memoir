@@ -40,6 +40,32 @@ export function answersLocally(destination: Destination | null): boolean {
 const DECISION_WORDS =
   /\b(?:why|what|which|when|how|who|did|do|does|have|has|was|were|is|are|we|i|you|us|our|my|the|a|an|to|use|using|made|make|all|any|show|list|me|find|decisions?|decide\w*|chose|choose|choices?)\b/gu;
 
+export function isFreeQuestion(text: string, fallback: Destination | null) {
+  if (fallback && fallback.name !== "ProjectOverview") return false;
+  // A provider might normally render a draft. Keep explicit requests out
+  // of search even if the provider fails before it produces a screen.
+  const request = text
+    .replace(/\bi[\u2019\x27]d\b/giu, "I would")
+    .replace(/[\p{P}\s]+/gu, " ")
+    .trim()
+    .replace(
+      /^(?:(?:please|(?:can|could|would|will) you|help (?:me|us)(?: to)?|i would like (?:you )?to|i (?:need|want) (?:you )?to)\s+)+/iu,
+      "",
+    );
+  if (
+    /^(?:draft|write|compose|save|record|create|remember|add|make|propose|edit|delete|remove)\b/iu.test(
+      request,
+    )
+  )
+    return false;
+  // ProjectOverview is also the general fallback for *any* mention of a
+  // project. Only reject explicit navigation here, regardless of word order
+  // in a content question. The rendered destination is checked separately.
+  return (
+    !fallback || !/^(?:show|open|go to|take me to|switch to)\b/iu.test(request)
+  );
+}
+
 export function intent(
   question: string,
   projects: string[],

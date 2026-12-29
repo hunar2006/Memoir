@@ -271,6 +271,11 @@
   font-size: 30px;
   margin-bottom: 20px;
 }
+.ask-related-passage {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
 .ask-stats {
   align-items: stretch;
   flex-wrap: wrap;

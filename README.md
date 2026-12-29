@@ -91,6 +91,10 @@ This opens a page on your own computer with five tabs: Home, Review (everything 
 
 **Home** answers questions about your notes in plain language. It uses Ollama on your computer by default, and without a model it still shows the notes that match. To try it with three fictional projects first, run `memoir ui --demo`.
 
+**Might be related** is an optional local search for English questions on Home. Settings shows the 20.3 MB download before you turn it on. The bundle has not been published yet. Until it is available, word search works as usual. Once installed, MiniLM runs on this computer without Ollama. The first question starts a background index. Up to three other notes can appear after the word matches. Even a question with no answer can get suggestions. Open a passage to check the full note.
+
+Only the optional download contacts GitHub. The feature sends no notes, questions or vectors to a provider. Remove the model in Settings to turn it off and delete its cached vectors. [Files and licenses](docs/home-related.md)
+
 ## Apps that can't run Memoir
 
 ChatGPT, claude.ai and other web chats run online, so they can't reach a memory on your computer. Copy and paste instead:
