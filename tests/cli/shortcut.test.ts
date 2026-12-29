@@ -78,6 +78,23 @@ it.runIf(process.platform === "win32")(
   30_000,
 );
 
+it.runIf(process.platform === "win32")(
+  "makes a missing Start menu folder, and fails when a shortcut can't be saved",
+  async () => {
+    const desktop = path.join(home, "Desktop", "Memoir.lnk");
+    const menu = path.join(home, "Start Menu", "Programs", "Memoir.lnk");
+    await runPowerShell(shortcutScript(launch, store, [menu, desktop]));
+    expect((await fs.stat(menu)).size).toBeGreaterThan(0);
+
+    const blocked = path.join(home, "Blocked", "Memoir.lnk");
+    await fs.mkdir(blocked, { recursive: true });
+    await expect(
+      runPowerShell(shortcutScript(launch, store, [blocked, desktop])),
+    ).rejects.toThrow();
+  },
+  30_000,
+);
+
 it.skipIf(process.platform === "win32")(
   "the Mac app runs memoir ui on the setup store, quoting paths with spaces and quotes",
   async () => {
